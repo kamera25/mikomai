@@ -57,3 +57,23 @@ Runtime初期化失敗時にはqueuedタスクを登録しない。
 - **合格（形式・実行）**: `/tmp/mikomai-rebuild-error.jsonl` 全7行を解析し、
   入力・agent_event・連番・最終status=0を確認（CLI終了コード0）。
 - 回答品質の既存問題、LLM・実機・Windows未検証は前項と同じ。
+
+### TaskContextの境界伝播（B2）
+
+タスクID・キャンセル・実行枠の3つの `thread_local!` を撤去。
+`TaskContext { id, cancel, engine, slot }` をsubmit/run、spawn_blocking、
+同期run→別スレッドblock_onの境界で明示的に渡す。
+旧callbackの引数を移行する間だけ `tokio::task_local!` からアクセスする。
+ロック待機・実行枠の再取得はContextのengineを使い、グローバルengineに
+別タスクを探しに行かない。InferenceQueueはstaticからService所有に変更。
+
+- **合格**: 4ワーカー・20並行タスクでyield、blocking、同期→非同期を往復し、
+  ID・個別キャンセル・engine・実行枠が混ざらず、scope終了時に復元される。
+- **合格**: API4試験とScheduler3試験（標準の並列設定）。
+- **合格**: `/tmp/mikomai-test-rebuild-context` のSwift / C# / CLI契約。
+- **合格（形式・実行）**: CLI終了コード0、
+  `/tmp/mikomai-rebuild-context.jsonl` 全7行・内部処理・最終status=0。
+- **未完了**: Service / Engine / llamaのグローバル互換インスタンスの撤去（B1）、
+  callback自体へのContext引数化、全テストの環境依存撤去（B3）。
+  LLMキャンセルの実モデル検証、実機・Windows検証は未実施。
+  debug_traceの同期C callback用thread_localはまだ残る。

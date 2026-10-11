@@ -276,8 +276,16 @@ impl Engine {
         }
         let engine = self.clone();
         let task_id = id.clone();
+        let context = TaskContext {
+            id: task_id.clone(),
+            cancel: receiver.clone(),
+            engine: engine.clone(),
+            slot: None,
+        };
         runtime.spawn(async move {
-            let result = engine.run(&task_id, command, receiver.clone()).await;
+            let result = context
+                .scope(engine.run(&task_id, command, receiver.clone()))
+                .await;
             let (state, text) = match result {
                 Ok((state, text)) => (state, text),
                 Err(error) => {
@@ -452,14 +460,15 @@ impl Engine {
                 permit.take();
                 self.event(id, "waiting_device", String::new())?;
                 let task_cancel = cancel.clone();
-                let task_id = id.to_string();
+                let context = TaskContext::current().ok_or("task context missing")?;
                 let result = tokio::task::spawn_blocking(move || {
-                    let _scope = TaskContext::enter(task_id);
-                    crate::native_execution::execute_approved_with_cancel(
-                        &plan_id,
-                        &plan_hash,
-                        task_cancel,
-                    )
+                    context.scope_sync(|| {
+                        crate::native_execution::execute_approved_with_cancel(
+                            &plan_id,
+                            &plan_hash,
+                            task_cancel,
+                        )
+                    })
                 })
                 .await
                 .map_err(|_| "operation worker failed")??;
@@ -488,23 +497,21 @@ impl Engine {
                     attachments,
                     devices_json,
                 ];
-                let task_cancel = cancel.clone();
-                let task_id = id.to_string();
                 let slot = Arc::new(Mutex::new(permit.take()));
-                let task_slot = slot.clone();
+                let mut context = TaskContext::current().ok_or("task context missing")?;
+                context.slot = Some(slot.clone());
                 let mut job = tokio::task::spawn_blocking(move || {
-                    let _task_scope = TaskContext::enter(task_id);
-                    let _slot_scope = TaskSlot::enter(task_slot);
-                    let _scope = crate::scheduling::CancellationScope::enter(task_cancel);
-                    crate::owned_bridge::invoke(
-                        if agent {
-                            "mikomai_agent_chat_streaming"
-                        } else {
-                            "mikomai_assistant_chat_streaming"
-                        },
-                        &args,
-                        Some(sink),
-                    )
+                    context.scope_sync(|| {
+                        crate::owned_bridge::invoke(
+                            if agent {
+                                "mikomai_agent_chat_streaming"
+                            } else {
+                                "mikomai_assistant_chat_streaming"
+                            },
+                            &args,
+                            Some(sink),
+                        )
+                    })
                 });
                 let response = tokio::select! {response=&mut job=>response.map_err(|_|"chat worker failed")?,_=cancel.changed()=>{let _=job.await;return Err("cancelled".into());}}?;
                 let state = if response.contains("__ASK_HUMAN__") {
@@ -545,22 +552,34 @@ impl crate::owned_bridge::LegacyListener for ChatSink {
     }
 }
 
-thread_local! {static TASK_ID:std::cell::RefCell<Option<String>>=const {std::cell::RefCell::new(None)};}
-pub(crate) struct TaskContext(Option<String>);
-impl TaskContext {
-    pub(crate) fn enter(id: String) -> Self {
-        Self(TASK_ID.with(|value| value.replace(Some(id))))
-    }
+/// Explicitly carried across asynchronous and blocking boundaries. Task-local
+/// access exists only while the remaining legacy callbacks lack context args.
+#[derive(Clone)]
+pub(crate) struct TaskContext {
+    pub(crate) id: String,
+    pub(crate) cancel: watch::Receiver<bool>,
+    pub(crate) engine: Arc<Engine>,
+    slot: Option<Slot>,
 }
-impl Drop for TaskContext {
-    fn drop(&mut self) {
-        TASK_ID.with(|value| {
-            value.replace(self.0.take());
-        });
+tokio::task_local! { static TASK_CONTEXT: TaskContext; }
+impl TaskContext {
+    pub(crate) fn current() -> Option<Self> {
+        TASK_CONTEXT.try_with(Clone::clone).ok()
+    }
+    pub(crate) async fn scope<F: std::future::Future>(self, future: F) -> F::Output {
+        TASK_CONTEXT.scope(self, future).await
+    }
+    pub(crate) fn scope_sync<T>(self, job: impl FnOnce() -> T) -> T {
+        TASK_CONTEXT.sync_scope(self, job)
     }
 }
 pub(crate) fn current_task_id() -> Option<String> {
-    TASK_ID.with(|value| value.borrow().clone())
+    TaskContext::current().map(|context| context.id)
+}
+pub(crate) fn current_engine() -> Arc<Engine> {
+    TaskContext::current()
+        .map(|context| context.engine)
+        .unwrap_or_else(|| engine().clone())
 }
 pub(crate) fn lock_audit(key: &str, phase: &str, waited_ms: u64) -> Result<(), String> {
     crate::audit::operation_audit_log()?.append(&mikomai_core::audit::record(
@@ -573,44 +592,89 @@ pub(crate) fn lock_audit(key: &str, phase: &str, waited_ms: u64) -> Result<(), S
 }
 
 type Slot = Arc<Mutex<Option<tokio::sync::OwnedSemaphorePermit>>>;
-thread_local! {static TASK_SLOT:std::cell::RefCell<Option<Slot>>=const{std::cell::RefCell::new(None)};}
-struct TaskSlot(Option<Slot>);
-impl TaskSlot {
-    fn enter(slot: Slot) -> Self {
-        Self(TASK_SLOT.with(|v| v.replace(Some(slot))))
-    }
-}
-impl Drop for TaskSlot {
-    fn drop(&mut self) {
-        TASK_SLOT.with(|v| {
-            v.replace(self.0.take());
-        });
-    }
-}
 pub(crate) fn release_task_slot() {
-    TASK_SLOT.with(|v| {
-        if let Some(slot) = v.borrow().as_ref() {
-            slot.lock().unwrap().take();
-        }
-    });
+    if let Some(slot) = current_task_slot() {
+        slot.lock().unwrap().take();
+    }
 }
 pub(crate) async fn reclaim_task_slot(
     slot: Option<Slot>,
     cancel: &mut watch::Receiver<bool>,
 ) -> Result<(), String> {
     if let Some(slot) = slot {
-        let permit = engine().scheduler.acquire(cancel).await?;
+        let permit = current_engine().scheduler.acquire(cancel).await?;
         *slot.lock().unwrap() = Some(permit);
     }
     Ok(())
 }
 pub(crate) fn current_task_slot() -> Option<Slot> {
-    TASK_SLOT.with(|v| v.borrow().clone())
+    TaskContext::current().and_then(|context| context.slot)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn context_survives_async_blocking_round_trips_without_cross_task_leaks() {
+        let mut jobs = vec![];
+        for n in 0..20 {
+            let engine = Arc::new(Engine::default());
+            let (sender, mut cancel) = watch::channel(false);
+            let permit = engine.scheduler.acquire(&mut cancel).await.unwrap();
+            let slot = Arc::new(Mutex::new(Some(permit)));
+            let context = TaskContext {
+                id: format!("task-{n}"),
+                cancel: cancel.clone(),
+                engine: engine.clone(),
+                slot: Some(slot.clone()),
+            };
+            jobs.push(tokio::spawn(context.clone().scope(async move {
+                for _ in 0..10 {
+                    tokio::task::yield_now().await;
+                    assert_eq!(
+                        current_task_id().as_deref(),
+                        Some(format!("task-{n}").as_str())
+                    );
+                }
+                if n % 2 == 0 {
+                    sender.send(true).unwrap();
+                }
+                let id = context.id.clone();
+                tokio::task::spawn_blocking(move || {
+                    assert!(TaskContext::current().is_none());
+                    context.scope_sync(|| {
+                        crate::shared_service()
+                            .run(async {
+                                tokio::task::yield_now().await;
+                                assert_eq!(current_task_id().as_deref(), Some(id.as_str()));
+                                assert_eq!(
+                                    *crate::scheduling::current_cancellation().unwrap().borrow(),
+                                    n % 2 == 0
+                                );
+                                assert!(Arc::ptr_eq(&current_engine(), &engine));
+                                release_task_slot();
+                                assert_eq!(engine.scheduler.0.available_permits(), 5);
+                                if n % 2 != 0 {
+                                    reclaim_task_slot(current_task_slot(), &mut cancel)
+                                        .await
+                                        .unwrap();
+                                    assert_eq!(engine.scheduler.0.available_permits(), 4);
+                                    release_task_slot();
+                                }
+                            })
+                            .unwrap();
+                    });
+                    assert!(TaskContext::current().is_none());
+                })
+                .await
+                .unwrap();
+            })));
+        }
+        for job in jobs {
+            job.await.unwrap();
+        }
+        assert!(TaskContext::current().is_none());
+    }
     #[test]
     fn public_failures_expose_codes_without_classifying_messages() {
         use crate::error::ErrorCode;

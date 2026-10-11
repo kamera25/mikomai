@@ -232,25 +232,10 @@ impl DeviceLockManager {
     }
 }
 
-thread_local! {static CANCELLATION:std::cell::RefCell<Option<watch::Receiver<bool>>>=const{std::cell::RefCell::new(None)};}
-pub struct CancellationScope(Option<watch::Receiver<bool>>);
-impl CancellationScope {
-    pub fn enter(cancel: watch::Receiver<bool>) -> Self {
-        Self(CANCELLATION.with(|c| c.replace(Some(cancel))))
-    }
-}
-impl Drop for CancellationScope {
-    fn drop(&mut self) {
-        CANCELLATION.with(|c| {
-            c.replace(self.0.take());
-        });
-    }
-}
 pub fn inference_lease(priority: Priority) -> Result<InferenceLease, String> {
-    static QUEUE: std::sync::OnceLock<Arc<InferenceQueue>> = std::sync::OnceLock::new();
-    let queue = QUEUE.get_or_init(|| Arc::new(InferenceQueue::default()));
+    let queue = crate::shared_service().inference_queue.clone();
     let (_sender, default) = watch::channel(false);
-    let mut cancel = CANCELLATION.with(|c| c.borrow().clone()).unwrap_or(default);
+    let mut cancel = current_cancellation().unwrap_or(default);
     let mut lease = crate::shared_service().run(queue.acquire(priority, &mut cancel))??;
     crate::llm_runtime::reset_cancellation();
     let active_id = lease.1;
@@ -267,7 +252,7 @@ pub fn inference_lease(priority: Priority) -> Result<InferenceLease, String> {
 }
 
 pub fn current_cancellation() -> Option<watch::Receiver<bool>> {
-    CANCELLATION.with(|c| c.borrow().clone())
+    crate::api::TaskContext::current().map(|context| context.cancel)
 }
 
 #[cfg(test)]

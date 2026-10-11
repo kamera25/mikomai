@@ -60,7 +60,7 @@ pub async fn read_task(
                 .map_err(|_| "invalid device ID")?
         )
     };
-    let _lease = crate::api::engine()
+    let _lease = crate::api::current_engine()
         .wait_device(task_id, &key, false, serial, cancel)
         .await?;
     let _permit = scheduler.acquire(cancel).await?;
@@ -110,7 +110,7 @@ pub async fn device(
     crate::api::release_task_slot();
     let _lease = if !watch_run {
         if let Some(task_id) = crate::api::current_task_id() {
-            crate::api::engine()
+            crate::api::current_engine()
                 .wait_device(&task_id, &key, change, transport == "serial", cancel)
                 .await?
         } else {
@@ -147,7 +147,7 @@ pub async fn device(
     let standalone = slot.is_none();
     crate::api::reclaim_task_slot(slot, cancel).await?;
     let _permit = if standalone {
-        Some(crate::api::engine().scheduler.acquire(cancel).await?)
+        Some(crate::api::current_engine().scheduler.acquire(cancel).await?)
     } else {
         None
     };
@@ -570,7 +570,7 @@ pub fn execute_approved_with_cancel(
         .device_locks
         .get_or_init(Default::default);
     let _lease = if let Some(task_id) = crate::api::current_task_id() {
-        crate::shared_service().run(crate::api::engine().wait_device(
+        crate::shared_service().run(crate::api::current_engine().wait_device(
             &task_id,
             &key,
             true,
@@ -588,7 +588,7 @@ pub fn execute_approved_with_cancel(
         ))??
     };
     let _permit =
-        crate::shared_service().run(crate::api::engine().scheduler.acquire(&mut cancel))??;
+        crate::shared_service().run(crate::api::current_engine().scheduler.acquire(&mut cancel))??;
     let refreshed = crate::native_execution::connection(approved["id"].as_str().unwrap())?;
     let refreshed_snapshot = snapshot(&refreshed)?;
     for key in [

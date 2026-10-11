@@ -17,6 +17,7 @@ pub struct MikomaiService {
     pub(crate) device_workers:
         OnceLock<Result<mikomai_adapters::device_worker::WorkerPool, String>>,
     pub(crate) device_locks: OnceLock<crate::scheduling::DeviceLockManager>,
+    pub(crate) inference_queue: std::sync::Arc<crate::scheduling::InferenceQueue>,
     pub(crate) watch_listener: OnceLock<std::sync::Arc<crate::owned_bridge::WatchListener>>,
     pub(crate) watch_runtime: OnceLock<Mutex<Option<FfiWatchRuntime>>>,
     pub(crate) apple_selected: AtomicBool,
@@ -76,6 +77,14 @@ impl MikomaiService {
         F::Output: Send,
     {
         let runtime = self.runtime()?;
+        let context = crate::api::TaskContext::current();
+        // Carry context into block_on even when it runs on a different thread.
+        let future = async move {
+            match context {
+                Some(context) => context.scope(future).await,
+                None => future.await,
+            }
+        };
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             let run = || {
                 std::thread::scope(|scope| scope.spawn(|| runtime.block_on(future)).join())
