@@ -34,6 +34,21 @@ static class Program {
             Thread.Sleep(5);
         } while (chatSnapshot.State != TaskState.Completed && chatSnapshot.State != TaskState.Failed);
         if (chatSnapshot.State != TaskState.Completed || String.IsNullOrEmpty(chatSnapshot.Result)) throw new Exception("typed chat did not complete: " + chatSnapshot.Result);
+        var payloadID = service.Submit(new Command.Contract(File.ReadAllText(Path.Combine(Path.GetDirectoryName(args[0])!, "task-payloads.json"))));
+        var payloadDeadline = DateTime.UtcNow.AddSeconds(10);
+        Snapshot payloadSnapshot;
+        do {
+            payloadSnapshot = service.Query(new Query.Task(payloadID));
+            if (DateTime.UtcNow > payloadDeadline) throw new Exception("payload contract timeout");
+            Thread.Sleep(5);
+        } while (payloadSnapshot.State != TaskState.Completed && payloadSnapshot.State != TaskState.Failed);
+        if (payloadSnapshot.State != TaskState.Completed || payloadSnapshot.Result != "構造化イベントの契約完了") throw new Exception("payload fixture failed");
+        var bodies = payloadSnapshot.Events.Select(e => e.Payload).ToArray();
+        if (bodies[2] is not TaskEventPayload.Stream { Text: "日本語の断片", Done: false }) throw new Exception("stream payload mismatch");
+        if (bodies[3] is not TaskEventPayload.Progress { ProgressValue.Phase: "調査" }) throw new Exception("progress payload mismatch");
+        if (bodies[4] is not TaskEventPayload.LockWait { Wait.WaitSeconds: 30 }) throw new Exception("lock payload mismatch");
+        if (bodies[5] is not TaskEventPayload.Diagnostic { Record.ToolResult.Output: "日本語の観測" } diagnostic || diagnostic.Record.Data is not StructuredValue.Object data || data.Fields["large"] is not StructuredValue.Unsigned { Value: ulong.MaxValue }) throw new Exception("diagnostic payload mismatch");
+        if (bodies[6] is not TaskEventPayload.Approval { Request.PlanHash: "review-hash" }) throw new Exception("approval payload mismatch");
         var id = service.Submit(new Command.Contract(File.ReadAllText(args[0])));
         var deadline = DateTime.UtcNow.AddSeconds(20);
         Snapshot snapshot;
@@ -41,7 +56,7 @@ static class Program {
         if (snapshot.State!=TaskState.Completed) throw new Exception(snapshot.Result);
         var events=snapshot.Events;
         if (!events.Select(e=>e.Seq).SequenceEqual(Enumerable.Range(1,events.Length).Select(n=>(ulong)n))) throw new Exception("event sequence gap");
-        if(events.Any(e=>e.Version!=1||e.TaskId!=id)) throw new Exception("event contract mismatch");
+        if(events.Any(e=>e.Version!=2||e.TaskId!=id)) throw new Exception("event contract mismatch");
         while(listener.Events.Count(e=>e.TaskId==id)<events.Length && DateTime.UtcNow<deadline) Thread.Sleep(1);
         if(!listener.Events.Where(e=>e.TaskId==id).Select(e=>e.Seq).SequenceEqual(events.Select(e=>e.Seq))) throw new Exception("callback and query differ");
         using var independent = new MikomaiService();

@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import Foundation
+import MikomaiBindings
 import Darwin
 import MikomaiBindings
 import MikomaiDesktopCore
@@ -127,3 +128,19 @@ struct NetworkOperationOutput: Sendable {
     var exitCode: Int32? = nil
 }
 
+
+extension NativeOperationPlan {
+    init?(request: ApprovalRequest) {
+        let fields = request.args.objectFields
+        let device = fields["deviceSnapshot"]?.objectFields ?? [:]
+        guard let deviceID = device["id"]?.stringValue,
+              let name = device["name"]?.stringValue,
+              let host = device["host"]?.stringValue,
+              let username = device["username"]?.stringValue,
+              let deviceType = device["deviceType"]?.stringValue,
+              let connectionType = device["connectionType"]?.stringValue,
+              let port = device["port"]?.stringValue,
+              let fingerprint = device["credentialsFingerprint"]?.stringValue else { return nil }
+        self.init(id: request.id, planHash: request.planHash, status: request.status, toolId: request.toolId, rationale: request.rationale, target: request.target, args: NativeOperationPlanArgs(commands: fields["commands"]?.stringItems, deviceSnapshot: NativeDeviceSnapshot(id: deviceID, name: name, host: host, username: username, deviceType: deviceType, connectionType: connectionType, port: port, credentialsFingerprint: fingerprint)))
+    }
+}

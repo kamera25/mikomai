@@ -1,0 +1,136 @@
+{
+  "states": [],
+  "result": "構造化イベントの契約完了",
+  "events": [
+    {
+      "kind": "stream",
+      "payload": {
+        "type": "stream",
+        "text": "日本語の断片",
+        "done": false
+      }
+    },
+    {
+      "kind": "stream",
+      "payload": {
+        "type": "progress",
+        "progress": {
+          "phase": "調査",
+          "nextAction": "取得結果を整理",
+          "detail": "内部説明を回答に混ぜない"
+        }
+      }
+    },
+    {
+      "kind": "awaiting_user",
+      "payload": {
+        "type": "lock_wait",
+        "wait": {
+          "device": "router-01",
+          "wait_seconds": 30,
+          "message": "待機を続けるか中止してください"
+        }
+      }
+    },
+    {
+      "kind": "debug",
+      "payload": {
+        "type": "diagnostic",
+        "record": {
+          "kind": "tool_response",
+          "data": {
+            "type": "object",
+            "fields": {
+              "tool": {
+                "type": "text",
+                "value": "get_state"
+              },
+              "output": {
+                "type": "text",
+                "value": "日本語の観測"
+              },
+              "success": {
+                "type": "boolean",
+                "value": true
+              },
+              "large": {
+                "type": "unsigned",
+                "value": 18446744073709551615
+              },
+              "nested": {
+                "type": "array",
+                "items": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "float",
+                    "value": -2.5
+                  }
+                ]
+              }
+            }
+          },
+          "tool_result": {
+            "tool": "get_state",
+            "output": "日本語の観測",
+            "succeeded": true
+          }
+        }
+      }
+    },
+    {
+      "kind": "operation_plan",
+      "payload": {
+        "type": "approval",
+        "request": {
+          "id": "plan-id",
+          "plan_hash": "review-hash",
+          "tool_id": "send_command",
+          "target": "router-01",
+          "rationale": "変更内容を確認",
+          "status": "pending",
+          "args": {
+            "type": "object",
+            "fields": {
+              "commands": {
+                "type": "array",
+                "items": [
+                  {
+                    "type": "text",
+                    "value": "show version"
+                  }
+                ]
+              },
+              "enabled": {
+                "type": "boolean",
+                "value": true
+              }
+            }
+          },
+          "message": "変更する前に承認してください"
+        }
+      }
+    },
+    {
+      "kind": "reference_context",
+      "payload": {
+        "type": "data",
+        "value": {
+          "type": "object",
+          "fields": {
+            "sources": {
+              "type": "array",
+              "items": [
+                {
+                  "type": "text",
+                  "value": "資料.md"
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -473,6 +473,38 @@ fileprivate struct FfiConverterUInt64: FfiConverterPrimitive {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterInt64: FfiConverterPrimitive {
+    typealias FfiType = Int64
+    typealias SwiftType = Int64
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Int64 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: Int64, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterDouble: FfiConverterPrimitive {
+    typealias FfiType = Double
+    typealias SwiftType = Double
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Double {
+        return try lift(readDouble(&buf))
+    }
+
+    public static func write(_ value: Double, into buf: inout [UInt8]) {
+        writeDouble(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterBool : FfiConverter {
     typealias FfiType = Int8
     typealias SwiftType = Bool
@@ -732,6 +764,142 @@ public func FfiConverterTypeMikomaiService_lower(_ value: MikomaiService) -> UIn
 
 
 
+public struct AgentProgress: Equatable, Hashable {
+    public var phase: String
+    public var nextAction: String
+    public var detail: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(phase: String, nextAction: String, detail: String) {
+        self.phase = phase
+        self.nextAction = nextAction
+        self.detail = detail
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension AgentProgress: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAgentProgress: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AgentProgress {
+        return
+            try AgentProgress(
+                phase: FfiConverterString.read(from: &buf),
+                nextAction: FfiConverterString.read(from: &buf),
+                detail: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: AgentProgress, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.phase, into: &buf)
+        FfiConverterString.write(value.nextAction, into: &buf)
+        FfiConverterString.write(value.detail, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAgentProgress_lift(_ buf: RustBuffer) throws -> AgentProgress {
+    return try FfiConverterTypeAgentProgress.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAgentProgress_lower(_ value: AgentProgress) -> RustBuffer {
+    return FfiConverterTypeAgentProgress.lower(value)
+}
+
+
+public struct ApprovalRequest: Equatable, Hashable {
+    public var id: String
+    public var planHash: String
+    public var toolId: String
+    public var target: String?
+    public var rationale: String
+    public var status: String
+    public var args: StructuredValue
+    public var message: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, planHash: String, toolId: String, target: String?, rationale: String, status: String, args: StructuredValue, message: String) {
+        self.id = id
+        self.planHash = planHash
+        self.toolId = toolId
+        self.target = target
+        self.rationale = rationale
+        self.status = status
+        self.args = args
+        self.message = message
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ApprovalRequest: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeApprovalRequest: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ApprovalRequest {
+        return
+            try ApprovalRequest(
+                id: FfiConverterString.read(from: &buf),
+                planHash: FfiConverterString.read(from: &buf),
+                toolId: FfiConverterString.read(from: &buf),
+                target: FfiConverterOptionString.read(from: &buf),
+                rationale: FfiConverterString.read(from: &buf),
+                status: FfiConverterString.read(from: &buf),
+                args: FfiConverterTypeStructuredValue.read(from: &buf),
+                message: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ApprovalRequest, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.planHash, into: &buf)
+        FfiConverterString.write(value.toolId, into: &buf)
+        FfiConverterOptionString.write(value.target, into: &buf)
+        FfiConverterString.write(value.rationale, into: &buf)
+        FfiConverterString.write(value.status, into: &buf)
+        FfiConverterTypeStructuredValue.write(value.args, into: &buf)
+        FfiConverterString.write(value.message, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeApprovalRequest_lift(_ buf: RustBuffer) throws -> ApprovalRequest {
+    return try FfiConverterTypeApprovalRequest.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeApprovalRequest_lower(_ value: ApprovalRequest) -> RustBuffer {
+    return FfiConverterTypeApprovalRequest.lower(value)
+}
+
+
 public struct ChatRequest: Equatable, Hashable {
     public var version: UInt32
     public var message: String
@@ -807,6 +975,126 @@ public func FfiConverterTypeChatRequest_lift(_ buf: RustBuffer) throws -> ChatRe
 #endif
 public func FfiConverterTypeChatRequest_lower(_ value: ChatRequest) -> RustBuffer {
     return FfiConverterTypeChatRequest.lower(value)
+}
+
+
+public struct DeviceLockWait: Equatable, Hashable {
+    public var device: String
+    public var waitSeconds: UInt64
+    public var message: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(device: String, waitSeconds: UInt64, message: String) {
+        self.device = device
+        self.waitSeconds = waitSeconds
+        self.message = message
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension DeviceLockWait: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDeviceLockWait: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DeviceLockWait {
+        return
+            try DeviceLockWait(
+                device: FfiConverterString.read(from: &buf),
+                waitSeconds: FfiConverterUInt64.read(from: &buf),
+                message: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: DeviceLockWait, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.device, into: &buf)
+        FfiConverterUInt64.write(value.waitSeconds, into: &buf)
+        FfiConverterString.write(value.message, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDeviceLockWait_lift(_ buf: RustBuffer) throws -> DeviceLockWait {
+    return try FfiConverterTypeDeviceLockWait.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDeviceLockWait_lower(_ value: DeviceLockWait) -> RustBuffer {
+    return FfiConverterTypeDeviceLockWait.lower(value)
+}
+
+
+public struct DiagnosticRecord: Equatable, Hashable {
+    public var timestamp: String?
+    public var kind: TaskEventKind
+    public var data: StructuredValue
+    public var toolResult: ToolObservation?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(timestamp: String?, kind: TaskEventKind, data: StructuredValue, toolResult: ToolObservation?) {
+        self.timestamp = timestamp
+        self.kind = kind
+        self.data = data
+        self.toolResult = toolResult
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension DiagnosticRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDiagnosticRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DiagnosticRecord {
+        return
+            try DiagnosticRecord(
+                timestamp: FfiConverterOptionString.read(from: &buf),
+                kind: FfiConverterTypeTaskEventKind.read(from: &buf),
+                data: FfiConverterTypeStructuredValue.read(from: &buf),
+                toolResult: FfiConverterOptionTypeToolObservation.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: DiagnosticRecord, into buf: inout [UInt8]) {
+        FfiConverterOptionString.write(value.timestamp, into: &buf)
+        FfiConverterTypeTaskEventKind.write(value.kind, into: &buf)
+        FfiConverterTypeStructuredValue.write(value.data, into: &buf)
+        FfiConverterOptionTypeToolObservation.write(value.toolResult, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDiagnosticRecord_lift(_ buf: RustBuffer) throws -> DiagnosticRecord {
+    return try FfiConverterTypeDiagnosticRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDiagnosticRecord_lower(_ value: DiagnosticRecord) -> RustBuffer {
+    return FfiConverterTypeDiagnosticRecord.lower(value)
 }
 
 
@@ -1051,11 +1339,11 @@ public struct TaskEvent: Equatable, Hashable {
     public var seq: UInt64
     public var version: UInt32
     public var kind: TaskEventKind
-    public var payload: String
+    public var payload: TaskEventPayload
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(taskId: String, seq: UInt64, version: UInt32, kind: TaskEventKind, payload: String) {
+    public init(taskId: String, seq: UInt64, version: UInt32, kind: TaskEventKind, payload: TaskEventPayload) {
         self.taskId = taskId
         self.seq = seq
         self.version = version
@@ -1083,7 +1371,7 @@ public struct FfiConverterTypeTaskEvent: FfiConverterRustBuffer {
                 seq: FfiConverterUInt64.read(from: &buf),
                 version: FfiConverterUInt32.read(from: &buf),
                 kind: FfiConverterTypeTaskEventKind.read(from: &buf),
-                payload: FfiConverterString.read(from: &buf)
+                payload: FfiConverterTypeTaskEventPayload.read(from: &buf)
         )
     }
 
@@ -1092,7 +1380,7 @@ public struct FfiConverterTypeTaskEvent: FfiConverterRustBuffer {
         FfiConverterUInt64.write(value.seq, into: &buf)
         FfiConverterUInt32.write(value.version, into: &buf)
         FfiConverterTypeTaskEventKind.write(value.kind, into: &buf)
-        FfiConverterString.write(value.payload, into: &buf)
+        FfiConverterTypeTaskEventPayload.write(value.payload, into: &buf)
     }
 }
 
@@ -1109,6 +1397,64 @@ public func FfiConverterTypeTaskEvent_lift(_ buf: RustBuffer) throws -> TaskEven
 #endif
 public func FfiConverterTypeTaskEvent_lower(_ value: TaskEvent) -> RustBuffer {
     return FfiConverterTypeTaskEvent.lower(value)
+}
+
+
+public struct ToolObservation: Equatable, Hashable {
+    public var tool: String
+    public var output: String
+    public var succeeded: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(tool: String, output: String, succeeded: Bool) {
+        self.tool = tool
+        self.output = output
+        self.succeeded = succeeded
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ToolObservation: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeToolObservation: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ToolObservation {
+        return
+            try ToolObservation(
+                tool: FfiConverterString.read(from: &buf),
+                output: FfiConverterString.read(from: &buf),
+                succeeded: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ToolObservation, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.tool, into: &buf)
+        FfiConverterString.write(value.output, into: &buf)
+        FfiConverterBool.write(value.succeeded, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeToolObservation_lift(_ buf: RustBuffer) throws -> ToolObservation {
+    return try FfiConverterTypeToolObservation.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeToolObservation_lower(_ value: ToolObservation) -> RustBuffer {
+    return FfiConverterTypeToolObservation.lower(value)
 }
 
 
@@ -1603,6 +1949,136 @@ public func FfiConverterTypeQuery_lower(_ value: Query) -> RustBuffer {
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 
+public enum StructuredValue: Equatable, Hashable {
+
+    case null
+    case boolean(value: Bool
+    )
+    case text(value: String
+    )
+    case integer(value: Int64
+    )
+    case unsigned(value: UInt64
+    )
+    case float(value: Double
+    )
+    case array(items: [StructuredValue]
+    )
+    case object(fields: [String: StructuredValue]
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension StructuredValue: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeStructuredValue: FfiConverterRustBuffer {
+    typealias SwiftType = StructuredValue
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> StructuredValue {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .null
+
+        case 2: return .boolean(value: try FfiConverterBool.read(from: &buf)
+        )
+
+        case 3: return .text(value: try FfiConverterString.read(from: &buf)
+        )
+
+        case 4: return .integer(value: try FfiConverterInt64.read(from: &buf)
+        )
+
+        case 5: return .unsigned(value: try FfiConverterUInt64.read(from: &buf)
+        )
+
+        case 6: return .float(value: try FfiConverterDouble.read(from: &buf)
+        )
+
+        case 7: return .array(items: try FfiConverterSequenceTypeStructuredValue.read(from: &buf)
+        )
+
+        case 8: return .object(fields: try FfiConverterDictionaryStringTypeStructuredValue.read(from: &buf)
+        )
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: StructuredValue, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .null:
+            writeInt(&buf, Int32(1))
+
+
+        case let .boolean(value):
+            writeInt(&buf, Int32(2))
+            FfiConverterBool.write(value, into: &buf)
+
+
+        case let .text(value):
+            writeInt(&buf, Int32(3))
+            FfiConverterString.write(value, into: &buf)
+
+
+        case let .integer(value):
+            writeInt(&buf, Int32(4))
+            FfiConverterInt64.write(value, into: &buf)
+
+
+        case let .unsigned(value):
+            writeInt(&buf, Int32(5))
+            FfiConverterUInt64.write(value, into: &buf)
+
+
+        case let .float(value):
+            writeInt(&buf, Int32(6))
+            FfiConverterDouble.write(value, into: &buf)
+
+
+        case let .array(items):
+            writeInt(&buf, Int32(7))
+            FfiConverterSequenceTypeStructuredValue.write(items, into: &buf)
+
+
+        case let .object(fields):
+            writeInt(&buf, Int32(8))
+            FfiConverterDictionaryStringTypeStructuredValue.write(fields, into: &buf)
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeStructuredValue_lift(_ buf: RustBuffer) throws -> StructuredValue {
+    return try FfiConverterTypeStructuredValue.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeStructuredValue_lower(_ value: StructuredValue) -> RustBuffer {
+    return FfiConverterTypeStructuredValue.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 public enum TaskEventKind: Equatable, Hashable {
 
     case queued
@@ -1944,6 +2420,141 @@ public func FfiConverterTypeTaskEventKind_lift(_ buf: RustBuffer) throws -> Task
 #endif
 public func FfiConverterTypeTaskEventKind_lower(_ value: TaskEventKind) -> RustBuffer {
     return FfiConverterTypeTaskEventKind.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
+public enum TaskEventPayload: Equatable, Hashable {
+
+    case lifecycle(text: String
+    )
+    case stream(text: String, done: Bool
+    )
+    case lockWait(wait: DeviceLockWait
+    )
+    case progress(progress: AgentProgress
+    )
+    case diagnostic(record: DiagnosticRecord
+    )
+    case approval(request: ApprovalRequest
+    )
+    case response(status: Int32, text: String
+    )
+    case data(value: StructuredValue
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension TaskEventPayload: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTaskEventPayload: FfiConverterRustBuffer {
+    typealias SwiftType = TaskEventPayload
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TaskEventPayload {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .lifecycle(text: try FfiConverterString.read(from: &buf)
+        )
+
+        case 2: return .stream(text: try FfiConverterString.read(from: &buf), done: try FfiConverterBool.read(from: &buf)
+        )
+
+        case 3: return .lockWait(wait: try FfiConverterTypeDeviceLockWait.read(from: &buf)
+        )
+
+        case 4: return .progress(progress: try FfiConverterTypeAgentProgress.read(from: &buf)
+        )
+
+        case 5: return .diagnostic(record: try FfiConverterTypeDiagnosticRecord.read(from: &buf)
+        )
+
+        case 6: return .approval(request: try FfiConverterTypeApprovalRequest.read(from: &buf)
+        )
+
+        case 7: return .response(status: try FfiConverterInt32.read(from: &buf), text: try FfiConverterString.read(from: &buf)
+        )
+
+        case 8: return .data(value: try FfiConverterTypeStructuredValue.read(from: &buf)
+        )
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: TaskEventPayload, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case let .lifecycle(text):
+            writeInt(&buf, Int32(1))
+            FfiConverterString.write(text, into: &buf)
+
+
+        case let .stream(text,done):
+            writeInt(&buf, Int32(2))
+            FfiConverterString.write(text, into: &buf)
+            FfiConverterBool.write(done, into: &buf)
+
+
+        case let .lockWait(wait):
+            writeInt(&buf, Int32(3))
+            FfiConverterTypeDeviceLockWait.write(wait, into: &buf)
+
+
+        case let .progress(progress):
+            writeInt(&buf, Int32(4))
+            FfiConverterTypeAgentProgress.write(progress, into: &buf)
+
+
+        case let .diagnostic(record):
+            writeInt(&buf, Int32(5))
+            FfiConverterTypeDiagnosticRecord.write(record, into: &buf)
+
+
+        case let .approval(request):
+            writeInt(&buf, Int32(6))
+            FfiConverterTypeApprovalRequest.write(request, into: &buf)
+
+
+        case let .response(status,text):
+            writeInt(&buf, Int32(7))
+            FfiConverterInt32.write(status, into: &buf)
+            FfiConverterString.write(text, into: &buf)
+
+
+        case let .data(value):
+            writeInt(&buf, Int32(8))
+            FfiConverterTypeStructuredValue.write(value, into: &buf)
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTaskEventPayload_lift(_ buf: RustBuffer) throws -> TaskEventPayload {
+    return try FfiConverterTypeTaskEventPayload.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTaskEventPayload_lower(_ value: TaskEventPayload) -> RustBuffer {
+    return FfiConverterTypeTaskEventPayload.lower(value)
 }
 
 
@@ -2318,6 +2929,54 @@ public func FfiConverterCallbackInterfaceLegacyListener_lower(_ v: LegacyListene
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
+    typealias SwiftType = String?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterString.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterString.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeToolObservation: FfiConverterRustBuffer {
+    typealias SwiftType = ToolObservation?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeToolObservation.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeToolObservation.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionCallbackInterfaceLegacyListener: FfiConverterRustBuffer {
     typealias SwiftType = LegacyListener?
 
@@ -2461,6 +3120,57 @@ fileprivate struct FfiConverterSequenceTypeChatAttachment: FfiConverterRustBuffe
             seq.append(try FfiConverterTypeChatAttachment.read(from: &buf))
         }
         return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeStructuredValue: FfiConverterRustBuffer {
+    typealias SwiftType = [StructuredValue]
+
+    public static func write(_ value: [StructuredValue], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeStructuredValue.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [StructuredValue] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [StructuredValue]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeStructuredValue.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterDictionaryStringTypeStructuredValue: FfiConverterRustBuffer {
+    public static func write(_ value: [String: StructuredValue], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for (key, value) in value {
+            FfiConverterString.write(key, into: &buf)
+            FfiConverterTypeStructuredValue.write(value, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [String: StructuredValue] {
+        let len: Int32 = try readInt(&buf)
+        var dict = [String: StructuredValue]()
+        dict.reserveCapacity(Int(len))
+        for _ in 0..<len {
+            let key = try FfiConverterString.read(from: &buf)
+            let value = try FfiConverterTypeStructuredValue.read(from: &buf)
+            dict[key] = value
+        }
+        return dict
     }
 }
 

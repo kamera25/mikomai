@@ -132,32 +132,37 @@ extension DesktopModel {
                         if self.chatResponse.isCancelling { try? desktopService.cancel(taskId:taskID) }
                     }
                 },
-                onOperationPlan: { data in
+                onOperationPlan: { request in
                     DispatchQueue.main.async {
                         guard self.chatResponse.acceptsChunk(for: requestID),
-                              let plan = try? JSONDecoder().decode(NativeOperationPlan.self, from: data) else { return }
+                              let plan = NativeOperationPlan(request: request) else { return }
                         if let sIdx = self.sessions.firstIndex(where: { $0.id == id }),
                            let mIdx = self.sessions[sIdx].messages.firstIndex(where: { $0.id == assistantID }) {
                             self.sessions[sIdx].messages[mIdx].agentGoal = userText
                             self.sessions[sIdx].messages[mIdx].agentProgress = (self.sessions[sIdx].messages[mIdx].agentProgress ?? []) + [AgentProgressEntry(phase: "承認待ち", nextAction: "変更計画を確認して承認", detail: plan.rationale)]
                         }
                         self.operationPlan = plan
-                        if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                           var args = object["args"] as? [String: Any] {
-                            if ["network_tftp_upload", "network_ftp_upload"].contains(plan.toolId), args["attachment_sha256"] != nil {
-                                let snapshot = args["deviceSnapshot"] as? [String: Any]
-                                let port = args["port"] as? Int ?? (plan.toolId == "network_ftp_upload" ? 21 : 69)
-                                args["送信先"] = "\(snapshot?["host"] as? String ?? ""):\(port)"
-                                args.removeValue(forKey: "local_path")
-                                args.removeValue(forKey: "attachment_sha256")
-                            }
-                            args.removeValue(forKey: "deviceSnapshot")
-                            self.operationProposal = plan.args.commands?.joined(separator: "\n") ?? String(decoding: (try? JSONSerialization.data(withJSONObject: args, options: [.prettyPrinted, .sortedKeys])) ?? Data(), as: UTF8.self)
-                        } else {
-                            self.operationProposal = plan.args.commands?.joined(separator: "\n") ?? "\(plan.toolId)\n\(plan.rationale)"
+                        var args = request.args.objectFields
+                        if ["network_tftp_upload", "network_ftp_upload"].contains(plan.toolId), args["attachment_sha256"] != nil {
+                            let snapshot = args["deviceSnapshot"]?.objectFields ?? [:]
+                            let port = args["port"]?.foundationValue ?? (plan.toolId == "network_ftp_upload" ? 21 : 69)
+                            args["送信先"] = .text(value: "\(snapshot["host"]?.stringValue ?? ""):\(port)")
+                            args.removeValue(forKey: "local_path")
+                            args.removeValue(forKey: "attachment_sha256")
                         }
+                        args.removeValue(forKey: "deviceSnapshot")
+                        self.operationProposal = plan.args.commands?.joined(separator: "\n") ?? String(decoding: (try? JSONSerialization.data(withJSONObject: args.mapValues(\.foundationValue), options: [.prettyPrinted, .sortedKeys])) ?? Data(), as: UTF8.self)
                         self.operationPhase = "エージェント提案を確認中"
                         self.operationLogs = []
+                    }
+                },
+                onProgress: { progress in
+                    DispatchQueue.main.async {
+                        guard self.chatResponse.acceptsChunk(for: requestID),
+                              let sIdx = self.sessions.firstIndex(where: { $0.id == id }),
+                              let mIdx = self.sessions[sIdx].messages.firstIndex(where: { $0.id == assistantID }),
+                              self.sessions[sIdx].messages[mIdx].agentProgress != nil else { return }
+                        self.sessions[sIdx].messages[mIdx].agentProgress?.append(AgentProgressEntry(phase: progress.phase, nextAction: progress.nextAction, detail: progress.detail))
                     }
                 },
                 onDebug: { json in
@@ -187,14 +192,7 @@ extension DesktopModel {
                     guard self.chatResponse.acceptsChunk(for: requestID),
                           let sIdx = self.sessions.firstIndex(where: { $0.id == id }),
                           let mIdx = self.sessions[sIdx].messages.firstIndex(where: { $0.id == assistantID }) else { return }
-                    if let progress = AgentProgressEntry.parse(chunk) {
-                        if self.sessions[sIdx].messages[mIdx].agentProgress != nil {
-                            self.sessions[sIdx].messages[mIdx].agentGoal = userText
-                            self.sessions[sIdx].messages[mIdx].agentProgress?.append(progress)
-                        }
-                    } else if !chunk.hasPrefix(AgentProgressEntry.streamPrefix) {
-                        self.sessions[sIdx].messages[mIdx].text += chunk
-                    }
+                    self.sessions[sIdx].messages[mIdx].text += chunk
                     self.sessions[sIdx].updatedAt = Date()
                 }
             }

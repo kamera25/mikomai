@@ -40,6 +40,24 @@ struct TaskContractTests {
         }
         #expect(chatSnapshot.state == .completed)
         #expect(!chatSnapshot.result.isEmpty)
+        let payloadFixture = try String(contentsOf: root.appendingPathComponent("contracts/fixtures/task-payloads.json"), encoding: .utf8)
+        let payloadID = try service.submit(command: .contract(fixtureJson: payloadFixture))
+        let payloadDeadline = Date().addingTimeInterval(10)
+        var payloadSnapshot = try service.query(query: .task(taskId: payloadID))
+        while ![.completed, .failed].contains(payloadSnapshot.state) && Date() < payloadDeadline {
+            Thread.sleep(forTimeInterval: 0.005)
+            payloadSnapshot = try service.query(query: .task(taskId: payloadID))
+        }
+        #expect(payloadSnapshot.state == .completed)
+        #expect(payloadSnapshot.result == "構造化イベントの契約完了")
+        #expect(payloadSnapshot.events[2].payload == .stream(text: "日本語の断片", done: false))
+        #expect(payloadSnapshot.events[3].payload == .progress(progress: AgentProgress(phase: "調査", nextAction: "取得結果を整理", detail: "内部説明を回答に混ぜない")))
+        if case let .lockWait(wait) = payloadSnapshot.events[4].payload { #expect(wait.waitSeconds == 30) } else { Issue.record("Missing typed lock wait") }
+        if case let .diagnostic(record) = payloadSnapshot.events[5].payload {
+            #expect(record.toolResult?.output == "日本語の観測")
+            #expect(record.data.objectFields["large"] == .unsigned(value: UInt64.max))
+        } else { Issue.record("Missing diagnostic record") }
+        if case let .approval(request) = payloadSnapshot.events[6].payload { #expect(request.planHash == "review-hash"); #expect(request.args.objectFields["commands"]?.stringItems == ["show version"]) } else { Issue.record("Missing approval record") }
         let id=try service.submit(command:.contract(fixtureJson:fixture))
         let deadline=Date().addingTimeInterval(20)
         var snapshot=try service.query(query:.task(taskId:id))
@@ -48,7 +66,7 @@ struct TaskContractTests {
         #expect(snapshot.result==expected["result"] as? String)
         #expect(snapshot.events.map { $0.kind.wireValue }==expected["kinds"] as? [String])
         #expect(snapshot.events.map(\.seq)==Array(1...UInt64(snapshot.events.count)))
-        #expect(snapshot.events.allSatisfy{$0.version==1 && $0.taskId==id})
+        #expect(snapshot.events.allSatisfy{$0.version==2 && $0.taskId==id})
         while listener.received(id:id).count<snapshot.events.count && Date()<deadline {Thread.sleep(forTimeInterval:0.001)}
         #expect(listener.received(id:id)==snapshot.events.map(\.seq))
         let independent = MikomaiService()

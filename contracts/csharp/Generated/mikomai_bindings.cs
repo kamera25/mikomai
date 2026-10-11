@@ -1747,6 +1747,58 @@ class FfiConverterUInt64: FfiConverter<ulong, ulong> {
 
 
 
+class FfiConverterInt64: FfiConverter<long, long> {
+    public static FfiConverterInt64 INSTANCE = new FfiConverterInt64();
+
+    public override long Lift(long value) {
+        return value;
+    }
+
+    public override long Read(BigEndianStream stream) {
+        return stream.ReadLong();
+    }
+
+    public override long Lower(long value) {
+        return value;
+    }
+
+    public override int AllocationSize(long value) {
+        return 8;
+    }
+
+    public override void Write(long value, BigEndianStream stream) {
+        stream.WriteLong(value);
+    }
+}
+
+
+
+class FfiConverterDouble: FfiConverter<double, double> {
+    public static FfiConverterDouble INSTANCE = new FfiConverterDouble();
+
+    public override double Lift(double value) {
+        return value;
+    }
+
+    public override double Read(BigEndianStream stream) {
+        return stream.ReadDouble();
+    }
+
+    public override double Lower(double value) {
+        return value;
+    }
+
+    public override int AllocationSize(double value) {
+        return 8;
+    }
+
+    public override void Write(double value, BigEndianStream stream) {
+        stream.WriteDouble(value);
+    }
+}
+
+
+
 class FfiConverterBoolean: FfiConverter<bool, sbyte> {
     public static FfiConverterBoolean INSTANCE = new FfiConverterBoolean();
 
@@ -2032,6 +2084,94 @@ class FfiConverterTypeMikomaiService: FfiConverter<MikomaiService, ulong> {
 
 
 
+internal record AgentProgress (
+    string Phase,
+    string NextAction,
+    string Detail
+) {
+}
+
+class FfiConverterTypeAgentProgress: FfiConverterRustBuffer<AgentProgress> {
+    public static FfiConverterTypeAgentProgress INSTANCE = new FfiConverterTypeAgentProgress();
+
+    public override AgentProgress Read(BigEndianStream stream) {
+        return new AgentProgress(
+            Phase: FfiConverterString.INSTANCE.Read(stream),
+            NextAction: FfiConverterString.INSTANCE.Read(stream),
+            Detail: FfiConverterString.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(AgentProgress value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.Phase)
+            + FfiConverterString.INSTANCE.AllocationSize(value.NextAction)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Detail);
+    }
+
+    public override void Write(AgentProgress value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.Phase, stream);
+            FfiConverterString.INSTANCE.Write(value.NextAction, stream);
+            FfiConverterString.INSTANCE.Write(value.Detail, stream);
+    }
+}
+
+
+
+internal record ApprovalRequest (
+    string Id,
+    string PlanHash,
+    string ToolId,
+    string? Target,
+    string Rationale,
+    string Status,
+    StructuredValue Args,
+    string Message
+) {
+}
+
+class FfiConverterTypeApprovalRequest: FfiConverterRustBuffer<ApprovalRequest> {
+    public static FfiConverterTypeApprovalRequest INSTANCE = new FfiConverterTypeApprovalRequest();
+
+    public override ApprovalRequest Read(BigEndianStream stream) {
+        return new ApprovalRequest(
+            Id: FfiConverterString.INSTANCE.Read(stream),
+            PlanHash: FfiConverterString.INSTANCE.Read(stream),
+            ToolId: FfiConverterString.INSTANCE.Read(stream),
+            Target: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Rationale: FfiConverterString.INSTANCE.Read(stream),
+            Status: FfiConverterString.INSTANCE.Read(stream),
+            Args: FfiConverterTypeStructuredValue.INSTANCE.Read(stream),
+            Message: FfiConverterString.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(ApprovalRequest value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.Id)
+            + FfiConverterString.INSTANCE.AllocationSize(value.PlanHash)
+            + FfiConverterString.INSTANCE.AllocationSize(value.ToolId)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Target)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Rationale)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Status)
+            + FfiConverterTypeStructuredValue.INSTANCE.AllocationSize(value.Args)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Message);
+    }
+
+    public override void Write(ApprovalRequest value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.Id, stream);
+            FfiConverterString.INSTANCE.Write(value.PlanHash, stream);
+            FfiConverterString.INSTANCE.Write(value.ToolId, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.Target, stream);
+            FfiConverterString.INSTANCE.Write(value.Rationale, stream);
+            FfiConverterString.INSTANCE.Write(value.Status, stream);
+            FfiConverterTypeStructuredValue.INSTANCE.Write(value.Args, stream);
+            FfiConverterString.INSTANCE.Write(value.Message, stream);
+    }
+}
+
+
+
 internal record ChatRequest (
     uint Version,
     string Message,
@@ -2081,6 +2221,78 @@ class FfiConverterTypeChatRequest: FfiConverterRustBuffer<ChatRequest> {
             FfiConverterSequenceTypeChatAttachment.INSTANCE.Write(value.Attachments, stream);
             FfiConverterSequenceTypeRegisteredDevice.INSTANCE.Write(value.Devices, stream);
             FfiConverterBoolean.INSTANCE.Write(value.Agent, stream);
+    }
+}
+
+
+
+internal record DeviceLockWait (
+    string Device,
+    ulong WaitSeconds,
+    string Message
+) {
+}
+
+class FfiConverterTypeDeviceLockWait: FfiConverterRustBuffer<DeviceLockWait> {
+    public static FfiConverterTypeDeviceLockWait INSTANCE = new FfiConverterTypeDeviceLockWait();
+
+    public override DeviceLockWait Read(BigEndianStream stream) {
+        return new DeviceLockWait(
+            Device: FfiConverterString.INSTANCE.Read(stream),
+            WaitSeconds: FfiConverterUInt64.INSTANCE.Read(stream),
+            Message: FfiConverterString.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(DeviceLockWait value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.Device)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.WaitSeconds)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Message);
+    }
+
+    public override void Write(DeviceLockWait value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.Device, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.WaitSeconds, stream);
+            FfiConverterString.INSTANCE.Write(value.Message, stream);
+    }
+}
+
+
+
+internal record DiagnosticRecord (
+    string? Timestamp,
+    TaskEventKind Kind,
+    StructuredValue Data,
+    ToolObservation? ToolResult
+) {
+}
+
+class FfiConverterTypeDiagnosticRecord: FfiConverterRustBuffer<DiagnosticRecord> {
+    public static FfiConverterTypeDiagnosticRecord INSTANCE = new FfiConverterTypeDiagnosticRecord();
+
+    public override DiagnosticRecord Read(BigEndianStream stream) {
+        return new DiagnosticRecord(
+            Timestamp: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Kind: FfiConverterTypeTaskEventKind.INSTANCE.Read(stream),
+            Data: FfiConverterTypeStructuredValue.INSTANCE.Read(stream),
+            ToolResult: FfiConverterOptionalTypeToolObservation.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(DiagnosticRecord value) {
+        return 0
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Timestamp)
+            + FfiConverterTypeTaskEventKind.INSTANCE.AllocationSize(value.Kind)
+            + FfiConverterTypeStructuredValue.INSTANCE.AllocationSize(value.Data)
+            + FfiConverterOptionalTypeToolObservation.INSTANCE.AllocationSize(value.ToolResult);
+    }
+
+    public override void Write(DiagnosticRecord value, BigEndianStream stream) {
+            FfiConverterOptionalString.INSTANCE.Write(value.Timestamp, stream);
+            FfiConverterTypeTaskEventKind.INSTANCE.Write(value.Kind, stream);
+            FfiConverterTypeStructuredValue.INSTANCE.Write(value.Data, stream);
+            FfiConverterOptionalTypeToolObservation.INSTANCE.Write(value.ToolResult, stream);
     }
 }
 
@@ -2231,7 +2443,7 @@ internal record TaskEvent (
     ulong Seq,
     uint Version,
     TaskEventKind Kind,
-    string Payload
+    TaskEventPayload Payload
 ) {
 }
 
@@ -2244,7 +2456,7 @@ class FfiConverterTypeTaskEvent: FfiConverterRustBuffer<TaskEvent> {
             Seq: FfiConverterUInt64.INSTANCE.Read(stream),
             Version: FfiConverterUInt32.INSTANCE.Read(stream),
             Kind: FfiConverterTypeTaskEventKind.INSTANCE.Read(stream),
-            Payload: FfiConverterString.INSTANCE.Read(stream)
+            Payload: FfiConverterTypeTaskEventPayload.INSTANCE.Read(stream)
         );
     }
 
@@ -2254,7 +2466,7 @@ class FfiConverterTypeTaskEvent: FfiConverterRustBuffer<TaskEvent> {
             + FfiConverterUInt64.INSTANCE.AllocationSize(value.Seq)
             + FfiConverterUInt32.INSTANCE.AllocationSize(value.Version)
             + FfiConverterTypeTaskEventKind.INSTANCE.AllocationSize(value.Kind)
-            + FfiConverterString.INSTANCE.AllocationSize(value.Payload);
+            + FfiConverterTypeTaskEventPayload.INSTANCE.AllocationSize(value.Payload);
     }
 
     public override void Write(TaskEvent value, BigEndianStream stream) {
@@ -2262,7 +2474,41 @@ class FfiConverterTypeTaskEvent: FfiConverterRustBuffer<TaskEvent> {
             FfiConverterUInt64.INSTANCE.Write(value.Seq, stream);
             FfiConverterUInt32.INSTANCE.Write(value.Version, stream);
             FfiConverterTypeTaskEventKind.INSTANCE.Write(value.Kind, stream);
-            FfiConverterString.INSTANCE.Write(value.Payload, stream);
+            FfiConverterTypeTaskEventPayload.INSTANCE.Write(value.Payload, stream);
+    }
+}
+
+
+
+internal record ToolObservation (
+    string Tool,
+    string Output,
+    bool Succeeded
+) {
+}
+
+class FfiConverterTypeToolObservation: FfiConverterRustBuffer<ToolObservation> {
+    public static FfiConverterTypeToolObservation INSTANCE = new FfiConverterTypeToolObservation();
+
+    public override ToolObservation Read(BigEndianStream stream) {
+        return new ToolObservation(
+            Tool: FfiConverterString.INSTANCE.Read(stream),
+            Output: FfiConverterString.INSTANCE.Read(stream),
+            Succeeded: FfiConverterBoolean.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(ToolObservation value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.Tool)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Output)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.Succeeded);
+    }
+
+    public override void Write(ToolObservation value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.Tool, stream);
+            FfiConverterString.INSTANCE.Write(value.Output, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.Succeeded, stream);
     }
 }
 
@@ -2684,6 +2930,160 @@ class FfiConverterTypeQuery : FfiConverterRustBuffer<Query>{
 
 
 
+internal record StructuredValue {
+
+    public record Null: StructuredValue {}
+
+
+    public record Boolean (
+        bool Value
+    ) : StructuredValue {}
+
+    public record Text (
+        string Value
+    ) : StructuredValue {}
+
+    public record Integer (
+        long Value
+    ) : StructuredValue {}
+
+    public record Unsigned (
+        ulong Value
+    ) : StructuredValue {}
+
+    public record Float (
+        double Value
+    ) : StructuredValue {}
+
+    public record Array (
+        StructuredValue[] Items
+    ) : StructuredValue {}
+
+    public record Object (
+        Dictionary<string, StructuredValue> Fields
+    ) : StructuredValue {}
+
+
+
+}
+
+class FfiConverterTypeStructuredValue : FfiConverterRustBuffer<StructuredValue>{
+    public static FfiConverterRustBuffer<StructuredValue> INSTANCE = new FfiConverterTypeStructuredValue();
+
+    public override StructuredValue Read(BigEndianStream stream) {
+        var value = stream.ReadInt();
+        switch (value) {
+            case 1:
+                return new StructuredValue.Null(
+                );
+            case 2:
+                return new StructuredValue.Boolean(
+                    FfiConverterBoolean.INSTANCE.Read(stream)
+                );
+            case 3:
+                return new StructuredValue.Text(
+                    FfiConverterString.INSTANCE.Read(stream)
+                );
+            case 4:
+                return new StructuredValue.Integer(
+                    FfiConverterInt64.INSTANCE.Read(stream)
+                );
+            case 5:
+                return new StructuredValue.Unsigned(
+                    FfiConverterUInt64.INSTANCE.Read(stream)
+                );
+            case 6:
+                return new StructuredValue.Float(
+                    FfiConverterDouble.INSTANCE.Read(stream)
+                );
+            case 7:
+                return new StructuredValue.Array(
+                    FfiConverterSequenceTypeStructuredValue.INSTANCE.Read(stream)
+                );
+            case 8:
+                return new StructuredValue.Object(
+                    FfiConverterDictionaryStringTypeStructuredValue.INSTANCE.Read(stream)
+                );
+            default:
+                throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeStructuredValue.Read()", value));
+        }
+    }
+
+    public override int AllocationSize(StructuredValue value) {
+        switch (value) {
+            case StructuredValue.Null variant_value:
+                return 4;
+            case StructuredValue.Boolean variant_value:
+                return 4
+                    + FfiConverterBoolean.INSTANCE.AllocationSize(variant_value.Value);
+            case StructuredValue.Text variant_value:
+                return 4
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.Value);
+            case StructuredValue.Integer variant_value:
+                return 4
+                    + FfiConverterInt64.INSTANCE.AllocationSize(variant_value.Value);
+            case StructuredValue.Unsigned variant_value:
+                return 4
+                    + FfiConverterUInt64.INSTANCE.AllocationSize(variant_value.Value);
+            case StructuredValue.Float variant_value:
+                return 4
+                    + FfiConverterDouble.INSTANCE.AllocationSize(variant_value.Value);
+            case StructuredValue.Array variant_value:
+                return 4
+                    + FfiConverterSequenceTypeStructuredValue.INSTANCE.AllocationSize(variant_value.Items);
+            case StructuredValue.Object variant_value:
+                return 4
+                    + FfiConverterDictionaryStringTypeStructuredValue.INSTANCE.AllocationSize(variant_value.Fields);
+            default:
+                throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeStructuredValue.AllocationSize()", value));
+        }
+    }
+
+    public override void Write(StructuredValue value, BigEndianStream stream) {
+        switch (value) {
+            case StructuredValue.Null variant_value:
+                stream.WriteInt(1);
+                break;
+            case StructuredValue.Boolean variant_value:
+                stream.WriteInt(2);
+                FfiConverterBoolean.INSTANCE.Write(variant_value.Value, stream);
+                break;
+            case StructuredValue.Text variant_value:
+                stream.WriteInt(3);
+                FfiConverterString.INSTANCE.Write(variant_value.Value, stream);
+                break;
+            case StructuredValue.Integer variant_value:
+                stream.WriteInt(4);
+                FfiConverterInt64.INSTANCE.Write(variant_value.Value, stream);
+                break;
+            case StructuredValue.Unsigned variant_value:
+                stream.WriteInt(5);
+                FfiConverterUInt64.INSTANCE.Write(variant_value.Value, stream);
+                break;
+            case StructuredValue.Float variant_value:
+                stream.WriteInt(6);
+                FfiConverterDouble.INSTANCE.Write(variant_value.Value, stream);
+                break;
+            case StructuredValue.Array variant_value:
+                stream.WriteInt(7);
+                FfiConverterSequenceTypeStructuredValue.INSTANCE.Write(variant_value.Items, stream);
+                break;
+            case StructuredValue.Object variant_value:
+                stream.WriteInt(8);
+                FfiConverterDictionaryStringTypeStructuredValue.INSTANCE.Write(variant_value.Fields, stream);
+                break;
+            default:
+                throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeStructuredValue.Write()", value));
+        }
+    }
+}
+
+
+
+
+
+
+
 internal enum TaskEventKind: int {
     Queued,
     Running,
@@ -2830,6 +3230,172 @@ class FfiConverterTypeTaskEventKind: FfiConverterRustBuffer<TaskEventKind> {
             case TaskEventKind.ArpCanonicalizationRequest: stream.WriteInt(41); break;
             case TaskEventKind.ArpCanonicalizationResponse: stream.WriteInt(42); break;
             default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeTaskEventKind.Write()", value));
+        }
+    }
+}
+
+
+
+
+
+
+
+internal record TaskEventPayload {
+
+    public record Lifecycle (
+        string Text
+    ) : TaskEventPayload {}
+
+    public record Stream (
+        string Text,
+        bool Done
+    ) : TaskEventPayload {}
+
+    public record LockWait (
+        DeviceLockWait Wait
+    ) : TaskEventPayload {}
+
+    public record Progress (
+        AgentProgress ProgressValue
+    ) : TaskEventPayload {}
+
+    public record Diagnostic (
+        DiagnosticRecord Record
+    ) : TaskEventPayload {}
+
+    public record Approval (
+        ApprovalRequest Request
+    ) : TaskEventPayload {}
+
+    public record Response (
+        int Status,
+        string Text
+    ) : TaskEventPayload {}
+
+    public record Data (
+        StructuredValue Value
+    ) : TaskEventPayload {}
+
+
+
+}
+
+class FfiConverterTypeTaskEventPayload : FfiConverterRustBuffer<TaskEventPayload>{
+    public static FfiConverterRustBuffer<TaskEventPayload> INSTANCE = new FfiConverterTypeTaskEventPayload();
+
+    public override TaskEventPayload Read(BigEndianStream stream) {
+        var value = stream.ReadInt();
+        switch (value) {
+            case 1:
+                return new TaskEventPayload.Lifecycle(
+                    FfiConverterString.INSTANCE.Read(stream)
+                );
+            case 2:
+                return new TaskEventPayload.Stream(
+                    FfiConverterString.INSTANCE.Read(stream),
+                    FfiConverterBoolean.INSTANCE.Read(stream)
+                );
+            case 3:
+                return new TaskEventPayload.LockWait(
+                    FfiConverterTypeDeviceLockWait.INSTANCE.Read(stream)
+                );
+            case 4:
+                return new TaskEventPayload.Progress(
+                    FfiConverterTypeAgentProgress.INSTANCE.Read(stream)
+                );
+            case 5:
+                return new TaskEventPayload.Diagnostic(
+                    FfiConverterTypeDiagnosticRecord.INSTANCE.Read(stream)
+                );
+            case 6:
+                return new TaskEventPayload.Approval(
+                    FfiConverterTypeApprovalRequest.INSTANCE.Read(stream)
+                );
+            case 7:
+                return new TaskEventPayload.Response(
+                    FfiConverterInt32.INSTANCE.Read(stream),
+                    FfiConverterString.INSTANCE.Read(stream)
+                );
+            case 8:
+                return new TaskEventPayload.Data(
+                    FfiConverterTypeStructuredValue.INSTANCE.Read(stream)
+                );
+            default:
+                throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeTaskEventPayload.Read()", value));
+        }
+    }
+
+    public override int AllocationSize(TaskEventPayload value) {
+        switch (value) {
+            case TaskEventPayload.Lifecycle variant_value:
+                return 4
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.Text);
+            case TaskEventPayload.Stream variant_value:
+                return 4
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.Text)
+                    + FfiConverterBoolean.INSTANCE.AllocationSize(variant_value.Done);
+            case TaskEventPayload.LockWait variant_value:
+                return 4
+                    + FfiConverterTypeDeviceLockWait.INSTANCE.AllocationSize(variant_value.Wait);
+            case TaskEventPayload.Progress variant_value:
+                return 4
+                    + FfiConverterTypeAgentProgress.INSTANCE.AllocationSize(variant_value.ProgressValue);
+            case TaskEventPayload.Diagnostic variant_value:
+                return 4
+                    + FfiConverterTypeDiagnosticRecord.INSTANCE.AllocationSize(variant_value.Record);
+            case TaskEventPayload.Approval variant_value:
+                return 4
+                    + FfiConverterTypeApprovalRequest.INSTANCE.AllocationSize(variant_value.Request);
+            case TaskEventPayload.Response variant_value:
+                return 4
+                    + FfiConverterInt32.INSTANCE.AllocationSize(variant_value.Status)
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.Text);
+            case TaskEventPayload.Data variant_value:
+                return 4
+                    + FfiConverterTypeStructuredValue.INSTANCE.AllocationSize(variant_value.Value);
+            default:
+                throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeTaskEventPayload.AllocationSize()", value));
+        }
+    }
+
+    public override void Write(TaskEventPayload value, BigEndianStream stream) {
+        switch (value) {
+            case TaskEventPayload.Lifecycle variant_value:
+                stream.WriteInt(1);
+                FfiConverterString.INSTANCE.Write(variant_value.Text, stream);
+                break;
+            case TaskEventPayload.Stream variant_value:
+                stream.WriteInt(2);
+                FfiConverterString.INSTANCE.Write(variant_value.Text, stream);
+                FfiConverterBoolean.INSTANCE.Write(variant_value.Done, stream);
+                break;
+            case TaskEventPayload.LockWait variant_value:
+                stream.WriteInt(3);
+                FfiConverterTypeDeviceLockWait.INSTANCE.Write(variant_value.Wait, stream);
+                break;
+            case TaskEventPayload.Progress variant_value:
+                stream.WriteInt(4);
+                FfiConverterTypeAgentProgress.INSTANCE.Write(variant_value.ProgressValue, stream);
+                break;
+            case TaskEventPayload.Diagnostic variant_value:
+                stream.WriteInt(5);
+                FfiConverterTypeDiagnosticRecord.INSTANCE.Write(variant_value.Record, stream);
+                break;
+            case TaskEventPayload.Approval variant_value:
+                stream.WriteInt(6);
+                FfiConverterTypeApprovalRequest.INSTANCE.Write(variant_value.Request, stream);
+                break;
+            case TaskEventPayload.Response variant_value:
+                stream.WriteInt(7);
+                FfiConverterInt32.INSTANCE.Write(variant_value.Status, stream);
+                FfiConverterString.INSTANCE.Write(variant_value.Text, stream);
+                break;
+            case TaskEventPayload.Data variant_value:
+                stream.WriteInt(8);
+                FfiConverterTypeStructuredValue.INSTANCE.Write(variant_value.Value, stream);
+                break;
+            default:
+                throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeTaskEventPayload.Write()", value));
         }
     }
 }
@@ -3135,6 +3701,68 @@ class FfiConverterTypeLegacyListener: FfiConverter<LegacyListener, ulong> {
 
 
 
+class FfiConverterOptionalString: FfiConverterRustBuffer<string?> {
+    public static FfiConverterOptionalString INSTANCE = new FfiConverterOptionalString();
+
+    public override string? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterString.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(string? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterString.INSTANCE.AllocationSize((string)value);
+        }
+    }
+
+    public override void Write(string? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterString.INSTANCE.Write((string)value, stream);
+        }
+    }
+}
+
+
+
+
+class FfiConverterOptionalTypeToolObservation: FfiConverterRustBuffer<ToolObservation?> {
+    public static FfiConverterOptionalTypeToolObservation INSTANCE = new FfiConverterOptionalTypeToolObservation();
+
+    public override ToolObservation? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterTypeToolObservation.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(ToolObservation? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterTypeToolObservation.INSTANCE.AllocationSize((ToolObservation)value);
+        }
+    }
+
+    public override void Write(ToolObservation? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterTypeToolObservation.INSTANCE.Write((ToolObservation)value, stream);
+        }
+    }
+}
+
+
+
+
 class FfiConverterOptionalTypeLegacyListener: FfiConverterRustBuffer<LegacyListener?> {
     public static FfiConverterOptionalTypeLegacyListener INSTANCE = new FfiConverterOptionalTypeLegacyListener();
 
@@ -3390,6 +4018,103 @@ class FfiConverterSequenceTypeChatAttachment: FfiConverterRustBuffer<ChatAttachm
         stream.WriteInt(value.Length);
         var writerFn = FfiConverterTypeChatAttachment.INSTANCE.Write;
         value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
+class FfiConverterSequenceTypeStructuredValue: FfiConverterRustBuffer<StructuredValue[]> {
+    public static FfiConverterSequenceTypeStructuredValue INSTANCE = new FfiConverterSequenceTypeStructuredValue();
+
+    public override StructuredValue[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new StructuredValue[length];
+        var readFn = FfiConverterTypeStructuredValue.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(StructuredValue[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypeStructuredValue.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(StructuredValue[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypeStructuredValue.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
+class FfiConverterDictionaryStringTypeStructuredValue: FfiConverterRustBuffer<Dictionary<string, StructuredValue>> {
+    public static FfiConverterDictionaryStringTypeStructuredValue INSTANCE = new FfiConverterDictionaryStringTypeStructuredValue();
+
+    public override Dictionary<string, StructuredValue> Read(BigEndianStream stream) {
+        var len = stream.ReadInt();
+        var result = new Dictionary<string, StructuredValue>(len);
+        var readerKey = FfiConverterString.INSTANCE.Read;
+        var readerValue = FfiConverterTypeStructuredValue.INSTANCE.Read;
+        for (int i = 0; i < len; i++) {
+            var key = readerKey(stream);
+            var value = readerValue(stream);
+            result[key] = value;
+        }
+
+        return result;
+    }
+
+    public override int AllocationSize(Dictionary<string, StructuredValue> value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationKeySizeFn = FfiConverterString.INSTANCE.AllocationSize;
+        var allocationKValueSizeFn = FfiConverterTypeStructuredValue.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationKeySizeFn(item.Key) + allocationKValueSizeFn(item.Value));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(Dictionary<string, StructuredValue> value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Count);
+        var writerKey = FfiConverterString.INSTANCE.Write;
+        var writerValue = FfiConverterTypeStructuredValue.INSTANCE.Write;
+        foreach (var item in value) {
+            writerKey(item.Key, stream);
+            writerValue(item.Value, stream);
+        }
     }
 }
 #pragma warning restore 8625

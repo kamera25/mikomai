@@ -282,13 +282,180 @@ impl From<mikomai_app::api::TaskEventKind> for TaskEventKind {
     }
 }
 
+use std::collections::HashMap;
+#[derive(uniffi::Record, Clone)]
+pub struct DeviceLockWait {
+    pub device: String,
+    pub wait_seconds: u64,
+    pub message: String,
+}
+impl From<mikomai_app::event_payload::DeviceLockWait> for DeviceLockWait {
+    fn from(v: mikomai_app::event_payload::DeviceLockWait) -> Self {
+        Self {
+            device: v.device,
+            wait_seconds: v.wait_seconds,
+            message: v.message,
+        }
+    }
+}
+#[derive(uniffi::Record, Clone)]
+pub struct AgentProgress {
+    pub phase: String,
+    pub next_action: String,
+    pub detail: String,
+}
+impl From<mikomai_app::event_payload::AgentProgress> for AgentProgress {
+    fn from(v: mikomai_app::event_payload::AgentProgress) -> Self {
+        Self {
+            phase: v.phase,
+            next_action: v.next_action,
+            detail: v.detail,
+        }
+    }
+}
+#[derive(uniffi::Record, Clone)]
+pub struct ToolObservation {
+    pub tool: String,
+    pub output: String,
+    pub succeeded: bool,
+}
+impl From<mikomai_app::event_payload::ToolObservation> for ToolObservation {
+    fn from(v: mikomai_app::event_payload::ToolObservation) -> Self {
+        Self {
+            tool: v.tool,
+            output: v.output,
+            succeeded: v.succeeded,
+        }
+    }
+}
+#[derive(uniffi::Record, Clone)]
+pub struct DiagnosticRecord {
+    pub timestamp: Option<String>,
+    pub kind: TaskEventKind,
+    pub data: StructuredValue,
+    pub tool_result: Option<ToolObservation>,
+}
+impl From<mikomai_app::event_payload::DiagnosticRecord> for DiagnosticRecord {
+    fn from(v: mikomai_app::event_payload::DiagnosticRecord) -> Self {
+        Self {
+            timestamp: v.timestamp,
+            kind: v.kind.into(),
+            data: v.data.into(),
+            tool_result: v.tool_result.map(Into::into),
+        }
+    }
+}
+#[derive(uniffi::Record, Clone)]
+pub struct ApprovalRequest {
+    pub id: String,
+    pub plan_hash: String,
+    pub tool_id: String,
+    pub target: Option<String>,
+    pub rationale: String,
+    pub status: String,
+    pub args: StructuredValue,
+    pub message: String,
+}
+impl From<mikomai_app::event_payload::ApprovalRequest> for ApprovalRequest {
+    fn from(v: mikomai_app::event_payload::ApprovalRequest) -> Self {
+        Self {
+            id: v.id,
+            plan_hash: v.plan_hash,
+            tool_id: v.tool_id,
+            target: v.target,
+            rationale: v.rationale,
+            status: v.status,
+            args: v.args.into(),
+            message: v.message,
+        }
+    }
+}
+#[derive(uniffi::Enum, Clone)]
+pub enum StructuredValue {
+    Null,
+    Boolean {
+        value: bool,
+    },
+    Text {
+        value: String,
+    },
+    Integer {
+        value: i64,
+    },
+    Unsigned {
+        value: u64,
+    },
+    Float {
+        value: f64,
+    },
+    Array {
+        items: Vec<StructuredValue>,
+    },
+    Object {
+        fields: HashMap<String, StructuredValue>,
+    },
+}
+impl From<mikomai_app::event_payload::StructuredValue> for StructuredValue {
+    fn from(v: mikomai_app::event_payload::StructuredValue) -> Self {
+        use mikomai_app::event_payload::StructuredValue as V;
+        match v {
+            V::Null => Self::Null,
+            V::Boolean { value } => Self::Boolean { value },
+            V::Text { value } => Self::Text { value },
+            V::Integer { value } => Self::Integer { value },
+            V::Unsigned { value } => Self::Unsigned { value },
+            V::Float { value } => Self::Float { value },
+            V::Array { items } => Self::Array {
+                items: items.into_iter().map(Into::into).collect(),
+            },
+            V::Object { fields } => Self::Object {
+                fields: fields.into_iter().map(|(k, v)| (k, v.into())).collect(),
+            },
+        }
+    }
+}
+#[derive(uniffi::Enum, Clone)]
+pub enum TaskEventPayload {
+    Lifecycle { text: String },
+    Stream { text: String, done: bool },
+    LockWait { wait: DeviceLockWait },
+    Progress { progress: AgentProgress },
+    Diagnostic { record: DiagnosticRecord },
+    Approval { request: ApprovalRequest },
+    Response { status: i32, text: String },
+    Data { value: StructuredValue },
+}
+impl From<mikomai_app::event_payload::TaskEventPayload> for TaskEventPayload {
+    fn from(v: mikomai_app::event_payload::TaskEventPayload) -> Self {
+        use mikomai_app::event_payload::TaskEventPayload as P;
+        match v {
+            P::Lifecycle { text } => Self::Lifecycle { text },
+            P::Stream { text, done } => Self::Stream { text, done },
+            P::LockWait { wait } => Self::LockWait { wait: wait.into() },
+            P::Progress { progress } => Self::Progress {
+                progress: progress.into(),
+            },
+            P::Diagnostic { record } => Self::Diagnostic {
+                record: record.into(),
+            },
+            P::Approval { request } => Self::Approval {
+                request: request.into(),
+            },
+            P::Response { status, text } => Self::Response { status, text },
+            P::Data { value } => Self::Data {
+                value: value.into(),
+            },
+        }
+    }
+}
+
 #[derive(uniffi::Record, Clone)]
 pub struct TaskEvent {
     pub task_id: String,
     pub seq: u64,
     pub version: u32,
     pub kind: TaskEventKind,
-    pub payload: String,
+    pub payload: TaskEventPayload,
 }
 impl From<mikomai_app::api::TaskEvent> for TaskEvent {
     fn from(e: mikomai_app::api::TaskEvent) -> Self {
@@ -297,7 +464,7 @@ impl From<mikomai_app::api::TaskEvent> for TaskEvent {
             seq: e.seq,
             version: e.version,
             kind: e.kind.into(),
-            payload: e.payload,
+            payload: e.payload.into(),
         }
     }
 }

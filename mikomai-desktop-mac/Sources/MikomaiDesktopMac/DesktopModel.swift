@@ -326,7 +326,8 @@ final class DesktopModel: ObservableObject {
         connections: [SavedConnection],
         onTaskState: @escaping (String) -> Void = { _ in },
         onTaskID: @escaping (String) -> Void = { _ in },
-        onOperationPlan: @escaping (Data) -> Void,
+        onOperationPlan: @escaping (ApprovalRequest) -> Void,
+        onProgress: @escaping (AgentProgress) -> Void = { _ in },
         onDebug: @escaping (String) -> Void,
         onToolResult: @escaping (AgentToolResult) -> Void,
         onChunk: @escaping (String, Bool) -> Void
@@ -344,17 +345,21 @@ final class DesktopModel: ObservableObject {
                 if previousState != snapshot.state { previousState = snapshot.state; onTaskState(snapshot.state.wireValue) }
                 for event in snapshot.events where event.seq > seq {
                     seq = event.seq
-                    guard let object = try? JSONSerialization.jsonObject(with:Data(event.payload.utf8)) as? [String:Any], let text = object["text"] as? String else { continue }
-                    if text.hasPrefix("__MIKOMAI_DEBUG__") {
-                        let record = String(text.dropFirst("__MIKOMAI_DEBUG__".count)); onDebug(record)
-                        if let data=record.data(using:.utf8), let object=try? JSONSerialization.jsonObject(with:data) as? [String:Any], object["kind"] as? String == "tool_response", let payload=object["payload"] as? [String:Any] {
-                            onToolResult(AgentToolResult(tool:payload["tool"] as? String ?? "",output:payload["output"] as? String ?? "",succeeded:payload["success"] as? Bool ?? false))
+                    switch event.payload {
+                    case let .stream(text, done): onChunk(text, done)
+                    case let .progress(progress): onProgress(progress)
+                    case let .diagnostic(record):
+                        onDebug(record.displayJSON)
+                        if let result = record.toolResult {
+                            onToolResult(AgentToolResult(tool: result.tool, output: result.output, succeeded: result.succeeded))
                         }
+                    case let .approval(request): onOperationPlan(request)
+                    default: break
                     }
-                    else if text.hasPrefix("__MIKOMAI_APPROVAL_PLAN__") { onOperationPlan(Data(text.dropFirst("__MIKOMAI_APPROVAL_PLAN__".count).utf8)) }
-                    else { onChunk(text,object["done"] as? Bool ?? false) }
                 }
-                let lockDecision = snapshot.state == .awaitingUser && snapshot.result.contains("device_lock_timeout")
+                let lockDecision = snapshot.state == .awaitingUser && snapshot.events.last(where: { $0.kind == .awaitingUser }).map {
+                    if case .lockWait = $0.payload { return true }; return false
+                } == true
                 if !lockDecision && [.completed, .awaitingUser, .awaitingApproval, .failed, .cancelled, .unknown].contains(snapshot.state) {
                     return [.failed, .unknown].contains(snapshot.state) ? "エラー: \(snapshot.result)" : snapshot.result
                 }

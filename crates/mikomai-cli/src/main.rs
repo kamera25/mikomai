@@ -387,12 +387,16 @@ fn chat(goal: String, json: bool, debug_jsonl: bool) -> Result<String, String> {
                     .filter(|event| event.seq > seq)
                     .collect::<Vec<_>>()
                 {
-                    let payload: serde_json::Value =
-                        serde_json::from_str(&event.payload).unwrap_or(serde_json::Value::Null);
-                    if let Some(text) = payload["text"].as_str() {
-                        trace.stream(text, payload["done"].as_bool().unwrap_or(false));
-                    } else {
-                        trace.emit(event.kind.as_str(), payload);
+                    use mikomai_app::api::TaskEventPayload as P;
+                    match &event.payload {
+                        P::Stream { text, done } => trace.stream(text, *done),
+                        P::Diagnostic { record } => {
+                            trace.emit(record.kind.as_str(), record.data.clone().into())
+                        }
+                        P::Progress { .. } => {
+                            trace.emit("agent_event", event.payload.trace_value())
+                        }
+                        _ => trace.emit(event.kind.as_str(), event.payload.trace_value()),
                     }
                     seq = event.seq;
                 }

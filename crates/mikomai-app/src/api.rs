@@ -1,6 +1,7 @@
 //! Synchronous submission/query/cancellation with ordered recoverable events.
 use crate::error::AppError;
 pub use crate::event_kind::TaskEventKind;
+pub use crate::event_payload::TaskEventPayload;
 use crate::scheduling::TaskScheduler;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -35,13 +36,13 @@ pub struct TaskEvent {
     #[serde(deserialize_with = "deserialize_event_version")]
     pub version: u32,
     pub kind: TaskEventKind,
-    pub payload: String,
+    pub payload: TaskEventPayload,
 }
 fn deserialize_event_version<'de, D: serde::Deserializer<'de>>(
     decoder: D,
 ) -> Result<u32, D::Error> {
     let version = u32::deserialize(decoder)?;
-    if version == 1 {
+    if version == 2 {
         Ok(version)
     } else {
         Err(serde::de::Error::custom(format!(
@@ -239,43 +240,69 @@ impl Engine {
             .get("scheduled")
             .and_then(|tasks| tasks.get(id))
             .ok_or_else(|| AppError::not_found("task not found"))?;
-        serde_json::from_value(value.clone())
-            .map_err(|e| AppError::storage(format!("invalid task snapshot: {e}")))
+        let snapshot: Snapshot = serde_json::from_value(value.clone())
+            .map_err(|e| AppError::storage(format!("invalid task snapshot: {e}")))?;
+        if snapshot
+            .events
+            .iter()
+            .any(|e| !e.payload.validates_kind(e.kind))
+        {
+            return Err(AppError::storage("event kind/body mismatch"));
+        }
+        Ok(snapshot)
     }
     fn event(&self, id: &str, kind: TaskEventKind, payload: String) -> Result<(), String> {
+        let payload = TaskEventPayload::from_legacy(kind, payload)?;
+        self.event_payload(id, kind, payload)
+    }
+    fn event_payload(
+        &self,
+        id: &str,
+        kind: TaskEventKind,
+        payload: TaskEventPayload,
+    ) -> Result<(), String> {
+        if !payload.validates_kind(kind) {
+            return Err("event kind/body mismatch".into());
+        }
         let event = {
             let mut tasks = self.tasks.lock().map_err(|_| "task state unavailable")?;
             let task = tasks.get_mut(id).ok_or("task not found")?;
             let mut snapshot = task.snapshot.clone();
             snapshot.seq += 1;
-            if kind == TaskEventKind::CoreResponse {
-                let response: serde_json::Value =
-                    serde_json::from_str(&payload).map_err(|e| e.to_string())?;
-                snapshot.state = if response["status"] == 0 {
+            if !payload.validates_kind(kind) {
+                return Err("event kind/body mismatch".into());
+            }
+            if let TaskEventPayload::Response { status, text } = &payload {
+                snapshot.state = if *status == 0 {
                     TaskState::Completed
                 } else {
                     TaskState::Failed
                 };
-                snapshot.result = response["text"].as_str().unwrap_or_default().into();
+                snapshot.result = text.clone();
             }
             if let Some(state) = TaskState::from_event(kind) {
                 snapshot.state = state;
             }
-            if [
-                TaskEventKind::Completed,
-                TaskEventKind::Failed,
-                TaskEventKind::Unknown,
-                TaskEventKind::AwaitingUser,
-                TaskEventKind::AwaitingApproval,
-            ]
-            .contains(&kind)
-            {
-                snapshot.result = payload.clone();
+            match &payload {
+                TaskEventPayload::Lifecycle { text }
+                    if matches!(
+                        kind,
+                        TaskEventKind::Completed
+                            | TaskEventKind::Failed
+                            | TaskEventKind::Unknown
+                            | TaskEventKind::AwaitingUser
+                            | TaskEventKind::AwaitingApproval
+                    ) =>
+                {
+                    snapshot.result = text.clone()
+                }
+                TaskEventPayload::LockWait { wait } => snapshot.result = wait.message.clone(),
+                _ => {}
             }
             let event = TaskEvent {
                 task_id: id.into(),
                 seq: snapshot.seq,
-                version: 1,
+                version: 2,
                 kind,
                 payload,
             };
@@ -495,6 +522,16 @@ impl Engine {
                         self.event(id, TaskEventKind::from_wire(state)?, String::new())?;
                     } else {
                         return Err("invalid contract transition".into());
+                    }
+                }
+                if let Some(events) = fixture["events"].as_array() {
+                    for value in events {
+                        let kind: TaskEventKind = serde_json::from_value(value["kind"].clone())
+                            .map_err(|e| e.to_string())?;
+                        let payload: TaskEventPayload =
+                            serde_json::from_value(value["payload"].clone())
+                                .map_err(|e| e.to_string())?;
+                        self.event_payload(id, kind, payload)?;
                     }
                 }
                 Ok((
@@ -720,13 +757,32 @@ mod tests {
             crate::error::ErrorCode::Storage
         );
         document["scheduled"]["one"]["events"][0]["kind"] = json!("core_response");
-        document["scheduled"]["one"]["events"][0]["version"] = json!(2);
+        document["scheduled"]["one"]["events"][0]["version"] = json!(3);
         first.service.save_internal("tasks", &document).unwrap();
         assert_eq!(
             recovered.query("one").unwrap_err().code,
             crate::error::ErrorCode::Storage
         );
         document["scheduled"]["one"]["events"][0]["version"] = json!(1);
+        first.service.save_internal("tasks", &document).unwrap();
+        assert_eq!(
+            recovered.query("one").unwrap_err().code,
+            crate::error::ErrorCode::Storage
+        );
+        document["scheduled"]["one"]["events"][0]["version"] = json!(2);
+        let original_body = document["scheduled"]["one"]["events"][0]["payload"].clone();
+        document["scheduled"]["one"]["events"][0]["payload"] =
+            serde_json::to_value(TaskEventPayload::Stream {
+                text: "wrong body".into(),
+                done: false,
+            })
+            .unwrap();
+        first.service.save_internal("tasks", &document).unwrap();
+        assert_eq!(
+            recovered.query("one").unwrap_err().code,
+            crate::error::ErrorCode::Storage
+        );
+        document["scheduled"]["one"]["events"][0]["payload"] = original_body;
         first.service.save_internal("tasks", &document).unwrap();
         assert_eq!(first.query("one").unwrap().result, "first");
         assert_eq!(
@@ -903,12 +959,12 @@ mod tests {
     }
     #[test]
     fn stored_event_rejects_unknown_kind_and_version() {
-        let mut value = json!({"task_id":"test","seq":1,"version":1,"kind":"running","payload":""});
+        let mut value = json!({"task_id":"test","seq":1,"version":2,"kind":"running","payload":{"type":"lifecycle","text":""}});
         assert!(serde_json::from_value::<TaskEvent>(value.clone()).is_ok());
         value["kind"] = json!("compeleted");
         assert!(serde_json::from_value::<TaskEvent>(value.clone()).is_err());
         value["kind"] = json!("running");
-        value["version"] = json!(2);
+        value["version"] = json!(3);
         assert!(serde_json::from_value::<TaskEvent>(value).is_err());
     }
     #[test]

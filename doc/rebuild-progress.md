@@ -12,7 +12,8 @@
   - 公開APIのエラー型を導入（旧実行系のStringエラーは移行途中）。
   - Chat入力: version付きChatRequestと役割付き履歴・添付enum・機器Recordを導入。
   - イベントkind: TaskEventKindをRust / UniFFI / Swift / C#へ導入。
-  - **未完了**: エラー型の全層適用、イベントpayloadのRecord化。
+  - イベント本文: version 2のpayload enum / Recordを導入。
+  - **未完了**: エラー型の全層適用、Choice/Resumeなど最終結果の型付け、旧callback変換撤去。
 - B1 / B2 / B3: TaskContextの境界伝播、推論・Service・Engineのインスタンス化を実施。
   アプリテストのDB領域を分離し、標準並列実行を確認。callback引数化、
   環境変数・共通fixtureの完全分離、CIの直列制限撤去は未完了。
@@ -205,3 +206,42 @@ serialized kindのsnake_caseとversion=1は維持し、保存DTOのDeserialize�
 - **合格（必須JSONL・実モデル）**: F220質問の全453行を解析し、連番・
   queued/running/completed・llm_request/llm_response・最終status=0を確認。
   Access/Trunk templateと正しい2資料の出典を確認。内部指示・Cisco資料は出ない。
+
+### イベント本文のRecord化（A3）
+
+TaskEvent.payloadはTaskEventPayload enumへ移行。Lifecycle / Stream / LockWait /
+Progress / Diagnostic / Approval / Response / Dataの本文を区別する。
+DeviceLockWait、AgentProgress、DiagnosticRecord、ToolObservation、ApprovalRequestを
+公開Recordにする。可変の診断・操作引数はStructuredValue（null/bool/string/
+i64/u64/f64/array/map）の再帰型で保持し、UniFFI上でJSON文字列を渡さない。
+診断時刻も保持する。旧C callbackのJSON/prefixはapp境界で一度だけ変換する。
+
+SwiftのChatイベント処理はpayloadのcaseを直接選び、JSON解析とdebug/approval/
+progress prefix判定を削除。進捗を回答本文へ混ぜない。承認画面は型付きplanと
+argsを直接使い、待機判断はLockWait recordで行う。CLIは公開レコードから
+従来の診断JSONLを作る。診断表示のJSON exportは表示用の再エンコードのみ。
+
+保存TaskEventはversion=2。version 1 / 未知version / kindと本文の不一致を
+復元時にStorage errorとして返す。旧イベントの取込は追加しない。
+CLI診断JSONLと契約summaryのversion=1は別の形式であり、その語彙は維持する。
+
+- **合格**: workspace全targetのcheck、アプリ74試験の標準並列実行（6件ignored）。
+  prefix境界のdecode、進捗・承認messageの分離、入れ子値・null・u64最大値・
+  日本語の保持、本文とkind不一致の検出を確認。
+- **合格**: Swift / C# / CLIの従来イベント列・callback/query復元契約。
+  追加fixture `contracts/fixtures/task-payloads.json` のstream/progress/lock/
+  diagnostic/approvalを実際にSwift・C#へ送信し、型付き本文の値を確認。
+  Swiftアプリもビルド。
+- ログ: `/tmp/mikomai-event-payload-*`、契約fixtureは
+  `/tmp/mikomai-test-event-payload-contracts-final2`。
+- **未完了**: Choice/Resumeなどの最終結果はSnapshot.resultの旧表現が残る。
+  旧C ABI、thread-local診断callback、Stringの内部エラーも残る。
+  A1/D1の移行で旧文字列変換と業務結果のprefixを撤去する。
+
+- **合格（正本DB）**: 本文型の不一致、version 1・未知versionを保存した場合の
+  query実経路でStorage errorを確認（`event-payload-recovery.log`）。
+- **合格（必須JSONL・実モデル）**: 最終コードのF220質問全453行をJSON解析。
+  連番・queued/running/completed・llm_request/llm_response・最終status=0、
+  Access/Trunk templateと正しい2資料の出典を確認。内部指示・Cisco資料は出ない。
+- **合格（形式・実行）**: モデル未設定の全7行をJSON解析し、入力・内部event・
+  連番・最終status=0を確認。既存Markdown回答品質の不合格は継続。
