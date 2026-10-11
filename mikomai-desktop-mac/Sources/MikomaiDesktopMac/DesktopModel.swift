@@ -21,7 +21,7 @@ final class DesktopModel: ObservableObject {
     var isWorking: Bool { chatResponse.isWorking }
     var isWorkingInActiveSession: Bool { chatResponse.showsProgress(in: activeSessionID) }
     @Published var updatingConnections: Set<UUID> = []
-    @Published var connections: [SavedConnection] = [] { didSet { persistConnections(); watchCallbackBox?.update(connections: connections) } }
+    @Published var connections: [SavedConnection] = [] { didSet { persistConnections() } }
     @Published var editingConnection: SavedConnection?
     @Published var operationProposal = ""
     @Published var operationPlan: NativeOperationPlan?
@@ -35,6 +35,7 @@ final class DesktopModel: ObservableObject {
     @Published var operationPhase = "idle"
     lazy var operationCoordinator: OperationCoordinator = OperationCoordinator(model: self)
     @Published var watches: [NativeWatch] = []
+    @Published var updatingWatches = false
     @Published var watchStatus = "監視サービス未起動"
     @Published var watchAlert: WatchAlert?
     @Published var watchDevice = ""

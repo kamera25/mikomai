@@ -1,5 +1,7 @@
 //! The sole foreign-language boundary, generated for Swift and C# from this crate.
+mod watch_contract;
 use std::sync::Arc;
+pub use watch_contract::*;
 uniffi::setup_scaffolding!();
 #[derive(uniffi::Record)]
 pub struct LegacyResult {
@@ -625,6 +627,9 @@ impl From<CredentialUpdate> for mikomai_app::credentials::CredentialUpdate {
 }
 #[derive(uniffi::Enum)]
 pub enum Command {
+    MutateWatch {
+        mutation: WatchMutation,
+    },
     UpdateCredentials {
         update: CredentialUpdate,
     },
@@ -684,6 +689,7 @@ pub enum TaskEventKind {
     Debug,
     OperationPlan,
     OperationExecution,
+    WatchChanged,
     CliRequest,
     CoreStream,
     CoreResponse,
@@ -731,6 +737,7 @@ impl From<mikomai_app::api::TaskEventKind> for TaskEventKind {
             K::Stream => Self::Stream,
             K::Debug => Self::Debug,
             K::OperationPlan => Self::OperationPlan,
+            K::WatchChanged => Self::WatchChanged,
             K::OperationExecution => Self::OperationExecution,
             K::CliRequest => Self::CliRequest,
             K::CoreStream => Self::CoreStream,
@@ -948,6 +955,7 @@ impl From<mikomai_app::operation_result::OperationExecutionRecord> for Operation
 }
 #[derive(uniffi::Enum, Clone)]
 pub enum TaskEventPayload {
+    WatchChange { change: WatchChangeRecord },
     Lifecycle { text: String },
     Stream { text: String, done: bool },
     LockWait { wait: DeviceLockWait },
@@ -973,6 +981,9 @@ impl From<mikomai_app::event_payload::TaskEventPayload> for TaskEventPayload {
             },
             P::Approval { request } => Self::Approval {
                 request: request.into(),
+            },
+            P::WatchChange { change } => Self::WatchChange {
+                change: change.into(),
             },
             P::OperationExecution { result } => Self::OperationExecution {
                 result: result.into(),
@@ -1585,6 +1596,7 @@ pub enum DispatchMode {
 }
 #[derive(uniffi::Enum)]
 pub enum Query {
+    LoadWatches,
     OperationPlan {
         plan_id: String,
     },
@@ -1678,6 +1690,7 @@ impl From<Query> for mikomai_app::queries::Query {
     fn from(v: Query) -> Self {
         use Query as V;
         match v {
+            V::LoadWatches => Self::LoadWatches,
             V::OperationPlan { plan_id } => Self::OperationPlan { plan_id },
             V::AgentHistory { task_id } => Self::AgentHistory { task_id },
             V::OperationAudit => Self::OperationAudit,
@@ -1770,6 +1783,7 @@ impl From<Query> for mikomai_app::queries::Query {
 }
 #[derive(uniffi::Enum)]
 pub enum QueryResponse {
+    Watches { definitions: Vec<WatchDefinition> },
     OperationPlan { record: OperationPlanRecord },
     AgentHistory { history: AgentHistory },
     OperationAudit { records: Vec<OperationAuditRecord> },
@@ -1802,6 +1816,9 @@ impl From<mikomai_app::queries::QueryResponse> for QueryResponse {
     fn from(v: mikomai_app::queries::QueryResponse) -> Self {
         use mikomai_app::queries::QueryResponse as V;
         match v {
+            V::Watches { definitions } => Self::Watches {
+                definitions: definitions.into_iter().map(Into::into).collect(),
+            },
             V::OperationPlan { record } => Self::OperationPlan {
                 record: record.into(),
             },
@@ -1910,6 +1927,9 @@ impl MikomaiService {
     pub fn submit(&self, command: Command) -> Result<String, AppError> {
         use mikomai_app::api::Command as C;
         let command = match command {
+            Command::MutateWatch { mutation } => C::MutateWatch {
+                mutation: mutation.into(),
+            },
             Command::UpdateCredentials { update } => C::UpdateCredentials {
                 update: update.into(),
             },

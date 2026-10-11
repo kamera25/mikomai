@@ -198,6 +198,88 @@
           "verification": "not_required"
         }
       }
+    },
+    {
+      "kind": "watch_changed",
+      "payload": {
+        "type": "watch_change",
+        "change": {
+          "id": "00000000-0000-4000-8000-000000000091",
+          "definition": {
+            "id": "00000000-0000-4000-8000-000000000091",
+            "name": "監視の記録",
+            "status": "disabled",
+            "ir": {
+              "version": 1,
+              "schedule": {
+                "every": "60s"
+              },
+              "steps": [
+                {
+                  "id": "cpu",
+                  "call": "get_state",
+                  "args": {
+                    "device": "router-a",
+                    "resource": "cpu"
+                  }
+                },
+                {
+                  "when": {
+                    "left": {
+                      "ref": "cpu.usage"
+                    },
+                    "operator": "gte",
+                    "right": 80
+                  },
+                  "then": [
+                    {
+                      "call": "notify",
+                      "args": {
+                        "message": "CPU警告\n確認してください"
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            "createdAt": "2026-10-11T00:00:00Z",
+            "lastRunAt": "2026-10-11T00:00:00Z",
+            "lastError": "機器に接続できませんでした",
+            "history": [
+              {
+                "runId": "00000000-0000-4000-8000-000000000092",
+                "startedAt": "2026-10-11T00:00:00Z",
+                "completedAt": "2026-10-11T00:00:00Z",
+                "notifications": [
+                  {
+                    "watchId": "00000000-0000-4000-8000-000000000091",
+                    "message": "CPU警告\n確認してください",
+                    "emittedAt": "2026-10-11T00:00:00Z"
+                  }
+                ],
+                "error": null
+              },
+              {
+                "runId": "00000000-0000-4000-8000-000000000093",
+                "startedAt": "2026-10-11T00:00:00Z",
+                "completedAt": "2026-10-11T00:00:00Z",
+                "notifications": [],
+                "error": "機器に接続できませんでした"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "kind": "watch_changed",
+      "payload": {
+        "type": "watch_change",
+        "change": {
+          "id": "00000000-0000-4000-8000-000000000091",
+          "definition": null
+        }
+      }
     }
   ]
 }

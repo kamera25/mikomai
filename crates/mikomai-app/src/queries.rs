@@ -88,6 +88,7 @@ pub enum HostResolution {
 }
 #[derive(Clone)]
 pub enum Query {
+    LoadWatches,
     OperationPlan {
         plan_id: String,
     },
@@ -177,6 +178,9 @@ pub enum Query {
     },
 }
 pub enum QueryResponse {
+    Watches {
+        definitions: Vec<mikomai_core::watch::WatchDefinition>,
+    },
     OperationPlan {
         record: OperationPlanRecord,
     },
@@ -266,6 +270,11 @@ pub(crate) fn evaluate(query: Query) -> Result<QueryResponse, AppError> {
     let package_error =
         |e: serde_json::Error| AppError::internal(format!("invalid packaged policy data: {e}"));
     Ok(match query {
+        Q::LoadWatches => {
+            return Err(AppError::internal(
+                "watch queries require the service owner",
+            ))
+        }
         Q::OperationPlan { .. } | Q::AgentHistory { .. } | Q::OperationAudit => {
             return Err(AppError::internal("history query requires its Engine"))
         }

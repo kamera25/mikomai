@@ -69,15 +69,40 @@ fn ffi_watch_lifecycle_runs_callback_notifies_persists_and_joins() {
         unsafe { crate::bridge::mikomai_result_free(started) };
 
         let create = |name: &str| {
-            let request =
-                CString::new(serde_json::to_string(&watch_request(name)).unwrap()).unwrap();
-            let response = unsafe { crate::watch::mikomai_watch_create(request.as_ptr()) };
-            assert_eq!(response.status, 0);
-            let json: serde_json::Value = unsafe {
-                serde_json::from_str(CStr::from_ptr(response.message).to_str().unwrap()).unwrap()
-            };
-            unsafe { crate::bridge::mikomai_result_free(response) };
-            json["id"].as_str().unwrap().to_owned()
+            let request = serde_json::from_value(watch_request(name)).unwrap();
+            let task = test_engine
+                .submit(crate::api::Command::MutateWatch {
+                    mutation: crate::watch::WatchMutation::Create { request },
+                })
+                .unwrap();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "watch create timed out"
+                );
+                let snapshot = test_engine.query(&task).unwrap();
+                if snapshot.state == crate::api::TaskState::Completed {
+                    assert!(snapshot.result.is_empty());
+                    break snapshot
+                        .events
+                        .into_iter()
+                        .find_map(|event| match event.payload {
+                            crate::event_payload::TaskEventPayload::WatchChange { change } => {
+                                Some(change.id)
+                            }
+                            _ => None,
+                        })
+                        .unwrap();
+                }
+                assert_ne!(
+                    snapshot.state,
+                    crate::api::TaskState::Failed,
+                    "{}",
+                    snapshot.result
+                );
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
         };
         let run = |id: &str| {
             let id = CString::new(id).unwrap();
@@ -94,11 +119,10 @@ fn ffi_watch_lifecycle_runs_callback_notifies_persists_and_joins() {
         let success_run = run(&success_id);
         assert_eq!(success_run["notifications"].as_array().unwrap().len(), 1);
         assert_eq!(WATCH_NOTIFICATIONS.lock().unwrap().len(), 1);
-        let listing = crate::watch::mikomai_watch_list();
-        let listed: serde_json::Value = unsafe {
-            serde_json::from_str(CStr::from_ptr(listing.message).to_str().unwrap()).unwrap()
-        };
-        unsafe { crate::bridge::mikomai_result_free(listing) };
+        let listed = serde_json::to_value(
+            crate::watch::load_definitions(&crate::service::shared_service()).unwrap(),
+        )
+        .unwrap();
         let persisted = listed
             .as_array()
             .unwrap()
@@ -144,10 +168,10 @@ fn ffi_watch_lifecycle_runs_callback_notifies_persists_and_joins() {
         };
         assert_eq!(restarted.status, 0);
         unsafe { crate::bridge::mikomai_result_free(restarted) };
-        let restored = crate::watch::mikomai_watch_list();
-        assert_eq!(restored.status, 0);
-        let restored: serde_json::Value =
-            serde_json::from_str(&consume_result(restored).unwrap()).unwrap();
+        let restored = serde_json::to_value(
+            crate::watch::load_definitions(&crate::service::shared_service()).unwrap(),
+        )
+        .unwrap();
         assert_eq!(restored, canonical);
         let failed = restored
             .as_array()

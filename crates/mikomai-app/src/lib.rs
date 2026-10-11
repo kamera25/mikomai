@@ -30,7 +30,7 @@ pub mod owned_bridge;
 mod runtime_support;
 pub mod scheduling;
 mod service;
-mod watch;
+pub mod watch;
 
 pub use agent_chat::mikomai_agent_chat_streaming;
 pub use agent_executor::local_arp_state;
@@ -45,11 +45,7 @@ pub use chat::{
 pub use device::test_tcp_connection_core;
 use service::shared_service;
 pub use service::MikomaiService;
-pub use watch::{
-    mikomai_watch_create, mikomai_watch_delete, mikomai_watch_disable, mikomai_watch_enable,
-    mikomai_watch_list, mikomai_watch_run_now, mikomai_watch_start, mikomai_watch_stop,
-    mikomai_watch_update,
-};
+pub use watch::{mikomai_watch_run_now, mikomai_watch_start, mikomai_watch_stop};
 
 #[cfg(test)]
 mod approval_boundary;

@@ -13,6 +13,9 @@ use tokio::sync::watch;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Command {
+    MutateWatch {
+        mutation: crate::watch::WatchMutation,
+    },
     UpdateCredentials {
         update: crate::credentials::CredentialUpdate,
     },
@@ -255,6 +258,8 @@ impl Engine {
         query: crate::queries::Query,
     ) -> Result<crate::queries::QueryResponse, AppError> {
         match query {
+            crate::queries::Query::LoadWatches => crate::watch::load_definitions(&self.service)
+                .map(|definitions| crate::queries::QueryResponse::Watches { definitions }),
             crate::queries::Query::OperationPlan { plan_id } => {
                 crate::operations::stored_plan(&self.service, &plan_id).map(|plan| {
                     crate::queries::QueryResponse::OperationPlan {
@@ -442,6 +447,9 @@ impl Engine {
         Ok(())
     }
     pub fn submit(self: &Arc<Self>, command: Command) -> Result<String, AppError> {
+        if let Command::MutateWatch { mutation } = &command {
+            mutation.validate()?;
+        }
         if let Command::UpdateCredentials { update } = &command {
             update.validate()?;
         }
@@ -787,6 +795,20 @@ impl Engine {
                         result.payload.to_string(),
                     ))
                 }
+            }
+            Command::MutateWatch { mutation } => {
+                let context = TaskContext::current().ok_or("task context missing")?;
+                let change = tokio::task::spawn_blocking(move || {
+                    context.scope_sync(|| mutation.apply())
+                })
+                .await
+                .map_err(|_| "watch update worker failed")??;
+                self.event_payload(
+                    id,
+                    TaskEventKind::WatchChanged,
+                    TaskEventPayload::WatchChange { change },
+                )?;
+                Ok((TaskEventKind::Completed, String::new()))
             }
             Command::UpdateCredentials { update } => {
                 tokio::task::spawn_blocking(move || update.apply())

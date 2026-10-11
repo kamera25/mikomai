@@ -4,6 +4,7 @@ use crate::bridge::{
 };
 use crate::runtime_support::portable_runtime;
 use crate::service::shared_service;
+pub use mikomai_core::watch as domain;
 use std::ffi::{c_char, CStr, CString};
 use std::sync::{Arc, Mutex};
 
@@ -214,115 +215,6 @@ pub fn mikomai_watch_stop() -> MikomaiResult {
     }
 }
 
-pub fn mikomai_watch_list() -> MikomaiResult {
-    match active_watch_service().and_then(|service| {
-        serde_json::to_string(&service.list()?).map_err(|error| error.to_string())
-    }) {
-        Ok(value) => result(0, value),
-        Err(error) => error_result(error),
-    }
-}
-
-pub unsafe fn mikomai_watch_create(request_json: *const c_char) -> MikomaiResult {
-    if request_json.is_null() {
-        return error_result("Watch request must not be null".into());
-    }
-    let caught = std::panic::catch_unwind(|| {
-        let request: mikomai_adapters::portable_watch::CreateWatchRequest = serde_json::from_str(
-            CStr::from_ptr(request_json)
-                .to_str()
-                .map_err(|error| error.to_string())?,
-        )
-        .map_err(|error| format!("invalid Watch request: {error}"))?;
-        let watch = active_watch_service()?.create(request)?;
-        serde_json::to_string(&watch).map_err(|error| error.to_string())
-    });
-    match caught {
-        Ok(Ok(value)) => result(0, value),
-        Ok(Err(error)) => error_result(error),
-        Err(_) => error_result("Watch creation failed unexpectedly".into()),
-    }
-}
-
-pub unsafe fn mikomai_watch_update(
-    id: *const c_char,
-    request_json: *const c_char,
-) -> MikomaiResult {
-    if id.is_null() || request_json.is_null() {
-        return error_result("Watch id and request are required".into());
-    }
-    let caught = std::panic::catch_unwind(|| {
-        let id = CStr::from_ptr(id)
-            .to_str()
-            .map_err(|error| error.to_string())?;
-        let id = uuid::Uuid::parse_str(id).map_err(|error| error.to_string())?;
-        let request: mikomai_adapters::portable_watch::UpdateWatchRequest = serde_json::from_str(
-            CStr::from_ptr(request_json)
-                .to_str()
-                .map_err(|error| error.to_string())?,
-        )
-        .map_err(|error| format!("invalid Watch request: {error}"))?;
-        let watch = active_watch_service()?.update(id, request)?;
-        serde_json::to_string(&watch).map_err(|error| error.to_string())
-    });
-    match caught {
-        Ok(Ok(value)) => result(0, value),
-        Ok(Err(error)) => error_result(error),
-        Err(_) => error_result("Watch update failed unexpectedly".into()),
-    }
-}
-
-fn set_watch_status(id: *const c_char, enabled: bool) -> MikomaiResult {
-    if id.is_null() {
-        return error_result("Watch id must not be null".into());
-    }
-    let caught = std::panic::catch_unwind(|| {
-        let id = unsafe { CStr::from_ptr(id) }
-            .to_str()
-            .map_err(|error| error.to_string())?;
-        let id = uuid::Uuid::parse_str(id).map_err(|error| error.to_string())?;
-        let service = active_watch_service()?;
-        let watch = if enabled {
-            service.enable(id)?
-        } else {
-            service.disable(id)?
-        };
-        serde_json::to_string(&watch).map_err(|error| error.to_string())
-    });
-    match caught {
-        Ok(Ok(value)) => result(0, value),
-        Ok(Err(error)) => error_result(error),
-        Err(_) => error_result("Watch status update failed unexpectedly".into()),
-    }
-}
-
-pub unsafe fn mikomai_watch_enable(id: *const c_char) -> MikomaiResult {
-    set_watch_status(id, true)
-}
-
-pub unsafe fn mikomai_watch_disable(id: *const c_char) -> MikomaiResult {
-    set_watch_status(id, false)
-}
-
-pub unsafe fn mikomai_watch_delete(id: *const c_char) -> MikomaiResult {
-    if id.is_null() {
-        return error_result("Watch id must not be null".into());
-    }
-    let caught = std::panic::catch_unwind(|| {
-        let id = CStr::from_ptr(id)
-            .to_str()
-            .map_err(|error| error.to_string())?;
-        let id = uuid::Uuid::parse_str(id).map_err(|error| error.to_string())?;
-        active_watch_service()?.delete(id)?;
-        Ok("Watch deleted".to_string())
-    });
-    match caught {
-        Ok(Ok(value)) => result(0, value),
-        Ok(Err(error)) => error_result(error),
-        Err(_) => error_result("Watch deletion failed unexpectedly".into()),
-    }
-}
-
 pub unsafe fn mikomai_watch_run_now(id: *const c_char) -> MikomaiResult {
     if id.is_null() {
         return error_result("Watch id must not be null".into());
@@ -354,5 +246,331 @@ pub unsafe fn mikomai_watch_run_now(id: *const c_char) -> MikomaiResult {
         Ok(Ok(value)) => result(0, value),
         Ok(Err(error)) => error_result(error),
         Err(_) => error_result("Watch execution failed unexpectedly".into()),
+    }
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub enum WatchMutation {
+    Create {
+        request: mikomai_core::watch::CreateWatchRequest,
+    },
+    Update {
+        id: String,
+        request: mikomai_core::watch::UpdateWatchRequest,
+    },
+    SetEnabled {
+        id: String,
+        enabled: bool,
+    },
+    Delete {
+        id: String,
+    },
+}
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct WatchChangeRecord {
+    pub id: String,
+    pub definition: Option<mikomai_core::watch::WatchDefinition>,
+}
+impl WatchMutation {
+    pub(crate) fn validate(&self) -> Result<(), crate::error::AppError> {
+        use crate::error::{AppError, ErrorCode};
+        let invalid = |e| AppError::new(ErrorCode::InvalidInput, false, e);
+        let (id, request) = match self {
+            Self::Create { request } => (None, Some((&request.name, &request.ir))),
+            Self::Update { id, request } => (Some(id), Some((&request.name, &request.ir))),
+            Self::SetEnabled { id, .. } | Self::Delete { id } => (Some(id), None),
+        };
+        if let Some(id) = id {
+            uuid::Uuid::parse_str(id).map_err(|_| invalid("invalid watch id".to_owned()))?;
+        }
+        if let Some((name, ir)) = request {
+            if name.trim().is_empty() {
+                return Err(invalid("Watch name is required".to_owned()));
+            }
+            ir.validate().map_err(invalid)?;
+        }
+        Ok(())
+    }
+    pub(crate) fn apply(self) -> Result<WatchChangeRecord, String> {
+        let service = active_watch_service()?;
+        let definition = match self {
+            Self::Create { request } => service.create(request)?,
+            Self::Update { id, request } => service.update(
+                uuid::Uuid::parse_str(&id).map_err(|e| e.to_string())?,
+                request,
+            )?,
+            Self::SetEnabled { id, enabled } => {
+                let id = uuid::Uuid::parse_str(&id).map_err(|e| e.to_string())?;
+                if enabled {
+                    service.enable(id)?
+                } else {
+                    service.disable(id)?
+                }
+            }
+            Self::Delete { id } => {
+                let parsed = uuid::Uuid::parse_str(&id).map_err(|e| e.to_string())?;
+                service.delete(parsed)?;
+                return Ok(WatchChangeRecord {
+                    id: parsed.to_string(),
+                    definition: None,
+                });
+            }
+        };
+        Ok(WatchChangeRecord {
+            id: definition.id.to_string(),
+            definition: Some(definition),
+        })
+    }
+}
+pub(crate) fn load_definitions(
+    service: &crate::MikomaiService,
+) -> Result<Vec<mikomai_core::watch::WatchDefinition>, crate::error::AppError> {
+    let value = service
+        .load_document("watches")
+        .map_err(crate::error::AppError::storage)?
+        .unwrap_or(serde_json::json!([]));
+    let watches: Vec<mikomai_core::watch::WatchDefinition> = serde_json::from_value(value)
+        .map_err(|e| crate::error::AppError::storage(e.to_string()))?;
+    for watch in &watches {
+        watch
+            .ir
+            .validate()
+            .map_err(crate::error::AppError::storage)?;
+    }
+    Ok(watches)
+}
+
+#[cfg(test)]
+mod typed_tests {
+    use super::*;
+    use crate::api::{Command, Engine, TaskState};
+    use crate::event_payload::TaskEventPayload;
+    use crate::queries::{Query, QueryResponse};
+    use domain::*;
+
+    unsafe extern "C" fn unused_probe(
+        _: *const c_char,
+        _: *const c_char,
+        _: *const c_char,
+        _: *mut c_char,
+        _: usize,
+        _: *mut std::ffi::c_void,
+    ) -> i32 {
+        1
+    }
+    unsafe extern "C" fn unused_notice(_: *const c_char, _: *mut std::ffi::c_void) {}
+
+    fn request() -> CreateWatchRequest {
+        CreateWatchRequest {
+            name: "監視の契約".into(),
+            ir: ExecutionIr {
+                version: 1,
+                schedule: EverySchedule {
+                    every: "60s".into(),
+                },
+                steps: vec![
+                    ExecutionStep::Call(CallStep {
+                        id: "cpu".into(),
+                        call: PrimitiveName::GetState,
+                        args: GetStateArgs {
+                            device: "router-a".into(),
+                            resource: WatchResource::Cpu,
+                        },
+                    }),
+                    ExecutionStep::When(WhenStep {
+                        when: Comparison {
+                            left: Reference {
+                                path: "cpu.usage".into(),
+                            },
+                            operator: ComparisonOperator::Gt,
+                            right: 80.0,
+                        },
+                        then_actions: vec![
+                            NotificationAction {
+                                call: "notify".into(),
+                                args: NotificationArgs {
+                                    message: "CPU警告\n確認してください".into(),
+                                },
+                            },
+                            NotificationAction {
+                                call: "notify".into(),
+                                args: NotificationArgs {
+                                    message: "追加通知".into(),
+                                },
+                            },
+                        ],
+                    }),
+                ],
+            },
+        }
+    }
+    fn wait(engine: &Arc<Engine>, id: &str) -> crate::api::Snapshot {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let snapshot = engine.query(id).unwrap();
+            if matches!(
+                snapshot.state,
+                TaskState::Completed
+                    | TaskState::Failed
+                    | TaskState::Cancelled
+                    | TaskState::Unknown
+            ) {
+                return snapshot;
+            }
+            assert!(std::time::Instant::now() < deadline, "watch task timed out");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+    fn change(engine: &Arc<Engine>, mutation: WatchMutation) -> (String, WatchChangeRecord) {
+        let id = engine.submit(Command::MutateWatch { mutation }).unwrap();
+        let snapshot = wait(engine, &id);
+        assert_eq!(snapshot.state, TaskState::Completed, "{}", snapshot.result);
+        assert!(snapshot.result.is_empty());
+        assert_eq!(
+            snapshot
+                .events
+                .iter()
+                .filter(|e| e.kind == crate::event_kind::TaskEventKind::WatchChanged)
+                .count(),
+            1
+        );
+        let record = snapshot
+            .events
+            .into_iter()
+            .find_map(|e| match e.payload {
+                TaskEventPayload::WatchChange { change } => Some(change),
+                _ => None,
+            })
+            .unwrap();
+        (id, record)
+    }
+    fn list(engine: &Arc<Engine>) -> Vec<WatchDefinition> {
+        match engine.query_request(Query::LoadWatches).unwrap() {
+            QueryResponse::Watches { definitions } => definitions,
+            _ => panic!("wrong query response"),
+        }
+    }
+    #[test]
+    fn typed_watch_mutations_validate_journal_and_reload_canonical_definitions() {
+        let path =
+            std::env::temp_dir().join(format!("mikomai-test-watch-typed-{}", uuid::Uuid::new_v4()));
+        let owner = Arc::new(crate::MikomaiService::at(&path));
+        let engine = Arc::new(Engine::new(owner.clone()));
+        let reader = Arc::new(Engine::new(Arc::new(crate::MikomaiService::at(&path))));
+        assert!(list(&engine).is_empty());
+        for mutation in [
+            WatchMutation::Delete { id: "bad".into() },
+            WatchMutation::Create {
+                request: CreateWatchRequest {
+                    name: " ".into(),
+                    ..request()
+                },
+            },
+            WatchMutation::Create {
+                request: CreateWatchRequest {
+                    ir: ExecutionIr {
+                        version: 2,
+                        ..request().ir
+                    },
+                    ..request()
+                },
+            },
+        ] {
+            assert_eq!(
+                engine
+                    .submit(Command::MutateWatch { mutation })
+                    .unwrap_err()
+                    .code,
+                crate::error::ErrorCode::InvalidInput
+            );
+        }
+        let inactive = engine
+            .submit(Command::MutateWatch {
+                mutation: WatchMutation::Create { request: request() },
+            })
+            .unwrap();
+        assert_eq!(wait(&engine, &inactive).state, TaskState::Failed);
+        assert!(list(&engine).is_empty());
+        engine.with_scope(|| {
+            assert!(crate::bridge::consume_result(unsafe {
+                mikomai_watch_start(
+                    Some(unused_probe),
+                    Some(unused_notice),
+                    std::ptr::null_mut(),
+                )
+            })
+            .is_ok());
+        });
+        let (task, created) = change(&engine, WatchMutation::Create { request: request() });
+        let definition = created.definition.unwrap();
+        assert_eq!(definition.ir, request().ir);
+        assert_eq!(list(&reader), vec![definition.clone()]);
+        let journal = reader.query(&task).unwrap();
+        assert_eq!(journal.state, TaskState::Completed);
+        assert!(journal.events.iter().any(|e| matches!(&e.payload, TaskEventPayload::WatchChange { change } if change.id == definition.id.to_string())));
+        let id = definition.id.to_string();
+        let (_, disabled) = change(
+            &engine,
+            WatchMutation::SetEnabled {
+                id: id.clone(),
+                enabled: false,
+            },
+        );
+        assert_eq!(disabled.definition.unwrap().status, WatchStatus::Disabled);
+        let update = UpdateWatchRequest {
+            name: "更新した監視".into(),
+            ir: request().ir,
+        };
+        let (_, updated) = change(
+            &engine,
+            WatchMutation::Update {
+                id: id.clone(),
+                request: update.clone(),
+            },
+        );
+        let updated = updated.definition.unwrap();
+        assert_eq!(updated.name, update.name);
+        assert_eq!(updated.status, WatchStatus::Disabled);
+        assert_eq!(list(&reader), vec![updated]);
+        let (_, enabled) = change(
+            &engine,
+            WatchMutation::SetEnabled {
+                id: id.clone(),
+                enabled: true,
+            },
+        );
+        assert_eq!(enabled.definition.unwrap().status, WatchStatus::Enabled);
+        let concurrent: Vec<_> = (0..2)
+            .map(|_| {
+                engine
+                    .submit(Command::MutateWatch {
+                        mutation: WatchMutation::Create { request: request() },
+                    })
+                    .unwrap()
+            })
+            .collect();
+        for task in concurrent {
+            assert_eq!(wait(&engine, &task).state, TaskState::Completed);
+        }
+        assert_eq!(list(&reader).len(), 3);
+        for watch in list(&engine) {
+            let (_, deleted) = change(
+                &engine,
+                WatchMutation::Delete {
+                    id: watch.id.to_string(),
+                },
+            );
+            assert!(deleted.definition.is_none());
+        }
+        assert!(list(&reader).is_empty());
+        engine.with_scope(|| {
+            assert!(crate::bridge::consume_result(mikomai_watch_stop()).is_ok());
+        });
+        owner
+            .save_internal("watches", &serde_json::json!({"invalid":true}))
+            .unwrap();
+        assert!(
+            matches!(reader.query_request(Query::LoadWatches), Err(e) if e.code == crate::error::ErrorCode::Storage)
+        );
     }
 }

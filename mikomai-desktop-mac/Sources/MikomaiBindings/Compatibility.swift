@@ -12,10 +12,4 @@ public func mikomai_result_free(_ value:MikomaiResult) { free(value.message) }
 private func invoke(_ op:String,_ args:[String],_ listener: LegacyListener? = nil)->MikomaiResult { let result=desktopService.legacyInvoke(op:op,args:args,listener:listener); return MikomaiResult(status:result.status,message:strdup(result.text)) }
 public func mikomai_watch_start(_ notification_callback: MikomaiWatchNotificationCallback?,_ context: UnsafeMutableRawPointer?)->MikomaiResult { invoke("mikomai_watch_start",[],CompatListener(notification_callback,context)) }
 public func mikomai_watch_stop()->MikomaiResult { invoke("mikomai_watch_stop",[],nil) }
-public func mikomai_watch_list()->MikomaiResult { invoke("mikomai_watch_list",[],nil) }
-public func mikomai_watch_create(_ request_json: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_watch_create",[request_json.map { String(cString:$0) } ?? ""],nil) }
-public func mikomai_watch_update(_ id: UnsafePointer<CChar>?,_ request_json: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_watch_update",[id.map { String(cString:$0) } ?? "",request_json.map { String(cString:$0) } ?? ""],nil) }
-public func mikomai_watch_enable(_ id: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_watch_enable",[id.map { String(cString:$0) } ?? ""],nil) }
-public func mikomai_watch_disable(_ id: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_watch_disable",[id.map { String(cString:$0) } ?? ""],nil) }
-public func mikomai_watch_delete(_ id: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_watch_delete",[id.map { String(cString:$0) } ?? ""],nil) }
 public func mikomai_watch_run_now(_ id: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_watch_run_now",[id.map { String(cString:$0) } ?? ""],nil) }

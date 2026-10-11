@@ -13,6 +13,7 @@ static class Program {
     static void Main(string[] args) {
         bool serve=args[0]=="--serve"; if(serve) args=args.Skip(1).ToArray();
         using var service = new MikomaiService();
+        if (Environment.GetEnvironmentVariable("MIKOMAI_TEST_WATCH_CONTRACT") == "1") WatchContracts.Run(service);
         foreach (var (message, expected) in new[] { ("F220のVLAN設定方法を教えて", DispatchMode.Worker), ("router-aの現在状態", DispatchMode.Agent), ("trace 8.8.8.8", DispatchMode.FastRouter) }) {
             if (service.Query(new Query.Dispatch(message, new[] { "router-a", "192.0.2.1" })) is not QueryResponse.Dispatch dispatch || dispatch.Mode != expected) throw new Exception("dispatch query mismatch");
         }
@@ -185,6 +186,8 @@ static class Program {
         var executions = bodies.OfType<TaskEventPayload.OperationExecution>().Select(p => p.Result).ToArray();
         if (!executions.Select(r => r.Outcome).SequenceEqual(new[] { OperationOutcome.Completed, OperationOutcome.Unknown, OperationOutcome.Failed, OperationOutcome.Cancelled })) throw new Exception("execution outcomes mismatch");
         if (executions[0] is not { Output: "設定を投入しました", BeforeConfig: "hostname old", AfterConfig: "hostname fixture", Verification: OperationVerification.ConfigurationReadBack } || !executions[0].Diff.SequenceEqual(new[] { "- hostname old", "+ hostname fixture" }) || executions[1] is not { AfterConfig: null, Verification: OperationVerification.Incomplete } || executions[2].Verification != OperationVerification.NotRequired) throw new Exception("typed execution record mismatch");
+        var watchChanges = bodies.OfType<TaskEventPayload.WatchChange>().Select(p => p.Change).ToArray();
+        if (watchChanges.Length != 2 || watchChanges[1].Definition != null || watchChanges[0].Definition is not { Name: "監視の記録", Status: WatchStatus.Disabled, LastRunAt: not null, LastError: "機器に接続できませんでした" } savedWatch || savedWatch.History.Length != 2 || savedWatch.History[0].Error != null || savedWatch.History[0].Notifications[0].Message != "CPU警告\n確認してください" || savedWatch.History[1].Notifications.Length != 0 || savedWatch.History[1].Error != savedWatch.LastError || savedWatch.Ir.Steps[1] is not WatchStep.Condition { Record.When.Operator: WatchComparisonOperator.Gte }) throw new Exception("watch history payload mismatch");
         var id = service.Submit(new Command.Contract(File.ReadAllText(args[0])));
         var deadline = DateTime.UtcNow.AddSeconds(20);
         Snapshot snapshot;

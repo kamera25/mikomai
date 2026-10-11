@@ -8,9 +8,9 @@ extension DesktopModel {
 
     func startWatchService() {
         guard watchCallbackContext == nil else { refreshWatches(); return }
-        let box = WatchCallbackBox(connections: connections) { [weak self] data in
+        let box = WatchCallbackBox() { [weak self] data in
             Task { @MainActor [weak self] in
-                guard let self, let value = try? JSONDecoder().decode(NativeWatch.Run.Notice.self, from: data) else { return }
+                guard let self, let value = try? JSONDecoder().decode(LegacyWatchNotice.self, from: data) else { return }
                 self.watchStatus = value.message
                 self.watchAlert = WatchAlert(message: value.message)
                 NSSound.beep()
@@ -46,14 +46,12 @@ extension DesktopModel {
     }
 
     func refreshWatches() {
-        let response = mikomai_watch_list()
-        defer { mikomai_result_free(response) }
-        guard response.status == 0, let text = response.message,
-              let decoded = try? JSONDecoder().decode([NativeWatch].self, from: Data(String(cString: text).utf8)) else { return }
-        watches = decoded
+        do { watches = try NativeWatches.load() }
+        catch { watchStatus = error.localizedDescription }
     }
 
     func createCPUWatch() {
+        guard !updatingWatches else { return }
         if watchCallbackContext == nil {
             startWatchService()
             guard watchCallbackContext != nil else { return }
@@ -62,28 +60,27 @@ extension DesktopModel {
               let threshold = Double(watchThreshold), (0...100).contains(threshold) else {
             watchStatus = "機器、正の監視間隔、0〜100のしきい値を指定してください"; return
         }
-        let ir: [String: Any] = [
-            "version": 1, "schedule": ["every": "\(interval)s"],
-            "steps": [
-                ["id": "cpu", "call": "get_state", "args": ["device": watchDevice, "resource": "cpu"]],
-                ["when": ["left": ["ref": "cpu.usage"], "operator": "gt", "right": threshold],
-                 "then": [["call": "notify", "args": ["message": watchMessage]]]]
-            ]
-        ]
-        guard let data = try? JSONSerialization.data(withJSONObject: ["name": watchName, "ir": ir]) else { return }
-        let payload = String(decoding: data, as: UTF8.self)
-        let response: MikomaiResult
-        if let editingID = watchEditingID {
-            response = editingID.withCString { id in payload.withCString { mikomai_watch_update(id, $0) } }
-        } else {
-            response = payload.withCString { mikomai_watch_create($0) }
+        let ir = NativeWatches.cpuProgram(device: watchDevice, interval: interval, threshold: threshold, message: watchMessage)
+        let editingID = watchEditingID
+        let mutation: WatchMutation = editingID.map { .update(id: $0, request: WatchUpdateRequest(name: watchName, ir: ir)) }
+            ?? .create(request: WatchCreateRequest(name: watchName, ir: ir))
+        updateWatch(mutation, message: editingID == nil ? "監視設定を作成しました" : "監視設定を更新しました") {
+            if self.watchEditingID == editingID { self.watchEditingID = nil }
         }
-        let message = response.message.map { String(cString: $0) } ?? "監視設定を作成できませんでした"
-        let ok = response.status == 0
-        mikomai_result_free(response)
-        watchStatus = ok ? (watchEditingID == nil ? "監視設定を作成しました" : "監視設定を更新しました") : message
-        if ok { watchEditingID = nil }
-        refreshWatches()
+    }
+
+    private func updateWatch(_ mutation: WatchMutation, message: String, onSuccess: @escaping () -> Void = {}) {
+        guard !updatingWatches else { return }
+        updatingWatches = true
+        Task { @MainActor in
+            defer { updatingWatches = false }
+            do {
+                try await NativeWatches.mutate(mutation)
+                watchStatus = message
+                onSuccess()
+            } catch { watchStatus = error.localizedDescription }
+            refreshWatches()
+        }
     }
 
     func editWatch(_ watch: NativeWatch) {
@@ -92,19 +89,16 @@ extension DesktopModel {
         watchInterval = String(watch.ir.schedule.every.dropLast())
         for step in watch.ir.steps {
             switch step {
-            case .call(let call): watchDevice = call.args.device
-            case .when(let condition):
+            case .probe(let call): watchDevice = call.args.device
+            case .condition(let condition):
                 watchThreshold = String(condition.when.right)
-                if let notification = condition.then.first { watchMessage = notification.args.message }
+                if let notification = condition.thenActions.first { watchMessage = notification.args.message }
             }
         }
     }
 
     func setWatch(_ watch: NativeWatch, enabled: Bool) {
-        let response = watch.id.withCString { enabled ? mikomai_watch_enable($0) : mikomai_watch_disable($0) }
-        let message = response.message.map { String(cString: $0) } ?? "更新できませんでした"
-        watchStatus = response.status == 0 ? (enabled ? "監視を有効にしました" : "監視を停止しました") : message
-        mikomai_result_free(response); refreshWatches()
+        updateWatch(.setEnabled(id: watch.id, enabled: enabled), message: enabled ? "監視を有効にしました" : "監視を停止しました")
     }
 
     func runWatch(_ watch: NativeWatch) {
@@ -114,7 +108,8 @@ extension DesktopModel {
     }
 
     func deleteWatch(_ watch: NativeWatch) {
-        let response = watch.id.withCString { mikomai_watch_delete($0) }
-        watchStatus = Self.consumeRust(response); refreshWatches()
+        updateWatch(.delete(id: watch.id), message: "監視を削除しました") {
+            if self.watchEditingID == watch.id { self.watchEditingID = nil }
+        }
     }
 }

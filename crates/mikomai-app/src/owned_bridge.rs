@@ -60,12 +60,6 @@ pub fn invoke(
                 context,
             ),
             "mikomai_watch_stop" => crate::mikomai_watch_stop(),
-            "mikomai_watch_list" => crate::mikomai_watch_list(),
-            "mikomai_watch_create" => crate::mikomai_watch_create(p(0)),
-            "mikomai_watch_update" => crate::mikomai_watch_update(p(0), p(1)),
-            "mikomai_watch_enable" => crate::mikomai_watch_enable(p(0)),
-            "mikomai_watch_disable" => crate::mikomai_watch_disable(p(0)),
-            "mikomai_watch_delete" => crate::mikomai_watch_delete(p(0)),
             "mikomai_watch_run_now" => crate::mikomai_watch_run_now(p(0)),
             "mikomai_assistant_chat_streaming" => crate::mikomai_assistant_chat_streaming(
                 p(0),

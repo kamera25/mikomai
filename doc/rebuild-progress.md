@@ -816,3 +816,48 @@ SwiftのApplication Support / watches.jsonパス生成とフォルダ作成、�
 - ログ: `/tmp/mikomai-watch-store-*`。
 - **未完了**: 監視Command/Queryと通知の型付け、チャット旧API、CLI native query、
   内部エラー型、port/合成ルート、Windows共有ストア/配布/UI等。
+
+### 監視設定の型付きCommand / Query / 更新イベント（A1 / A3 / C1、部分実装）
+
+監視プログラム・定義・履歴・通知の型とIR検証をmikomai-core::watchへ移した。
+アダプターはこれを再公開し、スケジュール実行と保存の責務を保持する。
+UniFFIにWatchProgram / WatchStep、状態・比較enum、定義・履歴・通知recordを追加し、
+複数の観測/条件/通知を含む現行IRを保持する。UUID/日時は境界の表示recordでは文字列。
+
+MutateWatch Command（作成・更新・有効化/無効化・削除）とLoadWatches Queryを追加した。
+不正UUID・監視名・IRはタスク登録前にInvalidInputとして拒否する。
+変更は共通タスク経路で実行し、WatchChanged / WatchChangeRecordをjournalへ保存する。
+削除結果はIDとdefinition=None、他の変更は更新した定義を返す。
+Snapshot.resultに設定JSONを返さない。Queryは稼働中のcacheではなくwatches正本を読み、
+不正保存データをStorageとして拒否する。停止中にも一覧を取得できる。
+
+Swiftは型付きNativeWatchesで作成/更新の完了を待ち、更新結果イベントとQueryの
+recordを利用する。手書きのNativeWatch Codable/IR decoderと設定作成用JSON辞書を削除。
+更新中は作成/行操作を抑止し、完了後に一覧を再読込する。遅れて完了した更新/削除が
+別の編集対象を閉じないようIDを比較する。利用されていない通知boxの接続cacheも削除。
+旧list/create/update/enable/disable/delete Rust入口、owned_bridgeケース、Swift wrapperを
+削除した。開始・停止・即時実行と通知は利用中であり、次の移行対象として残す。
+
+- **合格**: workspace全targets check。Rust250試験
+  （core152 / app92 / CLI6、app ignored9）と監視アダプター7試験。
+  型付きCommand経由の作成・更新・切替・削除、登録前入力拒否、未起動時の失敗、
+  同一Serviceでの並行作成、別Serviceでの定義/タスクjournal再読込、正本形状の
+  エラー分類を確認。既存の模擬callbackによるCPU観測・通知・停止/再起動試験も
+  作成/取得を新経路へ移して合格した。最終の監視関連2試験も再確認した。
+- **合格**: Swiftアプリbuild、監視実サービス契約/既存TaskContractの2試験。
+  C#監視実サービス契約と既存契約も合格。複数通知を持つプログラム、状態enum、
+  日本語/改行、入力エラー、全変更を確認。共通fixtureで通知履歴・日時・最終エラー・
+  比較enum・削除時nullable定義がSwift/C#へ変換されることを確認。
+- 定期実行の機器callbackは模擬であり、今回実Netmiko CPU取得や画面の
+  目視/クリックを検証したものではない。foreign契約のCRUDでは実機観測を行わない。
+- 同一Service内の並行作成と別Serviceからの読込を検証したが、複数Serviceが
+  独立したwatch scheduler/cacheを持つ場合の同時更新・二重実行防止は未完了。
+  canonical watch mutation/所有権を次の監視runtime移行で扱う。
+- **合格**: 最終変更後の必須F220実モデルJSONL453行を全行解析。
+  単一task ID・連続seq・llm_request/response・最終status0、Access/Trunkと
+  対応資料の出典、内部指示の露出なしを確認。監視経路はこの質問CLIでは通らず、
+  上記の変更別試験で確認した。Markdown fallbackの既存回答品質問題は未解決。
+- 削除した6種の入口と接続cacheの製品/試験参照は0件。
+- ログ: `/tmp/mikomai-watch-typed-*`。
+- **未完了**: 監視開始/停止/即時実行/通知の旧API、チャット旧API、CLI native query、
+  内部エラー型、port/合成ルート、Windows共有ストア/配布/UI等。

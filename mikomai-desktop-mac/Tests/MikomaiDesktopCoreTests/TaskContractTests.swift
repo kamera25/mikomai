@@ -81,6 +81,17 @@ struct TaskContractTests {
         #expect(executions[0].diff == ["- hostname old", "+ hostname fixture"] && executions[0].verification == .configurationReadBack)
         #expect(executions[1].afterConfig == nil && executions[1].verification == .incomplete)
         #expect(executions[2].verification == .notRequired && executions[3].outcome == .cancelled)
+        let changes = payloadSnapshot.events.compactMap { event -> WatchChangeRecord? in
+            if case let .watchChange(change) = event.payload { return change }; return nil
+        }
+        #expect(changes.count == 2 && changes[1].definition == nil)
+        let savedWatch = try #require(changes[0].definition)
+        #expect(savedWatch.status == .disabled && savedWatch.name == "監視の記録")
+        #expect(savedWatch.lastRunAt != nil && savedWatch.lastError == "機器に接続できませんでした")
+        #expect(savedWatch.history.count == 2 && savedWatch.history[0].error == nil)
+        #expect(savedWatch.history[0].notifications[0].message == "CPU警告\n確認してください")
+        #expect(savedWatch.history[1].notifications.isEmpty && savedWatch.history[1].error == savedWatch.lastError)
+        if case let .condition(condition) = savedWatch.ir.steps[1] { #expect(condition.when.operator == .gte) } else { Issue.record("Missing watch condition") }
         let id=try service.submit(command:.contract(fixtureJson:fixture))
         let deadline=Date().addingTimeInterval(20)
         var snapshot=try service.taskSnapshot(taskId: id)
