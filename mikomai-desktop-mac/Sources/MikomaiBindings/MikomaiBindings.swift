@@ -891,7 +891,7 @@ public enum AppError: Swift.Error, Equatable, Hashable, Foundation.LocalizedErro
 
 
 
-    case Failure(message: String
+    case Failure(code: ErrorCode, retryable: Bool, userMessage: String
     )
 
 
@@ -923,7 +923,9 @@ public struct FfiConverterTypeAppError: FfiConverterRustBuffer {
 
 
         case 1: return .Failure(
-            message: try FfiConverterString.read(from: &buf)
+            code: try FfiConverterTypeErrorCode.read(from: &buf),
+            retryable: try FfiConverterBool.read(from: &buf),
+            userMessage: try FfiConverterString.read(from: &buf)
             )
 
          default: throw UniffiInternalError.unexpectedEnumCase
@@ -937,9 +939,11 @@ public struct FfiConverterTypeAppError: FfiConverterRustBuffer {
 
 
 
-        case let .Failure(message):
+        case let .Failure(code,retryable,userMessage):
             writeInt(&buf, Int32(1))
-            FfiConverterString.write(message, into: &buf)
+            FfiConverterTypeErrorCode.write(code, into: &buf)
+            FfiConverterBool.write(retryable, into: &buf)
+            FfiConverterString.write(userMessage, into: &buf)
 
         }
     }
@@ -1059,6 +1063,115 @@ public func FfiConverterTypeCommand_lift(_ buf: RustBuffer) throws -> Command {
 #endif
 public func FfiConverterTypeCommand_lower(_ value: Command) -> RustBuffer {
     return FfiConverterTypeCommand.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
+public enum ErrorCode: Equatable, Hashable {
+
+    case invalidInput
+    case notFound
+    case invalidState
+    case cancelled
+    case timeout
+    case unknown
+    case storage
+    case `internal`
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ErrorCode: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeErrorCode: FfiConverterRustBuffer {
+    typealias SwiftType = ErrorCode
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ErrorCode {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .invalidInput
+
+        case 2: return .notFound
+
+        case 3: return .invalidState
+
+        case 4: return .cancelled
+
+        case 5: return .timeout
+
+        case 6: return .unknown
+
+        case 7: return .storage
+
+        case 8: return .`internal`
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ErrorCode, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .invalidInput:
+            writeInt(&buf, Int32(1))
+
+
+        case .notFound:
+            writeInt(&buf, Int32(2))
+
+
+        case .invalidState:
+            writeInt(&buf, Int32(3))
+
+
+        case .cancelled:
+            writeInt(&buf, Int32(4))
+
+
+        case .timeout:
+            writeInt(&buf, Int32(5))
+
+
+        case .unknown:
+            writeInt(&buf, Int32(6))
+
+
+        case .storage:
+            writeInt(&buf, Int32(7))
+
+
+        case .`internal`:
+            writeInt(&buf, Int32(8))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeErrorCode_lift(_ buf: RustBuffer) throws -> ErrorCode {
+    return try FfiConverterTypeErrorCode.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeErrorCode_lower(_ value: ErrorCode) -> RustBuffer {
+    return FfiConverterTypeErrorCode.lower(value)
 }
 
 

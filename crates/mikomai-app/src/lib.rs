@@ -17,6 +17,7 @@ mod callback_transport;
 mod chat;
 mod debug_trace;
 mod device;
+pub mod error;
 mod llm_runtime;
 mod model;
 pub mod native_execution;

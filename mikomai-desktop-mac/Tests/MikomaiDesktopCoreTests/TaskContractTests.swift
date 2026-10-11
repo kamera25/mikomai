@@ -13,6 +13,14 @@ struct TaskContractTests {
         let fixture=try String(contentsOf:root.appendingPathComponent("contracts/fixtures/task-lifecycle.json"),encoding:.utf8)
         let expected=try JSONSerialization.jsonObject(with:Data(contentsOf:root.appendingPathComponent("contracts/fixtures/task-lifecycle.expected.json"))) as! [String:Any]
         let service=MikomaiService();let listener=Listener();service.subscribe(listener:listener)
+        do {
+            try service.cancel(taskId: "missing")
+            Issue.record("Missing task cancellation must fail")
+        } catch let AppError.Failure(code, retryable, userMessage) {
+            #expect(code == .notFound)
+            #expect(!retryable)
+            #expect(!userMessage.isEmpty)
+        }
         let id=try service.submit(command:.contract(fixtureJson:fixture))
         let deadline=Date().addingTimeInterval(20)
         var snapshot=try service.query(query:.task(taskId:id))

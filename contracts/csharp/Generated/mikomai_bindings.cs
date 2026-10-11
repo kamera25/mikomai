@@ -2127,14 +2127,24 @@ internal class AppException: UniffiException {
 
     public class Failure : AppException {
         // Members
-        public string @message;
+        public ErrorCode @code;
+        public bool @retryable;
+        public string @userMessage;
 
         // Constructor
         public Failure(
-                string @message) : base(
-                "@message" + "=" + @message) {
+                ErrorCode @code,
+                bool @retryable,
+                string @userMessage) : base(
+                "@code" + "=" + @code+ ", " +
+                "@retryable" + "=" + @retryable+ ", " +
+                "@userMessage" + "=" + @userMessage) {
 
-            this.@message = @message;
+            this.@code = @code;
+
+            this.@retryable = @retryable;
+
+            this.@userMessage = @userMessage;
         }
     }
 
@@ -2150,6 +2160,8 @@ class FfiConverterTypeAppError : FfiConverterRustBuffer<AppException>, CallStatu
         switch (value) {
             case 1:
                 return new AppException.Failure(
+                    FfiConverterTypeErrorCode.INSTANCE.Read(stream),
+                    FfiConverterBoolean.INSTANCE.Read(stream),
                     FfiConverterString.INSTANCE.Read(stream));
             default:
                 throw new InternalException(String.Format("invalid error value '{0}' in FfiConverterTypeAppError.Read()", value));
@@ -2161,7 +2173,9 @@ class FfiConverterTypeAppError : FfiConverterRustBuffer<AppException>, CallStatu
 
             case AppException.Failure variant_value:
                 return 4
-                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.@message);
+                    + FfiConverterTypeErrorCode.INSTANCE.AllocationSize(variant_value.@code)
+                    + FfiConverterBoolean.INSTANCE.AllocationSize(variant_value.@retryable)
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.@userMessage);
             default:
                 throw new InternalException(String.Format("invalid error value '{0}' in FfiConverterTypeAppError.AllocationSize()", value));
         }
@@ -2171,7 +2185,9 @@ class FfiConverterTypeAppError : FfiConverterRustBuffer<AppException>, CallStatu
         switch (value) {
             case AppException.Failure variant_value:
                 stream.WriteInt(1);
-                FfiConverterString.INSTANCE.Write(variant_value.@message, stream);
+                FfiConverterTypeErrorCode.INSTANCE.Write(variant_value.@code, stream);
+                FfiConverterBoolean.INSTANCE.Write(variant_value.@retryable, stream);
+                FfiConverterString.INSTANCE.Write(variant_value.@userMessage, stream);
                 break;
             default:
                 throw new InternalException(String.Format("invalid error value '{0}' in FfiConverterTypeAppError.Write()", value));
@@ -2307,6 +2323,60 @@ class FfiConverterTypeCommand : FfiConverterRustBuffer<Command>{
                 break;
             default:
                 throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeCommand.Write()", value));
+        }
+    }
+}
+
+
+
+
+
+
+
+internal enum ErrorCode: int {
+    InvalidInput,
+    NotFound,
+    InvalidState,
+    Cancelled,
+    Timeout,
+    Unknown,
+    Storage,
+    Internal
+}
+
+class FfiConverterTypeErrorCode: FfiConverterRustBuffer<ErrorCode> {
+    public static FfiConverterTypeErrorCode INSTANCE = new FfiConverterTypeErrorCode();
+
+    public override ErrorCode Read(BigEndianStream stream) {
+        var value = stream.ReadInt();
+        switch (value) {
+            case 1: return ErrorCode.InvalidInput;
+            case 2: return ErrorCode.NotFound;
+            case 3: return ErrorCode.InvalidState;
+            case 4: return ErrorCode.Cancelled;
+            case 5: return ErrorCode.Timeout;
+            case 6: return ErrorCode.Unknown;
+            case 7: return ErrorCode.Storage;
+            case 8: return ErrorCode.Internal;
+            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeErrorCode.Read()", value));
+        }
+    }
+
+    public override int AllocationSize(ErrorCode value) {
+        return 4;
+    }
+
+    public override void Write(ErrorCode value, BigEndianStream stream) {
+        switch (value) {
+            case ErrorCode.InvalidInput: stream.WriteInt(1); break;
+            case ErrorCode.NotFound: stream.WriteInt(2); break;
+            case ErrorCode.InvalidState: stream.WriteInt(3); break;
+            case ErrorCode.Cancelled: stream.WriteInt(4); break;
+            case ErrorCode.Timeout: stream.WriteInt(5); break;
+            case ErrorCode.Unknown: stream.WriteInt(6); break;
+            case ErrorCode.Storage: stream.WriteInt(7); break;
+            case ErrorCode.Internal: stream.WriteInt(8); break;
+            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeErrorCode.Write()", value));
         }
     }
 }

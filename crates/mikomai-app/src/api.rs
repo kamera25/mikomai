@@ -1,4 +1,5 @@
 //! Synchronous submission/query/cancellation with ordered recoverable events.
+use crate::error::AppError;
 use crate::scheduling::TaskScheduler;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -163,20 +164,25 @@ impl Engine {
     pub fn subscribe(&self, listener: Arc<dyn EventListener>) {
         self.listeners.lock().unwrap().push(listener);
     }
-    pub fn query(&self, id: &str) -> Result<Snapshot, String> {
+    pub fn query(&self, id: &str) -> Result<Snapshot, AppError> {
         if let Some(task) = self
             .tasks
             .lock()
-            .map_err(|_| "task state unavailable")?
+            .map_err(|_| AppError::internal("task state unavailable"))?
             .get(id)
         {
             return Ok(task.snapshot.clone());
         }
-        let value = crate::shared_service()
-            .load_document("tasks")?
-            .ok_or("task not found")?;
-        serde_json::from_value(value["scheduled"][id].clone())
-            .map_err(|_| "task not found or malformed".into())
+        let document = crate::shared_service()
+            .load_document("tasks")
+            .map_err(AppError::storage)?
+            .ok_or_else(|| AppError::not_found("task not found"))?;
+        let value = document
+            .get("scheduled")
+            .and_then(|tasks| tasks.get(id))
+            .ok_or_else(|| AppError::not_found("task not found"))?;
+        serde_json::from_value(value.clone())
+            .map_err(|e| AppError::storage(format!("invalid task snapshot: {e}")))
     }
     fn event(&self, id: &str, kind: &str, payload: String) -> Result<(), String> {
         let event = {
@@ -240,13 +246,16 @@ impl Engine {
         }
         Ok(())
     }
-    pub fn submit(self: &Arc<Self>, command: Command) -> Result<String, String> {
+    pub fn submit(self: &Arc<Self>, command: Command) -> Result<String, AppError> {
+        let runtime = crate::shared_service()
+            .runtime()
+            .map_err(AppError::internal)?;
         let id = uuid::Uuid::new_v4().to_string();
         let (sender, receiver) = watch::channel(false);
         let (resume, _) = watch::channel(0);
         self.tasks
             .lock()
-            .map_err(|_| "task state unavailable")?
+            .map_err(|_| AppError::internal("task state unavailable"))?
             .insert(
                 id.clone(),
                 Task {
@@ -263,11 +272,11 @@ impl Engine {
             );
         if let Err(error) = self.event(&id, "queued", String::new()) {
             self.tasks.lock().unwrap().remove(&id);
-            return Err(error);
+            return Err(AppError::storage(error));
         }
         let engine = self.clone();
         let task_id = id.clone();
-        crate::shared_service().runtime()?.spawn(async move {
+        runtime.spawn(async move {
             let result = engine.run(&task_id, command, receiver.clone()).await;
             let (state, text) = match result {
                 Ok((state, text)) => (state, text),
@@ -290,11 +299,18 @@ impl Engine {
         });
         Ok(id)
     }
-    pub fn resume(&self, id: &str) -> Result<(), String> {
-        let tasks = self.tasks.lock().map_err(|_| "task state unavailable")?;
-        let task = tasks.get(id).ok_or("task not found")?;
+    pub fn resume(&self, id: &str) -> Result<(), AppError> {
+        let tasks = self
+            .tasks
+            .lock()
+            .map_err(|_| AppError::internal("task state unavailable"))?;
+        let task = tasks
+            .get(id)
+            .ok_or_else(|| AppError::not_found("task not found"))?;
         if task.snapshot.state != TaskState::AwaitingUser {
-            return Err("task is not waiting for a lock decision".into());
+            return Err(AppError::invalid_state(
+                "task is not waiting for a lock decision",
+            ));
         }
         task.resume.send_modify(|generation| *generation += 1);
         Ok(())
@@ -356,15 +372,20 @@ impl Engine {
             }
         }
     }
-    pub fn cancel(&self, id: &str) -> Result<(), String> {
-        self.tasks
+    pub fn cancel(&self, id: &str) -> Result<(), AppError> {
+        let tasks = self
+            .tasks
             .lock()
-            .map_err(|_| "task state unavailable")?
+            .map_err(|_| AppError::internal("task state unavailable"))?;
+        let task = tasks
             .get(id)
-            .ok_or("task not found")?
-            .cancel
+            .ok_or_else(|| AppError::not_found("task not found"))?;
+        if task.snapshot.state.is_terminal() {
+            return Err(AppError::invalid_state("task has ended"));
+        }
+        task.cancel
             .send(true)
-            .map_err(|_| "task has ended".into())
+            .map_err(|_| AppError::invalid_state("task has ended"))
     }
     async fn run(
         self: &Arc<Self>,
@@ -590,6 +611,49 @@ pub(crate) fn current_task_slot() -> Option<Slot> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn public_failures_expose_codes_without_classifying_messages() {
+        use crate::error::ErrorCode;
+        let engine = Engine::default();
+        let missing = engine.cancel("missing").unwrap_err();
+        assert_eq!(missing.code, ErrorCode::NotFound);
+        assert!(!missing.retryable);
+        assert_eq!(
+            engine.resume("missing").unwrap_err().code,
+            ErrorCode::NotFound
+        );
+        let (cancel, _receiver) = watch::channel(false);
+        let (resume, _) = watch::channel(0);
+        engine.tasks.lock().unwrap().insert(
+            "finished".into(),
+            Task {
+                snapshot: Snapshot {
+                    task_id: "finished".into(),
+                    state: TaskState::Unknown,
+                    seq: 0,
+                    result: "sent but unconfirmed".into(),
+                    events: vec![],
+                },
+                cancel,
+                resume,
+            },
+        );
+        assert_eq!(
+            engine.cancel("finished").unwrap_err().code,
+            ErrorCode::InvalidState
+        );
+        assert_eq!(
+            engine.resume("finished").unwrap_err().code,
+            ErrorCode::InvalidState
+        );
+        let changed_message = AppError::not_found("タスクが見つかりません");
+        assert_eq!(changed_message.code, missing.code);
+        assert_eq!(
+            serde_json::from_str::<AppError>(&serde_json::to_string(&changed_message).unwrap())
+                .unwrap(),
+            changed_message
+        );
+    }
     #[test]
     fn journal_states_round_trip_and_reject_unknown_values() {
         for state in [

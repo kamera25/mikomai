@@ -30,20 +30,52 @@ pub fn legacy_invoke(
         Err(text) => LegacyResult { status: 1, text },
     }
 }
+#[derive(Debug, uniffi::Enum)]
+pub enum ErrorCode {
+    InvalidInput,
+    NotFound,
+    InvalidState,
+    Cancelled,
+    Timeout,
+    Unknown,
+    Storage,
+    Internal,
+}
 #[derive(Debug, uniffi::Error)]
 pub enum AppError {
-    Failure { message: String },
+    Failure {
+        code: ErrorCode,
+        retryable: bool,
+        user_message: String,
+    },
 }
 impl std::fmt::Display for AppError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Failure { message } => write!(f, "{message}"),
+            Self::Failure { user_message, .. } => f.write_str(user_message),
         }
     }
 }
 impl std::error::Error for AppError {}
-fn failure(message: String) -> AppError {
-    AppError::Failure { message }
+impl From<mikomai_app::error::AppError> for AppError {
+    fn from(error: mikomai_app::error::AppError) -> Self {
+        use mikomai_app::error::ErrorCode as E;
+        let code = match error.code {
+            E::InvalidInput => ErrorCode::InvalidInput,
+            E::NotFound => ErrorCode::NotFound,
+            E::InvalidState => ErrorCode::InvalidState,
+            E::Cancelled => ErrorCode::Cancelled,
+            E::Timeout => ErrorCode::Timeout,
+            E::Unknown => ErrorCode::Unknown,
+            E::Storage => ErrorCode::Storage,
+            E::Internal => ErrorCode::Internal,
+        };
+        Self::Failure {
+            code,
+            retryable: error.retryable,
+            user_message: error.user_message,
+        }
+    }
 }
 #[derive(uniffi::Enum)]
 pub enum Command {
@@ -184,11 +216,11 @@ impl MikomaiService {
             }
             Command::Contract { fixture_json } => C::Contract { fixture_json },
         };
-        self.engine.submit(command).map_err(failure)
+        self.engine.submit(command).map_err(AppError::from)
     }
     pub fn query(&self, query: Query) -> Result<Snapshot, AppError> {
         let Query::Task { task_id } = query;
-        let s = self.engine.query(&task_id).map_err(failure)?;
+        let s = self.engine.query(&task_id).map_err(AppError::from)?;
         Ok(Snapshot {
             task_id: s.task_id,
             state: s.state.into(),
@@ -198,10 +230,10 @@ impl MikomaiService {
         })
     }
     pub fn cancel(&self, task_id: String) -> Result<(), AppError> {
-        self.engine.cancel(&task_id).map_err(failure)
+        self.engine.cancel(&task_id).map_err(AppError::from)
     }
     pub fn resume(&self, task_id: String) -> Result<(), AppError> {
-        self.engine.resume(&task_id).map_err(failure)
+        self.engine.resume(&task_id).map_err(AppError::from)
     }
     pub fn subscribe(&self, listener: Box<dyn EventListener>) {
         self.engine.subscribe(Arc::new(Sink(Arc::from(listener))));

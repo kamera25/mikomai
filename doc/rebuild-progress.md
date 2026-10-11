@@ -40,3 +40,20 @@ CLIのモデル未設定経路はMarkdown検索。LLM・実機・UI操作の成�
   無関係なCisco資料と資料中の内部向け抽出説明を表示する。
   既存経路の問題として記録し、回答品質・LLM検証の合格に含めない。
 - **未検証**: 実機接続、GUI画面操作、Windows実行。
+
+### 公開APIのエラー型
+
+`query/submit/cancel/resume` は `AppError { code, retryable, user_message }`
+を返す。UniFFIにも同じErrorCodeを公開し、表示文言から分類しない。
+NotFound / InvalidState / Storage / Internalを発生箇所で分類。
+Cancelled / Timeout / Unknown / InvalidInputのコードも定義するが、
+旧実行系のStringエラーからの移行は未完了（D1全体の完了とはしない）。
+保存失敗は自動再試行不可。終端状態のcancelはInvalidState。
+Runtime初期化失敗時にはqueuedタスクを登録しない。
+
+- **合格**: Rustの不存在・終端状態のcancel/resume・文言変更時のcode保持。
+- **合格**: Swift / C#も不存在cancelでNotFound、retryable=false、非空messageを確認。
+  `/tmp/mikomai-test-rebuild-errors` の3言語fixture結果は既存契約と一致。
+- **合格（形式・実行）**: `/tmp/mikomai-rebuild-error.jsonl` 全7行を解析し、
+  入力・agent_event・連番・最終status=0を確認（CLI終了コード0）。
+- 回答品質の既存問題、LLM・実機・Windows未検証は前項と同じ。

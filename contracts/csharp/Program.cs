@@ -14,6 +14,11 @@ static class Program {
         bool serve=args[0]=="--serve"; if(serve) args=args.Skip(1).ToArray();
         using var service = new MikomaiService();
         var listener = new Listener(); service.Subscribe(listener);
+        try { service.Cancel("missing"); throw new Exception("Missing task cancellation must fail"); }
+        catch (AppException.Failure error) {
+            if (error.code!=ErrorCode.NotFound || error.retryable || String.IsNullOrEmpty(error.userMessage))
+                throw new Exception("typed error contract mismatch");
+        }
         var id = service.Submit(new Command.Contract(File.ReadAllText(args[0])));
         var deadline = DateTime.UtcNow.AddSeconds(20);
         Snapshot snapshot;
