@@ -4,22 +4,11 @@ use mikomai_llm::{
 };
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    mpsc,
+    mpsc, Arc,
 };
 use std::thread::{self, JoinHandle};
 
 pub const CONTEXT_WINDOW: u32 = 4096;
-static CANCELLED: AtomicBool = AtomicBool::new(false);
-
-/// Stop queued generation and discard an in-flight response when it finishes.
-/// The minimal native ABI does not interrupt Foundation Models mid-generation.
-pub fn cancel() {
-    CANCELLED.store(true, Ordering::Relaxed);
-}
-pub fn reset_cancellation() {
-    CANCELLED.store(false, Ordering::Relaxed);
-}
-
 type Reply = mpsc::Sender<Result<String, String>>;
 struct Request {
     prompt: String,
@@ -32,7 +21,7 @@ struct Worker {
 }
 
 impl Worker {
-    fn new(instructions: String) -> Result<Self, String> {
+    fn new(instructions: String, cancelled: Arc<AtomicBool>) -> Result<Self, String> {
         let (sender, receiver) = mpsc::channel::<Request>();
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let thread = thread::Builder::new()
@@ -50,11 +39,12 @@ impl Worker {
                     return;
                 }
                 for request in receiver {
-                    let result = if CANCELLED.load(Ordering::Relaxed) {
+                    let result = if cancelled.load(Ordering::Relaxed) {
                         Err("生成を停止しました。".into())
                     } else {
-                        let result = session.respond_structured(&request.prompt, request.schema.as_deref());
-                        if CANCELLED.load(Ordering::Relaxed) {
+                        let result =
+                            session.respond_structured(&request.prompt, request.schema.as_deref());
+                        if cancelled.load(Ordering::Relaxed) {
                             Err("生成を停止しました。".into())
                         } else {
                             result
@@ -112,6 +102,7 @@ impl Drop for Worker {
 /// returned by respond/complete. A new instance starts a new conversation.
 pub struct AppleFoundationModel {
     worker: Result<Worker, String>,
+    cancelled: Arc<AtomicBool>,
 }
 /// Compatibility name used by existing Mikomai callers.
 pub type AppleInference = AppleFoundationModel;
@@ -119,19 +110,40 @@ pub type AppleInference = AppleFoundationModel;
 impl AppleFoundationModel {
     /// Initialize a native session with system instructions, or return its error.
     pub fn new(instructions: &str) -> Result<Self, String> {
+        Self::with_cancellation(instructions, Arc::new(AtomicBool::new(false)))
+    }
+
+    /// Share a service cancellation signal across its independent native sessions.
+    pub fn with_cancellation(
+        instructions: &str,
+        cancelled: Arc<AtomicBool>,
+    ) -> Result<Self, String> {
         Ok(Self {
-            worker: Ok(Worker::new(instructions.to_owned())?),
+            worker: Ok(Worker::new(instructions.to_owned(), cancelled.clone())?),
+            cancelled,
         })
+    }
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+    pub fn reset_cancellation(&self) {
+        self.cancelled.store(false, Ordering::Relaxed);
     }
 
     pub fn respond(&self, prompt: &str) -> Result<String, String> {
-        self.worker.as_ref().map_err(Clone::clone)?.respond(prompt, None)
+        self.worker
+            .as_ref()
+            .map_err(Clone::clone)?
+            .respond(prompt, None)
     }
 
     /// Generate typed JSON through Foundation Models guided generation.
     /// A fresh backend/session should be used for each independent selection.
     pub fn respond_structured(&self, prompt: &str, schema: &str) -> Result<String, String> {
-        self.worker.as_ref().map_err(Clone::clone)?.respond(prompt, Some(schema))
+        self.worker
+            .as_ref()
+            .map_err(Clone::clone)?
+            .respond(prompt, Some(schema))
     }
 
     /// Keep existing callers compiling; Foundation Models enforces the actual
@@ -152,8 +164,10 @@ impl AppleFoundationModel {
 }
 impl Default for AppleFoundationModel {
     fn default() -> Self {
+        let cancelled = Arc::new(AtomicBool::new(false));
         Self {
-            worker: Worker::new(String::new()),
+            worker: Worker::new(String::new(), cancelled.clone()),
+            cancelled,
         }
     }
 }
@@ -180,13 +194,29 @@ impl InferencePort for AppleFoundationModel {
         }
     }
     fn cancel(&self) {
-        cancel();
+        AppleFoundationModel::cancel(self);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn independent_sessions_do_not_cancel_each_other() {
+        let first = AppleFoundationModel {
+            worker: Err("unavailable".into()),
+            cancelled: Arc::default(),
+        };
+        let second = AppleFoundationModel {
+            worker: Err("unavailable".into()),
+            cancelled: Arc::default(),
+        };
+        InferencePort::cancel(&first);
+        assert!(first.cancelled.load(Ordering::Relaxed));
+        assert!(!second.cancelled.load(Ordering::Relaxed));
+        first.reset_cancellation();
+        assert!(!first.cancelled.load(Ordering::Relaxed));
+    }
     #[test]
     fn implements_existing_send_sync_port() {
         fn assert_port<T: InferencePort>() {}

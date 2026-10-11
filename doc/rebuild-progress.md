@@ -9,8 +9,10 @@
 - D1 / A3: 状態・エラー・イベント・入力DTOの型付け。
   - タスク状態: `TaskState` をRust / UniFFI / Swift / C#に導入。
     保存・CLIのsnake_case状態名は維持。不正な保存状態は復元時に拒否。
-  - **未完了**: エラー型、イベントkind/payload、Chat入力のRecord化。
-- B1 / B2 / B3: サービス所有の状態、明示的TaskContext、並列テスト。未着手。
+  - 公開APIのエラー型を導入（旧実行系のStringエラーは移行途中）。
+  - **未完了**: エラー型の全層適用、イベントkind/payload、Chat入力のRecord化。
+- B1 / B2 / B3: TaskContextの境界伝播・推論状態のインスタンス化を実施。
+  Service / Engineの互換singleton撤去、callback引数化、全テストの環境分離は未完了。
 - A1 / A2 / A4 / A5: 旧ABI・文字列RPCの撤去、Paths/HostNetwork、エラーコード分岐。未着手。
 - C1–C4: ポートと合成ルート、依存整理。未着手。
 - E1 / E2 / G1: OS別ブローカー、SurrealDB正本化、Windows CI。未着手。
@@ -77,3 +79,39 @@ Runtime初期化失敗時にはqueuedタスクを登録しない。
   callback自体へのContext引数化、全テストの環境依存撤去（B3）。
   LLMキャンセルの実モデル検証、実機・Windows検証は未実施。
   debug_traceの同期C callback用thread_localはまだ残る。
+
+### 推論状態のインスタンス化（B1 / F3）
+
+llama.cppのMODEL_PATH / INFERENCE_CONFIG / LAST_STATS / VISION_CONFIG /
+CANCEL_INFERENCEと固定WORKERを撤去。`LocalInference` が設定・キャンセル・
+モデルパス・統計・Vision・専用ワーカーを所有し、Serviceが保持する。
+Cloneは同じ推論インスタンスを共有し、Defaultは独立したインスタンスを作る。
+モデル解放用のunloadと、最後の所有者のDropによるワーカー終了・joinを追加。
+推論例と実モデルcanonicalization試験もインスタンス経由に切替。
+Apple側のstatic CANCELLEDも撤去し、セッション/Serviceのキャンセル信号を使う。
+
+llama.cppのライブラリ自体はプロセス内で一度しか初期化できない。
+`NativeLifetime` はその初期化と終了順序だけを管理する。モデル・設定・
+キャンセル・KVキャッシュは保持しない。終了時は弱参照から生存ワーカーを
+終了させ、モデルとcontextを解放してからライブラリを終了する
+（モデル初期化後にatexitを登録し、MetalのC++静的デストラクタより先に実行）。
+このライブラリ寿命管理はService / Engineの互換singletonとは区別する。
+
+- **合格**: ワークスペース全ターゲットの型検査。
+- **合格**: llama.cpp単体10件（設定・Vision・キャンセル・統計分離、Drop/join含む）。
+- **合格**: Apple単体5件（1件は実モデル環境が必要でignore）。
+- **合格**: アプリ64件、5件ignore。まだ既存の環境ロックと直列実行を使用。
+- **合格**: `/tmp/mikomai-owned-real.log` の実GGUFモデル試験。
+  未ロードインスタンスは別モデルを参照せず、別インスタンスのcancelが波及せず、
+  設定と統計が分離し、unload後に別インスタンスへロードできる。
+- **合格**: `/tmp/mikomai-owned-vision.log` の実画像2試験。
+  赤/青画像の回答と大画像の非クラッシュを確認。大画像TFTP試験は転送実行の証明ではない。
+- **合格**: `/tmp/mikomai-test-rebuild-owned-llm-contracts` のSwift / C# / CLI契約。
+- **合格**: 実モデルCLI終了コード0、JSONL全453行の連番と内部推論、
+  最終status=0。回答のAccess/Trunk設定と出典をF220資料と照合。
+  `/tmp/mikomai-rebuild-owned-llm-model.jsonl` / `.stderr`。
+- **合格（形式・実行）**: モデル未設定CLIのJSONL全7行・内部処理・最終status=0。
+  `/tmp/mikomai-rebuild-owned-llm-markdown.jsonl` / `.stderr`。
+  この経路の既存回答品質問題は未解決。
+- **未完了**: Service / Engine共有互換経路の撤去と各呼出元への明示的ハンドル化。
+  Windows実行、Apple実モデル回答、GUI画面操作、実機は未検証。

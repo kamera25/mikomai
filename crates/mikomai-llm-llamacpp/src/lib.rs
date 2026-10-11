@@ -22,39 +22,68 @@ struct LoadedModel {
     gpu_layers: u32,
 }
 
-static MODEL_PATH: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
-pub static CANCEL_INFERENCE: AtomicBool = AtomicBool::new(false);
 struct InferenceConfig {
     temperature: f32,
     repetition_penalty: f32,
     n_ctx: u32,
     max_new_tokens: u32,
 }
-
-static INFERENCE_CONFIG: OnceLock<Mutex<InferenceConfig>> = OnceLock::new();
-
-fn inference_config_slot() -> &'static Mutex<InferenceConfig> {
-    INFERENCE_CONFIG.get_or_init(|| {
-        Mutex::new(InferenceConfig {
+impl Default for InferenceConfig {
+    fn default() -> Self {
+        Self {
             temperature: 0.2,
             repetition_penalty: 1.1,
             n_ctx: 8192,
             max_new_tokens: 2048,
-        })
-    })
-}
-
-fn model_path_slot() -> &'static Mutex<Option<PathBuf>> {
-    MODEL_PATH.get_or_init(|| Mutex::new(None))
-}
-pub fn load(path: &Path) -> Result<String, String> {
-    if !path.is_file() {
-        return Err(format!("model file does not exist: {}", path.display()));
+        }
     }
-    if path.extension().and_then(|v| v.to_str()) != Some("gguf") {
-        return Err("model must be a .gguf file".into());
+}
+#[derive(Default)]
+struct InferenceState {
+    model_path: Mutex<Option<PathBuf>>,
+    config: Mutex<InferenceConfig>,
+    last_stats: Mutex<InferenceStats>,
+    vision: Mutex<Option<PathBuf>>,
+    cancelled: AtomicBool,
+}
+/// A model, configuration, cancellation signal and native worker owned by one service.
+#[derive(Clone, Default)]
+pub struct LocalInference {
+    state: Arc<InferenceState>,
+    worker: Arc<OnceLock<Result<Arc<runtime::Worker>, String>>>,
+}
+impl LocalInference {
+    fn worker(&self) -> Result<&Arc<runtime::Worker>, String> {
+        self.worker
+            .get_or_init(|| runtime::Worker::new(self.state.clone()))
+            .as_ref()
+            .map_err(Clone::clone)
     }
-    runtime::load(path)
+    pub fn cancellation_flag(&self) -> &AtomicBool {
+        &self.state.cancelled
+    }
+    pub fn cancel(&self) {
+        self.state.cancelled.store(true, Ordering::Relaxed);
+    }
+    pub fn reset_cancellation(&self) {
+        self.state.cancelled.store(false, Ordering::Relaxed);
+    }
+    pub fn load(&self, path: &Path) -> Result<String, String> {
+        if !path.is_file() {
+            return Err(format!("model file does not exist: {}", path.display()));
+        }
+        if path.extension().and_then(|v| v.to_str()) != Some("gguf") {
+            return Err("model must be a .gguf file".into());
+        }
+        self.worker()?.load(path)
+    }
+    pub fn unload(&self) -> Result<(), String> {
+        self.cancel();
+        if let Some(worker) = self.worker.get() {
+            worker.as_ref().map_err(Clone::clone)?.unload()?;
+        }
+        Ok(())
+    }
 }
 
 fn gpu_layers(explicit: Option<&str>, supported: bool) -> Result<u32, String> {
@@ -69,57 +98,69 @@ fn gpu_layers(explicit: Option<&str>, supported: bool) -> Result<u32, String> {
     }
 }
 
-pub fn status() -> Result<String, String> {
-    let path = model_path_slot()
-        .lock()
-        .map_err(|_| "model state is unavailable".to_string())?;
-    Ok(path
-        .as_ref()
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_default())
-}
-pub fn set_params(
-    temperature: f32,
-    repetition_penalty: f32,
-    n_ctx: u32,
-    max_new_tokens: u32,
-) -> Result<String, String> {
-    let mut config = inference_config_slot()
-        .lock()
-        .map_err(|_| "inference config state unavailable".to_string())?;
-    if (0.0..=2.0).contains(&temperature) {
-        config.temperature = temperature;
+impl LocalInference {
+    pub fn status(&self) -> Result<String, String> {
+        let path = self
+            .state
+            .model_path
+            .lock()
+            .map_err(|_| "model state is unavailable".to_string())?;
+        Ok(path
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default())
     }
-    if (0.5..=2.0).contains(&repetition_penalty) {
-        config.repetition_penalty = repetition_penalty;
+    pub fn set_params(
+        &self,
+        temperature: f32,
+        repetition_penalty: f32,
+        n_ctx: u32,
+        max_new_tokens: u32,
+    ) -> Result<String, String> {
+        let mut config = self
+            .state
+            .config
+            .lock()
+            .map_err(|_| "inference config state unavailable".to_string())?;
+        if (0.0..=2.0).contains(&temperature) {
+            config.temperature = temperature;
+        }
+        if (0.5..=2.0).contains(&repetition_penalty) {
+            config.repetition_penalty = repetition_penalty;
+        }
+        if (512..=32768).contains(&n_ctx) {
+            config.n_ctx = n_ctx;
+        }
+        if (1..=8192).contains(&max_new_tokens) {
+            config.max_new_tokens = max_new_tokens;
+        }
+        Ok("推論パラメータを更新しました".into())
     }
-    if (512..=32768).contains(&n_ctx) {
-        config.n_ctx = n_ctx;
+    pub fn infer(&self, prompt: &str) -> Result<String, String> {
+        self.infer_streaming(prompt, |_, _| {})
     }
-    if (1..=8192).contains(&max_new_tokens) {
-        config.max_new_tokens = max_new_tokens;
-    }
-    Ok("推論パラメータを更新しました".into())
-}
-pub fn infer(prompt: &str) -> Result<String, String> {
-    infer_streaming(prompt, |_, _| {})
-}
 
-pub fn infer_streaming<F: FnMut(&str, bool)>(prompt: &str, on_token: F) -> Result<String, String> {
-    infer_inner(prompt, None, None, on_token)
-}
-/// Enforce the grammar at token sampling, independently of prompt compliance.
-pub fn infer_constrained(prompt: &str, grammar: &str) -> Result<String, String> {
-    infer_inner(prompt, None, Some(grammar), |_, _| {})
-}
+    pub fn infer_streaming<F: FnMut(&str, bool)>(
+        &self,
+        prompt: &str,
+        on_token: F,
+    ) -> Result<String, String> {
+        self.infer_inner(prompt, None, None, on_token)
+    }
+    /// Enforce the grammar at token sampling, independently of prompt compliance.
+    pub fn infer_constrained(&self, prompt: &str, grammar: &str) -> Result<String, String> {
+        self.infer_inner(prompt, None, Some(grammar), |_, _| {})
+    }
 
-fn infer_inner<F: FnMut(&str, bool)>(
-    prompt: &str,
-    vision: Option<&mikomai_core::vision::VisionRequest>,
-    grammar: Option<&str>,
-    on_token: F,
-) -> Result<String, String> {
-    runtime::infer(prompt, vision, grammar, on_token)
+    fn infer_inner<F: FnMut(&str, bool)>(
+        &self,
+        prompt: &str,
+        vision: Option<&mikomai_core::vision::VisionRequest>,
+        grammar: Option<&str>,
+        on_token: F,
+    ) -> Result<String, String> {
+        self.worker()?.infer(prompt, vision, grammar, on_token)
+    }
 }
 
 struct CachedContext<'a> {
@@ -137,14 +178,15 @@ pub struct InferenceStats {
     pub first_token_ms: f64,
     pub total_ms: f64,
 }
-static LAST_STATS: OnceLock<Mutex<InferenceStats>> = OnceLock::new();
-/// Diagnostics for the latest serialized inference; no prompts or token contents.
-pub fn inference_stats() -> InferenceStats {
-    LAST_STATS
-        .get_or_init(|| Mutex::new(InferenceStats::default()))
-        .lock()
-        .map(|v| v.clone())
-        .unwrap_or_default()
+impl LocalInference {
+    /// Diagnostics for this instance's latest inference; contains no prompt text.
+    pub fn inference_stats(&self) -> InferenceStats {
+        self.state
+            .last_stats
+            .lock()
+            .map(|value| value.clone())
+            .unwrap_or_default()
+    }
 }
 
 fn reusable_prefix(previous: &[LlamaToken], next: &[LlamaToken]) -> usize {
@@ -159,6 +201,7 @@ fn reusable_prefix(previous: &[LlamaToken], next: &[LlamaToken]) -> usize {
 }
 
 fn infer_loaded<'a, F: FnMut(&str, bool)>(
+    state: &InferenceState,
     loaded: &'a LoadedModel,
     cached: &mut Option<CachedContext<'a>>,
     prompt: &str,
@@ -168,7 +211,8 @@ fn infer_loaded<'a, F: FnMut(&str, bool)>(
 ) -> Result<String, String> {
     let started = std::time::Instant::now();
     let (temperature, repetition_penalty, n_ctx, max_new) = {
-        let config = inference_config_slot()
+        let config = state
+            .config
             .lock()
             .map(|g| {
                 (
@@ -294,7 +338,8 @@ fn infer_loaded<'a, F: FnMut(&str, bool)>(
             mtmd_default_marker, MtmdBitmap, MtmdContext, MtmdContextParams, MtmdInputText,
         };
         request.validate()?;
-        let projector = vision_config()
+        let projector = state
+            .vision
             .lock()
             .map_err(|_| "Vision設定を読み込めません".to_string())?
             .clone()
@@ -348,7 +393,7 @@ fn infer_loaded<'a, F: FnMut(&str, bool)>(
         }
         stats.prompt_tokens = positions as usize;
         stats.evaluated_tokens = positions as usize;
-        if CANCEL_INFERENCE.load(Ordering::Relaxed) {
+        if state.cancelled.load(Ordering::Relaxed) {
             return Err("画像解析を停止しました".into());
         }
         let image_batch = ctx.n_batch().min(ctx.n_ubatch()).min(512);
@@ -391,7 +436,7 @@ fn infer_loaded<'a, F: FnMut(&str, bool)>(
     let mut out = String::new();
     let mut pending_utf8 = Vec::new();
     for _ in 0..actual_max_new {
-        if CANCEL_INFERENCE.load(Ordering::Relaxed) {
+        if state.cancelled.load(Ordering::Relaxed) {
             if grammar.is_some() {
                 return Err("ARP canonicalization cancelled".into());
             }
@@ -460,43 +505,47 @@ fn infer_loaded<'a, F: FnMut(&str, bool)>(
     }
     stats.total_ms = started.elapsed().as_secs_f64() * 1000.0;
     logging::inference_stats(&stats);
-    if let Ok(mut last) = LAST_STATS
-        .get_or_init(|| Mutex::new(InferenceStats::default()))
-        .lock()
-    {
+    if let Ok(mut last) = state.last_stats.lock() {
         *last = stats;
     }
     Ok(out.trim().to_string())
 }
 
-static VISION_CONFIG: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
-fn vision_config() -> &'static Mutex<Option<PathBuf>> {
-    VISION_CONFIG.get_or_init(|| Mutex::new(None))
+impl LocalInference {
+    pub fn configure_vision(
+        &self,
+        enabled: bool,
+        projector: Option<&Path>,
+    ) -> Result<String, String> {
+        let mut config = self
+            .state
+            .vision
+            .lock()
+            .map_err(|_| "Vision設定を更新できません".to_string())?;
+        *config = None;
+        let path = if enabled {
+            let path = projector
+                .filter(|p| p.is_file())
+                .ok_or("対応するmmproj GGUFファイルを指定してください")?;
+            if path.extension().and_then(|s| s.to_str()) != Some("gguf") {
+                return Err("mmprojはGGUFファイルを指定してください".into());
+            }
+            Some(path.to_path_buf())
+        } else {
+            None
+        };
+        *config = path;
+        Ok("Vision設定を更新しました".into())
+    }
 }
-pub fn configure_vision(enabled: bool, projector: Option<&Path>) -> Result<String, String> {
-    let mut config = vision_config()
-        .lock()
-        .map_err(|_| "Vision設定を更新できません".to_string())?;
-    *config = None;
-    let path = if enabled {
-        let path = projector
-            .filter(|p| p.is_file())
-            .ok_or("対応するmmproj GGUFファイルを指定してください")?;
-        if path.extension().and_then(|s| s.to_str()) != Some("gguf") {
-            return Err("mmprojはGGUFファイルを指定してください".into());
-        }
-        Some(path.to_path_buf())
-    } else {
-        None
-    };
-    *config = path;
-    Ok("Vision設定を更新しました".into())
-}
-
-pub struct LocalInference;
 impl mikomai_core::port::InferencePort for LocalInference {
+    fn cancel(&self) {
+        LocalInference::cancel(self);
+    }
     fn capabilities(&self) -> InferenceCapabilities {
-        let limits = inference_config_slot()
+        let limits = self
+            .state
+            .config
             .lock()
             .map(|config| TokenLimits {
                 context_window: Some(config.n_ctx),
@@ -510,7 +559,7 @@ impl mikomai_core::port::InferencePort for LocalInference {
     }
 
     fn availability(&self) -> ModelAvailability {
-        match status() {
+        match self.status() {
             Ok(path) if !path.is_empty() => ModelAvailability::Available,
             Ok(_) => ModelAvailability::Unavailable {
                 reason: "GGUF model is not loaded".into(),
@@ -520,7 +569,7 @@ impl mikomai_core::port::InferencePort for LocalInference {
     }
 
     fn complete<'a>(&'a self, prompt: &'a str) -> mikomai_core::port::PortFuture<'a, String> {
-        Box::pin(async move { infer(prompt) })
+        Box::pin(async move { self.infer(prompt) })
     }
 }
 impl mikomai_core::port::StreamingInferencePort for LocalInference {
@@ -529,21 +578,20 @@ impl mikomai_core::port::StreamingInferencePort for LocalInference {
         prompt: &str,
         on_chunk: &mut dyn FnMut(&str, bool),
     ) -> Result<String, String> {
-        infer_streaming(prompt, on_chunk)
+        self.infer_streaming(prompt, on_chunk)
     }
 }
-pub struct LocalVision;
-impl mikomai_core::port::VisionPort for LocalVision {
+impl mikomai_core::port::VisionPort for LocalInference {
     fn analyze<'a>(
         &'a self,
         request: &'a mikomai_core::vision::VisionRequest,
     ) -> mikomai_core::port::PortFuture<'a, String> {
         Box::pin(async move {
-            if CANCEL_INFERENCE.load(Ordering::Relaxed) {
+            if self.state.cancelled.load(Ordering::Relaxed) {
                 return Err("画像解析を停止しました".into());
             }
-            let answer = infer_inner(&request.prompt, Some(request), None, |_, _| {})?;
-            if CANCEL_INFERENCE.load(Ordering::Relaxed) {
+            let answer = self.infer_inner(&request.prompt, Some(request), None, |_, _| {})?;
+            if self.state.cancelled.load(Ordering::Relaxed) {
                 return Err("画像解析を停止しました".into());
             }
             Ok(answer)
@@ -567,6 +615,38 @@ fn format_vision_chat(template: &str, system: &str, user: &str) -> Result<String
 mod tests {
     use super::*;
     use mikomai_llm::InferencePort;
+
+    #[test]
+    fn instances_isolate_parameters_vision_cancellation_and_statistics() {
+        let first = LocalInference::default();
+        let second = LocalInference::default();
+        first.set_params(0.7, 1.2, 1024, 64).unwrap();
+        first.cancel();
+        first.state.last_stats.lock().unwrap().evaluated_tokens = 99;
+        *first.state.vision.lock().unwrap() = Some(PathBuf::from("first-projector.gguf"));
+        assert_eq!(
+            second.capabilities().token_limits.context_window,
+            Some(8192)
+        );
+        assert!(!second.cancellation_flag().load(Ordering::Relaxed));
+        assert_eq!(second.inference_stats().evaluated_tokens, 0);
+        assert!(second.state.vision.lock().unwrap().is_none());
+        let clone = first.clone();
+        assert_eq!(clone.capabilities().token_limits.context_window, Some(1024));
+        clone.reset_cancellation();
+        assert!(!first.cancellation_flag().load(Ordering::Relaxed));
+        second.unload().unwrap();
+        assert_eq!(first.capabilities().token_limits.context_window, Some(1024));
+    }
+
+    #[test]
+    fn unloaded_workers_are_joined_and_do_not_keep_instances_alive() {
+        let backend = LocalInference::default();
+        assert!(backend.infer("hello").is_err());
+        let worker = Arc::downgrade(backend.worker().unwrap());
+        drop(backend);
+        assert!(worker.upgrade().is_none());
+    }
 
     #[test]
     fn gpu_policy_respects_cpu_override_and_validates_values() {
@@ -599,13 +679,16 @@ mod tests {
 
     #[test]
     fn unloaded_model_is_unavailable_and_does_not_infer() {
-        let backend: &dyn InferencePort = &LocalInference;
+        let local = LocalInference::default();
+        let backend: &dyn InferencePort = &local;
         assert!(matches!(
             backend.availability(),
             ModelAvailability::Unavailable { .. }
         ));
-        assert!(infer("hello").unwrap_err().contains("未ロード"));
-        assert!(load(Path::new("/nonexistent/mikomai-model.gguf")).is_err());
+        assert!(local.infer("hello").unwrap_err().contains("未ロード"));
+        assert!(local
+            .load(Path::new("/nonexistent/mikomai-model.gguf"))
+            .is_err());
         assert!(matches!(
             backend.availability(),
             ModelAvailability::Unavailable { .. }

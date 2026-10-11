@@ -3,7 +3,6 @@ use crate::bridge::MikomaiPlanCallback;
 use crate::callback_transport::SwiftPlanTransport;
 use crate::debug_trace;
 use crate::llm_runtime::infer;
-use mikomai_adapters::local_llama::CANCEL_INFERENCE;
 use mikomai_core::port::{PlanDecision, PlannerPort, PortFuture};
 use mikomai_core::TaskSnapshot;
 use std::sync::atomic::Ordering;
@@ -21,7 +20,7 @@ pub(super) struct FfiAgentPlanner {
 
 impl PlannerPort for FfiAgentPlanner {
     fn plan<'a>(&'a self, task: &'a TaskSnapshot) -> PortFuture<'a, PlanDecision> {
-        self.plan_with_cancellation(task, CANCEL_INFERENCE.load(Ordering::Relaxed))
+        self.plan_with_cancellation(task, crate::shared_service().llama.cancellation_flag().load(Ordering::Relaxed))
     }
 }
 impl FfiAgentPlanner {

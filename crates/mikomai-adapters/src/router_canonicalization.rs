@@ -597,8 +597,9 @@ mod tests {
     fn real_llm_router_selection_grammar() {
         let model =
             std::env::var("MIKOMAI_ROUTER_TEST_MODEL").expect("set MIKOMAI_ROUTER_TEST_MODEL");
-        crate::local_llama::load(std::path::Path::new(&model)).unwrap();
-        crate::local_llama::set_params(0.0, 1.0, 8192, 2048).unwrap();
+        let backend = crate::local_llama::LocalInference::default();
+        backend.load(std::path::Path::new(&model)).unwrap();
+        backend.set_params(0.0, 1.0, 8192, 2048).unwrap();
         let result = canonicalize(
             "DNS resolver servers\n192.0.2.53",
             "dns_server",
@@ -606,7 +607,7 @@ mod tests {
             "unknown",
             Utc::now(),
             |prompt, grammar| {
-                let output = crate::local_llama::infer_constrained(prompt, grammar)?;
+                let output = backend.infer_constrained(prompt, grammar)?;
                 println!("Constrained router selection: {output}");
                 Ok(output)
             },
@@ -617,7 +618,7 @@ mod tests {
             json!({"dns_server":[{"address":"192.0.2.53"}]})
         );
         let result = canonicalize("LLDP neighbor detail\nLocal interface: Gi0/1\nNeighbor ID: peer-1\nSystem name: access-switch\nTTL: 120", "lldp", "r", "unknown", Utc::now(), |prompt, grammar| {
-            let output = crate::local_llama::infer_constrained(prompt, grammar)?;
+            let output = backend.infer_constrained(prompt, grammar)?;
             println!("Constrained router selection: {output}");
             Ok(output)
         }).unwrap();

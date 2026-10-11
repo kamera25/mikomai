@@ -395,6 +395,6 @@ pub(super) fn prepare_attachments(question: &str, payload: &str) -> Result<Strin
         question,
         &text,
         images,
-        &mikomai_adapters::local_llama::LocalVision,
+        &crate::shared_service().llama,
     ))
 }

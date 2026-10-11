@@ -13,7 +13,7 @@ pub unsafe fn mikomai_set_inference_params(
     max_new_tokens: u32,
 ) -> MikomaiResult {
     let caught = std::panic::catch_unwind(|| {
-        mikomai_adapters::local_llama::set_params(
+        crate::shared_service().llama.set_params(
             temperature,
             repetition_penalty,
             n_ctx,
@@ -34,7 +34,7 @@ pub unsafe fn mikomai_model_load(path: *const c_char) -> MikomaiResult {
     let caught = std::panic::catch_unwind(|| {
         let raw_str = CStr::from_ptr(path).to_str().map_err(|e| e.to_string())?;
         let path = expand_tilde(Path::new(raw_str));
-        let loaded = mikomai_adapters::local_llama::load(&path)?;
+        let loaded = crate::shared_service().llama.load(&path)?;
         llm_runtime::select("llamacpp")?;
         Ok::<_, String>(loaded)
     });
@@ -103,7 +103,7 @@ pub unsafe fn mikomai_configure_vision(
                 .map_err(|e| e.to_string())?;
             (!value.is_empty()).then(|| expand_tilde(Path::new(value)))
         };
-        mikomai_adapters::local_llama::configure_vision(enabled != 0, path.as_deref())
+        crate::shared_service().llama.configure_vision(enabled != 0, path.as_deref())
     });
     match caught {
         Ok(Ok(message)) => result(0, message),

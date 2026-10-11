@@ -21,6 +21,9 @@ pub struct MikomaiService {
     pub(crate) watch_listener: OnceLock<std::sync::Arc<crate::owned_bridge::WatchListener>>,
     pub(crate) watch_runtime: OnceLock<Mutex<Option<FfiWatchRuntime>>>,
     pub(crate) apple_selected: AtomicBool,
+    pub(crate) llama: mikomai_adapters::local_llama::LocalInference,
+    #[cfg(target_os = "macos")]
+    pub(crate) apple_cancellation: std::sync::Arc<AtomicBool>,
     runtime: OnceLock<Result<tokio::runtime::Runtime, String>>,
     database_path: Option<PathBuf>,
     pub(crate) document_lock: Mutex<()>,

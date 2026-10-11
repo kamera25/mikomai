@@ -7,6 +7,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 enum Request {
     Load(PathBuf, Sender<Result<String, String>>),
     Shutdown(Sender<()>),
+    Unload(Sender<()>),
     Infer {
         prompt: String,
         vision: Option<mikomai_core::vision::VisionRequest>,
@@ -15,89 +16,155 @@ enum Request {
     },
 }
 
-// Register after native backend/model initialization, so this runs before
-// llama.cpp's C++ static Metal-device destructors (atexit order is reversed).
-// Retained contexts must be freed before those devices assert no buffers remain.
+// llama.cpp permits exactly one native backend initialization per process.
+// This registry owns only that library lifetime and weak shutdown handles, never
+// a model, inference configuration, cancellation flag or prompt/cache state.
+#[derive(Default)]
+struct NativeLifetime {
+    backend: Option<Arc<LlamaBackend>>,
+    workers: Vec<std::sync::Weak<Worker>>,
+    registered: bool,
+}
+fn native_lifetime() -> &'static Mutex<NativeLifetime> {
+    static LIFETIME: OnceLock<Mutex<NativeLifetime>> = OnceLock::new();
+    LIFETIME.get_or_init(Default::default)
+}
 extern "C" {
     fn atexit(callback: extern "C" fn()) -> std::ffi::c_int;
 }
-
 extern "C" fn shutdown_at_exit() {
-    if let Ok(worker) = worker() {
-        let (tx, rx) = mpsc::channel();
-        if worker.send(Request::Shutdown(tx)).is_ok() {
-            let _ = rx.recv();
-        }
+    let workers = native_lifetime()
+        .lock()
+        .map(|lifetime| {
+            lifetime
+                .workers
+                .iter()
+                .filter_map(std::sync::Weak::upgrade)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    for worker in workers {
+        worker.shutdown();
+    }
+    if let Ok(mut lifetime) = native_lifetime().lock() {
+        lifetime.backend.take();
     }
 }
-
+fn native_backend() -> Result<Arc<LlamaBackend>, String> {
+    let mut lifetime = native_lifetime()
+        .lock()
+        .map_err(|_| "native lifecycle unavailable")?;
+    if lifetime.backend.is_none() {
+        lifetime.backend =
+            Some(Arc::new(LlamaBackend::init().map_err(|e| {
+                format!("llama.cpp backend initialization failed: {e}")
+            })?));
+    }
+    Ok(lifetime.backend.as_ref().unwrap().clone())
+}
 fn register_shutdown() -> Result<(), String> {
-    static REGISTERED: OnceLock<Result<(), String>> = OnceLock::new();
-    REGISTERED
-        .get_or_init(|| {
-            // SAFETY: atexit takes a static C function pointer; this callback never
-            // unwinds and only asks the owning thread to drop its native resources.
-            if unsafe { atexit(shutdown_at_exit) } == 0 {
-                Ok(())
-            } else {
-                Err("could not register inference worker shutdown".into())
-            }
-        })
-        .clone()
+    let mut lifetime = native_lifetime()
+        .lock()
+        .map_err(|_| "native lifecycle unavailable")?;
+    if !lifetime.registered {
+        // Register AFTER model initialization so retained contexts are dropped
+        // before Metal's C++ static device destructors (reverse atexit order).
+        if unsafe { atexit(shutdown_at_exit) } != 0 {
+            return Err("could not register inference worker shutdown".into());
+        }
+        lifetime.registered = true;
+    }
+    Ok(())
 }
 enum Event {
     Token(String, bool),
     Done(Result<String, String>),
 }
 
-fn worker() -> Result<&'static Sender<Request>, String> {
-    static WORKER: OnceLock<Result<Sender<Request>, String>> = OnceLock::new();
-    WORKER
-        .get_or_init(|| {
-            let (tx, rx) = mpsc::channel();
-            std::thread::Builder::new()
-                .name("mikomai-llama".into())
-                .spawn(move || run(rx))
-                .map(|_| tx)
-                .map_err(|e| format!("inference worker initialization failed: {e}"))
-        })
-        .as_ref()
-        .map_err(Clone::clone)
+pub(super) struct Worker {
+    sender: Sender<Request>,
+    thread: Mutex<Option<std::thread::JoinHandle<()>>>,
+    state: Arc<InferenceState>,
 }
-
-pub(super) fn load(path: &Path) -> Result<String, String> {
-    let (tx, rx) = mpsc::channel();
-    worker()?
-        .send(Request::Load(path.to_path_buf(), tx))
-        .map_err(|_| "inference worker stopped")?;
-    rx.recv().map_err(|_| "inference worker stopped")?
-}
-
-pub(super) fn infer<F: FnMut(&str, bool)>(
-    prompt: &str,
-    vision: Option<&mikomai_core::vision::VisionRequest>,
-    grammar: Option<&str>,
-    mut on_token: F,
-) -> Result<String, String> {
-    let (tx, rx) = mpsc::channel();
-    worker()?
-        .send(Request::Infer {
-            prompt: prompt.into(),
-            vision: vision.map(|v| mikomai_core::vision::VisionRequest {
-                prompt: v.prompt.clone(),
-                images: v.images.clone(),
-            }),
-            grammar: grammar.map(str::to_owned),
-            reply: tx,
-        })
-        .map_err(|_| "inference worker stopped")?;
-    while let Ok(event) = rx.recv() {
-        match event {
-            Event::Token(text, done) => on_token(&text, done),
-            Event::Done(result) => return result,
+impl Worker {
+    pub(super) fn new(state: Arc<InferenceState>) -> Result<Arc<Self>, String> {
+        let (sender, receiver) = mpsc::channel();
+        let worker_state = state.clone();
+        let thread = std::thread::Builder::new()
+            .name("mikomai-llama".into())
+            .spawn(move || run(receiver, worker_state))
+            .map_err(|e| format!("inference worker initialization failed: {e}"))?;
+        let worker = Arc::new(Self {
+            sender,
+            thread: Mutex::new(Some(thread)),
+            state,
+        });
+        let mut lifetime = native_lifetime()
+            .lock()
+            .map_err(|_| "native lifecycle unavailable")?;
+        lifetime.workers.retain(|worker| worker.strong_count() > 0);
+        lifetime.workers.push(Arc::downgrade(&worker));
+        Ok(worker)
+    }
+    fn shutdown(&self) {
+        if let Ok(mut thread) = self.thread.lock() {
+            if let Some(thread) = thread.take() {
+                self.state.cancelled.store(true, Ordering::Relaxed);
+                let (tx, rx) = mpsc::channel();
+                if self.sender.send(Request::Shutdown(tx)).is_ok() {
+                    let _ = rx.recv();
+                }
+                let _ = thread.join();
+            }
         }
     }
-    Err("inference worker stopped".into())
+    pub(super) fn unload(&self) -> Result<(), String> {
+        let (tx, rx) = mpsc::channel();
+        self.sender
+            .send(Request::Unload(tx))
+            .map_err(|_| "inference worker stopped")?;
+        rx.recv()
+            .map_err(|_| "inference worker stopped".to_string())
+    }
+    pub(super) fn load(&self, path: &Path) -> Result<String, String> {
+        let (tx, rx) = mpsc::channel();
+        self.sender
+            .send(Request::Load(path.to_path_buf(), tx))
+            .map_err(|_| "inference worker stopped")?;
+        rx.recv().map_err(|_| "inference worker stopped")?
+    }
+    pub(super) fn infer<F: FnMut(&str, bool)>(
+        &self,
+        prompt: &str,
+        vision: Option<&mikomai_core::vision::VisionRequest>,
+        grammar: Option<&str>,
+        mut on_token: F,
+    ) -> Result<String, String> {
+        let (tx, rx) = mpsc::channel();
+        self.sender
+            .send(Request::Infer {
+                prompt: prompt.into(),
+                vision: vision.map(|v| mikomai_core::vision::VisionRequest {
+                    prompt: v.prompt.clone(),
+                    images: v.images.clone(),
+                }),
+                grammar: grammar.map(str::to_owned),
+                reply: tx,
+            })
+            .map_err(|_| "inference worker stopped")?;
+        while let Ok(event) = rx.recv() {
+            match event {
+                Event::Token(text, done) => on_token(&text, done),
+                Event::Done(result) => return result,
+            }
+        }
+        Err("inference worker stopped".into())
+    }
+}
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
 }
 
 fn load_native(backend: Arc<LlamaBackend>, path: PathBuf) -> Result<LoadedModel, String> {
@@ -118,7 +185,7 @@ fn load_native(backend: Arc<LlamaBackend>, path: PathBuf) -> Result<LoadedModel,
     })
 }
 
-fn run(rx: Receiver<Request>) {
+fn run(rx: Receiver<Request>, state: Arc<InferenceState>) {
     let mut backend = None;
     let mut loaded = None;
     let mut pending = None;
@@ -130,27 +197,34 @@ fn run(rx: Receiver<Request>) {
             Request::Load(path, reply) => {
                 let result = (|| {
                     if backend.is_none() {
-                        backend = Some(Arc::new(LlamaBackend::init().map_err(|e| {
-                            format!("llama.cpp backend initialization failed: {e}")
-                        })?));
+                        backend = Some(native_backend()?);
                     }
-                    let next = load_native(backend.as_ref().unwrap().clone(), path)?;
+                    let next = load_native(backend.as_ref().unwrap().clone(), path);
                     register_shutdown()?;
-                    *model_path_slot()
+                    let next = next?;
+                    *state
+                        .model_path
                         .lock()
                         .map_err(|_| "model state is unavailable")? = Some(next.path.clone());
                     loaded = Some(next);
-                    CANCEL_INFERENCE.store(false, Ordering::Relaxed);
+                    state.cancelled.store(false, Ordering::Relaxed);
                     Ok("モデルを読み込みました".into())
                 })();
                 let _ = reply.send(result);
+            }
+            Request::Unload(reply) => {
+                drop(loaded.take());
+                if let Ok(mut path) = state.model_path.lock() {
+                    *path = None;
+                }
+                let _ = reply.send(());
             }
             Request::Shutdown(reply) => {
                 // All borrowed contexts have already dropped on leaving the
                 // inner loop. Model must drop before backend, then acknowledge.
                 drop(loaded.take());
                 drop(backend.take());
-                if let Ok(mut path) = model_path_slot().lock() {
+                if let Ok(mut path) = state.model_path.lock() {
                     *path = None;
                 }
                 let _ = reply.send(());
@@ -176,7 +250,9 @@ fn run(rx: Receiver<Request>) {
                         return;
                     };
                     match request {
-                        control @ (Request::Load(..) | Request::Shutdown(..)) => {
+                        control @ (Request::Load(..)
+                        | Request::Unload(..)
+                        | Request::Shutdown(..)) => {
                             pending = Some(control);
                             break;
                         }
@@ -195,6 +271,7 @@ fn run(rx: Receiver<Request>) {
                                 &mut answer
                             };
                             let result = infer_loaded(
+                                &state,
                                 model,
                                 cache,
                                 &prompt,
@@ -205,7 +282,7 @@ fn run(rx: Receiver<Request>) {
                                 },
                             );
                             // On errors, no partially decoded prefix is reusable.
-                            if result.is_err() || CANCEL_INFERENCE.load(Ordering::Relaxed) {
+                            if result.is_err() || state.cancelled.load(Ordering::Relaxed) {
                                 *cache = None;
                             }
                             let _ = reply.send(Event::Done(result));

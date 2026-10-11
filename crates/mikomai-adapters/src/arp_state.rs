@@ -12,7 +12,7 @@ use serde_json::Value;
 pub struct GraphArpState<'a> {
     pub graph: &'a PortableGraph,
     pub collect: &'a (dyn Fn(&str) -> Result<String, String> + Send + Sync),
-    pub infer: fn(&str, &str) -> Result<String, String>,
+    pub infer: &'a (dyn Fn(&str, &str) -> Result<String, String> + Send + Sync),
     pub os_type: &'a str,
 }
 impl ArpStatePort for GraphArpState<'_> {
@@ -84,7 +84,7 @@ mod tests {
         let state = GraphArpState {
             graph: &graph,
             collect: &collector,
-            infer: selection,
+            infer: &selection,
             os_type: "unknown",
         };
         let table = mikomai_core::network::arp_state::get_state(&state, "router")
@@ -92,7 +92,7 @@ mod tests {
             .unwrap();
         assert_eq!(table["arp_table"][0]["interface"], "any-port");
         let cached = GraphArpState {
-            infer: no_inference,
+            infer: &no_inference,
             ..state
         };
         assert_eq!(
@@ -123,7 +123,7 @@ mod tests {
         let state = GraphArpState {
             graph: &graph,
             collect: &collector,
-            infer: selection,
+            infer: &selection,
             os_type: "unknown",
         };
         let observed_at = Utc::now() - Duration::minutes(1);
@@ -154,7 +154,7 @@ mod tests {
         assert_eq!(
             mikomai_core::network::arp_state::get_state(
                 &GraphArpState {
-                    infer: no_inference,
+                    infer: &no_inference,
                     ..state
                 },
                 "router"
@@ -208,7 +208,7 @@ mod tests {
         let state = GraphArpState {
             graph: &graph,
             collect: &collector,
-            infer: |_, _| Err("inference failed".into()),
+            infer: &|_, _| Err("inference failed".into()),
             os_type: "unknown",
         };
         assert!(
@@ -224,7 +224,7 @@ mod tests {
             .canonical
             .is_none());
         let retry = GraphArpState {
-            infer: selection,
+            infer: &selection,
             ..state
         };
         assert!(
@@ -243,8 +243,9 @@ mod tests {
     #[ignore = "requires an explicitly configured local GGUF model"]
     async fn real_llm_canonicalization_and_graph_cache() {
         let model = std::env::var("MIKOMAI_ARP_TEST_MODEL").expect("set MIKOMAI_ARP_TEST_MODEL");
-        crate::local_llama::load(std::path::Path::new(&model)).unwrap();
-        crate::local_llama::set_params(0.0, 1.0, 8192, 2048).unwrap();
+        let backend = crate::local_llama::LocalInference::default();
+        backend.load(std::path::Path::new(&model)).unwrap();
+        backend.set_params(0.0, 1.0, 8192, 2048).unwrap();
         let path = std::env::var_os("MIKOMAI_ARP_TEST_DB")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| {
@@ -257,13 +258,13 @@ mod tests {
             ("novel", "Neighbor cache\nMAC=port-independent ordering\nnovel-port aa:bb:cc:dd:ee:ff 192.0.2.12 dynamic 45", "192.0.2.12", "aa:bb:cc:dd:ee:ff", "novel-port"),
         ] {
             let collector = |_: &str| Ok(raw.to_string());
-            let state = GraphArpState { graph: &graph, collect: &collector, infer: crate::local_llama::infer_constrained, os_type: "unknown" };
+            let state = GraphArpState { graph: &graph, collect: &collector, infer: &|prompt, grammar| backend.infer_constrained(prompt, grammar), os_type: "unknown" };
             let table = mikomai_core::network::arp_state::get_state(&state, device).await.unwrap();
             assert_eq!(table["arp_table"][0]["ip_address"], ip);
             assert_eq!(table["arp_table"][0]["mac_address"], mac);
             assert_eq!(table["arp_table"][0]["interface"], interface);
             let collector = |_: &str| -> Result<String, String> { panic!("cached graph must not collect") };
-            let cached = GraphArpState { collect: &collector, infer: no_inference, ..state };
+            let cached = GraphArpState { collect: &collector, infer: &no_inference, ..state };
             assert_eq!(mikomai_core::network::arp_state::get_state(&cached, device).await.unwrap(), table);
         }
     }

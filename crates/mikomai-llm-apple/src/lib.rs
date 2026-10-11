@@ -11,5 +11,5 @@ mod backend;
 mod ffi;
 
 pub use backend::{
-    cancel, reset_cancellation, AppleFoundationModel, AppleInference, CONTEXT_WINDOW,
+    AppleFoundationModel, AppleInference, CONTEXT_WINDOW,
 };

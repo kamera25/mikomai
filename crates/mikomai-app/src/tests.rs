@@ -832,7 +832,7 @@ fn named_yamaha_manual_query_executes_filtered_rag_without_device_io() {
         1
     }
     let _guard = TEST_ENV_LOCK.lock().unwrap();
-    mikomai_adapters::local_llama::CANCEL_INFERENCE
+    crate::shared_service().llama.cancellation_flag()
         .store(false, std::sync::atomic::Ordering::Relaxed);
     let root = std::env::temp_dir().join(format!("mikomai-yamaha-manual-{}", uuid::Uuid::new_v4()));
     let runtime = crate::runtime_support::portable_runtime().unwrap();
@@ -1005,7 +1005,7 @@ fn plotter_validation_and_renderer_errors_remain_observations_for_repair() {
         1
     }
     let _guard = TEST_ENV_LOCK.lock().unwrap();
-    mikomai_adapters::local_llama::CANCEL_INFERENCE
+    crate::shared_service().llama.cancellation_flag()
         .store(false, std::sync::atomic::Ordering::Relaxed);
     let root =
         std::env::temp_dir().join(format!("mikomai-plotter-errors-{}", uuid::Uuid::new_v4()));
@@ -1050,7 +1050,7 @@ fn plotter_validation_and_renderer_errors_remain_observations_for_repair() {
 fn stored_state_executor_uses_no_transport_or_inference() {
     use mikomai_core::port::ToolExecutorPort;
     let _guard = TEST_ENV_LOCK.lock().unwrap();
-    mikomai_adapters::local_llama::CANCEL_INFERENCE
+    crate::shared_service().llama.cancellation_flag()
         .store(false, std::sync::atomic::Ordering::Relaxed);
     unsafe extern "C" fn forbidden(
         _: *const c_char,
@@ -1113,7 +1113,7 @@ fn stored_state_executor_uses_no_transport_or_inference() {
 fn interface_executor_canonicalizes_with_llm_and_reads_saved_graph_state() {
     use mikomai_core::port::ToolExecutorPort;
     let _guard = TEST_ENV_LOCK.lock().unwrap();
-    mikomai_adapters::local_llama::CANCEL_INFERENCE
+    crate::shared_service().llama.cancellation_flag()
         .store(false, std::sync::atomic::Ordering::Relaxed);
     unsafe extern "C" fn read_lan(
         tool: *const c_char,
@@ -1214,7 +1214,7 @@ fn interface_executor_canonicalizes_with_llm_and_reads_saved_graph_state() {
 fn router_state_executor_canonicalizes_registered_target_and_reuses_graph() {
     use mikomai_core::port::ToolExecutorPort;
     let _guard = TEST_ENV_LOCK.lock().unwrap();
-    mikomai_adapters::local_llama::CANCEL_INFERENCE
+    crate::shared_service().llama.cancellation_flag()
         .store(false, std::sync::atomic::Ordering::Relaxed);
     unsafe extern "C" fn read_dns(
         tool: *const c_char,
@@ -1325,11 +1325,10 @@ fn router_state_executor_canonicalizes_registered_target_and_reuses_graph() {
 
 #[test]
 fn arp_executor_hides_raw_canonicalizes_and_reuses_graph() {
-    use mikomai_adapters::local_llama::CANCEL_INFERENCE;
     use mikomai_core::port::ToolExecutorPort;
-    use std::sync::{atomic::Ordering, Arc};
+    use std::sync::Arc;
     let _guard = TEST_ENV_LOCK.lock().unwrap();
-    CANCEL_INFERENCE.store(false, Ordering::Relaxed);
+    crate::shared_service().llama.reset_cancellation();
     let root = std::env::temp_dir().join(format!("mikomai-arp-executor-{}", uuid::Uuid::new_v4()));
     let graph = crate::runtime_support::portable_runtime()
         .unwrap()

@@ -3,7 +3,6 @@ use crate::callback_transport::SwiftCallbackTransport;
 use crate::operations::operation_plans;
 use crate::runtime_support::{portable_graph, portable_runtime, rag_ingested_paths};
 use crate::{debug_trace, llm_runtime};
-use mikomai_adapters::local_llama::CANCEL_INFERENCE;
 use mikomai_core::port::{PortFuture, ToolExecutorPort, ToolResult};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -26,7 +25,7 @@ impl ToolExecutorPort for FfiAgentExecutor {
         args: &'a serde_json::Value,
     ) -> PortFuture<'a, ToolResult> {
         Box::pin(async move {
-            if CANCEL_INFERENCE.load(Ordering::Relaxed) {
+            if crate::shared_service().llama.cancellation_flag().load(Ordering::Relaxed) {
                 return Err("生成を停止しました。".into());
             }
             if matches!(tool, "query_state" | "diff_state") {
@@ -84,7 +83,7 @@ impl ToolExecutorPort for FfiAgentExecutor {
                 let state = mikomai_adapters::arp_state::GraphArpState {
                     graph: &self.graph,
                     collect: &collector,
-                    infer: self.canonical_inference,
+                    infer: &self.canonical_inference,
                     os_type,
                 };
                 return Ok(
@@ -612,7 +611,7 @@ pub fn local_arp_state() -> Result<serde_json::Value, String> {
     let state = mikomai_adapters::arp_state::GraphArpState {
         graph: &graph,
         collect: &collector,
-        infer: llm_runtime::infer_constrained,
+        infer: &llm_runtime::infer_constrained,
         os_type: std::env::consts::OS,
     };
     portable_runtime()?.block_on(mikomai_core::network::arp_state::get_state(
