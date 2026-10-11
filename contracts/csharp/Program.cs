@@ -19,6 +19,21 @@ static class Program {
             if (error.code!=ErrorCode.NotFound || error.retryable || String.IsNullOrEmpty(error.userMessage))
                 throw new Exception("typed error contract mismatch");
         }
+        var chat = new ChatRequest(1, "こんにちは", new[] { new HistoryEntry(ChatRole.User, "前の質問\n続き"), new HistoryEntry(ChatRole.Assistant, "前の回答") }, "", "", new ChatAttachment[] { new ChatAttachment.Text("note.md", "日本語メモ"), new ChatAttachment.Image("fake.png", "image/png", new byte[] { 1, 2, 3 }) }, new[] { new RegisteredDevice("router", "router-01", "192.0.2.1", "furukawa_fitelnet") }, true);
+        try { service.Submit(new Command.Chat(chat)); throw new Exception("Invalid image bytes must fail before task registration"); }
+        catch (AppException.Failure error) {
+            if (error.code != ErrorCode.InvalidInput || error.retryable) throw new Exception("typed input validation mismatch");
+        }
+        chat = chat with { Attachments = Array.Empty<ChatAttachment>() };
+        var chatID = service.Submit(new Command.Chat(chat));
+        var chatDeadline = DateTime.UtcNow.AddSeconds(10);
+        Snapshot chatSnapshot;
+        do {
+            chatSnapshot = service.Query(new Query.Task(chatID));
+            if (DateTime.UtcNow > chatDeadline) throw new Exception("typed chat timeout");
+            Thread.Sleep(5);
+        } while (chatSnapshot.State != TaskState.Completed && chatSnapshot.State != TaskState.Failed);
+        if (chatSnapshot.State != TaskState.Completed || String.IsNullOrEmpty(chatSnapshot.Result)) throw new Exception("typed chat did not complete: " + chatSnapshot.Result);
         var id = service.Submit(new Command.Contract(File.ReadAllText(args[0])));
         var deadline = DateTime.UtcNow.AddSeconds(20);
         Snapshot snapshot;

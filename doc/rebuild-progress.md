@@ -10,7 +10,8 @@
   - タスク状態: `TaskState` をRust / UniFFI / Swift / C#に導入。
     保存・CLIのsnake_case状態名は維持。不正な保存状態は復元時に拒否。
   - 公開APIのエラー型を導入（旧実行系のStringエラーは移行途中）。
-  - **未完了**: エラー型の全層適用、イベントkind/payload、Chat入力のRecord化。
+  - Chat入力: version付きChatRequestと役割付き履歴・添付enum・機器Recordを導入。
+  - **未完了**: エラー型の全層適用、イベントkind/payloadの型付け。
 - B1 / B2 / B3: TaskContextの境界伝播、推論・Service・Engineのインスタンス化を実施。
   アプリテストのDB領域を分離し、標準並列実行を確認。callback引数化、
   環境変数・共通fixtureの完全分離、CIの直列制限撤去は未完了。
@@ -149,3 +150,31 @@ operationと推論キャンセル監視のspawnにもContextを伝播し、root�
 - **未完了**: callback引数化、環境変数を使う旧試験のlock撤去、appの具体adapter依存、
   OS別broker、Windows実行、実機・GUI操作。独立serviceが同じcanonical DBを使う
   場合の排他は既存brokerに依存し、E1/E2の検討事項として残る。
+
+### Chat入力のRecord化（A3 / D1）
+
+Command::ChatはChatRequestを受け取り、履歴はHistoryEntry(role,text)、
+添付はChatAttachment::Text(name,text) / Image(name,mime_type,data)、
+公開機器情報はRegisteredDevice(id,hostname,ip,device_type)を使う。
+画像はUniFFIのbytesとして渡し、Swiftでのbase64 / JSON生成を撤去。
+履歴はUIでターン選択したRecordを渡し、Rust内の旧callback向け変換だけが
+従来の履歴文字列を作る。ChatRequest.version=1、未知version・NUL・不正画像・
+画像数/合計容量・テキスト容量をタスク登録前にInvalidInputで拒否。
+
+- **合格**: workspace全targetのcheck、アプリ70試験の標準並列実行（6件ignored）。
+  マルチライン履歴・日本語添付・機器metadata・画像bytesの保持と、
+  入力拒否時にタスクを登録しないことを検証。
+- **合格**: Swift / C#の型付きChat送信、画像bytesのInvalidInput、正常Chat完了、
+  Swift / C# / CLIの既存イベント列・callback/query一致。
+- **合格（実モデル）**: 型付きChatRequestに赤い画像を渡すVision試験。
+  queued→stream→completed、画像の色が「赤」と回答されることを確認。
+- ログ: `/tmp/mikomai-chat-record-*`。
+- **未完了**: app内部の旧native chatは文字列を受け取るため、legacy_argsに
+  履歴・添付・機器情報の変換を隔離。A1で旧callback/ABIを撤去する際に消す。
+  TaskEventのkind/payload、Paths、層ごとのエラー型は引き続き未完了。
+
+- **合格（最終Swift）**: ChatHistoryPolicy / VisionAttachment / TaskContractの9試験。
+  画面側のJSON添付encoderを削除した最終コードでappもビルド。
+- **合格（必須JSONL・実モデル）**: F220質問の全453行を解析し、連番・
+  queued/running/completed・llm_request/llm_response・最終status=0を確認。
+  Access/Trunk templateと正しい2資料の出典を確認。内部指示・Cisco資料は出ない。

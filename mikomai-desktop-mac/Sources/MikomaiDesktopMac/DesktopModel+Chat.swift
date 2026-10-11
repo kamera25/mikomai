@@ -47,10 +47,11 @@ extension DesktopModel {
             }
         }
 
-        let history = ChatHistoryPolicy.context(
+        let history = ChatHistoryPolicy.entries(
             messages: sessions[index].messages, turnLimit: settings.historyLimit
-        )
+        ).map { HistoryEntry(role: $0.role == .user ? .user : .assistant, text: $0.text) }
 
+        let chatAttachments = NativeAttachmentRecords.prepare(attachments)
         let attachedNames = attachments.map(\.name)
         let userText = prompt.isEmpty ? "添付ファイルを確認してください。" : prompt
         let submissionText: String
@@ -61,9 +62,6 @@ extension DesktopModel {
         } else {
             submissionText = userText
         }
-        let attachmentText: String
-        do { attachmentText = try NativeAttachmentPayload.encode(attachments) }
-        catch { attachmentError = error.localizedDescription; return }
 
         sessions[index].messages.append(ChatMessage(role: .user, text: userText, attachments: attachedNames))
         if sessions[index].messages.count == 1 { sessions[index].title = String(userText.prefix(36)) }
@@ -125,7 +123,7 @@ extension DesktopModel {
                 history: history,
                 documents: documents,
                 knowledge: knowledge,
-                attachments: attachmentText,
+                attachments: chatAttachments,
                 connections: agentConnections,
                 onTaskState: { state in DispatchQueue.main.async { self.chatWaitingDeviceDecision = state == "awaiting_user" } },
                 onTaskID: { taskID in

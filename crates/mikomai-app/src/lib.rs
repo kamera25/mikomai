@@ -74,3 +74,5 @@ mod approval_boundary;
 mod tests;
 #[cfg(test)]
 mod vision_integration_tests;
+
+pub mod chat_input;

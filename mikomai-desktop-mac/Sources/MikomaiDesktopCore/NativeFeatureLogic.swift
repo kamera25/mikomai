@@ -1,4 +1,5 @@
 import Foundation
+import MikomaiBindings
 
 public struct ChatMessage: Identifiable, Codable, Equatable {
     public enum Role: String, Codable { case user, assistant }
@@ -381,18 +382,13 @@ public enum ImageAttachmentPolicy {
         return PendingAttachment(name: name, text: "", imageData: data, mimeType: mime)
     }
 }
-public enum NativeAttachmentPayload {
-    private struct Image: Encodable { let name: String; let mimeType: String; let base64: String }
-    private struct Payload: Encodable { let text: String; let images: [Image] }
-    public static func encode(_ attachments: [PendingAttachment]) throws -> String {
-        let text = attachments.filter { $0.imageData == nil }.enumerated().map { offset, attachment in
-            "[添付ファイル \(offset + 1): \(attachment.name)]\n\(attachment.text)"
-        }.joined(separator: "\n\n")
-        let images = attachments.compactMap { attachment -> Image? in
-            guard let data = attachment.imageData else { return nil }
-            return Image(name: attachment.name, mimeType: attachment.mimeType ?? "", base64: data.base64EncodedString())
+public enum NativeAttachmentRecords {
+    public static func prepare(_ attachments: [PendingAttachment]) -> [ChatAttachment] {
+        attachments.map { attachment in
+            if let data = attachment.imageData {
+                return .image(name: attachment.name, mimeType: attachment.mimeType ?? "", data: data)
+            }
+            return .text(name: attachment.name, text: attachment.text)
         }
-        if images.isEmpty { return text }
-        return "__MIKOMAI_ATTACHMENTS_V1__" + String(decoding: try JSONEncoder().encode(Payload(text: text, images: images)), as: UTF8.self)
     }
 }

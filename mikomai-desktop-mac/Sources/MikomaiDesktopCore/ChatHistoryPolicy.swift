@@ -1,17 +1,17 @@
 import Foundation
 
 public enum ChatHistoryPolicy {
-    /// A turn starts with a user message and includes the following assistant replies.
-    /// Build this context before appending the current request to the session.
+    /// Select complete turns before appending the current request.
+    public static func entries(messages: [ChatMessage], turnLimit: Int) -> [ChatMessage] {
+        guard turnLimit > 0 else { return [] }
+        let starts = messages.indices.filter { messages[$0].role == .user }
+        guard let start = starts.suffix(turnLimit).first else { return [] }
+        return messages[start...].filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
     public static func context(messages: [ChatMessage], turnLimit: Int) -> String {
-        guard turnLimit > 0 else { return "" }
-        let turnStarts = messages.indices.filter { messages[$0].role == .user }
-        guard let start = turnStarts.suffix(turnLimit).first else { return "" }
-        return messages[start...].compactMap { message in
-            guard !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                return nil
-            }
-            return "\(message.role == .user ? "ユーザー" : "MIKOMAI"): \(message.text)"
+        entries(messages: messages, turnLimit: turnLimit).map {
+            "\($0.role == .user ? "ユーザー" : "MIKOMAI"): \($0.text)"
         }.joined(separator: "\n")
     }
 }

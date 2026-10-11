@@ -535,6 +535,24 @@ fileprivate struct FfiConverterString: FfiConverter {
     }
 }
 
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterData: FfiConverterRustBuffer {
+    typealias SwiftType = Data
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Data {
+        let len: Int32 = try readInt(&buf)
+        return Data(try readBytes(&buf, count: Int(len)))
+    }
+
+    public static func write(_ value: Data, into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        writeBytes(&buf, value)
+    }
+}
+
 
 
 
@@ -714,6 +732,138 @@ public func FfiConverterTypeMikomaiService_lower(_ value: MikomaiService) -> UIn
 
 
 
+public struct ChatRequest: Equatable, Hashable {
+    public var version: UInt32
+    public var message: String
+    public var history: [HistoryEntry]
+    public var documentsDir: String
+    public var knowledgeDir: String
+    public var attachments: [ChatAttachment]
+    public var devices: [RegisteredDevice]
+    public var agent: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(version: UInt32, message: String, history: [HistoryEntry], documentsDir: String, knowledgeDir: String, attachments: [ChatAttachment], devices: [RegisteredDevice], agent: Bool) {
+        self.version = version
+        self.message = message
+        self.history = history
+        self.documentsDir = documentsDir
+        self.knowledgeDir = knowledgeDir
+        self.attachments = attachments
+        self.devices = devices
+        self.agent = agent
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ChatRequest: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChatRequest: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChatRequest {
+        return
+            try ChatRequest(
+                version: FfiConverterUInt32.read(from: &buf),
+                message: FfiConverterString.read(from: &buf),
+                history: FfiConverterSequenceTypeHistoryEntry.read(from: &buf),
+                documentsDir: FfiConverterString.read(from: &buf),
+                knowledgeDir: FfiConverterString.read(from: &buf),
+                attachments: FfiConverterSequenceTypeChatAttachment.read(from: &buf),
+                devices: FfiConverterSequenceTypeRegisteredDevice.read(from: &buf),
+                agent: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ChatRequest, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.version, into: &buf)
+        FfiConverterString.write(value.message, into: &buf)
+        FfiConverterSequenceTypeHistoryEntry.write(value.history, into: &buf)
+        FfiConverterString.write(value.documentsDir, into: &buf)
+        FfiConverterString.write(value.knowledgeDir, into: &buf)
+        FfiConverterSequenceTypeChatAttachment.write(value.attachments, into: &buf)
+        FfiConverterSequenceTypeRegisteredDevice.write(value.devices, into: &buf)
+        FfiConverterBool.write(value.agent, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChatRequest_lift(_ buf: RustBuffer) throws -> ChatRequest {
+    return try FfiConverterTypeChatRequest.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChatRequest_lower(_ value: ChatRequest) -> RustBuffer {
+    return FfiConverterTypeChatRequest.lower(value)
+}
+
+
+public struct HistoryEntry: Equatable, Hashable {
+    public var role: ChatRole
+    public var text: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(role: ChatRole, text: String) {
+        self.role = role
+        self.text = text
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension HistoryEntry: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeHistoryEntry: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> HistoryEntry {
+        return
+            try HistoryEntry(
+                role: FfiConverterTypeChatRole.read(from: &buf),
+                text: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: HistoryEntry, into buf: inout [UInt8]) {
+        FfiConverterTypeChatRole.write(value.role, into: &buf)
+        FfiConverterString.write(value.text, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHistoryEntry_lift(_ buf: RustBuffer) throws -> HistoryEntry {
+    return try FfiConverterTypeHistoryEntry.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHistoryEntry_lower(_ value: HistoryEntry) -> RustBuffer {
+    return FfiConverterTypeHistoryEntry.lower(value)
+}
+
+
 public struct LegacyResult: Equatable, Hashable {
     public var status: Int32
     public var text: String
@@ -765,6 +915,68 @@ public func FfiConverterTypeLegacyResult_lift(_ buf: RustBuffer) throws -> Legac
 #endif
 public func FfiConverterTypeLegacyResult_lower(_ value: LegacyResult) -> RustBuffer {
     return FfiConverterTypeLegacyResult.lower(value)
+}
+
+
+public struct RegisteredDevice: Equatable, Hashable {
+    public var id: String
+    public var hostname: String
+    public var ip: String
+    public var deviceType: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, hostname: String, ip: String, deviceType: String) {
+        self.id = id
+        self.hostname = hostname
+        self.ip = ip
+        self.deviceType = deviceType
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension RegisteredDevice: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRegisteredDevice: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RegisteredDevice {
+        return
+            try RegisteredDevice(
+                id: FfiConverterString.read(from: &buf),
+                hostname: FfiConverterString.read(from: &buf),
+                ip: FfiConverterString.read(from: &buf),
+                deviceType: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: RegisteredDevice, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.hostname, into: &buf)
+        FfiConverterString.write(value.ip, into: &buf)
+        FfiConverterString.write(value.deviceType, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRegisteredDevice_lift(_ buf: RustBuffer) throws -> RegisteredDevice {
+    return try FfiConverterTypeRegisteredDevice.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRegisteredDevice_lower(_ value: RegisteredDevice) -> RustBuffer {
+    return FfiConverterTypeRegisteredDevice.lower(value)
 }
 
 
@@ -980,9 +1192,152 @@ public func FfiConverterTypeAppError_lower(_ value: AppError) -> RustBuffer {
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 
+public enum ChatAttachment: Equatable, Hashable {
+
+    case text(name: String, text: String
+    )
+    case image(name: String, mimeType: String, data: Data
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ChatAttachment: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChatAttachment: FfiConverterRustBuffer {
+    typealias SwiftType = ChatAttachment
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChatAttachment {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .text(name: try FfiConverterString.read(from: &buf), text: try FfiConverterString.read(from: &buf)
+        )
+
+        case 2: return .image(name: try FfiConverterString.read(from: &buf), mimeType: try FfiConverterString.read(from: &buf), data: try FfiConverterData.read(from: &buf)
+        )
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ChatAttachment, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case let .text(name,text):
+            writeInt(&buf, Int32(1))
+            FfiConverterString.write(name, into: &buf)
+            FfiConverterString.write(text, into: &buf)
+
+
+        case let .image(name,mimeType,data):
+            writeInt(&buf, Int32(2))
+            FfiConverterString.write(name, into: &buf)
+            FfiConverterString.write(mimeType, into: &buf)
+            FfiConverterData.write(data, into: &buf)
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChatAttachment_lift(_ buf: RustBuffer) throws -> ChatAttachment {
+    return try FfiConverterTypeChatAttachment.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChatAttachment_lower(_ value: ChatAttachment) -> RustBuffer {
+    return FfiConverterTypeChatAttachment.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
+public enum ChatRole: Equatable, Hashable {
+
+    case user
+    case assistant
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ChatRole: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChatRole: FfiConverterRustBuffer {
+    typealias SwiftType = ChatRole
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChatRole {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .user
+
+        case 2: return .assistant
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ChatRole, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .user:
+            writeInt(&buf, Int32(1))
+
+
+        case .assistant:
+            writeInt(&buf, Int32(2))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChatRole_lift(_ buf: RustBuffer) throws -> ChatRole {
+    return try FfiConverterTypeChatRole.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChatRole_lower(_ value: ChatRole) -> RustBuffer {
+    return FfiConverterTypeChatRole.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 public enum Command: Equatable, Hashable {
 
-    case chat(message: String, history: String, documentsDir: String, knowledgeDir: String, attachments: String, devicesJson: String, agent: Bool
+    case chat(request: ChatRequest
     )
     case readDevice(target: String, commands: [String], timeoutSeconds: UInt32
     )
@@ -1011,7 +1366,7 @@ public struct FfiConverterTypeCommand: FfiConverterRustBuffer {
         let variant: Int32 = try readInt(&buf)
         switch variant {
 
-        case 1: return .chat(message: try FfiConverterString.read(from: &buf), history: try FfiConverterString.read(from: &buf), documentsDir: try FfiConverterString.read(from: &buf), knowledgeDir: try FfiConverterString.read(from: &buf), attachments: try FfiConverterString.read(from: &buf), devicesJson: try FfiConverterString.read(from: &buf), agent: try FfiConverterBool.read(from: &buf)
+        case 1: return .chat(request: try FfiConverterTypeChatRequest.read(from: &buf)
         )
 
         case 2: return .readDevice(target: try FfiConverterString.read(from: &buf), commands: try FfiConverterSequenceString.read(from: &buf), timeoutSeconds: try FfiConverterUInt32.read(from: &buf)
@@ -1031,15 +1386,9 @@ public struct FfiConverterTypeCommand: FfiConverterRustBuffer {
         switch value {
 
 
-        case let .chat(message,history,documentsDir,knowledgeDir,attachments,devicesJson,agent):
+        case let .chat(request):
             writeInt(&buf, Int32(1))
-            FfiConverterString.write(message, into: &buf)
-            FfiConverterString.write(history, into: &buf)
-            FfiConverterString.write(documentsDir, into: &buf)
-            FfiConverterString.write(knowledgeDir, into: &buf)
-            FfiConverterString.write(attachments, into: &buf)
-            FfiConverterString.write(devicesJson, into: &buf)
-            FfiConverterBool.write(agent, into: &buf)
+            FfiConverterTypeChatRequest.write(request, into: &buf)
 
 
         case let .readDevice(target,commands,timeoutSeconds):
@@ -1671,6 +2020,56 @@ fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeHistoryEntry: FfiConverterRustBuffer {
+    typealias SwiftType = [HistoryEntry]
+
+    public static func write(_ value: [HistoryEntry], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeHistoryEntry.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [HistoryEntry] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [HistoryEntry]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeHistoryEntry.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeRegisteredDevice: FfiConverterRustBuffer {
+    typealias SwiftType = [RegisteredDevice]
+
+    public static func write(_ value: [RegisteredDevice], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeRegisteredDevice.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [RegisteredDevice] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [RegisteredDevice]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeRegisteredDevice.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeTaskEvent: FfiConverterRustBuffer {
     typealias SwiftType = [TaskEvent]
 
@@ -1688,6 +2087,31 @@ fileprivate struct FfiConverterSequenceTypeTaskEvent: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeTaskEvent.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeChatAttachment: FfiConverterRustBuffer {
+    typealias SwiftType = [ChatAttachment]
+
+    public static func write(_ value: [ChatAttachment], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeChatAttachment.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ChatAttachment] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ChatAttachment]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeChatAttachment.read(from: &buf))
         }
         return seq
     }

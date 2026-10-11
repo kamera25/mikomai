@@ -367,13 +367,16 @@ fn chat(goal: String, json: bool, debug_jsonl: bool) -> Result<String, String> {
             mikomai_app::load_local_model(&path)?;
             let engine = mikomai_app::api::current_engine();
             let id = engine.submit(mikomai_app::api::Command::Chat {
-                message: goal.clone(),
-                history: String::new(),
-                documents_dir: docs.to_string_lossy().into(),
-                knowledge_dir: knowledge.to_string_lossy().into(),
-                attachments: String::new(),
-                devices_json: "[]".into(),
-                agent: mikomai_core::dispatch::is_stored_state_request(&goal),
+                request: mikomai_app::chat_input::ChatRequest {
+                    version: 1,
+                    message: goal.clone(),
+                    history: vec![],
+                    documents_dir: docs.to_string_lossy().into(),
+                    knowledge_dir: knowledge.to_string_lossy().into(),
+                    attachments: vec![],
+                    devices: vec![],
+                    agent: mikomai_core::dispatch::is_stored_state_request(&goal),
+                },
             })?;
             let mut seq = 0;
             loop {

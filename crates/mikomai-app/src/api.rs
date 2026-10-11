@@ -12,13 +12,7 @@ use tokio::sync::watch;
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Command {
     Chat {
-        message: String,
-        history: String,
-        documents_dir: String,
-        knowledge_dir: String,
-        attachments: String,
-        devices_json: String,
-        agent: bool,
+        request: crate::chat_input::ChatRequest,
     },
     ReadDevice {
         target: String,
@@ -291,6 +285,9 @@ impl Engine {
         Ok(())
     }
     pub fn submit(self: &Arc<Self>, command: Command) -> Result<String, AppError> {
+        if let Command::Chat { request } = &command {
+            request.validate()?;
+        }
         let runtime = self.service.runtime().map_err(AppError::internal)?;
         let id = uuid::Uuid::new_v4().to_string();
         let (sender, receiver) = watch::channel(false);
@@ -527,29 +524,15 @@ impl Engine {
                 .map_err(|_| "operation worker failed")??;
                 Ok(("completed".into(), result))
             }
-            Command::Chat {
-                message,
-                history,
-                documents_dir,
-                knowledge_dir,
-                attachments,
-                devices_json,
-                agent,
-            } => {
+            Command::Chat { request } => {
+                let agent = request.agent;
                 permit.take();
                 permit = Some(self.scheduler.acquire(&mut cancel).await?);
                 let sink: Arc<dyn crate::owned_bridge::LegacyListener> = Arc::new(ChatSink {
                     engine: self.clone(),
                     id: id.into(),
                 });
-                let args = vec![
-                    message,
-                    history,
-                    documents_dir,
-                    knowledge_dir,
-                    attachments,
-                    devices_json,
-                ];
+                let args = request.legacy_args();
                 let slot = Arc::new(Mutex::new(permit.take()));
                 let mut context = TaskContext::current().ok_or("task context missing")?;
                 context.slot = Some(slot.clone());

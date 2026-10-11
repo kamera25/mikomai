@@ -29,8 +29,8 @@ import MikomaiBindings
             mikomai_result_free(loaded)
             precondition(status == 0, "model load failed")
         }
-        let answer = DesktopModel.askRustStreaming(prompt, history: "", documents: "", knowledge: root.path,
-            attachments: "", connections: [connection], credentialPersistence: credentialPersistence,
+        let answer = DesktopModel.askRustStreaming(prompt, history: [], documents: "", knowledge: root.path,
+            attachments: [], connections: [connection], credentialPersistence: credentialPersistence,
             onOperationPlan: { _ in fatalError("read-only check must not propose changes") },
             onDebug: { print($0); fflush(stdout) }, onToolResult: { _ in }, onChunk: { _, _ in })
         precondition(!answer.contains("エラー:"), answer)

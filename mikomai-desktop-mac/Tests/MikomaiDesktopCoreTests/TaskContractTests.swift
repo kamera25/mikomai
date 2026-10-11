@@ -21,6 +21,25 @@ struct TaskContractTests {
             #expect(!retryable)
             #expect(!userMessage.isEmpty)
         }
+        var chat = ChatRequest(version: 1, message: "こんにちは", history: [HistoryEntry(role: .user, text: "前の質問\n続き"), HistoryEntry(role: .assistant, text: "前の回答")], documentsDir: "", knowledgeDir: "", attachments: [.text(name: "note.md", text: "日本語メモ")], devices: [RegisteredDevice(id: "router", hostname: "router-01", ip: "192.0.2.1", deviceType: "furukawa_fitelnet")], agent: true)
+        chat.attachments.append(.image(name: "fake.png", mimeType: "image/png", data: Data([1, 2, 3])))
+        do {
+            _ = try service.submit(command: .chat(request: chat))
+            Issue.record("Invalid image bytes must fail before registering a task")
+        } catch let AppError.Failure(code, retryable, _) {
+            #expect(code == .invalidInput)
+            #expect(!retryable)
+        }
+        chat.attachments = []
+        let chatID = try service.submit(command: .chat(request: chat))
+        let chatDeadline = Date().addingTimeInterval(10)
+        var chatSnapshot = try service.query(query: .task(taskId: chatID))
+        while ![.completed, .failed].contains(chatSnapshot.state) && Date() < chatDeadline {
+            Thread.sleep(forTimeInterval: 0.005)
+            chatSnapshot = try service.query(query: .task(taskId: chatID))
+        }
+        #expect(chatSnapshot.state == .completed)
+        #expect(!chatSnapshot.result.isEmpty)
         let id=try service.submit(command:.contract(fixtureJson:fixture))
         let deadline=Date().addingTimeInterval(20)
         var snapshot=try service.query(query:.task(taskId:id))

@@ -1820,6 +1820,27 @@ class FfiConverterString: FfiConverter<string, RustBuffer> {
 
 
 
+
+class FfiConverterByteArray: FfiConverterRustBuffer<byte[]> {
+    public static FfiConverterByteArray INSTANCE = new FfiConverterByteArray();
+
+    public override byte[] Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        return stream.ReadBytes(length);
+    }
+
+    public override int AllocationSize(byte[] value) {
+        return 4 + value.Length;
+    }
+
+    public override void Write(byte[] value, BigEndianStream stream) {
+        stream.WriteInt(value.Length);
+        stream.WriteBytes(value);
+    }
+}
+
+
+
 internal interface IMikomaiService {
     /// <exception cref="AppException"></exception>
     void Cancel(string @taskId);
@@ -2011,6 +2032,90 @@ class FfiConverterTypeMikomaiService: FfiConverter<MikomaiService, ulong> {
 
 
 
+internal record ChatRequest (
+    uint Version,
+    string Message,
+    HistoryEntry[] History,
+    string DocumentsDir,
+    string KnowledgeDir,
+    ChatAttachment[] Attachments,
+    RegisteredDevice[] Devices,
+    bool Agent
+) {
+}
+
+class FfiConverterTypeChatRequest: FfiConverterRustBuffer<ChatRequest> {
+    public static FfiConverterTypeChatRequest INSTANCE = new FfiConverterTypeChatRequest();
+
+    public override ChatRequest Read(BigEndianStream stream) {
+        return new ChatRequest(
+            Version: FfiConverterUInt32.INSTANCE.Read(stream),
+            Message: FfiConverterString.INSTANCE.Read(stream),
+            History: FfiConverterSequenceTypeHistoryEntry.INSTANCE.Read(stream),
+            DocumentsDir: FfiConverterString.INSTANCE.Read(stream),
+            KnowledgeDir: FfiConverterString.INSTANCE.Read(stream),
+            Attachments: FfiConverterSequenceTypeChatAttachment.INSTANCE.Read(stream),
+            Devices: FfiConverterSequenceTypeRegisteredDevice.INSTANCE.Read(stream),
+            Agent: FfiConverterBoolean.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(ChatRequest value) {
+        return 0
+            + FfiConverterUInt32.INSTANCE.AllocationSize(value.Version)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Message)
+            + FfiConverterSequenceTypeHistoryEntry.INSTANCE.AllocationSize(value.History)
+            + FfiConverterString.INSTANCE.AllocationSize(value.DocumentsDir)
+            + FfiConverterString.INSTANCE.AllocationSize(value.KnowledgeDir)
+            + FfiConverterSequenceTypeChatAttachment.INSTANCE.AllocationSize(value.Attachments)
+            + FfiConverterSequenceTypeRegisteredDevice.INSTANCE.AllocationSize(value.Devices)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.Agent);
+    }
+
+    public override void Write(ChatRequest value, BigEndianStream stream) {
+            FfiConverterUInt32.INSTANCE.Write(value.Version, stream);
+            FfiConverterString.INSTANCE.Write(value.Message, stream);
+            FfiConverterSequenceTypeHistoryEntry.INSTANCE.Write(value.History, stream);
+            FfiConverterString.INSTANCE.Write(value.DocumentsDir, stream);
+            FfiConverterString.INSTANCE.Write(value.KnowledgeDir, stream);
+            FfiConverterSequenceTypeChatAttachment.INSTANCE.Write(value.Attachments, stream);
+            FfiConverterSequenceTypeRegisteredDevice.INSTANCE.Write(value.Devices, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.Agent, stream);
+    }
+}
+
+
+
+internal record HistoryEntry (
+    ChatRole Role,
+    string Text
+) {
+}
+
+class FfiConverterTypeHistoryEntry: FfiConverterRustBuffer<HistoryEntry> {
+    public static FfiConverterTypeHistoryEntry INSTANCE = new FfiConverterTypeHistoryEntry();
+
+    public override HistoryEntry Read(BigEndianStream stream) {
+        return new HistoryEntry(
+            Role: FfiConverterTypeChatRole.INSTANCE.Read(stream),
+            Text: FfiConverterString.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(HistoryEntry value) {
+        return 0
+            + FfiConverterTypeChatRole.INSTANCE.AllocationSize(value.Role)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Text);
+    }
+
+    public override void Write(HistoryEntry value, BigEndianStream stream) {
+            FfiConverterTypeChatRole.INSTANCE.Write(value.Role, stream);
+            FfiConverterString.INSTANCE.Write(value.Text, stream);
+    }
+}
+
+
+
 internal record LegacyResult (
     int Status,
     string Text
@@ -2036,6 +2141,44 @@ class FfiConverterTypeLegacyResult: FfiConverterRustBuffer<LegacyResult> {
     public override void Write(LegacyResult value, BigEndianStream stream) {
             FfiConverterInt32.INSTANCE.Write(value.Status, stream);
             FfiConverterString.INSTANCE.Write(value.Text, stream);
+    }
+}
+
+
+
+internal record RegisteredDevice (
+    string Id,
+    string Hostname,
+    string Ip,
+    string DeviceType
+) {
+}
+
+class FfiConverterTypeRegisteredDevice: FfiConverterRustBuffer<RegisteredDevice> {
+    public static FfiConverterTypeRegisteredDevice INSTANCE = new FfiConverterTypeRegisteredDevice();
+
+    public override RegisteredDevice Read(BigEndianStream stream) {
+        return new RegisteredDevice(
+            Id: FfiConverterString.INSTANCE.Read(stream),
+            Hostname: FfiConverterString.INSTANCE.Read(stream),
+            Ip: FfiConverterString.INSTANCE.Read(stream),
+            DeviceType: FfiConverterString.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(RegisteredDevice value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.Id)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Hostname)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Ip)
+            + FfiConverterString.INSTANCE.AllocationSize(value.DeviceType);
+    }
+
+    public override void Write(RegisteredDevice value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.Id, stream);
+            FfiConverterString.INSTANCE.Write(value.Hostname, stream);
+            FfiConverterString.INSTANCE.Write(value.Ip, stream);
+            FfiConverterString.INSTANCE.Write(value.DeviceType, stream);
     }
 }
 
@@ -2208,16 +2351,126 @@ class FfiConverterTypeAppError : FfiConverterRustBuffer<AppException>, CallStatu
 
 
 
+internal record ChatAttachment {
+
+    public record Text (
+        string Name,
+        string TextValue
+    ) : ChatAttachment {}
+
+    public record Image (
+        string Name,
+        string MimeType,
+        byte[] Data
+    ) : ChatAttachment {}
+
+
+
+}
+
+class FfiConverterTypeChatAttachment : FfiConverterRustBuffer<ChatAttachment>{
+    public static FfiConverterRustBuffer<ChatAttachment> INSTANCE = new FfiConverterTypeChatAttachment();
+
+    public override ChatAttachment Read(BigEndianStream stream) {
+        var value = stream.ReadInt();
+        switch (value) {
+            case 1:
+                return new ChatAttachment.Text(
+                    FfiConverterString.INSTANCE.Read(stream),
+                    FfiConverterString.INSTANCE.Read(stream)
+                );
+            case 2:
+                return new ChatAttachment.Image(
+                    FfiConverterString.INSTANCE.Read(stream),
+                    FfiConverterString.INSTANCE.Read(stream),
+                    FfiConverterByteArray.INSTANCE.Read(stream)
+                );
+            default:
+                throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeChatAttachment.Read()", value));
+        }
+    }
+
+    public override int AllocationSize(ChatAttachment value) {
+        switch (value) {
+            case ChatAttachment.Text variant_value:
+                return 4
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.Name)
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.TextValue);
+            case ChatAttachment.Image variant_value:
+                return 4
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.Name)
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.MimeType)
+                    + FfiConverterByteArray.INSTANCE.AllocationSize(variant_value.Data);
+            default:
+                throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeChatAttachment.AllocationSize()", value));
+        }
+    }
+
+    public override void Write(ChatAttachment value, BigEndianStream stream) {
+        switch (value) {
+            case ChatAttachment.Text variant_value:
+                stream.WriteInt(1);
+                FfiConverterString.INSTANCE.Write(variant_value.Name, stream);
+                FfiConverterString.INSTANCE.Write(variant_value.TextValue, stream);
+                break;
+            case ChatAttachment.Image variant_value:
+                stream.WriteInt(2);
+                FfiConverterString.INSTANCE.Write(variant_value.Name, stream);
+                FfiConverterString.INSTANCE.Write(variant_value.MimeType, stream);
+                FfiConverterByteArray.INSTANCE.Write(variant_value.Data, stream);
+                break;
+            default:
+                throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeChatAttachment.Write()", value));
+        }
+    }
+}
+
+
+
+
+
+
+
+internal enum ChatRole: int {
+    User,
+    Assistant
+}
+
+class FfiConverterTypeChatRole: FfiConverterRustBuffer<ChatRole> {
+    public static FfiConverterTypeChatRole INSTANCE = new FfiConverterTypeChatRole();
+
+    public override ChatRole Read(BigEndianStream stream) {
+        var value = stream.ReadInt();
+        switch (value) {
+            case 1: return ChatRole.User;
+            case 2: return ChatRole.Assistant;
+            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeChatRole.Read()", value));
+        }
+    }
+
+    public override int AllocationSize(ChatRole value) {
+        return 4;
+    }
+
+    public override void Write(ChatRole value, BigEndianStream stream) {
+        switch (value) {
+            case ChatRole.User: stream.WriteInt(1); break;
+            case ChatRole.Assistant: stream.WriteInt(2); break;
+            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeChatRole.Write()", value));
+        }
+    }
+}
+
+
+
+
+
+
+
 internal record Command {
 
     public record Chat (
-        string Message,
-        string History,
-        string DocumentsDir,
-        string KnowledgeDir,
-        string Attachments,
-        string DevicesJson,
-        bool Agent
+        ChatRequest Request
     ) : Command {}
 
     public record ReadDevice (
@@ -2247,13 +2500,7 @@ class FfiConverterTypeCommand : FfiConverterRustBuffer<Command>{
         switch (value) {
             case 1:
                 return new Command.Chat(
-                    FfiConverterString.INSTANCE.Read(stream),
-                    FfiConverterString.INSTANCE.Read(stream),
-                    FfiConverterString.INSTANCE.Read(stream),
-                    FfiConverterString.INSTANCE.Read(stream),
-                    FfiConverterString.INSTANCE.Read(stream),
-                    FfiConverterString.INSTANCE.Read(stream),
-                    FfiConverterBoolean.INSTANCE.Read(stream)
+                    FfiConverterTypeChatRequest.INSTANCE.Read(stream)
                 );
             case 2:
                 return new Command.ReadDevice(
@@ -2279,13 +2526,7 @@ class FfiConverterTypeCommand : FfiConverterRustBuffer<Command>{
         switch (value) {
             case Command.Chat variant_value:
                 return 4
-                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.Message)
-                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.History)
-                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.DocumentsDir)
-                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.KnowledgeDir)
-                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.Attachments)
-                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.DevicesJson)
-                    + FfiConverterBoolean.INSTANCE.AllocationSize(variant_value.Agent);
+                    + FfiConverterTypeChatRequest.INSTANCE.AllocationSize(variant_value.Request);
             case Command.ReadDevice variant_value:
                 return 4
                     + FfiConverterString.INSTANCE.AllocationSize(variant_value.Target)
@@ -2307,13 +2548,7 @@ class FfiConverterTypeCommand : FfiConverterRustBuffer<Command>{
         switch (value) {
             case Command.Chat variant_value:
                 stream.WriteInt(1);
-                FfiConverterString.INSTANCE.Write(variant_value.Message, stream);
-                FfiConverterString.INSTANCE.Write(variant_value.History, stream);
-                FfiConverterString.INSTANCE.Write(variant_value.DocumentsDir, stream);
-                FfiConverterString.INSTANCE.Write(variant_value.KnowledgeDir, stream);
-                FfiConverterString.INSTANCE.Write(variant_value.Attachments, stream);
-                FfiConverterString.INSTANCE.Write(variant_value.DevicesJson, stream);
-                FfiConverterBoolean.INSTANCE.Write(variant_value.Agent, stream);
+                FfiConverterTypeChatRequest.INSTANCE.Write(variant_value.Request, stream);
                 break;
             case Command.ReadDevice variant_value:
                 stream.WriteInt(2);
@@ -2821,6 +3056,98 @@ class FfiConverterSequenceString: FfiConverterRustBuffer<string[]> {
 
 
 
+class FfiConverterSequenceTypeHistoryEntry: FfiConverterRustBuffer<HistoryEntry[]> {
+    public static FfiConverterSequenceTypeHistoryEntry INSTANCE = new FfiConverterSequenceTypeHistoryEntry();
+
+    public override HistoryEntry[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new HistoryEntry[length];
+        var readFn = FfiConverterTypeHistoryEntry.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(HistoryEntry[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypeHistoryEntry.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(HistoryEntry[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypeHistoryEntry.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
+class FfiConverterSequenceTypeRegisteredDevice: FfiConverterRustBuffer<RegisteredDevice[]> {
+    public static FfiConverterSequenceTypeRegisteredDevice INSTANCE = new FfiConverterSequenceTypeRegisteredDevice();
+
+    public override RegisteredDevice[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new RegisteredDevice[length];
+        var readFn = FfiConverterTypeRegisteredDevice.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(RegisteredDevice[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypeRegisteredDevice.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(RegisteredDevice[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypeRegisteredDevice.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
 class FfiConverterSequenceTypeTaskEvent: FfiConverterRustBuffer<TaskEvent[]> {
     public static FfiConverterSequenceTypeTaskEvent INSTANCE = new FfiConverterSequenceTypeTaskEvent();
 
@@ -2860,6 +3187,52 @@ class FfiConverterSequenceTypeTaskEvent: FfiConverterRustBuffer<TaskEvent[]> {
 
         stream.WriteInt(value.Length);
         var writerFn = FfiConverterTypeTaskEvent.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
+class FfiConverterSequenceTypeChatAttachment: FfiConverterRustBuffer<ChatAttachment[]> {
+    public static FfiConverterSequenceTypeChatAttachment INSTANCE = new FfiConverterSequenceTypeChatAttachment();
+
+    public override ChatAttachment[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new ChatAttachment[length];
+        var readFn = FfiConverterTypeChatAttachment.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(ChatAttachment[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypeChatAttachment.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(ChatAttachment[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypeChatAttachment.INSTANCE.Write;
         value.ForEach(item => writerFn(item, stream));
     }
 }

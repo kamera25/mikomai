@@ -1,20 +1,15 @@
 import Foundation
 import Testing
+import MikomaiBindings
 @testable import MikomaiDesktopCore
 
 @Suite struct VisionAttachmentTests {
     let png = Data([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a])
-    @Test func imageAndTextUseVersionedPayloadWithoutLosingBytes() throws {
+    @Test func imageAndTextUseTypedRecordsWithoutLosingBytes() throws {
         let image = try ImageAttachmentPolicy.prepare(name: "diagram.png", data: png, existing: [], visionEnabled: true)
         let text = PendingAttachment(name: "note.md", text: "メモ")
-        let encoded = try NativeAttachmentPayload.encode([image, text])
-        #expect(encoded.hasPrefix("__MIKOMAI_ATTACHMENTS_V1__"))
-        let json = Data(encoded.dropFirst("__MIKOMAI_ATTACHMENTS_V1__".count).utf8)
-        let payload = try #require(JSONSerialization.jsonObject(with: json) as? [String: Any])
-        let images = try #require(payload["images"] as? [[String: String]])
-        #expect(Data(base64Encoded: images[0]["base64"] ?? "") == png)
-        #expect(images[0]["mimeType"] == "image/png")
-        #expect((payload["text"] as? String)?.contains("メモ") == true)
+        let records = NativeAttachmentRecords.prepare([image, text])
+        #expect(records == [.image(name: "diagram.png", mimeType: "image/png", data: png), .text(name: "note.md", text: "メモ")])
         #expect(image.byteCount == png.count)
     }
     @Test func disabledVisionAndFakeImageAreRejected() {
@@ -25,8 +20,8 @@ import Testing
             try ImageAttachmentPolicy.prepare(name: "diagram.png", data: Data("fake".utf8), existing: [], visionEnabled: true)
         }
     }
-    @Test func textOnlyKeepsExistingWireFormat() throws {
-        #expect(try NativeAttachmentPayload.encode([PendingAttachment(name: "note.md", text: "メモ")]) == "[添付ファイル 1: note.md]\nメモ")
+    @Test func textOnlyKeepsFileNamesAndContentsSeparate() {
+        #expect(NativeAttachmentRecords.prepare([PendingAttachment(name: "note.md", text: "メモ")]) == [.text(name: "note.md", text: "メモ")])
     }
     @Test func imageCountAndByteLimitsAreEnforced() throws {
         let existing = (0..<4).map { PendingAttachment(name: "\($0).png", text: "", imageData: png, mimeType: "image/png") }

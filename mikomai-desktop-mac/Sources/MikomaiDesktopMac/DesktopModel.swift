@@ -319,10 +319,10 @@ final class DesktopModel: ObservableObject {
 
     nonisolated static func askRustStreaming(
         _ prompt: String,
-        history: String,
+        history: [HistoryEntry],
         documents: String,
         knowledge: String,
-        attachments: String,
+        attachments: [ChatAttachment],
         connections: [SavedConnection],
         onTaskState: @escaping (String) -> Void = { _ in },
         onTaskID: @escaping (String) -> Void = { _ in },
@@ -333,7 +333,9 @@ final class DesktopModel: ObservableObject {
     ) -> String {
         let service = desktopService
         do {
-            let taskID = try service.submit(command: .chat(message:prompt,history:history,documentsDir:documents,knowledgeDir:knowledge,attachments:attachments,devicesJson:Self.publicDevicesJSON(connections),agent:true))
+            let devices = connections.map { RegisteredDevice(id: $0.id.uuidString, hostname: $0.name, ip: $0.host, deviceType: $0.deviceType) }
+            let request = ChatRequest(version: 1, message: prompt, history: history, documentsDir: documents, knowledgeDir: knowledge, attachments: attachments, devices: devices, agent: true)
+            let taskID = try service.submit(command: .chat(request: request))
             onTaskID(taskID)
             var seq: UInt64 = 0
             var previousState: TaskState? = nil

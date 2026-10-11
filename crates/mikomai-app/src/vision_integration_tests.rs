@@ -92,3 +92,61 @@ fn real_large_image_with_tftp_prompt_does_not_abort_native_decode() {
 
         })
 }
+
+#[test]
+#[ignore = "requires MIKOMAI_TEST_VISION_MODEL and MIKOMAI_TEST_VISION_PROJECTOR"]
+fn real_image_reaches_core_through_typed_chat_request() {
+    let engine = crate::api::test_engine();
+    engine.with_scope(|| {
+        load_local_model(&std::env::var("MIKOMAI_TEST_VISION_MODEL").unwrap()).unwrap();
+        let projector = std::env::var("MIKOMAI_TEST_VISION_PROJECTOR").unwrap();
+        engine
+            .service
+            .llama
+            .configure_vision(true, Some(std::path::Path::new(&projector)))
+            .unwrap();
+        engine
+            .service
+            .llama
+            .set_params(0.0, 1.1, 8192, 128)
+            .unwrap();
+    });
+    let id = engine
+        .submit(crate::api::Command::Chat {
+            request: crate::chat_input::ChatRequest {
+                version: 1,
+                message: "この画像に描かれた四角の色を日本語で答えてください。".into(),
+                history: vec![],
+                documents_dir: String::new(),
+                knowledge_dir: String::new(),
+                attachments: vec![crate::chat_input::ChatAttachment::Image {
+                    name: "red.png".into(),
+                    mime_type: "image/png".into(),
+                    data: include_bytes!("../tests/fixtures/red-square.png").to_vec(),
+                }],
+                devices: vec![],
+                agent: false,
+            },
+        })
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    loop {
+        let snapshot = engine.query(&id).unwrap();
+        if snapshot.state.is_terminal() {
+            assert_eq!(
+                snapshot.state,
+                crate::api::TaskState::Completed,
+                "{}",
+                snapshot.result
+            );
+            assert!(snapshot.result.contains("赤"), "{}", snapshot.result);
+            assert!(snapshot.events.iter().any(|e| e.kind == "stream"));
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "typed vision chat timed out"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
