@@ -451,3 +451,36 @@ Rustの同名C入口6個と文字列bridge分岐を撤去。CLIのload helperも
 - ログ: `/tmp/mikomai-model-*`。
 - **未完了**: 監視/履歴/計画/チャットの旧API移行、保存owner寿命、
   内部エラー型・port/合成ルート/Windows対応を含む再構築計画の残り。
+
+
+### 正本DBの所有者終了と接続の引き継ぎ（B1 / E1 / E2、部分実装）
+
+前節のSwift複数サービスでの保存失敗を修正。接続はDBの場所と取得した所有権を
+保持し、送信前の接続失敗時だけ正本DBを再度開く。最初の所有者が終了しても、
+残ったサービスは保存済み設定・タスクを読み出し、新しい結果を保存できる。
+所有権を引き継いでも、別サービスのタスクのキャンセル権限は移さない。
+
+broker終了時は新規受付を止め、受付済み要求を終えてDB接続を解放する。
+Serviceは所有するRuntimeを終了処理スレッドへ移し、DBの後処理を待ってから
+終了する。補助ファイルの所有ロックはRuntime終了まで保持し、RocksDBの
+ファイル後処理と次の接続の競合を防ぐ。プロセス全体のServiceやRuntimeは追加しない。
+送信後の応答喪失・期限超過はunknownとして返し、書き込みの再送は行わない。
+異常終了で残ったexecuting操作と承認はunknownへ移し、再claimを拒否する。
+
+- **合格**: workspace全targets check、関連Rust135試験
+  （adapters49 / app80 / CLI6、ignored10）。同一プロセスの連続2回の所有者交代、
+  fixture子プロセスの異常終了後の読み出し・更新・操作再実行拒否、
+  書き込み送信後の応答喪失でDB再open/再送しないことを確認。
+  制限内の最初の試験はSIGABRTしたため、ローカルソケットを許可した実行で全件を再検証。
+- **合格**: Swift app buildと独立した所有者解放試験。実際のUniFFI handle解放後に
+  新規タスクがCompletedとして保存され、元のタスクもCompletedとして読める。
+- **合格**: C#モデル/状態・入力拒否と既存のタスク契約。
+- **合格**: 元のSwift複数suite再現ケース（ModelRuntime / TaskContract / 正本保存）を
+  最終修正後に専用DBで再実行。実GGUFを含め3件合格、別プロセス再読込1件はskipped。
+- **合格**: 必須F220質問を実モデルで実行し、JSONL453行すべてを解析。
+  単一task ID、連続seq、local_model、llm_request/response、最終status0、
+  Access/Trunkとそれぞれの実資料の出典、内部指示が露出しないことを確認。
+  Markdown fallbackの既存品質問題は今回の修正対象外で、未解決のまま。
+- ログ: `/tmp/mikomai-store-*`。
+- **未完了**: Windowsの共有ストア経路、残存旧APIの移行・削除、
+  内部エラー型・port/合成ルートなど再構築計画の残り。

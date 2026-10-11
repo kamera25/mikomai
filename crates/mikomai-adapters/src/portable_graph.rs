@@ -196,40 +196,96 @@ fn stable_rag_id(value: &str) -> String {
     format!("{hash:016x}")
 }
 
+#[cfg(unix)]
+use crate::store_broker::BrokerClient as GraphRemote;
+#[cfg(not(unix))]
+type GraphRemote = std::path::PathBuf;
+#[cfg(unix)]
+use crate::store_broker::BrokerServer as GraphBrokerGuard;
+#[cfg(not(unix))]
+type GraphBrokerGuard = ();
+
+/// Keeps shutdown exclusion alive until the owning runtime and DB have ended.
+#[derive(Clone)]
+pub struct StoreShutdownLease { _file: std::sync::Arc<std::fs::File> }
+
 #[derive(Clone)]
 pub struct PortableGraph {
     db: Surreal<Db>,
-    remote:Option<std::path::PathBuf>,
+    remote:Option<std::sync::Arc<GraphRemote>>,
+    broker:Option<std::sync::Arc<GraphBrokerGuard>>,
+    owner_lease:Option<StoreShutdownLease>,
     operations_lock:std::sync::Arc<tokio::sync::Mutex<()>>,
     documents_lock:std::sync::Arc<tokio::sync::Mutex<()>>,
 }
 
 impl PortableGraph {
+    pub fn shutdown_lease(&self) -> Option<StoreShutdownLease> {
+        #[cfg(unix)]
+        if let Some(client) = &self.remote { return client.shutdown_lease(); }
+        self.owner_lease.clone()
+    }
+    #[cfg(unix)]
+    pub(crate) fn is_remote(&self) -> bool { self.remote.is_some() }
     /// Open the same `mikomai/network_graph` database used by the retired
     /// desktop runtime. Pass the existing `app_data_dir/surrealdb` path to
     /// reuse its observations; a new directory creates a fresh graph.
     pub async fn initialize_at(path: &Path) -> Result<Self, String> {
         std::fs::create_dir_all(path)
             .map_err(|e| format!("Failed to create SurrealDB directory: {e}"))?;
-        let db = match Surreal::new::<RocksDb>(path).await {
-            Ok(db)=>db,
-            Err(error)=>{
-                #[cfg(unix)]
-                if error.to_string().to_ascii_lowercase().contains("lock") {
-                    let socket=crate::store_broker::socket_path(path)?;
-                    for _ in 0..40 {
-                        if crate::store_broker::call::<Value>(&socket,"ping",json!({})).await.is_ok(){return Ok(Self{db:Surreal::init(),remote:Some(socket),operations_lock:Default::default(),documents_lock:Default::default()});}
-                        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-                    }
+        let mut attempt = 0;
+        let (db, owner_lease) = loop {
+            #[cfg(unix)]
+            let lease = {
+                use fs2::FileExt;
+                use std::os::unix::fs::OpenOptionsExt;
+                let file = std::fs::OpenOptions::new().read(true).write(true).create(true)
+                    .mode(0o600).open(path.join("mikomai-owner.lock")).map_err(|e| e.to_string())?;
+                match file.try_lock_exclusive() {
+                    Ok(()) => Some(StoreShutdownLease { _file: std::sync::Arc::new(file) }),
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => None,
+                    Err(error) => return Err(format!("cannot acquire canonical store owner: {error}")),
                 }
-                return Err(format!("Failed to open canonical SurrealDB: {error}"));
+            };
+            #[cfg(not(unix))]
+            let lease: Option<StoreShutdownLease> = None;
+            #[cfg(unix)]
+            if lease.is_none() {
+                let socket = crate::store_broker::socket_path(path)?;
+                if crate::store_broker::call::<Value>(&socket, "ping", json!({})).await.is_ok() {
+                    return Ok(Self { db: Surreal::init(), remote: Some(std::sync::Arc::new(
+                        GraphRemote::new(path.canonicalize().map_err(|e| e.to_string())?, socket)
+                    )), broker: None, owner_lease: None, operations_lock: Default::default(), documents_lock: Default::default() });
+                }
+                if attempt >= 120 { return Err("canonical store owner is still shutting down".into()); }
+                attempt += 1;
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+                continue;
+            }
+            match Surreal::new::<RocksDb>(path).await {
+                Ok(db) => break (db, lease),
+                Err(error) => {
+                    #[cfg(unix)]
+                    if error.to_string().to_ascii_lowercase().contains("lock") && attempt < 120 {
+                        let socket = crate::store_broker::socket_path(path)?;
+                        if crate::store_broker::call::<Value>(&socket, "ping", json!({})).await.is_ok() {
+                            return Ok(Self { db: Surreal::init(), remote: Some(std::sync::Arc::new(
+                                GraphRemote::new(path.canonicalize().map_err(|e| e.to_string())?, socket)
+                            )), broker: None, owner_lease: None, operations_lock: Default::default(), documents_lock: Default::default() });
+                        }
+                        attempt += 1;
+                        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+                        continue;
+                    }
+                    return Err(format!("Failed to open canonical SurrealDB: {error}"));
+                }
             }
         };
         db.use_ns("mikomai")
             .use_db("network_graph")
             .await
             .map_err(|e| format!("Failed to select SurrealDB namespace: {e}"))?;
-        let state = Self { db,remote:None,operations_lock:Default::default(),documents_lock:Default::default() };
+        let mut state = Self { db,remote:None,broker:None,owner_lease,operations_lock:Default::default(),documents_lock:Default::default() };
         state.define_schema().await?;
         // Only the process that owns the RocksDB lock performs crash recovery.
         if let Some(mut plans)=state.load_app_document("operations").await? {
@@ -238,7 +294,7 @@ impl PortableGraph {
             if changed {state.commit_operation_state(&plans).await?;}
         }
         #[cfg(unix)]
-        crate::store_broker::serve(path,state.clone())?;
+        { state.broker = Some(crate::store_broker::serve(path,state.clone())?); }
         Ok(state)
     }
 
@@ -271,7 +327,7 @@ DEFINE INDEX IF NOT EXISTS rag_chunk_embedding ON TABLE rag_chunk FIELDS embeddi
     /// Canonical application documents share the graph/RAG database connection.
     pub async fn load_app_document(&self, table: &str) -> Result<Option<Value>, String> {
         #[cfg(unix)]
-        if let Some(socket)=&self.remote {return crate::store_broker::call(socket,"load_app_document",json!({"table":table})).await;}
+        if let Some(socket)=&self.remote {return socket.call("load_app_document",json!({"table":table})).await;}
 
         validate_app_table(table)?;
         let mut response = self.db.query("SELECT schema_version, payload FROM type::record($table, 'current');")
@@ -287,7 +343,7 @@ DEFINE INDEX IF NOT EXISTS rag_chunk_embedding ON TABLE rag_chunk FIELDS embeddi
     /// One UPSERT is atomic. Failure leaves the previous document intact.
     pub async fn save_app_document(&self, table: &str, value: &Value) -> Result<(), String> {
         #[cfg(unix)]
-        if let Some(socket)=&self.remote {return crate::store_broker::call(socket,"save_app_document",json!({"table":table,"value":value})).await;}
+        if let Some(socket)=&self.remote {return socket.call("save_app_document",json!({"table":table,"value":value})).await;}
 
         let _guard=self.documents_lock.lock().await;
         validate_app_table(table)?;
@@ -303,7 +359,7 @@ DEFINE INDEX IF NOT EXISTS rag_chunk_embedding ON TABLE rag_chunk FIELDS embeddi
     /// Merge disjoint process updates; reject conflicting edits rather than losing them.
     pub async fn merge_app_document(&self,table:&str,previous:&Value,changed:&Value)->Result<(),String>{
         #[cfg(unix)]
-        if let Some(socket)=&self.remote{return crate::store_broker::call(socket,"merge_app_document",json!({"table":table,"previous":previous,"changed":changed})).await;}
+        if let Some(socket)=&self.remote{return socket.call("merge_app_document",json!({"table":table,"previous":previous,"changed":changed})).await;}
         let _guard=self.documents_lock.lock().await;
         let current=self.load_app_document(table).await?.unwrap_or(json!({}));
         let merged=merge_document(&current,previous,changed)?;
@@ -315,7 +371,7 @@ DEFINE INDEX IF NOT EXISTS rag_chunk_embedding ON TABLE rag_chunk FIELDS embeddi
     /// A plan and its hash-bound approval move together in one transaction.
     pub async fn save_operation_state(&self, plans:&Value)->Result<(),String>{
         #[cfg(unix)]
-        if let Some(socket)=&self.remote {return crate::store_broker::call(socket,"save_operation_state",json!({"plans":plans})).await;}
+        if let Some(socket)=&self.remote {return socket.call("save_operation_state",json!({"plans":plans})).await;}
 
         let _guard=self.operations_lock.lock().await;
         let mut merged=self.load_app_document("operations").await?.unwrap_or(json!({}));
@@ -332,7 +388,7 @@ DEFINE INDEX IF NOT EXISTS rag_chunk_embedding ON TABLE rag_chunk FIELDS embeddi
     }
     pub async fn claim_operation(&self,id:&str,hash:&str)->Result<Value,String>{
         #[cfg(unix)]
-        if let Some(socket)=&self.remote{return crate::store_broker::call(socket,"claim_operation",json!({"id":id,"hash":hash})).await;}
+        if let Some(socket)=&self.remote{return socket.call("claim_operation",json!({"id":id,"hash":hash})).await;}
         let _guard=self.operations_lock.lock().await;
         let mut plans=self.load_app_document("operations").await?.ok_or("operation plan not found")?;
         let plan=plans.get_mut(id).ok_or("operation plan not found")?;
@@ -360,7 +416,7 @@ DEFINE INDEX IF NOT EXISTS rag_chunk_embedding ON TABLE rag_chunk FIELDS embeddi
         chunks: &[RagChunkRecord],
     ) -> Result<(), String> {
         #[cfg(unix)]
-        if let Some(socket)=&self.remote {return crate::store_broker::call(socket,"replace_rag_document",json!({"path":path,"chunks":chunks})).await;}
+        if let Some(socket)=&self.remote {return socket.call("replace_rag_document",json!({"path":path,"chunks":chunks})).await;}
 
         for chunk in chunks {
             if chunk.path != path {
@@ -401,7 +457,7 @@ DEFINE INDEX IF NOT EXISTS rag_chunk_embedding ON TABLE rag_chunk FIELDS embeddi
         brand: Option<&str>,
     ) -> Result<Vec<RagChunkCandidate>, String> {
         #[cfg(unix)]
-        if let Some(socket)=&self.remote {return crate::store_broker::call(socket,"search_rag_vectors",json!({"embedding":embedding,"brand":brand})).await;}
+        if let Some(socket)=&self.remote {return socket.call("search_rag_vectors",json!({"embedding":embedding,"brand":brand})).await;}
 
         if embedding.len() != 1024 {
             return Err(format!(
@@ -434,7 +490,7 @@ DEFINE INDEX IF NOT EXISTS rag_chunk_embedding ON TABLE rag_chunk FIELDS embeddi
         brand: Option<&str>,
     ) -> Result<Vec<RagChunkCandidate>, String> {
         #[cfg(unix)]
-        if let Some(socket)=&self.remote {return crate::store_broker::call(socket,"search_rag_lexical",json!({"query":query,"brand":brand})).await;}
+        if let Some(socket)=&self.remote {return socket.call("search_rag_lexical",json!({"query":query,"brand":brand})).await;}
 
         let sql = if brand.is_some() {
             "SELECT path, text, brand, chunk_index, 2.0 AS distance FROM rag_chunk WHERE brand = $brand AND text @1@ $query LIMIT 30;"
@@ -455,7 +511,7 @@ DEFINE INDEX IF NOT EXISTS rag_chunk_embedding ON TABLE rag_chunk FIELDS embeddi
 
     pub async fn rag_document_chunks(&self, path: &str) -> Result<Vec<RagDocumentChunk>, String> {
         #[cfg(unix)]
-        if let Some(socket)=&self.remote {return crate::store_broker::call(socket,"rag_document_chunks",json!({"path":path})).await;}
+        if let Some(socket)=&self.remote {return socket.call("rag_document_chunks",json!({"path":path})).await;}
 
         let mut response = self
             .db
@@ -516,7 +572,7 @@ DEFINE INDEX IF NOT EXISTS rag_chunk_embedding ON TABLE rag_chunk FIELDS embeddi
     /// canonical output, and a device record compatible with the old graph.
     pub async fn ingest(&self, input: GraphIngestInput) -> Result<(), String> {
         #[cfg(unix)]
-        if let Some(socket)=&self.remote {return crate::store_broker::call(socket,"ingest",json!({"input":input})).await;}
+        if let Some(socket)=&self.remote {return socket.call("ingest",json!({"input":input})).await;}
 
         if input.device_name.trim().is_empty() || input.source_id.trim().is_empty() {
             return Err("Graph ingestion requires a device name and source ID".into());
@@ -561,8 +617,7 @@ DEFINE INDEX IF NOT EXISTS rag_chunk_embedding ON TABLE rag_chunk FIELDS embeddi
     ) -> Result<Option<mikomai_core::network::state::StateSnapshot>, String> {
         #[cfg(unix)]
         if let Some(socket) = &self.remote {
-            return crate::store_broker::call(
-                socket,
+            return socket.call(
                 "state_snapshot",
                 json!({"id":id,"device":device,"resource":resource,"scope":scope}),
             )
@@ -632,7 +687,7 @@ DEFINE INDEX IF NOT EXISTS rag_chunk_embedding ON TABLE rag_chunk FIELDS embeddi
     /// Never resurrect an older canonical table after a newer failed refresh.
     pub async fn fresh_arp_observation(&self, device: &str) -> Result<Option<mikomai_core::network::arp_state::ArpObservation>, String> {
         #[cfg(unix)]
-        if let Some(socket)=&self.remote {return crate::store_broker::call(socket,"fresh_arp_observation",json!({"device":device})).await;}
+        if let Some(socket)=&self.remote {return socket.call("fresh_arp_observation",json!({"device":device})).await;}
 
         let mut response = self.db.query("SELECT raw, canonical, collected_at FROM observation WHERE device_name = $device AND kind = 'arp' ORDER BY collected_at DESC LIMIT 10;")
             .bind(("device", device.to_owned())).await.map_err(|e| e.to_string())?;
@@ -654,7 +709,7 @@ DEFINE INDEX IF NOT EXISTS rag_chunk_embedding ON TABLE rag_chunk FIELDS embeddi
     /// canonicalization must never resurrect an older successful state.
     pub async fn latest_interface_observation(&self, device: &str, scope: &str) -> Result<Option<mikomai_core::network::interface_state::InterfaceObservation>,String> {
         #[cfg(unix)]
-        if let Some(socket)=&self.remote {return crate::store_broker::call(socket,"latest_interface_observation",json!({"device":device,"scope":scope})).await;}
+        if let Some(socket)=&self.remote {return socket.call("latest_interface_observation",json!({"device":device,"scope":scope})).await;}
 
         let response = self.db.query("SELECT raw, canonical, collected_at FROM observation WHERE device_name = $device AND kind = 'interfaces' AND source_id = $source ORDER BY collected_at DESC LIMIT 1;")
             .bind(("device",device.to_owned())).bind(("source",format!("get_state.interfaces:{scope}"))).await.map_err(|e|e.to_string())?;
@@ -669,7 +724,7 @@ DEFINE INDEX IF NOT EXISTS rag_chunk_embedding ON TABLE rag_chunk FIELDS embeddi
     /// Latest resource observation, including raw-only or failed refreshes.
     pub async fn latest_router_observation(&self, device: &str, table: &str) -> Result<Option<crate::router_state::RouterObservation>, String> {
         #[cfg(unix)]
-        if let Some(socket)=&self.remote {return crate::store_broker::call(socket,"latest_router_observation",json!({"device":device,"table":table})).await;}
+        if let Some(socket)=&self.remote {return socket.call("latest_router_observation",json!({"device":device,"table":table})).await;}
 
         router_schema::resource_schema(table)?;
         let response = self.db.query("SELECT raw, canonical, collected_at, source_id FROM observation WHERE device_name = $device AND kind = $kind ORDER BY collected_at DESC LIMIT 1;")
@@ -787,7 +842,7 @@ DEFINE INDEX IF NOT EXISTS rag_chunk_embedding ON TABLE rag_chunk FIELDS embeddi
     /// observed_at; persisted facts do not imply current live device state.
     pub async fn router_facts(&self, table: &str, device: &str) -> Result<Vec<Value>, String> {
         #[cfg(unix)]
-        if let Some(socket)=&self.remote {return crate::store_broker::call(socket,"router_facts",json!({"table":table,"device":device})).await;}
+        if let Some(socket)=&self.remote {return socket.call("router_facts",json!({"table":table,"device":device})).await;}
 
         let resource = router_schema::resource_schema(table)?;
         self.select(&format!("SELECT * FROM {} WHERE device_name = $value ORDER BY key;", resource.table), device).await
@@ -795,7 +850,7 @@ DEFINE INDEX IF NOT EXISTS rag_chunk_embedding ON TABLE rag_chunk FIELDS embeddi
 
     pub async fn query_network(&self, query: GraphQuery) -> Result<GraphQueryResult, String> {
         #[cfg(unix)]
-        if let Some(socket)=&self.remote {return crate::store_broker::call(socket,"query_network",json!({"query":query})).await;}
+        if let Some(socket)=&self.remote {return socket.call("query_network",json!({"query":query})).await;}
 
         let citations = if let Some(device) = &query.device_name {
             let mut res = self.db.query("SELECT * FROM observation WHERE device_name = $device ORDER BY collected_at DESC LIMIT 10;")
@@ -949,7 +1004,7 @@ DEFINE INDEX IF NOT EXISTS rag_chunk_embedding ON TABLE rag_chunk FIELDS embeddi
         device: Option<&str>,
     ) -> Result<Value, String> {
         #[cfg(unix)]
-        if let Some(socket)=&self.remote {return crate::store_broker::call(socket,"find_endpoint",json!({"lookup":lookup,"value":value,"device":device})).await;}
+        if let Some(socket)=&self.remote {return socket.call("find_endpoint",json!({"lookup":lookup,"value":value,"device":device})).await;}
 
         let needle = match lookup {
             EndpointLookup::MacByIp => value
@@ -1031,7 +1086,7 @@ DEFINE INDEX IF NOT EXISTS rag_chunk_embedding ON TABLE rag_chunk FIELDS embeddi
 
     pub async fn get_subgraph(&self, request: SubgraphRequest) -> Result<SubgraphResult, String> {
         #[cfg(unix)]
-        if let Some(socket)=&self.remote {return crate::store_broker::call(socket,"get_subgraph",json!({"request":request})).await;}
+        if let Some(socket)=&self.remote {return socket.call("get_subgraph",json!({"request":request})).await;}
 
         request.validate()?;
         let mut result = SubgraphResult {

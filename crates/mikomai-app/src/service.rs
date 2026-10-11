@@ -202,9 +202,29 @@ impl Drop for MikomaiService {
                 state.take();
             }
         }
+        // Release connection/channel owners while their runtime still exists.
+        // Otherwise a recovered DB can retain its lock after shutdown.
+        let graph = self.portable_graph.take().and_then(|state| {
+            state
+                .into_inner()
+                .unwrap_or_else(|error| error.into_inner())
+        });
+        let store_lease = graph.as_ref().and_then(|graph| graph.shutdown_lease());
+        drop(graph);
         if let Some(Ok(runtime)) = self.runtime.take() {
-            // The final owner can disappear on its own async runtime worker.
-            runtime.shutdown_background();
+            // A service can disappear on its own runtime worker. Drain on a
+            // separate thread so SurrealDB can close channels, cancel its tasks,
+            // and release RocksDB locks before the runtime is shut down.
+            std::thread::spawn(move || {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(65);
+                while runtime.metrics().num_alive_tasks() > 0
+                    && std::time::Instant::now() < deadline
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                runtime.shutdown_timeout(std::time::Duration::from_secs(1));
+                drop(store_lease);
+            });
         }
     }
 }
@@ -213,6 +233,42 @@ impl Drop for MikomaiService {
 mod tests {
     use super::*;
     use std::sync::atomic::Ordering;
+
+    #[test]
+    #[cfg(unix)]
+    fn surviving_services_take_over_the_store_after_each_owner_runtime_ends() {
+        let path =
+            std::env::temp_dir().join(format!("mikomai-owner-lifetime-{}", uuid::Uuid::new_v4()));
+        let owner = MikomaiService::at(&path);
+        owner
+            .save_document("settings", &serde_json::json!({"temperature":0.2}))
+            .unwrap();
+        let survivor = MikomaiService::at(&path);
+        let next = MikomaiService::at(&path);
+        assert_eq!(
+            survivor.load_document("settings").unwrap().unwrap()["temperature"],
+            0.2
+        );
+        assert_eq!(
+            next.load_document("settings").unwrap().unwrap()["temperature"],
+            0.2
+        );
+        drop(owner);
+        survivor
+            .save_document("settings", &serde_json::json!({"temperature":0.4}))
+            .unwrap();
+        assert_eq!(
+            next.load_document("settings").unwrap().unwrap()["temperature"],
+            0.4
+        );
+        drop(survivor);
+        next.save_document("settings", &serde_json::json!({"temperature":0.6}))
+            .unwrap();
+        assert_eq!(
+            next.load_document("settings").unwrap().unwrap()["temperature"],
+            0.6
+        );
+    }
 
     #[test]
     fn stores_are_isolated_and_credentials_cannot_replace_metadata() {
