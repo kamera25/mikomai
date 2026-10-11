@@ -5,7 +5,7 @@ public enum LLMBackend: String, Codable, Sendable {
     case apple
 }
 
-public struct DesktopSettings: Codable, Equatable {
+public struct DesktopSettings: Codable, Equatable, Sendable {
     public var historyLimit: Int
     public var temperature: Double
     public var repetitionPenalty: Double

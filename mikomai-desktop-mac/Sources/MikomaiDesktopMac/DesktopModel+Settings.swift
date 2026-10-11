@@ -41,7 +41,6 @@ extension DesktopModel {
             // The option is hidden on older OS versions; restore GGUF instead.
             settings.llmBackend = .llamacpp
         }
-        _ = Self.callRust { "llamacpp".withCString { mikomai_model_select_backend($0) } }
 
         if source != nil {
             self.settingsStatusMessage = "SurrealDB の設定を読み込みました: \(url.path)"
@@ -105,7 +104,6 @@ extension DesktopModel {
     func resetSettingsToDefault() {
         self.settings = AppSettings()
         selectedPresetId = "custom"
-        _ = Self.callRust { "llamacpp".withCString { mikomai_model_select_backend($0) } }
         refreshModelStatus()
         saveSettings()
         applyInferenceParams()
@@ -114,18 +112,18 @@ extension DesktopModel {
 
     func applyInferenceParams() {
         guard !isAppleModelSelected else { return }
-        let temp = Float(settings.temperature)
-        let rep = Float(settings.repetitionPenalty)
-        let nCtx = UInt32(settings.nCtx)
-        let maxGen = UInt32(settings.maxGen)
-        _ = Self.callRust {
-            mikomai_set_inference_params(temp, rep, nCtx, maxGen)
+        let taskID: String
+        do { taskID = try NativeModel.submit(NativeModel.configuration(settings: settings)) }
+        catch { settingsStatusMessage = "モデル設定エラー: \(NativeModel.errorMessage(error))"; return }
+        Task.detached(priority: .userInitiated) {
+            do {
+                let status = try await NativeModel.wait(taskId: taskID)
+                await MainActor.run { self.modelStatus = NativeModel.displayStatus(status) }
+            } catch {
+                let message = NativeModel.errorMessage(error)
+                await MainActor.run { self.settingsStatusMessage = "モデル設定エラー: \(message)" }
+            }
         }
-        let projector = ((settings.mmprojPath ?? "") as NSString).expandingTildeInPath
-        let visionStatus = Self.callRust {
-            projector.withCString { mikomai_configure_vision(settings.visionEnabled ? 1 : 0, $0) }
-        }
-        if visionStatus.hasPrefix("エラー") { settingsStatusMessage = visionStatus }
     }
 
     func selectPreset(_ presetId: String) {
@@ -140,7 +138,6 @@ extension DesktopModel {
         }
         if isAppleModelSelected {
             settings.llmBackend = .llamacpp
-            _ = Self.callRust { "llamacpp".withCString { mikomai_model_select_backend($0) } }
             modelStatus = "モデル未ロード"
             refreshModelStatus()
             saveSettings()
@@ -176,49 +173,34 @@ extension DesktopModel {
 
     func loadModel() {
         guard !isLoadingModel, !isWorking else { return }
-        if isAppleModelSelected {
-            guard supportsAppleModelOS else {
-                modelStatus = AppleModelPolicy.unsupportedOSMessage
-                return
-            }
-            isLoadingModel = true
-            modelStatus = "AFM 3 Core の利用可否を確認中…"
-            Task.detached(priority: .userInitiated) {
-                let status = Self.callRust { "apple".withCString { mikomai_model_select_backend($0) } }
-                await MainActor.run {
-                    self.modelStatus = status.hasPrefix("エラー") ? status : "利用可能: AFM 3 Core"
-                    self.isLoadingModel = false
-                }
-            }
+        if isAppleModelSelected && !supportsAppleModelOS {
+            modelStatus = AppleModelPolicy.unsupportedOSMessage
             return
         }
-        let path = (modelPath as NSString).expandingTildeInPath
-        guard !path.isEmpty, !isLoadingModel else { return }
+        let path = isAppleModelSelected ? nil : (modelPath.isEmpty ? nil : modelPath)
+        guard isAppleModelSelected || path != nil else { return }
+        let configuration: ModelConfiguration
+        do { configuration = try NativeModel.configuration(settings: settings, loadPath: path) }
+        catch { modelStatus = NativeModel.errorMessage(error); return }
+        let taskID: String
+        do { taskID = try NativeModel.submit(configuration) }
+        catch { modelStatus = NativeModel.errorMessage(error); return }
         isLoadingModel = true
-        modelStatus = "モデルを読み込み中…"
-        applyInferenceParams()
+        modelStatus = isAppleModelSelected ? "AFM 3 Core の利用可否を確認中…" : "モデルを読み込み中…"
         Task.detached(priority: .userInitiated) {
-            let status = Self.callRust { path.withCString { mikomai_model_load($0) } }
-            let loadedPath = Self.callRust { mikomai_model_status() }
+            let display: String
+            do { display = NativeModel.displayStatus(try await NativeModel.wait(taskId: taskID)) }
+            catch { display = "モデル読み込みエラー: \(NativeModel.errorMessage(error))" }
             await MainActor.run {
-                if status.hasPrefix("エラー") {
-                    let current = loadedPath.isEmpty ? "" : " (現在: \(URL(fileURLWithPath: loadedPath).lastPathComponent))"
-                    self.modelStatus = "\(status)\(current)"
-                } else {
-                    self.modelStatus = "読み込み済み: \(URL(fileURLWithPath: loadedPath).lastPathComponent)"
-                }
+                self.modelStatus = display
                 self.isLoadingModel = false
             }
         }
     }
 
     func refreshModelStatus() {
-        let status = Self.callRust { mikomai_model_status() }
-        if isAppleModelSelected {
-            modelStatus = status.hasPrefix("エラー") ? status : "利用可能: AFM 3 Core"
-            return
-        }
-        if !status.isEmpty { modelStatus = "読み込み済み: \(URL(fileURLWithPath: status).lastPathComponent)" }
+        do { modelStatus = NativeModel.displayStatus(try NativeModel.status()) }
+        catch { modelStatus = "モデル状態エラー: \(NativeModel.errorMessage(error))" }
     }
 
     func openModelDirectory() {

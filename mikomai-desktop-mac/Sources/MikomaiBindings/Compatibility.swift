@@ -24,13 +24,7 @@ public func mikomai_watch_enable(_ id: UnsafePointer<CChar>?)->MikomaiResult { i
 public func mikomai_watch_disable(_ id: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_watch_disable",[id.map { String(cString:$0) } ?? ""],nil) }
 public func mikomai_watch_delete(_ id: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_watch_delete",[id.map { String(cString:$0) } ?? ""],nil) }
 public func mikomai_watch_run_now(_ id: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_watch_run_now",[id.map { String(cString:$0) } ?? ""],nil) }
-public func mikomai_model_load(_ path: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_model_load",[path.map { String(cString:$0) } ?? ""],nil) }
-public func mikomai_model_status()->MikomaiResult { invoke("mikomai_model_status",[],nil) }
-public func mikomai_model_select_backend(_ name: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_model_select_backend",[name.map { String(cString:$0) } ?? ""],nil) }
-public func mikomai_model_cancel()->MikomaiResult { invoke("mikomai_model_cancel",[],nil) }
-public func mikomai_configure_vision(_ enabled: Int32,_ projector_path: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_configure_vision",[String(enabled),projector_path.map { String(cString:$0) } ?? ""],nil) }
 public func mikomai_test_tcp_connection(_ host: UnsafePointer<CChar>?,_ port: UInt16,_ timeout_ms: UInt32)->MikomaiResult { invoke("mikomai_test_tcp_connection",[host.map { String(cString:$0) } ?? "",String(port),String(timeout_ms)],nil) }
-public func mikomai_set_inference_params(_ temperature: Float,_ repetition_penalty: Float,_ n_ctx: UInt32,_ max_new_tokens: UInt32)->MikomaiResult { invoke("mikomai_set_inference_params",[String(temperature),String(repetition_penalty),String(n_ctx),String(max_new_tokens)],nil) }
 public func mikomai_operation_plan_approve(_ id: UnsafePointer<CChar>?,_ plan_hash: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_operation_plan_approve",[id.map { String(cString:$0) } ?? "",plan_hash.map { String(cString:$0) } ?? ""],nil) }
 public func mikomai_operation_plan_get(_ id: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_operation_plan_get",[id.map { String(cString:$0) } ?? ""],nil) }
 public func mikomai_operation_audit_list()->MikomaiResult { invoke("mikomai_operation_audit_list",[],nil) }

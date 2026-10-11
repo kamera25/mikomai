@@ -409,3 +409,45 @@ FTP/TFTP実転送・非同期実行・二重実行拒否の検証は現行の共
 - ログ: `/tmp/mikomai-unused-*`。
 - **未完了**: 利用中の旧API/互換bridgeの型付き移行、残りの再構築計画。
   この削除だけでA1や計画全体を完了とはしない。
+
+### モデル設定・状態の型付きAPIと旧モデル入口撤去（A1 / A3 / A5、部分実装）
+
+ConfigureModel commandにbackend、GGUF path、推論値、Vision/projectorを集約。
+ModelStatus queryはbackend、readiness enum、optional path/reasonを返す。
+不正な範囲・NaN/Infinity・NUL path・AppleへのGGUF指定・projectorなしVisionを
+タスク登録前にInvalidInputで拒否する。モデルの処理はblocking workerで行い、
+サービスごとのFIFOを受付時に予約して、設定変更・読み込みの順序を保証する。
+待機中のキャンセルは後続設定を妨げない。
+
+Swiftのモデル準備・設定・表示をNativeModelへ移行し、文字列先頭による
+成功判定を撤去。チャット自動読み込みの失敗時は、その要求をエラーで終了する。
+モデル設定中のtask IDをキャンセル操作へ接続した。Swift旧モデル関数6個、
+Rustの同名C入口6個と文字列bridge分岐を撤去。CLIのload helperもRust実装を
+直接呼ぶ形に変更した。未使用MikomaiFFIBridgeモデルhelperも撤去。
+実機・図生成検証コードのモデル準備を現APIへ更新し、残存していた旧
+資格情報型/UserDefaults接続読込を正本接続Queryへ変更した。
+
+- **合格**: workspace全targets check、app79試験とCLI6試験（app6件ignored）。
+  不正入力、未ロード・読み込み失敗、サービス間の推論設定/選択の分離、
+  設定16件の受付順・待機中1件キャンセル・最後の値の反映を確認。
+- **合格**: Swift app build。単一所有者のModelRuntimeTestsで不正値、
+  missing model、実GGUF読み込み、readiness/path/UI表示を確認。
+  TaskContractと正本保存の2試験も別の実行で合格（別プロセス再読込はskipped）。
+- **合格**: C#のモデル設定・ModelStatus・NaN拒否/InvalidInputと既存契約。
+- **合格**: 実GGUF + mmprojをConfigureModelで準備し、typed ChatRequestの
+  画像入力から赤い四角の認識、Streamイベント、最終Completedを確認。
+- **合格**: 最終タスク実行境界で必須F220質問の実モデルJSONL453行を全行解析。
+  入力backend=local_model、連続seq、llm_request/response、status0、
+  Access/Trunkと対応する実資料の出典を確認。内部指示の露出なし。
+  最終Swift公開変換後の追加Markdown検証7行も形式合格。
+  Markdown fallbackの既存品質問題は不合格のまま。
+- 実機InterfaceChecksとNetworkDiagramChecksは型検査を実施。
+  今回は実機接続・図のUI描画の再実行は行っていない。
+- **発見した未解決の保存問題**: Swiftの複数suiteで同じDBを複数サービスから
+  開くと、broker所有者終了後に後続タスクがcanonical store owner unavailableで
+  結果保存に失敗する。再現ログは`model-swift-verified.log`。
+  単一所有者の製品経路の合格で、この並行所有の問題を解決したとは扱わない。
+  次に保存接続/owner/runtimeの寿命を明示して修正・再現検証する。
+- ログ: `/tmp/mikomai-model-*`。
+- **未完了**: 監視/履歴/計画/チャットの旧API移行、保存owner寿命、
+  内部エラー型・port/合成ルート/Windows対応を含む再構築計画の残り。

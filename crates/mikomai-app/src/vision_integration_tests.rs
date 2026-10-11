@@ -13,12 +13,8 @@ fn real_image_reaches_core_through_native_chat_abi() {
         CString::new(std::env::var("MIKOMAI_TEST_VISION_PROJECTOR").expect("projector path"))
             .unwrap();
     load_local_model(&model).unwrap();
-    let config = unsafe { mikomai_configure_vision(1, projector.as_ptr()) };
-    assert_eq!(config.status, 0);
-    unsafe { mikomai_result_free(config) };
-    let config = unsafe { mikomai_set_inference_params(0.0, 1.1, 8192, 128) };
-    assert_eq!(config.status, 0);
-    unsafe { mikomai_result_free(config) };
+    crate::shared_service().llama.configure_vision(true, Some(std::path::Path::new(projector.to_str().unwrap()))).unwrap();
+    crate::shared_service().llama.set_params(0.0, 1.1, 8192, 128).unwrap();
     for (image, expected) in [
         (
             include_bytes!("../tests/fixtures/red-square.png").as_slice(),
@@ -64,12 +60,8 @@ fn real_large_image_with_tftp_prompt_does_not_abort_native_decode() {
     let projector =
         CString::new(std::env::var("MIKOMAI_TEST_VISION_PROJECTOR").expect("projector path"))
             .unwrap();
-    let result = unsafe { mikomai_configure_vision(1, projector.as_ptr()) };
-    assert_eq!(result.status, 0);
-    unsafe { mikomai_result_free(result) };
-    let result = unsafe { mikomai_set_inference_params(0.0, 1.1, 8192, 128) };
-    assert_eq!(result.status, 0);
-    unsafe { mikomai_result_free(result) };
+    crate::shared_service().llama.configure_vision(true, Some(std::path::Path::new(projector.to_str().unwrap()))).unwrap();
+    crate::shared_service().llama.set_params(0.0, 1.1, 8192, 128).unwrap();
     // This image produces batches larger than the text-only n_ubatch=256.
     // An assertion in native non-causal attention used to abort the process.
     let attachments = CString::new(format!("{}{}", mikomai_adapters::attachments::WIRE_PREFIX,
@@ -97,20 +89,25 @@ fn real_large_image_with_tftp_prompt_does_not_abort_native_decode() {
 #[ignore = "requires MIKOMAI_TEST_VISION_MODEL and MIKOMAI_TEST_VISION_PROJECTOR"]
 fn real_image_reaches_core_through_typed_chat_request() {
     let engine = crate::api::test_engine();
-    engine.with_scope(|| {
-        load_local_model(&std::env::var("MIKOMAI_TEST_VISION_MODEL").unwrap()).unwrap();
-        let projector = std::env::var("MIKOMAI_TEST_VISION_PROJECTOR").unwrap();
-        engine
-            .service
-            .llama
-            .configure_vision(true, Some(std::path::Path::new(&projector)))
-            .unwrap();
-        engine
-            .service
-            .llama
-            .set_params(0.0, 1.1, 8192, 128)
-            .unwrap();
-    });
+    let configuration_id = engine.submit(crate::api::Command::ConfigureModel {
+        configuration: crate::model::ModelConfiguration {
+            backend: crate::settings::RuntimeLlmBackend::Llamacpp,
+            model_path: Some(std::env::var("MIKOMAI_TEST_VISION_MODEL").unwrap()),
+            temperature: 0.0, repetition_penalty: 1.1, context_tokens: 8192,
+            max_output_tokens: 128, vision_enabled: true,
+            projector_path: Some(std::env::var("MIKOMAI_TEST_VISION_PROJECTOR").unwrap()),
+        },
+    }).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let snapshot = engine.query(&configuration_id).unwrap();
+        if snapshot.state.is_terminal() {
+            assert_eq!(snapshot.state, crate::api::TaskState::Completed, "{}", snapshot.result);
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "typed model configuration timed out");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     let id = engine
         .submit(crate::api::Command::Chat {
             request: crate::chat_input::ChatRequest {

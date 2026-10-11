@@ -3,7 +3,7 @@ import MikomaiBindings
 import MikomaiDesktopCore
 
 @main struct NetworkDiagramChecks {
-    @MainActor static func main() {
+    @MainActor static func main() async throws {
         let root = ProcessInfo.processInfo.environment["MIKOMAI_DIAGRAM_CHECK_DIR"] ?? "/private/tmp/mikomai-diagram-check"
         try! FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
         let documents = "\(root)/documents"
@@ -17,8 +17,7 @@ import MikomaiDesktopCore
         var answer = DesktopModel.askRustStreaming("次のNW図を表示して\n```nwdiag\n\(schema)\n```", history: [], documents: documents, knowledge: documents, attachments: [], connections: [], onOperationPlan: { _ in fatalError("drawing must not request device changes") }, onDebug: { records.append($0) }, onToolResult: { _ in }, onChunk: { _, _ in })
         precondition(!answer.hasPrefix("エラー:"), answer)
         if let modelPath = ProcessInfo.processInfo.environment["MIKOMAI_DIAGRAM_CHECK_MODEL"] {
-            let loaded = DesktopModel.callRust { modelPath.withCString { mikomai_model_load($0) } }
-            precondition(!loaded.hasPrefix("エラー:"), loaded)
+            _ = try await NativeModel.configure(NativeModel.configuration(settings: DesktopSettings(), loadPath: modelPath))
             let request = "LAN 192.168.1.0/24にrouter01とswitch01を接続したNW図を作成して"
             let generated = DesktopModel.askRustStreaming(request, history: [], documents: documents, knowledge: documents, attachments: [], connections: [], onOperationPlan: { _ in fatalError("drawing must not request changes") }, onDebug: { records.append($0) }, onToolResult: { _ in }, onChunk: { _, _ in })
             try! records.joined(separator: "\n").write(toFile: "\(root)/debug.jsonl", atomically: true, encoding: .utf8)
@@ -30,6 +29,10 @@ import MikomaiDesktopCore
             answer = generated
             print("PASS: configured LLM natural-language request → Plotter JSON → rendered SVG")
         }
+        verifyRendering(answer: answer, records: records, root: root)
+    }
+
+    @MainActor static func verifyRendering(answer: String, records: [String], root: String) {
         let blocks = ChatMarkdownParser.parse(answer)
         guard let block = blocks.first(where: { if case .image = $0.kind { return true }; return false }), case let .image(_, source) = block.kind,
               let image = ChatDiagramImage(source: source) else { fatalError("missing rendered SVG: \(answer)") }

@@ -1,6 +1,5 @@
 //! Knowledge chat, assistant streaming and attachment preparation.
 use crate::bridge::{consume_result, error_result, result, MikomaiResult, MikomaiStreamCallback};
-use crate::model::mikomai_model_load;
 use crate::runtime_support::{expand_tilde, portable_graph, portable_runtime, rag_ingested_paths};
 use crate::{debug_trace, llm_runtime};
 use mikomai_adapters::headless::{EchoToolExecutor, JsonTaskRepository, StdoutReporter};
@@ -139,9 +138,7 @@ pub unsafe fn mikomai_assistant_chat_streaming(
 /// Rust-facing entry points used by the standalone CLI. They intentionally use
 /// the same process-local model and chat implementation as the Swift C ABI.
 pub fn load_local_model(path: &str) -> Result<(), String> {
-    let path = CString::new(path).map_err(|error| error.to_string())?;
-    let response = unsafe { mikomai_model_load(path.as_ptr()) };
-    consume_result(response).map(|_| ())
+    crate::model::load(&crate::shared_service(), path).map(|_| ())
 }
 
 pub fn local_model_chat(

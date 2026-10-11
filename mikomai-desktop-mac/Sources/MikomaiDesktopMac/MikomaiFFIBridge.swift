@@ -49,23 +49,4 @@ enum MikomaiFFIBridge {
         }
     }
 
-    static func loadModel(path: String) -> FFIResult {
-        path.withCString { cPath in
-            call { mikomai_model_load(cPath) }
-        }
-    }
-
-    static func modelStatus() -> String {
-        let res = call { mikomai_model_status() }
-        return res.message
-    }
-
-    static func cancelModel() -> FFIResult {
-        call { mikomai_model_cancel() }
-    }
-
-    static func setInferenceParams(temperature: Float, repetitionPenalty: Float, nCtx: UInt32, maxGen: UInt32) -> FFIResult {
-        call { mikomai_set_inference_params(temperature, repetitionPenalty, nCtx, maxGen) }
-    }
-
 }

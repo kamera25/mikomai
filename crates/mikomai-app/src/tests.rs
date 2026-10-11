@@ -1852,14 +1852,7 @@ fn real_model_smoke_when_local_gguf_is_configured() {
     .unwrap();
     let question = CString::new("F220のVLAN設定方法を教えて").unwrap();
     unsafe {
-        let loaded = mikomai_model_load(model_path.as_ptr());
-        assert_eq!(
-            loaded.status,
-            0,
-            "{}",
-            CStr::from_ptr(loaded.message).to_string_lossy()
-        );
-        mikomai_result_free(loaded);
+        crate::model::load(&crate::shared_service(), model_path.to_str().unwrap()).unwrap();
         let answer = mikomai_assistant_chat(
             question.as_ptr(),
             history.as_ptr(),
@@ -1932,11 +1925,7 @@ fn assistant_chat_streaming_rejects_nulls_and_oversized() {
 fn test_set_inference_params() {
     let test_engine = crate::api::test_engine();
     test_engine.with_scope(|| {
-        use crate::model::mikomai_set_inference_params;
-
-        let res = unsafe { mikomai_set_inference_params(0.7, 1.2, 4096, 1024) };
-        assert_eq!(res.status, 0);
-        unsafe { crate::bridge::mikomai_result_free(res) };
+        crate::shared_service().llama.set_params(0.7, 1.2, 4096, 1024).unwrap();
     })
 }
 

@@ -84,11 +84,6 @@ pub fn invoke(
             "mikomai_watch_disable" => crate::mikomai_watch_disable(p(0)),
             "mikomai_watch_delete" => crate::mikomai_watch_delete(p(0)),
             "mikomai_watch_run_now" => crate::mikomai_watch_run_now(p(0)),
-            "mikomai_model_load" => crate::mikomai_model_load(p(0)),
-            "mikomai_model_status" => crate::mikomai_model_status(),
-            "mikomai_model_select_backend" => crate::mikomai_model_select_backend(p(0)),
-            "mikomai_model_cancel" => crate::mikomai_model_cancel(),
-            "mikomai_configure_vision" => crate::mikomai_configure_vision(n(0) as i32, p(1)),
             "mikomai_assistant_chat_streaming" => crate::mikomai_assistant_chat_streaming(
                 p(0),
                 p(1),
@@ -101,12 +96,6 @@ pub fn invoke(
             "mikomai_test_tcp_connection" => {
                 crate::mikomai_test_tcp_connection(p(0), n(1) as u16, n(2) as u32)
             }
-            "mikomai_set_inference_params" => crate::mikomai_set_inference_params(
-                n(0) as f32,
-                n(1) as f32,
-                n(2) as u32,
-                n(3) as u32,
-            ),
             "mikomai_operation_plan_approve" => crate::mikomai_operation_plan_approve(p(0), p(1)),
             "mikomai_operation_plan_get" => crate::mikomai_operation_plan_get(p(0)),
             "mikomai_operation_audit_list" => crate::mikomai_operation_audit_list(),

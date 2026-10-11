@@ -252,7 +252,7 @@ public struct SavedConnection: Identifiable, Codable, Equatable, Sendable {
             connectionType: connectionType, username: username, deviceType: deviceType,
             hasPassword: hasPassword, hasEnablePassword: hasEnablePassword)
     }
-    init(record: ConnectionRecord) throws {
+    public init(record: ConnectionRecord) throws {
         guard let id = UUID(uuidString: record.id) else {
             throw AppError.Failure(code: .storage, retryable: false, userMessage: "保存された接続のIDが不正です。")
         }

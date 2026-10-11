@@ -19,7 +19,7 @@ mod debug_trace;
 mod device;
 pub mod error;
 mod llm_runtime;
-mod model;
+pub mod model;
 pub mod native_execution;
 pub mod native_features;
 mod native_query;
@@ -45,10 +45,6 @@ pub use chat::{
     mikomai_assistant_chat_streaming, mikomai_assistant_chat_with_attachments,
 };
 pub use device::{mikomai_test_tcp_connection, test_tcp_connection_core};
-pub use model::{
-    mikomai_configure_vision, mikomai_model_cancel, mikomai_model_load,
-    mikomai_model_select_backend, mikomai_model_status, mikomai_set_inference_params,
-};
 pub use native_query::mikomai_native_query;
 pub use operations::{
     mikomai_operation_plan_approve, mikomai_operation_plan_begin, mikomai_operation_plan_create,

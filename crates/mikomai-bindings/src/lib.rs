@@ -553,8 +553,66 @@ impl From<mikomai_app::settings::SettingsRecord> for SettingsRecord {
         }
     }
 }
+#[derive(uniffi::Record)]
+pub struct ModelConfiguration {
+    pub backend: RuntimeLlmBackend,
+    pub model_path: Option<String>,
+    pub temperature: f32,
+    pub repetition_penalty: f32,
+    pub context_tokens: u32,
+    pub max_output_tokens: u32,
+    pub vision_enabled: bool,
+    pub projector_path: Option<String>,
+}
+impl From<ModelConfiguration> for mikomai_app::model::ModelConfiguration {
+    fn from(v: ModelConfiguration) -> Self {
+        Self {
+            backend: v.backend.into(),
+            model_path: v.model_path,
+            temperature: v.temperature,
+            repetition_penalty: v.repetition_penalty,
+            context_tokens: v.context_tokens,
+            max_output_tokens: v.max_output_tokens,
+            vision_enabled: v.vision_enabled,
+            projector_path: v.projector_path,
+        }
+    }
+}
+#[derive(uniffi::Enum)]
+pub enum ModelReadiness {
+    Available,
+    NotLoaded,
+    Unavailable,
+    Unknown,
+}
+#[derive(uniffi::Record)]
+pub struct ModelStatusRecord {
+    pub backend: RuntimeLlmBackend,
+    pub readiness: ModelReadiness,
+    pub model_path: Option<String>,
+    pub reason: Option<String>,
+}
+impl From<mikomai_app::model::ModelStatusRecord> for ModelStatusRecord {
+    fn from(v: mikomai_app::model::ModelStatusRecord) -> Self {
+        use mikomai_app::model::ModelReadiness as R;
+        Self {
+            backend: v.backend.into(),
+            readiness: match v.readiness {
+                R::Available => ModelReadiness::Available,
+                R::NotLoaded => ModelReadiness::NotLoaded,
+                R::Unavailable => ModelReadiness::Unavailable,
+                R::Unknown => ModelReadiness::Unknown,
+            },
+            model_path: v.model_path,
+            reason: v.reason,
+        }
+    }
+}
 #[derive(uniffi::Enum)]
 pub enum Command {
+    ConfigureModel {
+        configuration: ModelConfiguration,
+    },
     SaveSettings {
         settings: SettingsRecord,
     },
@@ -1153,6 +1211,7 @@ impl From<mikomai_app::queries::HostNetworkObservation> for HostNetworkObservati
 }
 #[derive(uniffi::Enum)]
 pub enum Query {
+    ModelStatus,
     HostNetwork {
         request: HostNetworkRequest,
     },
@@ -1233,6 +1292,7 @@ impl From<Query> for mikomai_app::queries::Query {
     fn from(v: Query) -> Self {
         use Query as V;
         match v {
+            V::ModelStatus => Self::ModelStatus,
             V::HostNetwork { request } => Self::HostNetwork {
                 request: request.into(),
             },
@@ -1313,6 +1373,7 @@ impl From<Query> for mikomai_app::queries::Query {
 }
 #[derive(uniffi::Enum)]
 pub enum QueryResponse {
+    ModelStatus { status: ModelStatusRecord },
     HostNetwork { observation: HostNetworkObservation },
     Settings { settings: Option<SettingsRecord> },
     LegacyLocations { paths: Vec<String> },
@@ -1339,6 +1400,9 @@ impl From<mikomai_app::queries::QueryResponse> for QueryResponse {
     fn from(v: mikomai_app::queries::QueryResponse) -> Self {
         use mikomai_app::queries::QueryResponse as V;
         match v {
+            V::ModelStatus { status } => Self::ModelStatus {
+                status: status.into(),
+            },
             V::HostNetwork { observation } => Self::HostNetwork {
                 observation: observation.into(),
             },
@@ -1425,6 +1489,9 @@ impl MikomaiService {
     pub fn submit(&self, command: Command) -> Result<String, AppError> {
         use mikomai_app::api::Command as C;
         let command = match command {
+            Command::ConfigureModel { configuration } => C::ConfigureModel {
+                configuration: configuration.into(),
+            },
             Command::SaveSettings { settings } => C::SaveSettings {
                 settings: settings.into(),
             },

@@ -8,6 +8,7 @@ use std::sync::{atomic::AtomicBool, Mutex, OnceLock};
 
 #[derive(Default)]
 pub struct MikomaiService {
+    model_configuration_lane: OnceLock<std::sync::Arc<tokio::sync::Semaphore>>,
     host_network: OnceLock<std::sync::Arc<dyn mikomai_core::host_network::HostNetworkPort>>,
     pub(crate) operation_plans:
         OnceLock<Result<std::sync::Arc<Mutex<HashMap<String, OperationPlan>>>, String>>,
@@ -34,6 +35,28 @@ pub struct MikomaiService {
 }
 
 impl MikomaiService {
+    /// Reserve the FIFO position at submission, before the runtime can reorder jobs.
+    pub(crate) fn reserve_model_configuration(
+        &self,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<
+                    Output = Result<tokio::sync::OwnedSemaphorePermit, tokio::sync::AcquireError>,
+                > + Send,
+        >,
+    > {
+        use std::future::Future;
+        let lane = self
+            .model_configuration_lane
+            .get_or_init(|| std::sync::Arc::new(tokio::sync::Semaphore::new(1)))
+            .clone();
+        let mut reservation = Box::pin(lane.acquire_owned());
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        match reservation.as_mut().poll(&mut context) {
+            std::task::Poll::Ready(result) => Box::pin(std::future::ready(result)),
+            std::task::Poll::Pending => reservation,
+        }
+    }
     pub fn with_host_network(
         port: std::sync::Arc<dyn mikomai_core::host_network::HostNetworkPort>,
     ) -> Self {

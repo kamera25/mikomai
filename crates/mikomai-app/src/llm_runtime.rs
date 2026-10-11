@@ -3,6 +3,7 @@
 use mikomai_core::port::{InferencePort, ModelAvailability};
 use std::sync::atomic::Ordering;
 
+#[cfg(test)]
 pub const APPLE_MODEL_ID: &str = "apple:afm-3-core";
 
 pub fn apple_selected() -> bool {
@@ -33,6 +34,7 @@ pub fn cancel() {
         .store(true, Ordering::Relaxed);
 }
 
+#[cfg(test)]
 pub fn select(name: &str) -> Result<String, String> {
     match name {
         "llamacpp" => {
@@ -77,6 +79,7 @@ fn apple_ready() -> Result<(), String> {
     Err("AFM 3 Core は macOS 27 以降で利用できます".into())
 }
 
+#[cfg(test)]
 pub fn status() -> Result<String, String> {
     if apple_selected() {
         apple_ready()?;
@@ -312,12 +315,11 @@ mod tests {
     fn apple_selection_generates_via_swift_c_abi_with_large_history() {
         let test_engine = crate::api::test_engine();
         test_engine.with_scope(|| {
-            use crate::bridge::consume_result;
             use crate::*;
             use std::ffi::CString;
             let backend = CString::new("apple").unwrap();
             let selected =
-                consume_result(unsafe { mikomai_model_select_backend(backend.as_ptr()) }).unwrap();
+                super::select(backend.to_str().unwrap()).unwrap();
             assert!(selected.contains("AFM 3 Core"));
             struct Restore;
             impl Drop for Restore {
@@ -327,7 +329,7 @@ mod tests {
             }
             let _restore = Restore;
             assert_eq!(
-                consume_result(unsafe { mikomai_model_status() }).unwrap(),
+                super::status().unwrap(),
                 super::APPLE_MODEL_ID
             );
             let question = "VLANとは何か、ひとことで日本語で説明してください。";

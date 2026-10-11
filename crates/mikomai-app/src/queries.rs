@@ -56,6 +56,7 @@ pub enum HostResolution {
 }
 #[derive(Clone)]
 pub enum Query {
+    ModelStatus,
     HostNetwork {
         request: mikomai_core::host_network::HostNetworkRequest,
     },
@@ -132,6 +133,9 @@ pub enum Query {
     },
 }
 pub enum QueryResponse {
+    ModelStatus {
+        status: crate::model::ModelStatusRecord,
+    },
     HostNetwork {
         observation: mikomai_core::host_network::HostNetworkObservation,
     },
@@ -206,6 +210,7 @@ pub(crate) fn evaluate(query: Query) -> Result<QueryResponse, AppError> {
         Q::HostNetwork { .. } => {
             return Err(AppError::internal("host network query requires its Engine"))
         }
+        Q::ModelStatus => return Err(AppError::internal("model query requires its Engine")),
         Q::LoadSettings => return Err(AppError::internal("settings query requires its Engine")),
         Q::LegacyLocations => R::LegacyLocations {
             paths: crate::settings::legacy_locations(),
@@ -413,7 +418,8 @@ mod host_network_tests {
                         destination: None
                     }
                 })
-                .err().unwrap()
+                .err()
+                .unwrap()
                 .code,
             ErrorCode::InvalidInput
         );

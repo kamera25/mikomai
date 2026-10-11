@@ -21,6 +21,14 @@ static class Program {
         if (service.Query(new Query.NetworkError("% Invalid input detected")) is not QueryResponse.NetworkError { Error.Kind: DeviceOutputErrorKind.InvalidInput }) throw new Exception("device error query mismatch");
         try { service.Query(new Query.InterfaceCommand("yamaha", null)); throw new Exception("Yamaha requires a LAN"); }
         catch (AppException.Failure error) { if (error.code != ErrorCode.InvalidInput || error.retryable) throw new Exception("interface error mismatch"); }
+        var modelConfig = new ModelConfiguration(RuntimeLlmBackend.Llamacpp, null, 0.3f, 1.1f, 2048, 128, false, null);
+        var modelID = service.Submit(new Command.ConfigureModel(modelConfig));
+        var modelDeadline = DateTime.UtcNow.AddSeconds(10);
+        Snapshot modelTask;
+        do { modelTask = service.TaskSnapshot(modelID); if (DateTime.UtcNow > modelDeadline) throw new Exception("model configuration timeout"); Thread.Sleep(5); } while (!new[] { TaskState.Completed, TaskState.Failed, TaskState.Cancelled, TaskState.Unknown }.Contains(modelTask.State));
+        if (modelTask.State != TaskState.Completed || service.Query(new Query.ModelStatus()) is not QueryResponse.ModelStatus { Status.Backend: RuntimeLlmBackend.Llamacpp, Status.Readiness: ModelReadiness.NotLoaded, Status.ModelPath: null }) throw new Exception("model configuration/state mismatch");
+        try { service.Submit(new Command.ConfigureModel(modelConfig with { Temperature = float.NaN })); throw new Exception("invalid inference value accepted"); }
+        catch (AppException.Failure error) { if (error.code != ErrorCode.InvalidInput) throw new Exception("model error code mismatch"); }
         var connection = new ConnectionRecord(Guid.NewGuid().ToString(), "inventory-1", "router", "2001:db8::1", "23", "Telnet", "admin", "cisco_xr", true, false);
         if (service.Query(new Query.ConnectionPolicy(connection, "cisco_xr_ssh")) is not QueryResponse.ConnectionPolicy { Policy.DefaultPort: "23", Policy.Driver: "cisco_xr_telnet", Policy.Issue: null }) throw new Exception("connection policy mismatch");
         if (service.Query(new Query.ApplyCredentialFlags(connection, null, true)) is not QueryResponse.Connection { ConnectionValue.HasPassword: true, ConnectionValue.HasEnablePassword: true }) throw new Exception("credential flags mismatch");

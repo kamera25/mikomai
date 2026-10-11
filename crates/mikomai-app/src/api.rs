@@ -13,6 +13,9 @@ use tokio::sync::watch;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Command {
+    ConfigureModel {
+        configuration: crate::model::ModelConfiguration,
+    },
     SaveSettings {
         settings: crate::settings::SettingsRecord,
     },
@@ -236,6 +239,9 @@ impl Engine {
         query: crate::queries::Query,
     ) -> Result<crate::queries::QueryResponse, AppError> {
         match query {
+            crate::queries::Query::ModelStatus => crate::model::status(&self.service)
+                .map(|status| crate::queries::QueryResponse::ModelStatus { status })
+                .map_err(AppError::internal),
             crate::queries::Query::HostNetwork { request } => self
                 .service
                 .host_network()
@@ -397,6 +403,9 @@ impl Engine {
         Ok(())
     }
     pub fn submit(self: &Arc<Self>, command: Command) -> Result<String, AppError> {
+        if let Command::ConfigureModel { configuration } = &command {
+            configuration.validate()?;
+        }
         if let Command::SaveSettings { settings } = &command {
             settings.validate()?;
         }
@@ -434,6 +443,8 @@ impl Engine {
             self.tasks.lock().unwrap().remove(&id);
             return Err(AppError::storage(error));
         }
+        let model_reservation = matches!(&command, Command::ConfigureModel { .. })
+            .then(|| self.service.reserve_model_configuration());
         let engine = self.clone();
         let task_id = id.clone();
         let context = TaskContext {
@@ -445,7 +456,16 @@ impl Engine {
         };
         runtime.spawn(async move {
             let result = context
-                .scope(engine.run(&task_id, command, receiver.clone()))
+                .scope(async {
+                    let mut model_cancel = receiver.clone();
+                    let _model_permit = if let Some(reservation) = model_reservation {
+                        Some(tokio::select! {
+                            permit = reservation => permit.map_err(|_| "model configuration queue closed")?,
+                            _ = model_cancel.changed() => return Err("cancelled".into()),
+                        })
+                    } else { None };
+                    engine.run(&task_id, command, receiver.clone()).await
+                })
                 .await;
             let (state, text) = match result {
                 Ok((state, text)) => (state, text),
@@ -575,6 +595,19 @@ impl Engine {
         let mut permit = Some(self.scheduler.acquire(&mut cancel).await?);
         self.event(id, TaskEventKind::Running, String::new())?;
         match command {
+            Command::ConfigureModel { configuration } => {
+                let context = TaskContext::current().ok_or("task context missing")?;
+                let service = self.service.clone();
+                tokio::task::spawn_blocking(move || {
+                    context.scope_sync(|| crate::model::configure(&service, configuration))
+                })
+                .await
+                .map_err(|_| "model configuration worker failed")??;
+                if *cancel.borrow() {
+                    return Err("cancelled".into());
+                }
+                Ok((TaskEventKind::Completed, String::new()))
+            }
             Command::SaveSettings { settings } => {
                 self.service.save_document(
                     "settings",

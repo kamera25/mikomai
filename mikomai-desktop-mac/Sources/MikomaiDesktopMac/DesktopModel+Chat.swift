@@ -75,6 +75,7 @@ extension DesktopModel {
         let knowledge = (knowledgeDirectory as NSString).expandingTildeInPath
         let modelP = (modelPath as NSString).expandingTildeInPath
         let usesAppleModel = isAppleModelSelected
+        let modelSettings = settings
         let agentConnections = connections
         guard let requestID = chatResponse.begin(sessionID: id) else { return }
         let dispatchMode = Self.dispatchMode(submissionText, connections: agentConnections)
@@ -87,8 +88,8 @@ extension DesktopModel {
 
         Task.detached(priority: .userInitiated) {
             // Auto-load model if configured but not yet loaded in Rust FFI
-            let currentLoaded = Self.callRust { mikomai_model_status() }
-            if !usesAppleModel && currentLoaded.isEmpty && !modelP.isEmpty && FileManager.default.fileExists(atPath: modelP) {
+            let currentModel = try? NativeModel.status()
+            if !usesAppleModel && (currentModel?.backend != .llamacpp || currentModel?.readiness == .notLoaded) && !modelP.isEmpty {
                 if showsAgentProgress {
                     await MainActor.run {
                         guard self.chatResponse.acceptsChunk(for: requestID),
@@ -97,7 +98,29 @@ extension DesktopModel {
                         self.sessions[sIdx].messages[mIdx].agentProgress?.append(AgentProgressEntry(phase: "モデル準備", nextAction: "モデルを読み込んで調査を開始", detail: "ローカルモデルを読み込んでいます"))
                     }
                 }
-                _ = Self.callRust { modelP.withCString { mikomai_model_load($0) } }
+                do {
+                    _ = try await NativeModel.configure(NativeModel.configuration(settings: modelSettings, loadPath: modelP), onTaskID: { taskID in
+                        DispatchQueue.main.async {
+                            guard self.chatResponse.requestID == requestID else { return }
+                            self.activeRustTaskID = taskID
+                            if self.chatResponse.isCancelling { try? desktopService.cancel(taskId: taskID) }
+                        }
+                    })
+                }
+                catch {
+                    let errorMessage = NativeModel.errorMessage(error)
+                    await MainActor.run {
+                        guard self.chatResponse.requestID == requestID else { return }
+                        if let sIdx = self.sessions.firstIndex(where: { $0.id == id }),
+                           let mIdx = self.sessions[sIdx].messages.firstIndex(where: { $0.id == assistantID }) {
+                            self.sessions[sIdx].messages[mIdx].text = self.isCancelling ? "生成を停止しました。" : "モデル読み込みエラー: \(errorMessage)"
+                        }
+                        self.activeRustTaskID = nil
+                        self.chatResponse.finish(requestID)
+                        self.startNextQueuedSubmission()
+                    }
+                    return
+                }
                 await MainActor.run {
                     self.refreshModelStatus()
                 }
