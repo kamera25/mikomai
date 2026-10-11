@@ -504,10 +504,348 @@ pub struct Snapshot {
     pub result: String,
     pub events: Vec<TaskEvent>,
 }
+impl From<mikomai_app::api::Snapshot> for Snapshot {
+    fn from(s: mikomai_app::api::Snapshot) -> Self {
+        Self {
+            task_id: s.task_id,
+            state: s.state.into(),
+            seq: s.seq,
+            result: s.result,
+            events: s.events.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+#[derive(uniffi::Record)]
+pub struct ModelPresetRecord {
+    pub id: String,
+    pub name: String,
+    pub repo: String,
+    pub filename: String,
+    pub mmproj_filename: Option<String>,
+}
+impl From<mikomai_app::queries::ModelPresetRecord> for ModelPresetRecord {
+    fn from(v: mikomai_app::queries::ModelPresetRecord) -> Self {
+        Self {
+            id: v.id,
+            name: v.name,
+            repo: v.repo,
+            filename: v.filename,
+            mmproj_filename: v.mmproj_filename,
+        }
+    }
+}
+impl From<ModelPresetRecord> for mikomai_app::queries::ModelPresetRecord {
+    fn from(v: ModelPresetRecord) -> Self {
+        Self {
+            id: v.id,
+            name: v.name,
+            repo: v.repo,
+            filename: v.filename,
+            mmproj_filename: v.mmproj_filename,
+        }
+    }
+}
+#[derive(uniffi::Record)]
+pub struct DeviceCatalogRecord {
+    pub device_types: Vec<String>,
+    pub aliases: HashMap<String, String>,
+}
+impl From<mikomai_app::queries::DeviceCatalogRecord> for DeviceCatalogRecord {
+    fn from(v: mikomai_app::queries::DeviceCatalogRecord) -> Self {
+        Self {
+            device_types: v.device_types,
+            aliases: v.aliases,
+        }
+    }
+}
+impl From<DeviceCatalogRecord> for mikomai_app::queries::DeviceCatalogRecord {
+    fn from(v: DeviceCatalogRecord) -> Self {
+        Self {
+            device_types: v.device_types,
+            aliases: v.aliases,
+        }
+    }
+}
+#[derive(uniffi::Record)]
+pub struct PingSpec {
+    pub host: String,
+    pub size: Option<i64>,
+    pub count: Option<i64>,
+    pub df: Option<bool>,
+}
+impl From<mikomai_app::queries::PingSpec> for PingSpec {
+    fn from(v: mikomai_app::queries::PingSpec) -> Self {
+        Self {
+            host: v.host,
+            size: v.size,
+            count: v.count,
+            df: v.df,
+        }
+    }
+}
+impl From<PingSpec> for mikomai_app::queries::PingSpec {
+    fn from(v: PingSpec) -> Self {
+        Self {
+            host: v.host,
+            size: v.size,
+            count: v.count,
+            df: v.df,
+        }
+    }
+}
+#[derive(uniffi::Record)]
+pub struct DeviceAddressRecord {
+    pub id: String,
+    pub source_id: Option<String>,
+    pub name: String,
+    pub host: String,
+}
+impl From<mikomai_app::queries::DeviceAddressRecord> for DeviceAddressRecord {
+    fn from(v: mikomai_app::queries::DeviceAddressRecord) -> Self {
+        Self {
+            id: v.id,
+            source_id: v.source_id,
+            name: v.name,
+            host: v.host,
+        }
+    }
+}
+impl From<DeviceAddressRecord> for mikomai_app::queries::DeviceAddressRecord {
+    fn from(v: DeviceAddressRecord) -> Self {
+        Self {
+            id: v.id,
+            source_id: v.source_id,
+            name: v.name,
+            host: v.host,
+        }
+    }
+}
+#[derive(uniffi::Record)]
+pub struct DeviceOutputError {
+    pub kind: DeviceOutputErrorKind,
+    pub detail: String,
+}
+impl From<mikomai_app::queries::DeviceOutputError> for DeviceOutputError {
+    fn from(v: mikomai_app::queries::DeviceOutputError) -> Self {
+        Self {
+            kind: v.kind.into(),
+            detail: v.detail,
+        }
+    }
+}
+impl From<DeviceOutputError> for mikomai_app::queries::DeviceOutputError {
+    fn from(v: DeviceOutputError) -> Self {
+        Self {
+            kind: v.kind.into(),
+            detail: v.detail,
+        }
+    }
+}
+#[derive(uniffi::Enum)]
+pub enum DeviceOutputErrorKind {
+    InvalidInput,
+    IncompleteCommand,
+    AmbiguousCommand,
+    SyntaxError,
+    NetmikoError,
+    DeviceError,
+}
+impl From<mikomai_app::queries::DeviceOutputErrorKind> for DeviceOutputErrorKind {
+    fn from(v: mikomai_app::queries::DeviceOutputErrorKind) -> Self {
+        use mikomai_app::queries::DeviceOutputErrorKind as V;
+        match v {
+            V::InvalidInput => Self::InvalidInput,
+            V::IncompleteCommand => Self::IncompleteCommand,
+            V::AmbiguousCommand => Self::AmbiguousCommand,
+            V::SyntaxError => Self::SyntaxError,
+            V::NetmikoError => Self::NetmikoError,
+            V::DeviceError => Self::DeviceError,
+        }
+    }
+}
+impl From<DeviceOutputErrorKind> for mikomai_app::queries::DeviceOutputErrorKind {
+    fn from(v: DeviceOutputErrorKind) -> Self {
+        use DeviceOutputErrorKind as V;
+        match v {
+            V::InvalidInput => Self::InvalidInput,
+            V::IncompleteCommand => Self::IncompleteCommand,
+            V::AmbiguousCommand => Self::AmbiguousCommand,
+            V::SyntaxError => Self::SyntaxError,
+            V::NetmikoError => Self::NetmikoError,
+            V::DeviceError => Self::DeviceError,
+        }
+    }
+}
+#[derive(uniffi::Enum)]
+pub enum HostResolution {
+    Resolved { host: String },
+    Ambiguous,
+    MissingAddress,
+    InvalidAddress,
+}
+impl From<mikomai_app::queries::HostResolution> for HostResolution {
+    fn from(v: mikomai_app::queries::HostResolution) -> Self {
+        use mikomai_app::queries::HostResolution as V;
+        match v {
+            V::Resolved { host } => Self::Resolved { host: host },
+            V::Ambiguous => Self::Ambiguous,
+            V::MissingAddress => Self::MissingAddress,
+            V::InvalidAddress => Self::InvalidAddress,
+        }
+    }
+}
+impl From<HostResolution> for mikomai_app::queries::HostResolution {
+    fn from(v: HostResolution) -> Self {
+        use HostResolution as V;
+        match v {
+            V::Resolved { host } => Self::Resolved { host: host },
+            V::Ambiguous => Self::Ambiguous,
+            V::MissingAddress => Self::MissingAddress,
+            V::InvalidAddress => Self::InvalidAddress,
+        }
+    }
+}
 #[derive(uniffi::Enum)]
 pub enum Query {
-    Task { task_id: String },
+    Task {
+        task_id: String,
+    },
+    ModelPresets,
+    DeviceCatalog,
+    CanonicalDeviceId {
+        value: String,
+    },
+    PublicIp {
+        value: String,
+    },
+    CpuCommand {
+        device_type: String,
+    },
+    CpuUsage {
+        output: String,
+    },
+    ArpCommand {
+        device_type: String,
+    },
+    InterfaceCommand {
+        device_type: String,
+        interface: Option<String>,
+    },
+    PingParse {
+        input: String,
+    },
+    PingArguments {
+        command: PingSpec,
+    },
+    NetworkError {
+        output: String,
+    },
+    DiagnosticHost {
+        host: String,
+        connections: Vec<DeviceAddressRecord>,
+    },
+    DryRun {
+        process_succeeded: bool,
+        output: String,
+    },
 }
+impl From<Query> for mikomai_app::queries::Query {
+    fn from(v: Query) -> Self {
+        use Query as V;
+        match v {
+            V::Task { task_id } => Self::Task { task_id: task_id },
+            V::ModelPresets => Self::ModelPresets,
+            V::DeviceCatalog => Self::DeviceCatalog,
+            V::CanonicalDeviceId { value } => Self::CanonicalDeviceId { value: value },
+            V::PublicIp { value } => Self::PublicIp { value: value },
+            V::CpuCommand { device_type } => Self::CpuCommand {
+                device_type: device_type,
+            },
+            V::CpuUsage { output } => Self::CpuUsage { output: output },
+            V::ArpCommand { device_type } => Self::ArpCommand {
+                device_type: device_type,
+            },
+            V::InterfaceCommand {
+                device_type,
+                interface,
+            } => Self::InterfaceCommand {
+                device_type: device_type,
+                interface: interface,
+            },
+            V::PingParse { input } => Self::PingParse { input: input },
+            V::PingArguments { command } => Self::PingArguments {
+                command: command.into(),
+            },
+            V::NetworkError { output } => Self::NetworkError { output: output },
+            V::DiagnosticHost { host, connections } => Self::DiagnosticHost {
+                host: host,
+                connections: connections.into_iter().map(Into::into).collect(),
+            },
+            V::DryRun {
+                process_succeeded,
+                output,
+            } => Self::DryRun {
+                process_succeeded: process_succeeded,
+                output: output,
+            },
+        }
+    }
+}
+#[derive(uniffi::Enum)]
+pub enum QueryResponse {
+    Task { snapshot: Snapshot },
+    ModelPresets { presets: Vec<ModelPresetRecord> },
+    DeviceCatalog { catalog: DeviceCatalogRecord },
+    CanonicalDeviceId { value: String },
+    PublicIp { is_global: bool },
+    CpuCommand { command: String },
+    CpuUsage { value: Option<f64> },
+    ArpCommand { command: String },
+    InterfaceCommand { command: String },
+    PingParse { command: Option<PingSpec> },
+    PingArguments { arguments: Option<Vec<String>> },
+    NetworkError { error: Option<DeviceOutputError> },
+    DiagnosticHost { resolution: HostResolution },
+    DryRun { accepted: bool },
+}
+impl From<mikomai_app::queries::QueryResponse> for QueryResponse {
+    fn from(v: mikomai_app::queries::QueryResponse) -> Self {
+        use mikomai_app::queries::QueryResponse as V;
+        match v {
+            V::Task { snapshot } => Self::Task {
+                snapshot: snapshot.into(),
+            },
+            V::ModelPresets { presets } => Self::ModelPresets {
+                presets: presets.into_iter().map(Into::into).collect(),
+            },
+            V::DeviceCatalog { catalog } => Self::DeviceCatalog {
+                catalog: catalog.into(),
+            },
+            V::CanonicalDeviceId { value } => Self::CanonicalDeviceId { value: value },
+            V::PublicIp { is_global } => Self::PublicIp {
+                is_global: is_global,
+            },
+            V::CpuCommand { command } => Self::CpuCommand { command: command },
+            V::CpuUsage { value } => Self::CpuUsage { value: value },
+            V::ArpCommand { command } => Self::ArpCommand { command: command },
+            V::InterfaceCommand { command } => Self::InterfaceCommand { command: command },
+            V::PingParse { command } => Self::PingParse {
+                command: command.map(Into::into),
+            },
+            V::PingArguments { arguments } => Self::PingArguments {
+                arguments: arguments,
+            },
+            V::NetworkError { error } => Self::NetworkError {
+                error: error.map(Into::into),
+            },
+            V::DiagnosticHost { resolution } => Self::DiagnosticHost {
+                resolution: resolution.into(),
+            },
+            V::DryRun { accepted } => Self::DryRun { accepted: accepted },
+        }
+    }
+}
+
 #[uniffi::export(callback_interface)]
 pub trait EventListener: Send + Sync {
     fn on_event(&self, event: TaskEvent);
@@ -560,16 +898,11 @@ impl MikomaiService {
         };
         self.engine.submit(command).map_err(AppError::from)
     }
-    pub fn query(&self, query: Query) -> Result<Snapshot, AppError> {
-        let Query::Task { task_id } = query;
-        let s = self.engine.query(&task_id).map_err(AppError::from)?;
-        Ok(Snapshot {
-            task_id: s.task_id,
-            state: s.state.into(),
-            seq: s.seq,
-            result: s.result,
-            events: s.events.into_iter().map(Into::into).collect(),
-        })
+    pub fn query(&self, query: Query) -> Result<QueryResponse, AppError> {
+        self.engine
+            .query_request(query.into())
+            .map(Into::into)
+            .map_err(AppError::from)
     }
     pub fn cancel(&self, task_id: String) -> Result<(), AppError> {
         self.engine.cancel(&task_id).map_err(AppError::from)

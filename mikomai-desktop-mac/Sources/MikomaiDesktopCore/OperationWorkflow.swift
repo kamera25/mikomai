@@ -1,4 +1,5 @@
 import Foundation
+import MikomaiBindings
 
 public struct OperationCommandOutput: Sendable {
     public let processSucceeded: Bool
@@ -21,6 +22,7 @@ public struct OperationWorkflowResult: Sendable {
 /// Enforces the safety boundary between validation and device configuration.
 public enum OperationWorkflow {
     public static func acceptsDryRun(processSucceeded: Bool, json: String) -> Bool {
-        RustPolicy.call(["op": "dry_run", "processSucceeded": processSucceeded, "output": json])
+        guard case let .dryRun(accepted) = NativeQueries.request(.dryRun(processSucceeded: processSucceeded, output: json)) else { NativeQueries.unexpected() }
+        return accepted
     }
 }

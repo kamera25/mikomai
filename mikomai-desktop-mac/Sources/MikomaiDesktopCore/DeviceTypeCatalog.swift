@@ -1,12 +1,16 @@
 import Foundation
+import MikomaiBindings
 
 public enum DeviceTypeCatalog {
-    private struct Catalog: Decodable { let deviceTypes: [String]; let aliases: [String: String] }
-    private static let catalog: Catalog = RustPolicy.call(["op": "device_catalog"])
+    private static let catalog: DeviceCatalogRecord = {
+        guard case let .deviceCatalog(catalog) = NativeQueries.request(.deviceCatalog) else { NativeQueries.unexpected() }
+        return catalog
+    }()
     public static var deviceTypes: [String] { catalog.deviceTypes }
     public static var aliases: [String: String] { catalog.aliases }
     public static func canonicalID(for value: String) -> String {
-        RustPolicy.call(["op": "device_id", "value": value])
+        guard case let .canonicalDeviceId(id) = NativeQueries.request(.canonicalDeviceId(value: value)) else { NativeQueries.unexpected() }
+        return id
     }
     public static func displayName(for value: String) -> String { aliases[canonicalID(for: value)] ?? value }
     public static func optionLabel(for value: String) -> String {

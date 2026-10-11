@@ -1,0 +1,210 @@
+//! Typed synchronous queries; no operation-name or JSON RPC envelope.
+use crate::error::{AppError, ErrorCode};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelPresetRecord {
+    pub id: String,
+    pub name: String,
+    pub repo: String,
+    pub filename: String,
+    pub mmproj_filename: Option<String>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceCatalogRecord {
+    pub device_types: Vec<String>,
+    pub aliases: HashMap<String, String>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct PingSpec {
+    pub host: String,
+    pub size: Option<i64>,
+    pub count: Option<i64>,
+    pub df: Option<bool>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct DeviceAddressRecord {
+    pub id: String,
+    #[serde(rename = "sourceID")]
+    pub source_id: Option<String>,
+    pub name: String,
+    pub host: String,
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum DeviceOutputErrorKind {
+    InvalidInput,
+    IncompleteCommand,
+    AmbiguousCommand,
+    SyntaxError,
+    NetmikoError,
+    DeviceError,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct DeviceOutputError {
+    pub kind: DeviceOutputErrorKind,
+    pub detail: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub enum HostResolution {
+    Resolved { host: String },
+    Ambiguous,
+    MissingAddress,
+    InvalidAddress,
+}
+#[derive(Clone)]
+pub enum Query {
+    Task {
+        task_id: String,
+    },
+    ModelPresets,
+    DeviceCatalog,
+    CanonicalDeviceId {
+        value: String,
+    },
+    PublicIp {
+        value: String,
+    },
+    CpuCommand {
+        device_type: String,
+    },
+    CpuUsage {
+        output: String,
+    },
+    ArpCommand {
+        device_type: String,
+    },
+    InterfaceCommand {
+        device_type: String,
+        interface: Option<String>,
+    },
+    PingParse {
+        input: String,
+    },
+    PingArguments {
+        command: PingSpec,
+    },
+    NetworkError {
+        output: String,
+    },
+    DiagnosticHost {
+        host: String,
+        connections: Vec<DeviceAddressRecord>,
+    },
+    DryRun {
+        process_succeeded: bool,
+        output: String,
+    },
+}
+pub enum QueryResponse {
+    Task { snapshot: crate::api::Snapshot },
+    ModelPresets { presets: Vec<ModelPresetRecord> },
+    DeviceCatalog { catalog: DeviceCatalogRecord },
+    CanonicalDeviceId { value: String },
+    PublicIp { is_global: bool },
+    CpuCommand { command: String },
+    CpuUsage { value: Option<f64> },
+    ArpCommand { command: String },
+    InterfaceCommand { command: String },
+    PingParse { command: Option<PingSpec> },
+    PingArguments { arguments: Option<Vec<String>> },
+    NetworkError { error: Option<DeviceOutputError> },
+    DiagnosticHost { resolution: HostResolution },
+    DryRun { accepted: bool },
+}
+pub(crate) fn evaluate(query: Query) -> Result<QueryResponse, AppError> {
+    use crate::native_features as policy;
+    use Query as Q;
+    use QueryResponse as R;
+    let package_error =
+        |e: serde_json::Error| AppError::internal(format!("invalid packaged policy data: {e}"));
+    Ok(match query {
+        Q::Task { .. } => return Err(AppError::internal("task query requires its Engine")),
+        Q::ModelPresets => R::ModelPresets {
+            presets: serde_json::from_str(include_str!("model_presets.json"))
+                .map_err(package_error)?,
+        },
+        Q::DeviceCatalog => R::DeviceCatalog {
+            catalog: serde_json::from_str(include_str!("device_catalog.json"))
+                .map_err(package_error)?,
+        },
+        Q::CanonicalDeviceId { value } => R::CanonicalDeviceId {
+            value: policy::canonical_device_id(&value),
+        },
+        Q::PublicIp { value } => R::PublicIp {
+            is_global: policy::public_ip(&value),
+        },
+        Q::CpuCommand { device_type } => R::CpuCommand {
+            command: crate::native_execution::cpu_command(
+                &serde_json::json!({"deviceType":policy::canonical_device_id(&device_type)}),
+            )
+            .into(),
+        },
+        Q::CpuUsage { output } => R::CpuUsage {
+            value: crate::native_execution::cpu_usage(&output).ok(),
+        },
+        Q::ArpCommand { device_type } => R::ArpCommand {
+            command: crate::native_execution::arp_command(
+                &serde_json::json!({"deviceType":policy::canonical_device_id(&device_type)}),
+            )
+            .into(),
+        },
+        Q::InterfaceCommand {
+            device_type,
+            interface,
+        } => R::InterfaceCommand {
+            command: policy::interface_command(&device_type, interface.as_deref())
+                .map_err(|e| AppError::new(ErrorCode::InvalidInput, false, e))?,
+        },
+        Q::PingParse { input } => R::PingParse {
+            command: serde_json::from_value(policy::parse_ping(&input)).map_err(package_error)?,
+        },
+        Q::PingArguments { command } => R::PingArguments {
+            arguments: serde_json::from_value(policy::ping_arguments(
+                &serde_json::to_value(command).map_err(package_error)?,
+            ))
+            .map_err(package_error)?,
+        },
+        Q::NetworkError { output } => R::NetworkError {
+            error: serde_json::from_value(policy::network_error(&output)).map_err(package_error)?,
+        },
+        Q::DiagnosticHost { host, connections } => R::DiagnosticHost {
+            resolution: resolve_host(&host, &connections),
+        },
+        Q::DryRun {
+            process_succeeded,
+            output,
+        } => R::DryRun {
+            accepted: policy::accepts_dry_run(process_succeeded, &output),
+        },
+    })
+}
+pub(crate) fn resolve_host(host: &str, connections: &[DeviceAddressRecord]) -> HostResolution {
+    let host = host.trim();
+    let matches = connections
+        .iter()
+        .filter(|c| {
+            c.name.trim().eq_ignore_ascii_case(host)
+                || c.id.eq_ignore_ascii_case(host)
+                || c.source_id.as_deref() == Some(host)
+        })
+        .collect::<Vec<_>>();
+    if matches.len() > 1 {
+        return HostResolution::Ambiguous;
+    }
+    let Some(record) = matches.first() else {
+        return HostResolution::Resolved { host: host.into() };
+    };
+    let address = record.host.trim();
+    if address.is_empty() {
+        HostResolution::MissingAddress
+    } else if address.parse::<std::net::IpAddr>().is_err() {
+        HostResolution::InvalidAddress
+    } else {
+        HostResolution::Resolved {
+            host: address.into(),
+        }
+    }
+}

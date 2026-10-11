@@ -17,7 +17,8 @@
 - B1 / B2 / B3: TaskContextの境界伝播、推論・Service・Engineのインスタンス化を実施。
   アプリテストのDB領域を分離し、標準並列実行を確認。callback引数化、
   環境変数・共通fixtureの完全分離、CIの直列制限撤去は未完了。
-- A1 / A2 / A4 / A5: 旧ABI・文字列RPCの撤去、Paths/HostNetwork、エラーコード分岐。未着手。
+- A1 / A2 / A4 / A5: モデル・機器catalogとnetwork policyの13種を型付きQueryへ移行。
+  移行した文字列RPCの分岐を撤去。旧ABI、残りのRPC、Paths/HostNetworkの移行は未完了。
 - C1–C4: ポートと合成ルート、依存整理。未着手。
 - E1 / E2 / G1: OS別ブローカー、SurrealDB正本化、Windows CI。未着手。
 - C5 / F1 / F2: ワーカー資産・配布整理、旧バイナリ撤去。未着手。
@@ -245,3 +246,32 @@ CLI診断JSONLと契約summaryのversion=1は別の形式であり、その語�
   Access/Trunk templateと正しい2資料の出典を確認。内部指示・Cisco資料は出ない。
 - **合格（形式・実行）**: モデル未設定の全7行をJSON解析し、入力・内部event・
   連番・最終status=0を確認。既存Markdown回答品質の不合格は継続。
+
+### カタログ・network policyの型付きQuery（A2 / A5）
+
+Query / QueryResponseにModelPresets・DeviceCatalog・CanonicalDeviceId・PublicIp・
+CpuCommand・CpuUsage・ArpCommand・InterfaceCommand・PingParse・PingArguments・
+NetworkError・DiagnosticHost・DryRunを導入。カタログ・ping引数・宛先metadataは
+専用Recordを使う。機器出力エラーと宛先解決結果をenumで返し、Swiftは文字列の
+kind/errorを照合しない。Yamahaの不正LAN指定はAppError.InvalidInputとして返す。
+TaskのQueryもQueryResponse::Taskで返し、クライアントのsnapshot取得を明示する。
+
+Swiftの該当RustPolicy.call / JSONDecoder / op辞書を撤去し、サービスのQueryを
+直接呼ぶ。移行した13個のnative_features.query分岐も削除する。
+登録機器の宛先解決はnative tool実行とtyped Queryで同じロジックを使う。
+Rust内の既存ping/driver政策のJSON値変換は残るが、外国語ABIには渡さない。
+
+- **合格**: workspace全targetのcheck、アプリ74試験の標準並列実行（6件ignored）。
+- **合格**: Swift app build、ModelPreset / DeviceTypeCatalog / NetworkUtility /
+  InterfaceObservation / OperationWorkflow / TaskContractの19試験。
+  全driver ID、別名、検索、public IP、ping引数・数値範囲、CPU、ARP、LAN指定、
+  宛先解決、dry-run gateを型付きQueryの実呼び出しで確認。
+- **合格**: Swift / C#でカタログ・ping解析/引数・機器エラーenum・InvalidInputを確認。
+  従来のSwift / C# / CLI契約のイベント列・日本語結果・callback/query復元も一致。
+- **合格（必須JSONL・形式/実行）**: CLI全7行を解析。入力・内部agent_event・
+  連番・最終status=0と非空textを確認。モデル未設定の既存Markdown回答品質は
+  不合格のまま。今回の変更は純粋Queryであり、LLM/実機の新しい成功は主張しない。
+- ログ: `/tmp/mikomai-policy-query-*`。
+- **未完了**: 旧native_queryのstore/connection/sessions/credentials/native_tool/
+  operation_prepare/legacy_locations、旧C ABIのmodel lifecycle等。
+  HostNetworkPort、PathsPort、app→adapterの依存整理、Windows動作も未完了。

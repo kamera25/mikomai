@@ -594,7 +594,7 @@ public protocol MikomaiServiceProtocol: AnyObject, Sendable {
 
     func legacyInvoke(op: String, args: [String], listener: LegacyListener?)  -> LegacyResult
 
-    func query(query: Query) throws  -> Snapshot
+    func query(query: Query) throws  -> QueryResponse
 
     func resume(taskId: String) throws
 
@@ -682,8 +682,8 @@ open func legacyInvoke(op: String, args: [String], listener: LegacyListener?) ->
 })
 }
 
-open func query(query: Query)throws  -> Snapshot  {
-    return try  FfiConverterTypeSnapshot_lift(try rustCallWithError(FfiConverterTypeAppError_lift) {
+open func query(query: Query)throws  -> QueryResponse  {
+    return try  FfiConverterTypeQueryResponse_lift(try rustCallWithError(FfiConverterTypeAppError_lift) {
     uniffi_mikomai_bindings_fn_method_mikomaiservice_query(
             self.uniffiCloneHandle(),
         FfiConverterTypeQuery_lower(query),$0
@@ -978,6 +978,122 @@ public func FfiConverterTypeChatRequest_lower(_ value: ChatRequest) -> RustBuffe
 }
 
 
+public struct DeviceAddressRecord: Equatable, Hashable {
+    public var id: String
+    public var sourceId: String?
+    public var name: String
+    public var host: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, sourceId: String?, name: String, host: String) {
+        self.id = id
+        self.sourceId = sourceId
+        self.name = name
+        self.host = host
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension DeviceAddressRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDeviceAddressRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DeviceAddressRecord {
+        return
+            try DeviceAddressRecord(
+                id: FfiConverterString.read(from: &buf),
+                sourceId: FfiConverterOptionString.read(from: &buf),
+                name: FfiConverterString.read(from: &buf),
+                host: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: DeviceAddressRecord, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterOptionString.write(value.sourceId, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.host, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDeviceAddressRecord_lift(_ buf: RustBuffer) throws -> DeviceAddressRecord {
+    return try FfiConverterTypeDeviceAddressRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDeviceAddressRecord_lower(_ value: DeviceAddressRecord) -> RustBuffer {
+    return FfiConverterTypeDeviceAddressRecord.lower(value)
+}
+
+
+public struct DeviceCatalogRecord: Equatable, Hashable {
+    public var deviceTypes: [String]
+    public var aliases: [String: String]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(deviceTypes: [String], aliases: [String: String]) {
+        self.deviceTypes = deviceTypes
+        self.aliases = aliases
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension DeviceCatalogRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDeviceCatalogRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DeviceCatalogRecord {
+        return
+            try DeviceCatalogRecord(
+                deviceTypes: FfiConverterSequenceString.read(from: &buf),
+                aliases: FfiConverterDictionaryStringString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: DeviceCatalogRecord, into buf: inout [UInt8]) {
+        FfiConverterSequenceString.write(value.deviceTypes, into: &buf)
+        FfiConverterDictionaryStringString.write(value.aliases, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDeviceCatalogRecord_lift(_ buf: RustBuffer) throws -> DeviceCatalogRecord {
+    return try FfiConverterTypeDeviceCatalogRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDeviceCatalogRecord_lower(_ value: DeviceCatalogRecord) -> RustBuffer {
+    return FfiConverterTypeDeviceCatalogRecord.lower(value)
+}
+
+
 public struct DeviceLockWait: Equatable, Hashable {
     public var device: String
     public var waitSeconds: UInt64
@@ -1033,6 +1149,60 @@ public func FfiConverterTypeDeviceLockWait_lift(_ buf: RustBuffer) throws -> Dev
 #endif
 public func FfiConverterTypeDeviceLockWait_lower(_ value: DeviceLockWait) -> RustBuffer {
     return FfiConverterTypeDeviceLockWait.lower(value)
+}
+
+
+public struct DeviceOutputError: Equatable, Hashable {
+    public var kind: DeviceOutputErrorKind
+    public var detail: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(kind: DeviceOutputErrorKind, detail: String) {
+        self.kind = kind
+        self.detail = detail
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension DeviceOutputError: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDeviceOutputError: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DeviceOutputError {
+        return
+            try DeviceOutputError(
+                kind: FfiConverterTypeDeviceOutputErrorKind.read(from: &buf),
+                detail: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: DeviceOutputError, into buf: inout [UInt8]) {
+        FfiConverterTypeDeviceOutputErrorKind.write(value.kind, into: &buf)
+        FfiConverterString.write(value.detail, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDeviceOutputError_lift(_ buf: RustBuffer) throws -> DeviceOutputError {
+    return try FfiConverterTypeDeviceOutputError.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDeviceOutputError_lower(_ value: DeviceOutputError) -> RustBuffer {
+    return FfiConverterTypeDeviceOutputError.lower(value)
 }
 
 
@@ -1203,6 +1373,134 @@ public func FfiConverterTypeLegacyResult_lift(_ buf: RustBuffer) throws -> Legac
 #endif
 public func FfiConverterTypeLegacyResult_lower(_ value: LegacyResult) -> RustBuffer {
     return FfiConverterTypeLegacyResult.lower(value)
+}
+
+
+public struct ModelPresetRecord: Equatable, Hashable {
+    public var id: String
+    public var name: String
+    public var repo: String
+    public var filename: String
+    public var mmprojFilename: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, name: String, repo: String, filename: String, mmprojFilename: String?) {
+        self.id = id
+        self.name = name
+        self.repo = repo
+        self.filename = filename
+        self.mmprojFilename = mmprojFilename
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ModelPresetRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeModelPresetRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ModelPresetRecord {
+        return
+            try ModelPresetRecord(
+                id: FfiConverterString.read(from: &buf),
+                name: FfiConverterString.read(from: &buf),
+                repo: FfiConverterString.read(from: &buf),
+                filename: FfiConverterString.read(from: &buf),
+                mmprojFilename: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ModelPresetRecord, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.repo, into: &buf)
+        FfiConverterString.write(value.filename, into: &buf)
+        FfiConverterOptionString.write(value.mmprojFilename, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeModelPresetRecord_lift(_ buf: RustBuffer) throws -> ModelPresetRecord {
+    return try FfiConverterTypeModelPresetRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeModelPresetRecord_lower(_ value: ModelPresetRecord) -> RustBuffer {
+    return FfiConverterTypeModelPresetRecord.lower(value)
+}
+
+
+public struct PingSpec: Equatable, Hashable {
+    public var host: String
+    public var size: Int64?
+    public var count: Int64?
+    public var df: Bool?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(host: String, size: Int64?, count: Int64?, df: Bool?) {
+        self.host = host
+        self.size = size
+        self.count = count
+        self.df = df
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension PingSpec: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePingSpec: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PingSpec {
+        return
+            try PingSpec(
+                host: FfiConverterString.read(from: &buf),
+                size: FfiConverterOptionInt64.read(from: &buf),
+                count: FfiConverterOptionInt64.read(from: &buf),
+                df: FfiConverterOptionBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PingSpec, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.host, into: &buf)
+        FfiConverterOptionInt64.write(value.size, into: &buf)
+        FfiConverterOptionInt64.write(value.count, into: &buf)
+        FfiConverterOptionBool.write(value.df, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePingSpec_lift(_ buf: RustBuffer) throws -> PingSpec {
+    return try FfiConverterTypePingSpec.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePingSpec_lower(_ value: PingSpec) -> RustBuffer {
+    return FfiConverterTypePingSpec.lower(value)
 }
 
 
@@ -1777,6 +2075,101 @@ public func FfiConverterTypeCommand_lower(_ value: Command) -> RustBuffer {
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 
+public enum DeviceOutputErrorKind: Equatable, Hashable {
+
+    case invalidInput
+    case incompleteCommand
+    case ambiguousCommand
+    case syntaxError
+    case netmikoError
+    case deviceError
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension DeviceOutputErrorKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDeviceOutputErrorKind: FfiConverterRustBuffer {
+    typealias SwiftType = DeviceOutputErrorKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DeviceOutputErrorKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .invalidInput
+
+        case 2: return .incompleteCommand
+
+        case 3: return .ambiguousCommand
+
+        case 4: return .syntaxError
+
+        case 5: return .netmikoError
+
+        case 6: return .deviceError
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: DeviceOutputErrorKind, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .invalidInput:
+            writeInt(&buf, Int32(1))
+
+
+        case .incompleteCommand:
+            writeInt(&buf, Int32(2))
+
+
+        case .ambiguousCommand:
+            writeInt(&buf, Int32(3))
+
+
+        case .syntaxError:
+            writeInt(&buf, Int32(4))
+
+
+        case .netmikoError:
+            writeInt(&buf, Int32(5))
+
+
+        case .deviceError:
+            writeInt(&buf, Int32(6))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDeviceOutputErrorKind_lift(_ buf: RustBuffer) throws -> DeviceOutputErrorKind {
+    return try FfiConverterTypeDeviceOutputErrorKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDeviceOutputErrorKind_lower(_ value: DeviceOutputErrorKind) -> RustBuffer {
+    return FfiConverterTypeDeviceOutputErrorKind.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 public enum ErrorCode: Equatable, Hashable {
 
     case invalidInput
@@ -1886,9 +2279,117 @@ public func FfiConverterTypeErrorCode_lower(_ value: ErrorCode) -> RustBuffer {
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 
+public enum HostResolution: Equatable, Hashable {
+
+    case resolved(host: String
+    )
+    case ambiguous
+    case missingAddress
+    case invalidAddress
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension HostResolution: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeHostResolution: FfiConverterRustBuffer {
+    typealias SwiftType = HostResolution
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> HostResolution {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .resolved(host: try FfiConverterString.read(from: &buf)
+        )
+
+        case 2: return .ambiguous
+
+        case 3: return .missingAddress
+
+        case 4: return .invalidAddress
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: HostResolution, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case let .resolved(host):
+            writeInt(&buf, Int32(1))
+            FfiConverterString.write(host, into: &buf)
+
+
+        case .ambiguous:
+            writeInt(&buf, Int32(2))
+
+
+        case .missingAddress:
+            writeInt(&buf, Int32(3))
+
+
+        case .invalidAddress:
+            writeInt(&buf, Int32(4))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHostResolution_lift(_ buf: RustBuffer) throws -> HostResolution {
+    return try FfiConverterTypeHostResolution.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHostResolution_lower(_ value: HostResolution) -> RustBuffer {
+    return FfiConverterTypeHostResolution.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 public enum Query: Equatable, Hashable {
 
     case task(taskId: String
+    )
+    case modelPresets
+    case deviceCatalog
+    case canonicalDeviceId(value: String
+    )
+    case publicIp(value: String
+    )
+    case cpuCommand(deviceType: String
+    )
+    case cpuUsage(output: String
+    )
+    case arpCommand(deviceType: String
+    )
+    case interfaceCommand(deviceType: String, interface: String?
+    )
+    case pingParse(input: String
+    )
+    case pingArguments(command: PingSpec
+    )
+    case networkError(output: String
+    )
+    case diagnosticHost(host: String, connections: [DeviceAddressRecord]
+    )
+    case dryRun(processSucceeded: Bool, output: String
     )
 
 
@@ -1914,6 +2415,43 @@ public struct FfiConverterTypeQuery: FfiConverterRustBuffer {
         case 1: return .task(taskId: try FfiConverterString.read(from: &buf)
         )
 
+        case 2: return .modelPresets
+
+        case 3: return .deviceCatalog
+
+        case 4: return .canonicalDeviceId(value: try FfiConverterString.read(from: &buf)
+        )
+
+        case 5: return .publicIp(value: try FfiConverterString.read(from: &buf)
+        )
+
+        case 6: return .cpuCommand(deviceType: try FfiConverterString.read(from: &buf)
+        )
+
+        case 7: return .cpuUsage(output: try FfiConverterString.read(from: &buf)
+        )
+
+        case 8: return .arpCommand(deviceType: try FfiConverterString.read(from: &buf)
+        )
+
+        case 9: return .interfaceCommand(deviceType: try FfiConverterString.read(from: &buf), interface: try FfiConverterOptionString.read(from: &buf)
+        )
+
+        case 10: return .pingParse(input: try FfiConverterString.read(from: &buf)
+        )
+
+        case 11: return .pingArguments(command: try FfiConverterTypePingSpec.read(from: &buf)
+        )
+
+        case 12: return .networkError(output: try FfiConverterString.read(from: &buf)
+        )
+
+        case 13: return .diagnosticHost(host: try FfiConverterString.read(from: &buf), connections: try FfiConverterSequenceTypeDeviceAddressRecord.read(from: &buf)
+        )
+
+        case 14: return .dryRun(processSucceeded: try FfiConverterBool.read(from: &buf), output: try FfiConverterString.read(from: &buf)
+        )
+
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -1925,6 +2463,72 @@ public struct FfiConverterTypeQuery: FfiConverterRustBuffer {
         case let .task(taskId):
             writeInt(&buf, Int32(1))
             FfiConverterString.write(taskId, into: &buf)
+
+
+        case .modelPresets:
+            writeInt(&buf, Int32(2))
+
+
+        case .deviceCatalog:
+            writeInt(&buf, Int32(3))
+
+
+        case let .canonicalDeviceId(value):
+            writeInt(&buf, Int32(4))
+            FfiConverterString.write(value, into: &buf)
+
+
+        case let .publicIp(value):
+            writeInt(&buf, Int32(5))
+            FfiConverterString.write(value, into: &buf)
+
+
+        case let .cpuCommand(deviceType):
+            writeInt(&buf, Int32(6))
+            FfiConverterString.write(deviceType, into: &buf)
+
+
+        case let .cpuUsage(output):
+            writeInt(&buf, Int32(7))
+            FfiConverterString.write(output, into: &buf)
+
+
+        case let .arpCommand(deviceType):
+            writeInt(&buf, Int32(8))
+            FfiConverterString.write(deviceType, into: &buf)
+
+
+        case let .interfaceCommand(deviceType,interface):
+            writeInt(&buf, Int32(9))
+            FfiConverterString.write(deviceType, into: &buf)
+            FfiConverterOptionString.write(interface, into: &buf)
+
+
+        case let .pingParse(input):
+            writeInt(&buf, Int32(10))
+            FfiConverterString.write(input, into: &buf)
+
+
+        case let .pingArguments(command):
+            writeInt(&buf, Int32(11))
+            FfiConverterTypePingSpec.write(command, into: &buf)
+
+
+        case let .networkError(output):
+            writeInt(&buf, Int32(12))
+            FfiConverterString.write(output, into: &buf)
+
+
+        case let .diagnosticHost(host,connections):
+            writeInt(&buf, Int32(13))
+            FfiConverterString.write(host, into: &buf)
+            FfiConverterSequenceTypeDeviceAddressRecord.write(connections, into: &buf)
+
+
+        case let .dryRun(processSucceeded,output):
+            writeInt(&buf, Int32(14))
+            FfiConverterBool.write(processSucceeded, into: &buf)
+            FfiConverterString.write(output, into: &buf)
 
         }
     }
@@ -1943,6 +2547,199 @@ public func FfiConverterTypeQuery_lift(_ buf: RustBuffer) throws -> Query {
 #endif
 public func FfiConverterTypeQuery_lower(_ value: Query) -> RustBuffer {
     return FfiConverterTypeQuery.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
+public enum QueryResponse: Equatable, Hashable {
+
+    case task(snapshot: Snapshot
+    )
+    case modelPresets(presets: [ModelPresetRecord]
+    )
+    case deviceCatalog(catalog: DeviceCatalogRecord
+    )
+    case canonicalDeviceId(value: String
+    )
+    case publicIp(isGlobal: Bool
+    )
+    case cpuCommand(command: String
+    )
+    case cpuUsage(value: Double?
+    )
+    case arpCommand(command: String
+    )
+    case interfaceCommand(command: String
+    )
+    case pingParse(command: PingSpec?
+    )
+    case pingArguments(arguments: [String]?
+    )
+    case networkError(error: DeviceOutputError?
+    )
+    case diagnosticHost(resolution: HostResolution
+    )
+    case dryRun(accepted: Bool
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension QueryResponse: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeQueryResponse: FfiConverterRustBuffer {
+    typealias SwiftType = QueryResponse
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> QueryResponse {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .task(snapshot: try FfiConverterTypeSnapshot.read(from: &buf)
+        )
+
+        case 2: return .modelPresets(presets: try FfiConverterSequenceTypeModelPresetRecord.read(from: &buf)
+        )
+
+        case 3: return .deviceCatalog(catalog: try FfiConverterTypeDeviceCatalogRecord.read(from: &buf)
+        )
+
+        case 4: return .canonicalDeviceId(value: try FfiConverterString.read(from: &buf)
+        )
+
+        case 5: return .publicIp(isGlobal: try FfiConverterBool.read(from: &buf)
+        )
+
+        case 6: return .cpuCommand(command: try FfiConverterString.read(from: &buf)
+        )
+
+        case 7: return .cpuUsage(value: try FfiConverterOptionDouble.read(from: &buf)
+        )
+
+        case 8: return .arpCommand(command: try FfiConverterString.read(from: &buf)
+        )
+
+        case 9: return .interfaceCommand(command: try FfiConverterString.read(from: &buf)
+        )
+
+        case 10: return .pingParse(command: try FfiConverterOptionTypePingSpec.read(from: &buf)
+        )
+
+        case 11: return .pingArguments(arguments: try FfiConverterOptionSequenceString.read(from: &buf)
+        )
+
+        case 12: return .networkError(error: try FfiConverterOptionTypeDeviceOutputError.read(from: &buf)
+        )
+
+        case 13: return .diagnosticHost(resolution: try FfiConverterTypeHostResolution.read(from: &buf)
+        )
+
+        case 14: return .dryRun(accepted: try FfiConverterBool.read(from: &buf)
+        )
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: QueryResponse, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case let .task(snapshot):
+            writeInt(&buf, Int32(1))
+            FfiConverterTypeSnapshot.write(snapshot, into: &buf)
+
+
+        case let .modelPresets(presets):
+            writeInt(&buf, Int32(2))
+            FfiConverterSequenceTypeModelPresetRecord.write(presets, into: &buf)
+
+
+        case let .deviceCatalog(catalog):
+            writeInt(&buf, Int32(3))
+            FfiConverterTypeDeviceCatalogRecord.write(catalog, into: &buf)
+
+
+        case let .canonicalDeviceId(value):
+            writeInt(&buf, Int32(4))
+            FfiConverterString.write(value, into: &buf)
+
+
+        case let .publicIp(isGlobal):
+            writeInt(&buf, Int32(5))
+            FfiConverterBool.write(isGlobal, into: &buf)
+
+
+        case let .cpuCommand(command):
+            writeInt(&buf, Int32(6))
+            FfiConverterString.write(command, into: &buf)
+
+
+        case let .cpuUsage(value):
+            writeInt(&buf, Int32(7))
+            FfiConverterOptionDouble.write(value, into: &buf)
+
+
+        case let .arpCommand(command):
+            writeInt(&buf, Int32(8))
+            FfiConverterString.write(command, into: &buf)
+
+
+        case let .interfaceCommand(command):
+            writeInt(&buf, Int32(9))
+            FfiConverterString.write(command, into: &buf)
+
+
+        case let .pingParse(command):
+            writeInt(&buf, Int32(10))
+            FfiConverterOptionTypePingSpec.write(command, into: &buf)
+
+
+        case let .pingArguments(arguments):
+            writeInt(&buf, Int32(11))
+            FfiConverterOptionSequenceString.write(arguments, into: &buf)
+
+
+        case let .networkError(error):
+            writeInt(&buf, Int32(12))
+            FfiConverterOptionTypeDeviceOutputError.write(error, into: &buf)
+
+
+        case let .diagnosticHost(resolution):
+            writeInt(&buf, Int32(13))
+            FfiConverterTypeHostResolution.write(resolution, into: &buf)
+
+
+        case let .dryRun(accepted):
+            writeInt(&buf, Int32(14))
+            FfiConverterBool.write(accepted, into: &buf)
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeQueryResponse_lift(_ buf: RustBuffer) throws -> QueryResponse {
+    return try FfiConverterTypeQueryResponse.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeQueryResponse_lower(_ value: QueryResponse) -> RustBuffer {
+    return FfiConverterTypeQueryResponse.lower(value)
 }
 
 
@@ -2929,6 +3726,78 @@ public func FfiConverterCallbackInterfaceLegacyListener_lower(_ v: LegacyListene
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionInt64: FfiConverterRustBuffer {
+    typealias SwiftType = Int64?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterInt64.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterInt64.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionDouble: FfiConverterRustBuffer {
+    typealias SwiftType = Double?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterDouble.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterDouble.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionBool: FfiConverterRustBuffer {
+    typealias SwiftType = Bool?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterBool.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterBool.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
     typealias SwiftType = String?
 
@@ -2945,6 +3814,54 @@ fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterString.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeDeviceOutputError: FfiConverterRustBuffer {
+    typealias SwiftType = DeviceOutputError?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeDeviceOutputError.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeDeviceOutputError.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypePingSpec: FfiConverterRustBuffer {
+    typealias SwiftType = PingSpec?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypePingSpec.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypePingSpec.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -3001,6 +3918,30 @@ fileprivate struct FfiConverterOptionCallbackInterfaceLegacyListener: FfiConvert
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionSequenceString: FfiConverterRustBuffer {
+    typealias SwiftType = [String]?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterSequenceString.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterSequenceString.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
     typealias SwiftType = [String]
 
@@ -3026,6 +3967,31 @@ fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeDeviceAddressRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [DeviceAddressRecord]
+
+    public static func write(_ value: [DeviceAddressRecord], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeDeviceAddressRecord.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [DeviceAddressRecord] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [DeviceAddressRecord]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeDeviceAddressRecord.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeHistoryEntry: FfiConverterRustBuffer {
     typealias SwiftType = [HistoryEntry]
 
@@ -3043,6 +4009,31 @@ fileprivate struct FfiConverterSequenceTypeHistoryEntry: FfiConverterRustBuffer 
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeHistoryEntry.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeModelPresetRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [ModelPresetRecord]
+
+    public static func write(_ value: [ModelPresetRecord], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeModelPresetRecord.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ModelPresetRecord] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ModelPresetRecord]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeModelPresetRecord.read(from: &buf))
         }
         return seq
     }
@@ -3151,6 +4142,32 @@ fileprivate struct FfiConverterSequenceTypeStructuredValue: FfiConverterRustBuff
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterDictionaryStringString: FfiConverterRustBuffer {
+    public static func write(_ value: [String: String], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for (key, value) in value {
+            FfiConverterString.write(key, into: &buf)
+            FfiConverterString.write(value, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [String: String] {
+        let len: Int32 = try readInt(&buf)
+        var dict = [String: String]()
+        dict.reserveCapacity(Int(len))
+        for _ in 0..<len {
+            let key = try FfiConverterString.read(from: &buf)
+            let value = try FfiConverterString.read(from: &buf)
+            dict[key] = value
+        }
+        return dict
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterDictionaryStringTypeStructuredValue: FfiConverterRustBuffer {
     public static func write(_ value: [String: StructuredValue], into buf: inout [UInt8]) {
         let len = Int32(value.count)
@@ -3195,7 +4212,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_mikomai_bindings_checksum_method_mikomaiservice_legacy_invoke() != 10977) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_mikomai_bindings_checksum_method_mikomaiservice_query() != 19033) {
+    if (uniffi_mikomai_bindings_checksum_method_mikomaiservice_query() != 64363) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_mikomai_bindings_checksum_method_mikomaiservice_resume() != 4507) {

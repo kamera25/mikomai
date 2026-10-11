@@ -13,6 +13,16 @@ struct TaskContractTests {
         let fixture=try String(contentsOf:root.appendingPathComponent("contracts/fixtures/task-lifecycle.json"),encoding:.utf8)
         let expected=try JSONSerialization.jsonObject(with:Data(contentsOf:root.appendingPathComponent("contracts/fixtures/task-lifecycle.expected.json"))) as! [String:Any]
         let service=MikomaiService();let listener=Listener();service.subscribe(listener:listener)
+        if case let .modelPresets(presets) = try service.query(query: .modelPresets) { #expect(presets.contains { $0.id == "gemma-4-e4b-ud" && $0.mmprojFilename == "mmproj-F16.gguf" }) } else { Issue.record("Wrong model catalog result") }
+        if case let .deviceCatalog(catalog) = try service.query(query: .deviceCatalog) { #expect(catalog.deviceTypes.contains("cisco_ios")) } else { Issue.record("Wrong device catalog result") }
+        if case let .pingParse(command) = try service.query(query: .pingParse(input: "ping 192.0.2.1 size 64 count 3 df")) {
+            let command = try #require(command)
+            #expect(command.count == 3 && command.size == 64 && command.df == true)
+            if case let .pingArguments(arguments) = try service.query(query: .pingArguments(command: command)) { #expect(arguments == ["-c", "3", "-s", "64", "-D", "192.0.2.1"]) } else { Issue.record("Wrong ping args result") }
+        } else { Issue.record("Wrong ping parse result") }
+        if case let .networkError(error) = try service.query(query: .networkError(output: "% Invalid input detected")) { #expect(error?.kind == .invalidInput) } else { Issue.record("Wrong error result") }
+        do { _ = try service.query(query: .interfaceCommand(deviceType: "yamaha", interface: nil)); Issue.record("Yamaha requires a LAN") }
+        catch let AppError.Failure(code, retryable, _) { #expect(code == .invalidInput); #expect(!retryable) }
         do {
             try service.cancel(taskId: "missing")
             Issue.record("Missing task cancellation must fail")
@@ -33,20 +43,20 @@ struct TaskContractTests {
         chat.attachments = []
         let chatID = try service.submit(command: .chat(request: chat))
         let chatDeadline = Date().addingTimeInterval(10)
-        var chatSnapshot = try service.query(query: .task(taskId: chatID))
+        var chatSnapshot = try service.taskSnapshot(taskId: chatID)
         while ![.completed, .failed].contains(chatSnapshot.state) && Date() < chatDeadline {
             Thread.sleep(forTimeInterval: 0.005)
-            chatSnapshot = try service.query(query: .task(taskId: chatID))
+            chatSnapshot = try service.taskSnapshot(taskId: chatID)
         }
         #expect(chatSnapshot.state == .completed)
         #expect(!chatSnapshot.result.isEmpty)
         let payloadFixture = try String(contentsOf: root.appendingPathComponent("contracts/fixtures/task-payloads.json"), encoding: .utf8)
         let payloadID = try service.submit(command: .contract(fixtureJson: payloadFixture))
         let payloadDeadline = Date().addingTimeInterval(10)
-        var payloadSnapshot = try service.query(query: .task(taskId: payloadID))
+        var payloadSnapshot = try service.taskSnapshot(taskId: payloadID)
         while ![.completed, .failed].contains(payloadSnapshot.state) && Date() < payloadDeadline {
             Thread.sleep(forTimeInterval: 0.005)
-            payloadSnapshot = try service.query(query: .task(taskId: payloadID))
+            payloadSnapshot = try service.taskSnapshot(taskId: payloadID)
         }
         #expect(payloadSnapshot.state == .completed)
         #expect(payloadSnapshot.result == "構造化イベントの契約完了")
@@ -60,8 +70,8 @@ struct TaskContractTests {
         if case let .approval(request) = payloadSnapshot.events[6].payload { #expect(request.planHash == "review-hash"); #expect(request.args.objectFields["commands"]?.stringItems == ["show version"]) } else { Issue.record("Missing approval record") }
         let id=try service.submit(command:.contract(fixtureJson:fixture))
         let deadline=Date().addingTimeInterval(20)
-        var snapshot=try service.query(query:.task(taskId:id))
-        while ![.completed, .failed].contains(snapshot.state) && Date()<deadline {Thread.sleep(forTimeInterval:0.005);snapshot=try service.query(query:.task(taskId:id))}
+        var snapshot=try service.taskSnapshot(taskId: id)
+        while ![.completed, .failed].contains(snapshot.state) && Date()<deadline {Thread.sleep(forTimeInterval:0.005);snapshot=try service.taskSnapshot(taskId: id)}
         #expect(snapshot.state == .completed)
         #expect(snapshot.result==expected["result"] as? String)
         #expect(snapshot.events.map { $0.kind.wireValue }==expected["kinds"] as? [String])

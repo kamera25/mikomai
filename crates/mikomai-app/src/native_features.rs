@@ -5,25 +5,6 @@ use serde_json::{json, Value};
 pub fn query(request: &Value) -> Result<Value, String> {
     let text = |key: &str| request[key].as_str().unwrap_or("");
     Ok(match text("op") {
-        "public_ip" => json!(public_ip(text("value"))),
-        "cpu_command" => json!(crate::native_execution::cpu_command(
-            &json!({"deviceType":canonical_device_id(text("value"))})
-        )),
-        "cpu_usage" => json!(crate::native_execution::cpu_usage(text("value")).ok()),
-        "arp_command" => json!(crate::native_execution::arp_command(
-            &json!({"deviceType":canonical_device_id(text("value"))})
-        )),
-        "interface_command" => json!(interface_command(
-            text("deviceType"),
-            request["interface"].as_str()
-        )?),
-        "ping_parse" => parse_ping(text("value")),
-        "ping_arguments" => ping_arguments(&request["command"]),
-        "network_error" => network_error(text("value")),
-        "diagnostic_host" => match diagnostic_host(text("host"), &request["connections"]) {
-            Ok(host) => json!({"host":host}),
-            Err(error) => json!({"error":error}),
-        },
         "credential_update" => {
             mikomai_adapters::secrets::update(
                 text("id"),
@@ -72,13 +53,6 @@ pub fn query(request: &Value) -> Result<Value, String> {
         "store_save" => {
             crate::shared_service().save_document(text("collection"), &request["value"])?;
             Value::Null
-        }
-        "device_catalog" => {
-            serde_json::from_str(include_str!("device_catalog.json")).map_err(|e| e.to_string())?
-        }
-        "device_id" => json!(canonical_device_id(text("value"))),
-        "model_presets" => {
-            serde_json::from_str(include_str!("model_presets.json")).map_err(|e| e.to_string())?
         }
         "connection" => {
             let connection = &request["connection"];
@@ -168,10 +142,6 @@ pub fn query(request: &Value) -> Result<Value, String> {
             }
             json!(connections)
         }
-        "dry_run" => json!(accepts_dry_run(
-            request["processSucceeded"].as_bool().unwrap_or(false),
-            text("output")
-        )),
         "sessions" => update_sessions(request)?,
         _ => return Err("unknown native policy query".into()),
     })
@@ -374,7 +344,7 @@ mod tests {
     }
 }
 
-fn public_ip(value: &str) -> bool {
+pub(crate) fn public_ip(value: &str) -> bool {
     match value.parse::<std::net::IpAddr>() {
         Ok(std::net::IpAddr::V4(ip)) => {
             let [a, b, _, _] = ip.octets();
@@ -423,7 +393,7 @@ pub(crate) fn ping_arguments(command: &Value) -> Value {
     args.push(host.into());
     json!(args)
 }
-fn parse_ping(text: &str) -> Value {
+pub(crate) fn parse_ping(text: &str) -> Value {
     let text = text.to_lowercase();
     let capture = |pattern: &str| {
         regex::Regex::new(pattern)
@@ -443,7 +413,7 @@ fn parse_ping(text: &str) -> Value {
         .and_then(|n| n.parse::<i64>().ok());
     json!({"host":host,"size":size,"count":count,"df":if ["df","フラグメント禁止","断片化禁止"].iter().any(|word|text.contains(word)){Some(true)}else{None}})
 }
-fn network_error(text: &str) -> Value {
+pub(crate) fn network_error(text: &str) -> Value {
     let lower = text.to_lowercase();
     for (kind, marker) in [
         ("invalidInput", "% invalid input"),
@@ -460,35 +430,15 @@ fn network_error(text: &str) -> Value {
     Value::Null
 }
 pub(crate) fn diagnostic_host(host: &str, connections: &Value) -> Result<String, String> {
-    let host = host.trim();
-    let matches = connections
-        .as_array()
-        .ok_or("ambiguous")?
-        .iter()
-        .filter(|v| {
-            v["name"]
-                .as_str()
-                .is_some_and(|s| s.trim().eq_ignore_ascii_case(host))
-                || v["id"]
-                    .as_str()
-                    .is_some_and(|s| s.eq_ignore_ascii_case(host))
-                || v["sourceID"].as_str() == Some(host)
-        })
-        .collect::<Vec<_>>();
-    if matches.len() > 1 {
-        return Err("ambiguous".into());
+    let connections: Vec<crate::queries::DeviceAddressRecord> =
+        serde_json::from_value(connections.clone()).map_err(|_| "ambiguous")?;
+    use crate::queries::HostResolution as R;
+    match crate::queries::resolve_host(host, &connections) {
+        R::Resolved { host } => Ok(host),
+        R::Ambiguous => Err("ambiguous".into()),
+        R::MissingAddress => Err("missingAddress".into()),
+        R::InvalidAddress => Err("invalidAddress".into()),
     }
-    let Some(record) = matches.first() else {
-        return Ok(host.into());
-    };
-    let address = record["host"].as_str().unwrap_or("").trim();
-    if address.is_empty() {
-        return Err("missingAddress".into());
-    }
-    if address.parse::<std::net::IpAddr>().is_err() {
-        return Err("invalidAddress".into());
-    }
-    Ok(address.into())
 }
 pub(crate) fn interface_command(
     device_type: &str,

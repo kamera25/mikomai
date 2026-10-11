@@ -14,6 +14,13 @@ static class Program {
         bool serve=args[0]=="--serve"; if(serve) args=args.Skip(1).ToArray();
         using var service = new MikomaiService();
         var listener = new Listener(); service.Subscribe(listener);
+        if (service.Query(new Query.ModelPresets()) is not QueryResponse.ModelPresets presets || !presets.Presets.Any(p => p.Id == "gemma-4-e4b-ud" && p.MmprojFilename == "mmproj-F16.gguf")) throw new Exception("model catalog query mismatch");
+        if (service.Query(new Query.DeviceCatalog()) is not QueryResponse.DeviceCatalog catalog || !catalog.Catalog.DeviceTypes.Contains("cisco_ios")) throw new Exception("device catalog query mismatch");
+        if (service.Query(new Query.PingParse("ping 192.0.2.1 size 64 count 3 df")) is not QueryResponse.PingParse ping || ping.Command is not { Count: 3, Size: 64, Df: true }) throw new Exception("ping parse mismatch");
+        if (service.Query(new Query.PingArguments(ping.Command)) is not QueryResponse.PingArguments pingArgs || !pingArgs.Arguments!.SequenceEqual(new[] { "-c", "3", "-s", "64", "-D", "192.0.2.1" })) throw new Exception("ping args mismatch");
+        if (service.Query(new Query.NetworkError("% Invalid input detected")) is not QueryResponse.NetworkError { Error.Kind: DeviceOutputErrorKind.InvalidInput }) throw new Exception("device error query mismatch");
+        try { service.Query(new Query.InterfaceCommand("yamaha", null)); throw new Exception("Yamaha requires a LAN"); }
+        catch (AppException.Failure error) { if (error.code != ErrorCode.InvalidInput || error.retryable) throw new Exception("interface error mismatch"); }
         try { service.Cancel("missing"); throw new Exception("Missing task cancellation must fail"); }
         catch (AppException.Failure error) {
             if (error.code!=ErrorCode.NotFound || error.retryable || String.IsNullOrEmpty(error.userMessage))
@@ -29,7 +36,7 @@ static class Program {
         var chatDeadline = DateTime.UtcNow.AddSeconds(10);
         Snapshot chatSnapshot;
         do {
-            chatSnapshot = service.Query(new Query.Task(chatID));
+            chatSnapshot = service.TaskSnapshot(chatID);
             if (DateTime.UtcNow > chatDeadline) throw new Exception("typed chat timeout");
             Thread.Sleep(5);
         } while (chatSnapshot.State != TaskState.Completed && chatSnapshot.State != TaskState.Failed);
@@ -38,7 +45,7 @@ static class Program {
         var payloadDeadline = DateTime.UtcNow.AddSeconds(10);
         Snapshot payloadSnapshot;
         do {
-            payloadSnapshot = service.Query(new Query.Task(payloadID));
+            payloadSnapshot = service.TaskSnapshot(payloadID);
             if (DateTime.UtcNow > payloadDeadline) throw new Exception("payload contract timeout");
             Thread.Sleep(5);
         } while (payloadSnapshot.State != TaskState.Completed && payloadSnapshot.State != TaskState.Failed);
@@ -52,7 +59,7 @@ static class Program {
         var id = service.Submit(new Command.Contract(File.ReadAllText(args[0])));
         var deadline = DateTime.UtcNow.AddSeconds(20);
         Snapshot snapshot;
-        do { snapshot=service.Query(new Query.Task(id)); if (DateTime.UtcNow>deadline) throw new Exception("contract timeout");Thread.Sleep(5); } while(snapshot.State!=TaskState.Completed && snapshot.State!=TaskState.Failed);
+        do { snapshot=service.TaskSnapshot(id); if (DateTime.UtcNow>deadline) throw new Exception("contract timeout");Thread.Sleep(5); } while(snapshot.State!=TaskState.Completed && snapshot.State!=TaskState.Failed);
         if (snapshot.State!=TaskState.Completed) throw new Exception(snapshot.Result);
         var events=snapshot.Events;
         if (!events.Select(e=>e.Seq).SequenceEqual(Enumerable.Range(1,events.Length).Select(n=>(ulong)n))) throw new Exception("event sequence gap");

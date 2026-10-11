@@ -341,7 +341,7 @@ final class DesktopModel: ObservableObject {
             var seq: UInt64 = 0
             var previousState: TaskState? = nil
             while true {
-                let snapshot = try service.query(query:.task(taskId:taskID))
+                let snapshot = try service.taskSnapshot(taskId: taskID)
                 if previousState != snapshot.state { previousState = snapshot.state; onTaskState(snapshot.state.wireValue) }
                 for event in snapshot.events where event.seq > seq {
                     seq = event.seq

@@ -222,6 +222,17 @@ impl Engine {
     pub fn subscribe(&self, listener: Arc<dyn EventListener>) {
         self.listeners.lock().unwrap().push(listener);
     }
+    pub fn query_request(
+        &self,
+        query: crate::queries::Query,
+    ) -> Result<crate::queries::QueryResponse, AppError> {
+        match query {
+            crate::queries::Query::Task { task_id } => Ok(crate::queries::QueryResponse::Task {
+                snapshot: self.query(&task_id)?,
+            }),
+            query => crate::queries::evaluate(query),
+        }
+    }
     pub fn query(&self, id: &str) -> Result<Snapshot, AppError> {
         if let Some(task) = self
             .tasks

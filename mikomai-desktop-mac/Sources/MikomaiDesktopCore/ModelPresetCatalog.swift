@@ -1,3 +1,4 @@
+import MikomaiBindings
 public struct ModelPreset: Identifiable, Equatable, Sendable, Codable {
     public var id: String
     public var name: String
@@ -15,7 +16,10 @@ public struct ModelPreset: Identifiable, Equatable, Sendable, Codable {
 }
 
 public enum ModelPresetCatalog {
-    public static let presets: [ModelPreset] = RustPolicy.call(["op": "model_presets"])
+    public static let presets: [ModelPreset] = {
+        guard case let .modelPresets(records) = NativeQueries.request(.modelPresets) else { NativeQueries.unexpected() }
+        return records.map { ModelPreset(id: $0.id, name: $0.name, repo: $0.repo, filename: $0.filename, mmprojFilename: $0.mmprojFilename) }
+    }()
 
     public static func find(repo: String, filename: String) -> ModelPreset? {
         presets.first { $0.repo == repo && $0.filename == filename }

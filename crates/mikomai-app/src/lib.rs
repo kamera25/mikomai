@@ -80,3 +80,5 @@ pub mod chat_input;
 pub mod event_kind;
 
 pub mod event_payload;
+
+pub mod queries;

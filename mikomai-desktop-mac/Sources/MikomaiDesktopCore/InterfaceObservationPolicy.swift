@@ -1,12 +1,16 @@
 import Foundation
+import MikomaiBindings
 
 /// Read-only Yamaha LAN MVP: never guess a port or interpolate arbitrary CLI text.
 public enum InterfaceObservationPolicy {
     public static func command(deviceType: String, interface: String?) throws -> String {
-        var request:[String:Any]=["op":"interface_command","deviceType":deviceType]
-        if let interface {request["interface"]=interface}
-        do {return try JSONDecoder().decode(String.self,from:RustPolicy.data(request))}
-        catch {throw InterfaceObservationError.lanRequired}
+        do {
+            guard case let .interfaceCommand(command) = try desktopService.query(query: .interfaceCommand(deviceType: deviceType, interface: interface)) else { NativeQueries.unexpected() }
+            return command
+        } catch let AppError.Failure(code, _, _) where code == .invalidInput {
+            throw InterfaceObservationError.lanRequired
+        }
+
     }
 }
 

@@ -21,7 +21,7 @@ final class OperationCoordinator: ObservableObject {
             model.operationTaskID=id
             defer {model.operationTaskID=nil;model.operationWaitingDecision=false}
             while true {
-                let snapshot=try service.query(query:.task(taskId:id))
+                let snapshot=try service.taskSnapshot(taskId: id)
                 model.operationWaitingDecision=snapshot.state == .awaitingUser
                 if model.operationWaitingDecision {model.operationPhase="機器のロック待ちが続いています。継続か中止を選んでください。"}
                 if [.completed, .failed, .cancelled, .unknown].contains(snapshot.state) {
