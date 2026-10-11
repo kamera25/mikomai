@@ -315,7 +315,6 @@ mod tests {
     fn apple_selection_generates_via_swift_c_abi_with_large_history() {
         let test_engine = crate::api::test_engine();
         test_engine.with_scope(|| {
-            use crate::*;
             use std::ffi::CString;
             let backend = CString::new("apple").unwrap();
             let selected =
@@ -334,12 +333,8 @@ mod tests {
             );
             let question = "VLANとは何か、ひとことで日本語で説明してください。";
             let history = "ユーザー:以前の会話です。\n".repeat(1000);
-            let answer = local_model_chat(
-                question,
-                &history,
-                "/nonexistent/mikomai-afm-docs",
-                "/nonexistent/mikomai-afm-index",
-            )
+            let request = crate::tests::assistant_request(question, &history, "/nonexistent/mikomai-afm-docs", "/nonexistent/mikomai-afm-index");
+            let answer = crate::chat::assistant_chat(&request, None)
             .unwrap();
             assert!(!answer.trim().is_empty());
             assert!(

@@ -936,25 +936,20 @@ impl Engine {
                 let agent = request.agent;
                 permit.take();
                 permit = Some(self.scheduler.acquire(&mut cancel).await?);
-                let sink: Arc<dyn crate::owned_bridge::LegacyListener> = Arc::new(ChatSink {
+                let sink: Arc<dyn crate::chat::ChatListener> = Arc::new(ChatSink {
                     engine: self.clone(),
                     id: id.into(),
                 });
-                let args = request.legacy_args();
                 let slot = Arc::new(Mutex::new(permit.take()));
                 let mut context = TaskContext::current().ok_or("task context missing")?;
                 context.slot = Some(slot.clone());
                 let mut job = tokio::task::spawn_blocking(move || {
                     context.scope_sync(|| {
-                        crate::owned_bridge::invoke(
-                            if agent {
-                                "mikomai_agent_chat_streaming"
-                            } else {
-                                "mikomai_assistant_chat_streaming"
-                            },
-                            &args,
-                            Some(sink),
-                        )
+                        if agent {
+                            crate::owned_bridge::invoke_agent(&request, Some(sink))
+                        } else {
+                            crate::chat::assistant_chat(&request, Some(sink))
+                        }
                     })
                 });
                 let response = tokio::select! {response=&mut job=>response.map_err(|_|"chat worker failed")?,_=cancel.changed()=>{let _=job.await;return Err("cancelled".into());}}?;
@@ -977,8 +972,8 @@ struct ChatSink {
     engine: Arc<Engine>,
     id: String,
 }
-impl crate::owned_bridge::LegacyListener for ChatSink {
-    fn event(&self, _kind: String, text: String, done: bool) {
+impl crate::chat::ChatListener for ChatSink {
+    fn stream(&self, text: &str, done: bool) {
         let kind = if text.starts_with("__MIKOMAI_DEBUG__") {
             TaskEventKind::Debug
         } else if text.starts_with("__MIKOMAI_APPROVAL_PLAN__") {

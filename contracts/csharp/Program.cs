@@ -159,15 +159,20 @@ static class Program {
             if (error.code != ErrorCode.InvalidInput || error.retryable) throw new Exception("typed input validation mismatch");
         }
         chat = chat with { Attachments = Array.Empty<ChatAttachment>() };
-        var chatID = service.Submit(new Command.Chat(chat));
-        var chatDeadline = DateTime.UtcNow.AddSeconds(10);
-        Snapshot chatSnapshot;
-        do {
-            chatSnapshot = service.TaskSnapshot(chatID);
-            if (DateTime.UtcNow > chatDeadline) throw new Exception("typed chat timeout");
-            Thread.Sleep(5);
-        } while (chatSnapshot.State != TaskState.Completed && chatSnapshot.State != TaskState.Failed);
-        if (chatSnapshot.State != TaskState.Completed || String.IsNullOrEmpty(chatSnapshot.Result)) throw new Exception("typed chat did not complete: " + chatSnapshot.Result);
+        foreach (var agentMode in new[] { true, false }) {
+            chat = chat with { Agent = agentMode };
+            var chatID = service.Submit(new Command.Chat(chat));
+            var chatDeadline = DateTime.UtcNow.AddSeconds(10);
+            Snapshot chatSnapshot;
+            do {
+                chatSnapshot = service.TaskSnapshot(chatID);
+                if (DateTime.UtcNow > chatDeadline) throw new Exception("typed chat timeout");
+                Thread.Sleep(5);
+            } while (chatSnapshot.State != TaskState.Completed && chatSnapshot.State != TaskState.Failed);
+            if (chatSnapshot.State != TaskState.Completed || String.IsNullOrEmpty(chatSnapshot.Result)) throw new Exception("typed chat did not complete: " + chatSnapshot.Result);
+            var chunks = chatSnapshot.Events.Select(e => e.Payload).OfType<TaskEventPayload.Stream>().ToArray();
+            if (chunks.Length != 2 || chunks[0].Text != chatSnapshot.Result || chunks[0].Done || !chunks[1].Done || chunks[1].Text != "") throw new Exception("chat stream contract mismatch");
+        }
         var payloadID = service.Submit(new Command.Contract(File.ReadAllText(Path.Combine(Path.GetDirectoryName(args[0])!, "task-payloads.json"))));
         var payloadDeadline = DateTime.UtcNow.AddSeconds(10);
         Snapshot payloadSnapshot;

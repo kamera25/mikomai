@@ -926,3 +926,42 @@ MikomaiService.legacy_invokeも削除した。旧履歴入口の拒否を確認�
 - ログ: `/tmp/mikomai-watch-runtime-*`。
 - **未完了**: チャット内部の旧C/文字列呼出、CLI native query、内部エラー型、
   port/合成ルート、Windows共有ストア/配布/UI、計画のその他の未完了項目。
+
+### 通常チャットの直接Rust呼出と旧入口削除（A1 / A3 / B2、部分実装）
+
+`Command::Chat` のassistant側は `ChatRequest` と所有されたRustの `ChatListener` を
+直接 `assistant_chat` へ渡す。`CString` / 生ポインタ / C形式結果の返却・解放を撤去した。
+履歴はRecordからモデル用表示文へ組み立て、画像は `ChatAttachment::Image` のバイト列を
+直接Coreの `ImageInput` へ渡す。assistantでのBase64/JSONへの再符号化とdecodeをなくした。
+入力検証、画像/PDFをテキストとして渡す場合の拒否、128KiBの上限、AFM画像拒否は維持。
+通常チャットの診断通知は所有されたlistenerを `tokio::task_local!` の同期scopeで扱い、
+生ポインタの診断sinkを経由しない。nested scopeの復元、同時要求の分離、別スレッドや
+要求終了後への漏れがないことを試験した。内部診断の公開DTOの型は変えていない。
+
+製品からの参照がなくなった `mikomai_assistant_chat` / `_with_attachments` /
+`_streaming` と、テストのみで使用されていた `local_model_chat` /
+`local_model_chat_with_callback` / 内部変換関数を削除した。
+既存の内容・上限・モデル未ロード・通知寿命・挨拶の試験を直接Rust経路へ移した。
+null pointer拒否試験は入口自体がなくなったため削除し、型付き入力の事前拒否試験を維持。
+実モデルのVision試験も直接Rust入力へ移したが、この段階では実行していない。
+
+owned_bridgeはエージェントのみで使用中。不要になったop文字列の選択を削除し、
+残った呼出を `invoke_agent(&ChatRequest, listener)` に限定した。
+エージェント内部のC callback・固定長バッファ、診断の旧thread-local sink、
+添付のwire encode/decodeは残っている。A1 / B2全体の完了とはしない。
+CLIのモデルコマンドから使用中の `load_local_model` も残す。
+
+- **合格**: workspace全targets check。Rust251試験
+  （core152 / app93 / CLI6、app ignored9）。新しい通知分離試験を含む。
+- **合格**: 最新ライブラリを含むSwiftアプリbuildとTaskContract 1試験。
+  C#契約も合格。両言語からassistant/agentをそれぞれ実行し、挨拶結果、
+  stream本文1件とdone1件、型付き画像の事前拒否、既存共通fixtureを確認。
+- **合格**: 必須F220実モデルJSONL453行を全行解析。
+  単一task ID・連続seq・llm_request/response各1件・最終status0、
+  Access/Trunk・対応資料2件の出典、内部指示の露出なしを確認。
+  task ID: `4fda8ae4-dd4f-4699-98be-5113839a5d54`。
+- **未検証**: 今回の実モデル画像解析、AFMの実モデル、UIの画面操作。
+  既存Markdown fallbackの回答品質問題も未解決。
+- ログ: `/tmp/mikomai-assistant-*`。
+- **未完了**: エージェントの旧内部ブリッジ、文字列エラー・チャット制御文字列、
+  CLI native query、port/合成ルート、Windows共有ストア/配布/UI、計画のその他の項目。

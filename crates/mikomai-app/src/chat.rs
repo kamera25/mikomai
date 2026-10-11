@@ -1,97 +1,41 @@
 //! Knowledge chat, assistant streaming and attachment preparation.
-use crate::bridge::{consume_result, error_result, result, MikomaiResult, MikomaiStreamCallback};
+use crate::chat_input::ChatRequest;
 use crate::runtime_support::{expand_tilde, portable_graph, portable_runtime, rag_ingested_paths};
 use crate::{debug_trace, llm_runtime};
 use mikomai_adapters::headless::{EchoToolExecutor, JsonTaskRepository, StdoutReporter};
 use mikomai_adapters::knowledge::{KnowledgePlanner, KnowledgeStore};
 use mikomai_core::application::{ChatService, TaskManager};
-use std::ffi::{c_char, CStr, CString};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-pub unsafe fn mikomai_assistant_chat(
-    message: *const c_char,
-    history: *const c_char,
-    documents_dir: *const c_char,
-    knowledge_dir: *const c_char,
-) -> MikomaiResult {
-    mikomai_assistant_chat_with_attachments(
-        message,
-        history,
-        documents_dir,
-        knowledge_dir,
-        std::ptr::null(),
-    )
+/// Owned, synchronous Rust notification boundary for chat and diagnostics.
+pub(crate) trait ChatListener: Send + Sync {
+    fn stream(&self, text: &str, done: bool);
 }
-
-/// Runs chat with legacy UTF-8 text or versioned PNG/JPEG image attachments.
-/// Core validates images and routes analysis through the Vision adapter.
-pub unsafe fn mikomai_assistant_chat_with_attachments(
-    message: *const c_char,
-    history: *const c_char,
-    documents_dir: *const c_char,
-    knowledge_dir: *const c_char,
-    attachments: *const c_char,
-) -> MikomaiResult {
-    mikomai_assistant_chat_streaming(
-        message,
-        history,
-        documents_dir,
-        knowledge_dir,
-        attachments,
-        None,
-        std::ptr::null_mut(),
-    )
-}
-
-pub unsafe fn mikomai_assistant_chat_streaming(
-    message: *const c_char,
-    history: *const c_char,
-    documents_dir: *const c_char,
-    knowledge_dir: *const c_char,
-    attachments: *const c_char,
-    callback: Option<MikomaiStreamCallback>,
-    context: *mut std::ffi::c_void,
-) -> MikomaiResult {
-    if message.is_null() || history.is_null() || documents_dir.is_null() || knowledge_dir.is_null()
-    {
-        return error_result("message, history and directories must not be null".into());
+impl<F: Fn(&str, bool) + Send + Sync> ChatListener for F {
+    fn stream(&self, text: &str, done: bool) {
+        self(text, done)
     }
-    let _debug_scope = debug_trace::Scope::enter(callback, context);
-    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let question = CStr::from_ptr(message)
-            .to_str()
-            .map_err(|e| e.to_string())?;
-        let history = CStr::from_ptr(history)
-            .to_str()
-            .map_err(|e| e.to_string())?;
-        let docs = expand_tilde(&PathBuf::from(
-            CStr::from_ptr(documents_dir)
-                .to_str()
-                .map_err(|e| e.to_string())?,
-        ));
-        let index = expand_tilde(&PathBuf::from(
-            CStr::from_ptr(knowledge_dir)
-                .to_str()
-                .map_err(|e| e.to_string())?,
-        ));
-        let attachments = if attachments.is_null() {
-            ""
-        } else {
-            CStr::from_ptr(attachments)
-                .to_str()
-                .map_err(|e| format!("attachment text is not valid UTF-8: {e}"))?
-        };
-        let attachments = prepare_attachments(question, attachments)?;
+}
+
+pub(crate) fn assistant_chat(
+    request: &ChatRequest,
+    listener: Option<Arc<dyn ChatListener>>,
+) -> Result<String, String> {
+    request.validate().map_err(|error| error.user_message)?;
+    debug_trace::with_listener(listener.clone(), || {
+        let question = &request.message;
+        let history = request.history_text();
+        let docs = expand_tilde(&PathBuf::from(&request.documents_dir));
+        let index = expand_tilde(&PathBuf::from(&request.knowledge_dir));
+        let attachments = prepare_typed_attachments(request)?;
         if attachments.is_empty() {
             if let Some(reply) =
                 mikomai_core::dispatch::legacy_shortcut(question).and_then(|s| s.reply)
             {
-                if let Some(cb) = callback {
-                    let text = CString::new(reply.clone()).map_err(|e| e.to_string())?;
-                    cb(text.as_ptr(), 0, context);
-                    let done = CString::new("").unwrap();
-                    cb(done.as_ptr(), 1, context);
+                if let Some(listener) = &listener {
+                    listener.stream(&reply, false);
+                    listener.stream("", true);
                 }
                 return Ok(reply);
             }
@@ -116,101 +60,51 @@ pub unsafe fn mikomai_assistant_chat_streaming(
         );
         let response = mikomai_core::response::ResponseContext {
             question,
-            history,
+            history: &history,
             references: &evidence,
             attachments: &attachments,
         };
-        llm_runtime::answer_streaming(&response, &mut |chunk, is_done| {
-            if let Some(cb) = callback {
-                if let Ok(c_chunk) = CString::new(chunk.replace('\0', "")) {
-                    cb(c_chunk.as_ptr(), if is_done { 1 } else { 0 }, context);
-                }
+        llm_runtime::answer_streaming(&response, &mut |chunk, done| {
+            if let Some(listener) = &listener {
+                listener.stream(chunk, done);
             }
         })
-    }));
-    match caught {
-        Ok(Ok(answer)) => result(0, answer),
-        Ok(Err(error)) => error_result(error),
-        Err(_) => error_result("assistant chat streaming failed unexpectedly".into()),
-    }
+    })
 }
 
-/// Rust-facing entry points used by the standalone CLI. They intentionally use
-/// the same process-local model and chat implementation as the Swift C ABI.
+pub(crate) fn prepare_typed_attachments(request: &ChatRequest) -> Result<String, String> {
+    use crate::chat_input::ChatAttachment;
+    let text = request.attachment_text();
+    let images = request
+        .attachments
+        .iter()
+        .filter_map(|attachment| match attachment {
+            ChatAttachment::Image {
+                name,
+                mime_type,
+                data,
+            } => Some(mikomai_core::vision::ImageInput {
+                name: name.clone(),
+                mime_type: mime_type.clone(),
+                data: data.clone(),
+            }),
+            ChatAttachment::Text { .. } => None,
+        })
+        .collect::<Vec<_>>();
+    if llm_runtime::apple_selected() && !images.is_empty() {
+        return Err("AFM 3 Core は現在、画像添付に対応していません。Gemma の Vision モデルを選択してください。".into());
+    }
+    futures_lite::future::block_on(mikomai_core::vision::analyze_attachments(
+        &request.message,
+        &text,
+        images,
+        &crate::shared_service().llama,
+    ))
+}
+
+/// The CLI model commands still use the service-scoped model adapter.
 pub fn load_local_model(path: &str) -> Result<(), String> {
     crate::model::load(&crate::shared_service(), path).map(|_| ())
-}
-
-pub fn local_model_chat(
-    message: &str,
-    history: &str,
-    documents_dir: &str,
-    knowledge_dir: &str,
-) -> Result<String, String> {
-    local_model_chat_impl(
-        message,
-        history,
-        documents_dir,
-        knowledge_dir,
-        None,
-        std::ptr::null_mut(),
-    )
-}
-
-/// Streams answer chunks and the same `__MIKOMAI_DEBUG__` records used by Swift.
-/// The callback runs synchronously on the calling thread and must not panic.
-pub fn local_model_chat_with_callback<F: FnMut(&str, bool)>(
-    message: &str,
-    history: &str,
-    documents_dir: &str,
-    knowledge_dir: &str,
-    mut callback: F,
-) -> Result<String, String> {
-    unsafe extern "C" fn bridge<F: FnMut(&str, bool)>(
-        text: *const c_char,
-        done: i32,
-        context: *mut std::ffi::c_void,
-    ) {
-        if !text.is_null() {
-            let callback = &mut *(context as *mut F);
-            callback(&CStr::from_ptr(text).to_string_lossy(), done != 0);
-        }
-    }
-    local_model_chat_impl(
-        message,
-        history,
-        documents_dir,
-        knowledge_dir,
-        Some(bridge::<F>),
-        &mut callback as *mut F as *mut std::ffi::c_void,
-    )
-}
-
-fn local_model_chat_impl(
-    message: &str,
-    history: &str,
-    documents_dir: &str,
-    knowledge_dir: &str,
-    callback: Option<MikomaiStreamCallback>,
-    context: *mut std::ffi::c_void,
-) -> Result<String, String> {
-    let message = CString::new(message).map_err(|error| error.to_string())?;
-    let history = CString::new(history).map_err(|error| error.to_string())?;
-    let documents = CString::new(documents_dir).map_err(|error| error.to_string())?;
-    let knowledge = CString::new(knowledge_dir).map_err(|error| error.to_string())?;
-    let empty_attachments = CString::new("").unwrap();
-    let response = unsafe {
-        mikomai_assistant_chat_streaming(
-            message.as_ptr(),
-            history.as_ptr(),
-            documents.as_ptr(),
-            knowledge.as_ptr(),
-            empty_attachments.as_ptr(),
-            callback,
-            context,
-        )
-    };
-    consume_result(response)
 }
 
 pub(super) fn chat_with_paths(

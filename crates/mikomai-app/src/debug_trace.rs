@@ -3,6 +3,15 @@ use crate::MikomaiStreamCallback;
 use std::cell::Cell;
 use std::ffi::CString;
 
+tokio::task_local! { static LISTENER: Option<std::sync::Arc<dyn crate::chat::ChatListener>>; }
+
+pub(crate) fn with_listener<T>(
+    listener: Option<std::sync::Arc<dyn crate::chat::ChatListener>>,
+    job: impl FnOnce() -> T,
+) -> T {
+    LISTENER.sync_scope(listener, job)
+}
+
 type Sink = (MikomaiStreamCallback, usize);
 thread_local! { static SINK: Cell<Option<Sink>> = const { Cell::new(None) }; }
 pub struct Scope(Option<Sink>);
@@ -17,6 +26,14 @@ impl Drop for Scope {
     }
 }
 pub fn emit(kind: &str, payload: serde_json::Value) {
+    if LISTENER.try_with(|listener| {
+        if let Some(listener) = listener {
+            let record = serde_json::json!({"timestamp": chrono::Utc::now(), "kind": kind, "payload": payload});
+            listener.stream(&format!("__MIKOMAI_DEBUG__{record}"), false);
+        }
+    }).is_ok() {
+        return;
+    }
     SINK.with(|sink| {
         if let Some((callback, context)) = sink.get() {
             let record = serde_json::json!({"timestamp": chrono::Utc::now(), "kind": kind, "payload": payload});
@@ -53,6 +70,47 @@ impl mikomai_core::port::StreamingInferencePort for StreamingInference {
 mod tests {
     use super::*;
     use std::ffi::CStr;
+
+    #[test]
+    fn native_listener_scopes_restore_and_isolate_concurrent_requests() {
+        fn collector(
+            records: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+        ) -> std::sync::Arc<dyn crate::chat::ChatListener> {
+            std::sync::Arc::new(move |text: &str, done: bool| {
+                assert!(!done);
+                records.lock().unwrap().push(text.into());
+            })
+        }
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let handles = (0..2).map(|request| {
+            let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                let outer = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+                let inner = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+                let payload = serde_json::json!({"request":request, "prompt":"日本語\n\"quoted\"\u{0000}text"});
+                with_listener(Some(collector(outer.clone())), || {
+                    barrier.wait();
+                    emit("llm_request", payload.clone());
+                    with_listener(Some(collector(inner.clone())), || emit("nested", payload.clone()));
+                    std::thread::spawn(|| emit("other_thread", serde_json::json!({}))).join().unwrap();
+                    emit("llm_response", payload.clone());
+                });
+                emit("after_request", payload.clone());
+                let outer = outer.lock().unwrap();
+                let inner = inner.lock().unwrap();
+                assert_eq!(outer.len(), 2);
+                assert_eq!(inner.len(), 1);
+                for text in outer.iter().chain(inner.iter()) {
+                    let record: serde_json::Value = serde_json::from_str(text.strip_prefix("__MIKOMAI_DEBUG__").unwrap()).unwrap();
+                    assert_eq!(record["payload"], payload);
+                    assert!(record["timestamp"].is_string());
+                }
+            })
+        }).collect::<Vec<_>>();
+        for handle in handles {
+            handle.join().unwrap();
+        }
+    }
 
     unsafe extern "C" fn capture(
         text: *const std::ffi::c_char,

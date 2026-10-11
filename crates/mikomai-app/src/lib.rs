@@ -38,10 +38,7 @@ pub use bridge::{
     mikomai_result_free, MikomaiPlanCallback, MikomaiResult, MikomaiStreamCallback,
     MikomaiToolCallback,
 };
-pub use chat::{
-    load_local_model, local_model_chat, local_model_chat_with_callback, mikomai_assistant_chat,
-    mikomai_assistant_chat_streaming, mikomai_assistant_chat_with_attachments,
-};
+pub use chat::load_local_model;
 pub use device::test_tcp_connection_core;
 use service::shared_service;
 pub use service::MikomaiService;

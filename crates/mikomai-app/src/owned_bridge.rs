@@ -1,13 +1,10 @@
 use std::ffi::CString;
 
-pub(crate) trait LegacyListener: Send + Sync {
-    fn event(&self, kind: String, text: String, done: bool);
-}
-pub(crate) fn invoke(
-    op: &str,
-    args: &[String],
-    listener: Option<std::sync::Arc<dyn LegacyListener>>,
+pub(crate) fn invoke_agent(
+    request: &crate::chat_input::ChatRequest,
+    listener: Option<std::sync::Arc<dyn crate::chat::ChatListener>>,
 ) -> Result<String, String> {
+    let args = request.legacy_args();
     let strings: Vec<CString> = args
         .iter()
         .map(|s| CString::new(s.as_str()).map_err(|e| e.to_string()))
@@ -20,33 +17,21 @@ pub(crate) fn invoke(
     };
     let context = listener
         .as_ref()
-        .map(|l| l as *const std::sync::Arc<dyn LegacyListener> as *mut std::ffi::c_void)
+        .map(|l| l as *const std::sync::Arc<dyn crate::chat::ChatListener> as *mut std::ffi::c_void)
         .unwrap_or(std::ptr::null_mut());
     let raw = unsafe {
-        match op {
-            "mikomai_agent_chat_streaming" => crate::mikomai_agent_chat_streaming(
-                p(0),
-                p(1),
-                p(2),
-                p(3),
-                p(4),
-                p(5),
-                Some(stream_callback),
-                Some(crate::native_execution::tool_callback),
-                Some(crate::native_execution::plan_callback),
-                context,
-            ),
-            "mikomai_assistant_chat_streaming" => crate::mikomai_assistant_chat_streaming(
-                p(0),
-                p(1),
-                p(2),
-                p(3),
-                p(4),
-                Some(stream_callback),
-                context,
-            ),
-            _ => return Err("unsupported bridge operation".into()),
-        }
+        crate::mikomai_agent_chat_streaming(
+            p(0),
+            p(1),
+            p(2),
+            p(3),
+            p(4),
+            p(5),
+            Some(stream_callback),
+            Some(crate::native_execution::tool_callback),
+            Some(crate::native_execution::plan_callback),
+            context,
+        )
     };
     crate::bridge::consume_result(raw)
 }
@@ -57,11 +42,11 @@ extern "C" fn stream_callback(
 ) {
     unsafe {
         if !context.is_null() {
-            let sink = &*(context as *const std::sync::Arc<dyn LegacyListener>);
+            let sink = &*(context as *const std::sync::Arc<dyn crate::chat::ChatListener>);
             let text = std::ffi::CStr::from_ptr(text)
                 .to_string_lossy()
                 .into_owned();
-            sink.event("stream".into(), text, done != 0);
+            sink.stream(&text, done != 0);
         }
     }
 }

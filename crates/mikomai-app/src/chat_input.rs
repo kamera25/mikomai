@@ -1,4 +1,4 @@
-//! Typed chat input. Wire encodings are confined to the temporary C bridge.
+//! Typed chat input. Only the remaining agent C bridge uses wire encodings.
 use crate::error::{AppError, ErrorCode};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
@@ -107,7 +107,7 @@ impl ChatRequest {
             .map_err(|e| invalid(e.to_string()))?;
         Ok(())
     }
-    fn attachment_text(&self) -> String {
+    pub(crate) fn attachment_text(&self) -> String {
         self.attachments
             .iter()
             .filter_map(|a| match a {
@@ -119,10 +119,8 @@ impl ChatRequest {
             .collect::<Vec<_>>()
             .join("\n\n")
     }
-    /// Removed when the remaining native chat implementation accepts these records.
-    pub(crate) fn legacy_args(&self) -> Vec<String> {
-        let history = self
-            .history
+    pub(crate) fn history_text(&self) -> String {
+        self.history
             .iter()
             .map(|h| {
                 format!(
@@ -135,7 +133,11 @@ impl ChatRequest {
                 )
             })
             .collect::<Vec<_>>()
-            .join("\n");
+            .join("\n")
+    }
+    /// Removed when the remaining native chat implementation accepts these records.
+    pub(crate) fn legacy_args(&self) -> Vec<String> {
+        let history = self.history_text();
         let text = self.attachment_text();
         let images = self.attachments.iter().filter_map(|a| match a { ChatAttachment::Image { name, mime_type, data } => Some(serde_json::json!({"name":name,"mimeType":mime_type,"base64":STANDARD.encode(data)})), _=>None }).collect::<Vec<_>>();
         let attachments = if images.is_empty() {

@@ -197,125 +197,99 @@ fn approved_write_claim_survives_runtime_reinitialization() {
     });
 }
 
+pub(crate) fn assistant_request(
+    message: &str,
+    history: &str,
+    docs: &str,
+    index: &str,
+) -> crate::chat_input::ChatRequest {
+    crate::chat_input::ChatRequest {
+        version: 1,
+        message: message.into(),
+        history: if history.is_empty() {
+            vec![]
+        } else {
+            vec![crate::chat_input::HistoryEntry {
+                role: crate::chat_input::ChatRole::User,
+                text: history.into(),
+            }]
+        },
+        documents_dir: docs.into(),
+        knowledge_dir: index.into(),
+        attachments: vec![],
+        devices: vec![],
+        agent: false,
+    }
+}
+
 #[test]
 fn assistant_chat_rejects_oversized_attachment_before_inference() {
-    let test_engine = crate::api::test_engine();
-    test_engine.with_scope(|| {
-        let message = CString::new("質問").unwrap();
-        let history = CString::new("").unwrap();
-        let docs = CString::new("").unwrap();
-        let index = CString::new("").unwrap();
-        let attachments = CString::new("x".repeat(1024 * 1024 + 1)).unwrap();
-        let response = unsafe {
-            mikomai_assistant_chat_with_attachments(
-                message.as_ptr(),
-                history.as_ptr(),
-                docs.as_ptr(),
-                index.as_ptr(),
-                attachments.as_ptr(),
-            )
-        };
-        assert_eq!(response.status, 1);
-        let error = unsafe { CStr::from_ptr(response.message).to_string_lossy() };
+    crate::api::test_engine().with_scope(|| {
+        let mut request = assistant_request("質問", "", "", "");
+        request
+            .attachments
+            .push(crate::chat_input::ChatAttachment::Text {
+                name: "note.md".into(),
+                text: "x".repeat(1024 * 1024 + 1),
+            });
+        let error = crate::chat::assistant_chat(&request, None).unwrap_err();
         assert!(error.contains("128 KiB"));
-        unsafe { mikomai_result_free(response) };
-    })
+    });
 }
 
 #[test]
 fn assistant_chat_rejects_image_pdf_and_non_text_attachment_markers() {
-    let test_engine = crate::api::test_engine();
-    test_engine.with_scope(|| {
-        let message = CString::new("添付を確認してください").unwrap();
-        let history = CString::new("").unwrap();
-        let docs = CString::new("").unwrap();
-        let index = CString::new("").unwrap();
-        for (payload, expected) in [
-            (
-                "[添付ファイル 1: diagram.png]\nimage bytes",
-                "画像添付は未対応",
-            ),
-            (
-                "[添付ファイル 1: notes.pdf]\nraw PDF bytes",
-                "PDFからテキストを抽出",
-            ),
-            (
-                "[添付ファイル 1: firmware.bin]\nbinary bytes",
-                "UTF-8テキスト形式のみ",
-            ),
+    crate::api::test_engine().with_scope(|| {
+        for (name, expected) in [
+            ("diagram.png", "画像添付は未対応"),
+            ("notes.pdf", "PDFからテキストを抽出"),
+            ("firmware.bin", "UTF-8テキスト形式のみ"),
         ] {
-            let attachments = CString::new(payload).unwrap();
-            let response = unsafe {
-                mikomai_assistant_chat_with_attachments(
-                    message.as_ptr(),
-                    history.as_ptr(),
-                    docs.as_ptr(),
-                    index.as_ptr(),
-                    attachments.as_ptr(),
-                )
-            };
-            assert_eq!(response.status, 1);
-            let error = unsafe { CStr::from_ptr(response.message).to_string_lossy() };
+            let mut request = assistant_request("添付を確認してください", "", "", "");
+            request
+                .attachments
+                .push(crate::chat_input::ChatAttachment::Text {
+                    name: name.into(),
+                    text: "raw bytes".into(),
+                });
+            let error = crate::chat::assistant_chat(&request, None).unwrap_err();
             assert!(
                 error.contains(expected),
                 "expected {expected:?}, got {error:?}"
             );
-            unsafe { mikomai_result_free(response) };
         }
-    })
+    });
 }
 
 #[test]
 fn assistant_chat_keeps_supported_text_attachment_on_text_only_boundary() {
-    let test_engine = crate::api::test_engine();
-    test_engine.with_scope(|| {
-        let message = CString::new("添付を確認してください").unwrap();
-        let history = CString::new("").unwrap();
-        let docs = CString::new("").unwrap();
-        let index = CString::new("").unwrap();
-        for payload in [
-            "[添付ファイル 1: notes.md]\nrouter config".to_owned(),
-            format!("[添付ファイル 1: notes.md]\n{}", "x".repeat(128 * 1024)),
+    crate::api::test_engine().with_scope(|| {
+        for text in [
+            "router config".to_owned(),
+            "x".repeat(128 * 1024),
             "説明文に data:image/png と data:application/pdf を含みます。".to_owned(),
         ] {
-            let attachments = CString::new(payload).unwrap();
-            let response = unsafe {
-                mikomai_assistant_chat_with_attachments(
-                    message.as_ptr(),
-                    history.as_ptr(),
-                    docs.as_ptr(),
-                    index.as_ptr(),
-                    attachments.as_ptr(),
-                )
-            };
-            assert_eq!(response.status, 1);
-            let error = unsafe { CStr::from_ptr(response.message).to_string_lossy() };
-            assert!(
-                error.contains("モデルが未ロードです"),
-                "supported text payload should reach inference, got: {error}"
-            );
-            unsafe { mikomai_result_free(response) };
+            let mut request = assistant_request("添付を確認してください", "", "", "");
+            request
+                .attachments
+                .push(crate::chat_input::ChatAttachment::Text {
+                    name: "notes.md".into(),
+                    text,
+                });
+            let error = crate::chat::assistant_chat(&request, None).unwrap_err();
+            assert!(error.contains("モデルが未ロードです"), "{error}");
         }
-
-        let oversized = CString::new(format!(
-            "[添付ファイル 1: notes.md]\n{}",
-            "x".repeat(128 * 1024 + 1)
-        ))
-        .unwrap();
-        let response = unsafe {
-            mikomai_assistant_chat_with_attachments(
-                message.as_ptr(),
-                history.as_ptr(),
-                docs.as_ptr(),
-                index.as_ptr(),
-                oversized.as_ptr(),
-            )
-        };
-        assert_eq!(response.status, 1);
-        let error = unsafe { CStr::from_ptr(response.message).to_string_lossy() };
-        assert!(error.contains("128 KiB"), "got unexpected error: {error}");
-        unsafe { mikomai_result_free(response) };
-    })
+        let mut request = assistant_request("添付を確認してください", "", "", "");
+        request
+            .attachments
+            .push(crate::chat_input::ChatAttachment::Text {
+                name: "notes.md".into(),
+                text: "x".repeat(128 * 1024 + 1),
+            });
+        assert!(crate::chat::assistant_chat(&request, None)
+            .unwrap_err()
+            .contains("128 KiB"));
+    });
 }
 
 unsafe extern "C" fn capture_chat_chunk(
@@ -329,38 +303,34 @@ unsafe extern "C" fn capture_chat_chunk(
 
 #[test]
 fn rust_chat_callback_streams_answer_and_does_not_outlive_request() {
-    let test_engine = crate::api::test_engine();
-    test_engine.with_scope(|| {
-        let mut events = Vec::new();
-        let answer = crate::chat::local_model_chat_with_callback(
+    crate::api::test_engine().with_scope(|| {
+        let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured = events.clone();
+        let listener: std::sync::Arc<dyn crate::chat::ChatListener> =
+            std::sync::Arc::new(move |text: &str, done| {
+                captured.lock().unwrap().push((text.to_owned(), done))
+            });
+        let request = assistant_request(
             "こんにちは",
             "",
             "/nonexistent-mikomai-docs",
             "/nonexistent-mikomai-index",
-            |text, done| events.push((text.to_owned(), done)),
-        )
-        .unwrap();
+        );
+        let answer = crate::chat::assistant_chat(&request, Some(listener)).unwrap();
         let streamed: String = events
+            .lock()
+            .unwrap()
             .iter()
             .filter(|(text, _)| !text.starts_with("__MIKOMAI_DEBUG__"))
             .map(|(text, _)| text.as_str())
             .collect();
         assert_eq!(streamed, answer);
-        assert!(events.last().unwrap().1);
-        let before = events.len();
-        super::debug_trace::emit("after_request", serde_json::json!({}));
-        assert_eq!(events.len(), before);
-        assert_eq!(
-            crate::chat::local_model_chat(
-                "こんにちは",
-                "",
-                "/nonexistent-mikomai-docs",
-                "/nonexistent-mikomai-index"
-            )
-            .unwrap(),
-            answer
-        );
-    })
+        assert!(events.lock().unwrap().last().unwrap().1);
+        let before = events.lock().unwrap().len();
+        crate::debug_trace::emit("after_request", serde_json::json!({}));
+        assert_eq!(events.lock().unwrap().len(), before);
+        assert_eq!(crate::chat::assistant_chat(&request, None).unwrap(), answer);
+    });
 }
 
 #[test]
@@ -725,40 +695,28 @@ fn agent_greetings_preserve_legacy_reply_without_progress_or_model() {
 
 #[test]
 fn worker_greeting_uses_the_same_legacy_reply_without_model_or_rag() {
-    let test_engine = crate::api::test_engine();
-    test_engine.with_scope(|| {
+    crate::api::test_engine().with_scope(|| {
         for greeting in ["こんにちは", "こんにちは！", "やっほー", "やっほー！"]
         {
-            let input = CString::new(greeting).unwrap();
-            let docs = CString::new("nw-docs").unwrap();
-            let empty = CString::new("").unwrap();
-            let mut events: Vec<(String, i32)> = Vec::new();
-            let response = unsafe {
-                crate::chat::mikomai_assistant_chat_streaming(
-                    input.as_ptr(),
-                    empty.as_ptr(),
-                    docs.as_ptr(),
-                    empty.as_ptr(),
-                    empty.as_ptr(),
-                    Some(capture_chat_chunk),
-                    &mut events as *mut _ as *mut _,
-                )
-            };
-            assert_eq!(response.status, 0);
+            let request = assistant_request(greeting, "", "nw-docs", "");
+            let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let captured = events.clone();
+            let listener: std::sync::Arc<dyn crate::chat::ChatListener> =
+                std::sync::Arc::new(move |text: &str, done| {
+                    captured.lock().unwrap().push((text.to_owned(), done))
+                });
+            let answer = crate::chat::assistant_chat(&request, Some(listener)).unwrap();
             let expected = mikomai_core::dispatch::legacy_shortcut(greeting)
                 .unwrap()
                 .reply
                 .unwrap();
+            assert_eq!(answer, expected);
             assert_eq!(
-                unsafe { CStr::from_ptr(response.message) }
-                    .to_str()
-                    .unwrap(),
-                expected
+                *events.lock().unwrap(),
+                vec![(expected, false), (String::new(), true)]
             );
-            assert_eq!(events, vec![(expected, 0), (String::new(), 1)]);
-            unsafe { mikomai_result_free(response) };
         }
-    })
+    });
 }
 
 use mikomai_core::{port::PlanDecision, TaskSnapshot};
@@ -1660,29 +1618,16 @@ fn agent_completion_returns_after_snapshot_update_and_can_run_again() {
 
 #[test]
 fn assistant_chat_proceeds_to_model_when_docs_missing() {
-    let test_engine = crate::api::test_engine();
-    test_engine.with_scope(|| {
-        let message = CString::new("F220のVLAN設定方法を教えて").unwrap();
-        let history = CString::new("").unwrap();
-        let docs = CString::new("/nonexistent/documents/dir").unwrap();
-        let index = CString::new("/nonexistent/knowledge/dir").unwrap();
-        let response = unsafe {
-            mikomai_assistant_chat(
-                message.as_ptr(),
-                history.as_ptr(),
-                docs.as_ptr(),
-                index.as_ptr(),
-            )
-        };
-        // Should reach model check and report uninitialized model, NOT fail on documents missing
-        assert_eq!(response.status, 1);
-        let error = unsafe { CStr::from_ptr(response.message).to_string_lossy() };
-        assert!(
-            error.contains("モデルが未ロードです"),
-            "got unexpected error: {error}"
+    crate::api::test_engine().with_scope(|| {
+        let request = assistant_request(
+            "F220のVLAN設定方法を教えて",
+            "",
+            "/nonexistent/documents/dir",
+            "/nonexistent/knowledge/dir",
         );
-        unsafe { mikomai_result_free(response) };
-    })
+        let error = crate::chat::assistant_chat(&request, None).unwrap_err();
+        assert!(error.contains("モデルが未ロードです"), "{error}");
+    });
 }
 
 #[test]
@@ -1743,22 +1688,11 @@ fn real_model_smoke_when_local_gguf_is_configured() {
     )
     .unwrap();
     let question = CString::new("F220のVLAN設定方法を教えて").unwrap();
-    unsafe {
-        crate::model::load(&crate::shared_service(), model_path.to_str().unwrap()).unwrap();
-        let answer = mikomai_assistant_chat(
-            question.as_ptr(),
-            history.as_ptr(),
-            docs.as_ptr(),
-            index.as_ptr(),
-        );
-        let text = CStr::from_ptr(answer.message)
-            .to_string_lossy()
-            .into_owned();
-        assert_eq!(answer.status, 0, "{text}");
-        assert!(!text.trim().is_empty());
-        println!("Real model F220 answer:\n{text}");
-        mikomai_result_free(answer);
-    }
+    crate::model::load(&crate::shared_service(), model_path.to_str().unwrap()).unwrap();
+    let request = assistant_request(question.to_str().unwrap(), history.to_str().unwrap(), docs.to_str().unwrap(), index.to_str().unwrap());
+    let text = crate::chat::assistant_chat(&request, None).unwrap();
+    assert!(!text.trim().is_empty());
+    println!("Real model F220 answer:\n{text}");
 
         })
 }
@@ -1773,28 +1707,6 @@ fn test_tcp_connection_reports_success_and_failure() {
     assert!(test_tcp_connection_core("127.0.0.1", port, 200).unwrap_err().contains("接続失敗"));
     assert!(test_tcp_connection_core("", port, 200).is_err());
     assert!(test_tcp_connection_core("127.0.0.1", 0, 200).is_err());
-}
-
-#[test]
-fn assistant_chat_streaming_rejects_nulls_and_oversized() {
-    let test_engine = crate::api::test_engine();
-    test_engine.with_scope(|| {
-        use crate::chat::mikomai_assistant_chat_streaming;
-
-        let res = unsafe {
-            mikomai_assistant_chat_streaming(
-                std::ptr::null(),
-                std::ptr::null(),
-                std::ptr::null(),
-                std::ptr::null(),
-                std::ptr::null(),
-                None,
-                std::ptr::null_mut(),
-            )
-        };
-        assert_eq!(res.status, 1);
-        unsafe { crate::bridge::mikomai_result_free(res) };
-    })
 }
 
 #[test]

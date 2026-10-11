@@ -45,15 +45,27 @@ struct TaskContractTests {
             #expect(!retryable)
         }
         chat.attachments = []
-        let chatID = try service.submit(command: .chat(request: chat))
-        let chatDeadline = Date().addingTimeInterval(10)
-        var chatSnapshot = try service.taskSnapshot(taskId: chatID)
-        while ![.completed, .failed].contains(chatSnapshot.state) && Date() < chatDeadline {
-            Thread.sleep(forTimeInterval: 0.005)
-            chatSnapshot = try service.taskSnapshot(taskId: chatID)
+        for agentMode in [true, false] {
+            chat.agent = agentMode
+            let chatID = try service.submit(command: .chat(request: chat))
+            let chatDeadline = Date().addingTimeInterval(10)
+            var chatSnapshot = try service.taskSnapshot(taskId: chatID)
+            while ![.completed, .failed].contains(chatSnapshot.state) && Date() < chatDeadline {
+                Thread.sleep(forTimeInterval: 0.005)
+                chatSnapshot = try service.taskSnapshot(taskId: chatID)
+            }
+            #expect(chatSnapshot.state == .completed)
+            #expect(!chatSnapshot.result.isEmpty)
+            let chunks = chatSnapshot.events.compactMap { event -> (String, Bool)? in
+                if case let .stream(text, done) = event.payload { return (text, done) }
+                return nil
+            }
+            #expect(chunks.count == 2)
+            #expect(chunks.first?.0 == chatSnapshot.result)
+            #expect(chunks.first?.1 == false)
+            #expect(chunks.last?.0 == "")
+            #expect(chunks.last?.1 == true)
         }
-        #expect(chatSnapshot.state == .completed)
-        #expect(!chatSnapshot.result.isEmpty)
         let payloadFixture = try String(contentsOf: root.appendingPathComponent("contracts/fixtures/task-payloads.json"), encoding: .utf8)
         let payloadID = try service.submit(command: .contract(fixtureJson: payloadFixture))
         let payloadDeadline = Date().addingTimeInterval(10)
