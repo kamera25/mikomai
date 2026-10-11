@@ -336,10 +336,10 @@ final class DesktopModel: ObservableObject {
             let taskID = try service.submit(command: .chat(message:prompt,history:history,documentsDir:documents,knowledgeDir:knowledge,attachments:attachments,devicesJson:Self.publicDevicesJSON(connections),agent:true))
             onTaskID(taskID)
             var seq: UInt64 = 0
-            var previousState = ""
+            var previousState: TaskState? = nil
             while true {
                 let snapshot = try service.query(query:.task(taskId:taskID))
-                if previousState != snapshot.state { previousState = snapshot.state; onTaskState(snapshot.state) }
+                if previousState != snapshot.state { previousState = snapshot.state; onTaskState(snapshot.state.wireValue) }
                 for event in snapshot.events where event.seq > seq {
                     seq = event.seq
                     guard let object = try? JSONSerialization.jsonObject(with:Data(event.payload.utf8)) as? [String:Any], let text = object["text"] as? String else { continue }
@@ -352,9 +352,9 @@ final class DesktopModel: ObservableObject {
                     else if text.hasPrefix("__MIKOMAI_APPROVAL_PLAN__") { onOperationPlan(Data(text.dropFirst("__MIKOMAI_APPROVAL_PLAN__".count).utf8)) }
                     else { onChunk(text,object["done"] as? Bool ?? false) }
                 }
-                let lockDecision = snapshot.state == "awaiting_user" && snapshot.result.contains("device_lock_timeout")
-                if !lockDecision && ["completed","awaiting_user","awaiting_approval","failed","cancelled","unknown"].contains(snapshot.state) {
-                    return ["failed","unknown"].contains(snapshot.state) ? "エラー: \(snapshot.result)" : snapshot.result
+                let lockDecision = snapshot.state == .awaitingUser && snapshot.result.contains("device_lock_timeout")
+                if !lockDecision && [.completed, .awaitingUser, .awaitingApproval, .failed, .cancelled, .unknown].contains(snapshot.state) {
+                    return [.failed, .unknown].contains(snapshot.state) ? "エラー: \(snapshot.result)" : snapshot.result
                 }
                 Thread.sleep(forTimeInterval:0.01)
             }

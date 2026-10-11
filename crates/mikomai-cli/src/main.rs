@@ -1,3 +1,4 @@
+use mikomai_app::api::TaskState;
 use mikomai_adapters::headless::{EchoToolExecutor, JsonTaskRepository, StdoutReporter};
 use mikomai_adapters::knowledge::{KnowledgePlanner, KnowledgeStore};
 use mikomai_core::application::ChatService;
@@ -84,8 +85,8 @@ pub fn run(mut args: Vec<String>, json: bool) -> Result<String, String> {
             let start=std::time::Instant::now();
             loop {
                 let snapshot=engine.query(&id)?;
-                if snapshot.state=="failed" {return Err(snapshot.result);}
-                if snapshot.state=="completed" {return Ok(serde_json::json!({"version":1,"kinds":snapshot.events.iter().map(|e|&e.kind).collect::<Vec<_>>(),"result":snapshot.result}).to_string());}
+                if snapshot.state==TaskState::Failed {return Err(snapshot.result);}
+                if snapshot.state==TaskState::Completed {return Ok(serde_json::json!({"version":1,"kinds":snapshot.events.iter().map(|e|&e.kind).collect::<Vec<_>>(),"result":snapshot.result}).to_string());}
                 if start.elapsed()>std::time::Duration::from_secs(20) {return Err("contract timeout".into());}
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
@@ -172,9 +173,9 @@ pub fn run(mut args: Vec<String>, json: bool) -> Result<String, String> {
 fn wait_task(engine:&mikomai_app::api::Engine,id:&str)->Result<String,String> {
     loop {
         let snapshot=engine.query(id)?;
-        match snapshot.state.as_str() {
-            "completed"=>return Ok(snapshot.result),"failed"|"cancelled"|"unknown"=>return Err(snapshot.result),
-            "awaiting_user"=>{
+        match snapshot.state {
+            TaskState::Completed=>return Ok(snapshot.result),TaskState::Failed|TaskState::Cancelled|TaskState::Unknown=>return Err(snapshot.result),
+            TaskState::AwaitingUser=>{
                 eprintln!("{}\n待機を続ける場合は continue、中止する場合は cancel を入力してください。",snapshot.result);
                 let mut answer=String::new();std::io::stdin().read_line(&mut answer).map_err(|e|e.to_string())?;
                 if answer.trim()=="continue" {engine.resume(id)?;} else {engine.cancel(id)?;}
@@ -278,8 +279,8 @@ fn chat(goal: String, json: bool, debug_jsonl: bool) -> Result<String, String> {
                     else {trace.emit(&event.kind,payload);}
                     seq=event.seq;
                 }
-                if ["completed","failed","cancelled","unknown","awaiting_user","awaiting_approval"].contains(&snapshot.state.as_str()) {
-                    if ["failed","cancelled","unknown"].contains(&snapshot.state.as_str()){return Err(snapshot.result);}
+                if snapshot.state.is_terminal() || matches!(snapshot.state,TaskState::AwaitingUser|TaskState::AwaitingApproval) {
+                    if matches!(snapshot.state,TaskState::Failed|TaskState::Cancelled|TaskState::Unknown){return Err(snapshot.result);}
                     break snapshot.result;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(10));

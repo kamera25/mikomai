@@ -757,14 +757,14 @@ public func FfiConverterTypeLegacyResult_lower(_ value: LegacyResult) -> RustBuf
 
 public struct Snapshot: Equatable, Hashable {
     public var taskId: String
-    public var state: String
+    public var state: TaskState
     public var seq: UInt64
     public var result: String
     public var events: [TaskEvent]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(taskId: String, state: String, seq: UInt64, result: String, events: [TaskEvent]) {
+    public init(taskId: String, state: TaskState, seq: UInt64, result: String, events: [TaskEvent]) {
         self.taskId = taskId
         self.state = state
         self.seq = seq
@@ -789,7 +789,7 @@ public struct FfiConverterTypeSnapshot: FfiConverterRustBuffer {
         return
             try Snapshot(
                 taskId: FfiConverterString.read(from: &buf),
-                state: FfiConverterString.read(from: &buf),
+                state: FfiConverterTypeTaskState.read(from: &buf),
                 seq: FfiConverterUInt64.read(from: &buf),
                 result: FfiConverterString.read(from: &buf),
                 events: FfiConverterSequenceTypeTaskEvent.read(from: &buf)
@@ -798,7 +798,7 @@ public struct FfiConverterTypeSnapshot: FfiConverterRustBuffer {
 
     public static func write(_ value: Snapshot, into buf: inout [UInt8]) {
         FfiConverterString.write(value.taskId, into: &buf)
-        FfiConverterString.write(value.state, into: &buf)
+        FfiConverterTypeTaskState.write(value.state, into: &buf)
         FfiConverterUInt64.write(value.seq, into: &buf)
         FfiConverterString.write(value.result, into: &buf)
         FfiConverterSequenceTypeTaskEvent.write(value.events, into: &buf)
@@ -1122,6 +1122,122 @@ public func FfiConverterTypeQuery_lift(_ buf: RustBuffer) throws -> Query {
 #endif
 public func FfiConverterTypeQuery_lower(_ value: Query) -> RustBuffer {
     return FfiConverterTypeQuery.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
+public enum TaskState: Equatable, Hashable {
+
+    case queued
+    case running
+    case waitingDevice
+    case awaitingUser
+    case awaitingApproval
+    case completed
+    case failed
+    case cancelled
+    case unknown
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension TaskState: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTaskState: FfiConverterRustBuffer {
+    typealias SwiftType = TaskState
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TaskState {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .queued
+
+        case 2: return .running
+
+        case 3: return .waitingDevice
+
+        case 4: return .awaitingUser
+
+        case 5: return .awaitingApproval
+
+        case 6: return .completed
+
+        case 7: return .failed
+
+        case 8: return .cancelled
+
+        case 9: return .unknown
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: TaskState, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .queued:
+            writeInt(&buf, Int32(1))
+
+
+        case .running:
+            writeInt(&buf, Int32(2))
+
+
+        case .waitingDevice:
+            writeInt(&buf, Int32(3))
+
+
+        case .awaitingUser:
+            writeInt(&buf, Int32(4))
+
+
+        case .awaitingApproval:
+            writeInt(&buf, Int32(5))
+
+
+        case .completed:
+            writeInt(&buf, Int32(6))
+
+
+        case .failed:
+            writeInt(&buf, Int32(7))
+
+
+        case .cancelled:
+            writeInt(&buf, Int32(8))
+
+
+        case .unknown:
+            writeInt(&buf, Int32(9))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTaskState_lift(_ buf: RustBuffer) throws -> TaskState {
+    return try FfiConverterTypeTaskState.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTaskState_lower(_ value: TaskState) -> RustBuffer {
+    return FfiConverterTypeTaskState.lower(value)
 }
 
 

@@ -40,10 +40,59 @@ pub struct TaskEvent {
     pub kind: String,
     pub payload: String,
 }
+/// Stable task lifecycle shared by native clients and the durable journal.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskState {
+    Queued,
+    Running,
+    WaitingDevice,
+    AwaitingUser,
+    AwaitingApproval,
+    Completed,
+    Failed,
+    Cancelled,
+    Unknown,
+}
+impl TaskState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Running => "running",
+            Self::WaitingDevice => "waiting_device",
+            Self::AwaitingUser => "awaiting_user",
+            Self::AwaitingApproval => "awaiting_approval",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+            Self::Unknown => "unknown",
+        }
+    }
+    pub fn from_event(kind: &str) -> Option<Self> {
+        Some(match kind {
+            "queued" => Self::Queued,
+            "running" => Self::Running,
+            "waiting_device" => Self::WaitingDevice,
+            "awaiting_user" => Self::AwaitingUser,
+            "awaiting_approval" => Self::AwaitingApproval,
+            "completed" => Self::Completed,
+            "failed" => Self::Failed,
+            "cancelled" => Self::Cancelled,
+            "unknown" => Self::Unknown,
+            _ => return None,
+        })
+    }
+    pub fn is_terminal(self) -> bool {
+        matches!(
+            self,
+            Self::Completed | Self::Failed | Self::Cancelled | Self::Unknown
+        )
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Snapshot {
     pub task_id: String,
-    pub state: String,
+    pub state: TaskState,
     pub seq: u64,
     pub result: String,
     pub events: Vec<TaskEvent>,
@@ -77,16 +126,39 @@ pub fn engine() -> &'static Arc<Engine> {
 impl Engine {
     /// Journal a CLI controller's events through the same durable TaskEvent store.
     pub fn trace_event(&self, id: &str, kind: &str, payload: String) -> Result<TaskEvent, String> {
-        if !self.tasks.lock().map_err(|_| "task state unavailable")?.contains_key(id) {
+        if !self
+            .tasks
+            .lock()
+            .map_err(|_| "task state unavailable")?
+            .contains_key(id)
+        {
             let (cancel, _) = watch::channel(false);
             let (resume, _) = watch::channel(0);
-            self.tasks.lock().map_err(|_| "task state unavailable")?.insert(id.into(), Task {
-                snapshot: Snapshot { task_id: id.into(), state: "running".into(), seq: 0,
-                    result: String::new(), events: Vec::new() }, cancel, resume,
-            });
+            self.tasks
+                .lock()
+                .map_err(|_| "task state unavailable")?
+                .insert(
+                    id.into(),
+                    Task {
+                        snapshot: Snapshot {
+                            task_id: id.into(),
+                            state: TaskState::Running,
+                            seq: 0,
+                            result: String::new(),
+                            events: Vec::new(),
+                        },
+                        cancel,
+                        resume,
+                    },
+                );
         }
         self.event(id, kind, payload)?;
-        Ok(self.query(id)?.events.last().ok_or("missing event")?.clone())
+        Ok(self
+            .query(id)?
+            .events
+            .last()
+            .ok_or("missing event")?
+            .clone())
     }
     pub fn subscribe(&self, listener: Arc<dyn EventListener>) {
         self.listeners.lock().unwrap().push(listener);
@@ -113,24 +185,17 @@ impl Engine {
             let mut snapshot = task.snapshot.clone();
             snapshot.seq += 1;
             if kind == "core_response" {
-                let response: serde_json::Value = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
-                snapshot.state = if response["status"] == 0 { "completed" } else { "failed" }.into();
+                let response: serde_json::Value =
+                    serde_json::from_str(&payload).map_err(|e| e.to_string())?;
+                snapshot.state = if response["status"] == 0 {
+                    TaskState::Completed
+                } else {
+                    TaskState::Failed
+                };
                 snapshot.result = response["text"].as_str().unwrap_or_default().into();
             }
-            if [
-                "queued",
-                "running",
-                "waiting_device",
-                "awaiting_user",
-                "awaiting_approval",
-                "completed",
-                "failed",
-                "cancelled",
-                "unknown",
-            ]
-            .contains(&kind)
-            {
-                snapshot.state = kind.into();
+            if let Some(state) = TaskState::from_event(kind) {
+                snapshot.state = state;
             }
             if [
                 "completed",
@@ -187,7 +252,7 @@ impl Engine {
                 Task {
                     snapshot: Snapshot {
                         task_id: id.clone(),
-                        state: "queued".into(),
+                        state: TaskState::Queued,
                         seq: 0,
                         result: String::new(),
                         events: Vec::new(),
@@ -218,7 +283,7 @@ impl Engine {
             };
             if let Err(error) = engine.event(&task_id, &state, text) {
                 if let Some(task) = engine.tasks.lock().unwrap().get_mut(&task_id) {
-                    task.snapshot.state = "failed".into();
+                    task.snapshot.state = TaskState::Failed;
                     task.snapshot.result = format!("task result could not be saved: {error}");
                 }
             }
@@ -228,7 +293,7 @@ impl Engine {
     pub fn resume(&self, id: &str) -> Result<(), String> {
         let tasks = self.tasks.lock().map_err(|_| "task state unavailable")?;
         let task = tasks.get(id).ok_or("task not found")?;
-        if task.snapshot.state != "awaiting_user" {
+        if task.snapshot.state != TaskState::AwaitingUser {
             return Err("task is not waiting for a lock decision".into());
         }
         task.resume.send_modify(|generation| *generation += 1);
@@ -525,6 +590,29 @@ pub(crate) fn current_task_slot() -> Option<Slot> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn journal_states_round_trip_and_reject_unknown_values() {
+        for state in [
+            TaskState::Queued,
+            TaskState::Running,
+            TaskState::WaitingDevice,
+            TaskState::AwaitingUser,
+            TaskState::AwaitingApproval,
+            TaskState::Completed,
+            TaskState::Failed,
+            TaskState::Cancelled,
+            TaskState::Unknown,
+        ] {
+            let wire = serde_json::to_string(&state).unwrap();
+            assert_eq!(wire, format!("\"{}\"", state.as_str()));
+            assert_eq!(serde_json::from_str::<TaskState>(&wire).unwrap(), state);
+            assert_eq!(TaskState::from_event(state.as_str()), Some(state));
+        }
+        assert!(serde_json::from_str::<TaskState>("\"compeleted\"").is_err());
+        assert_eq!(TaskState::from_event("stream"), None);
+        assert!(!TaskState::AwaitingApproval.is_terminal());
+        assert!(TaskState::Unknown.is_terminal());
+    }
     #[tokio::test(flavor = "multi_thread")]
     async fn lock_timeout_releases_all_slots_and_requires_explicit_resume_or_cancel() {
         let _environment = crate::tests::TEST_ENV_LOCK.lock().unwrap();
@@ -542,7 +630,7 @@ mod tests {
             Task {
                 snapshot: Snapshot {
                     task_id: id.clone(),
-                    state: "queued".into(),
+                    state: TaskState::Queued,
                     seq: 0,
                     result: String::new(),
                     events: vec![],
@@ -552,7 +640,9 @@ mod tests {
             },
         );
         let locks = service.device_locks.get_or_init(Default::default);
-        let root = crate::runtime_support::portable_app_data_dir().unwrap().join("locks");
+        let root = crate::runtime_support::portable_app_data_dir()
+            .unwrap()
+            .join("locks");
         let key = format!("device:{id}");
         let held = locks
             .acquire(&key, true, false, false, root, &mut cancel)
@@ -569,7 +659,7 @@ mod tests {
             })
         };
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while engine.query(&id).unwrap().state != "awaiting_user" {
+        while engine.query(&id).unwrap().state != TaskState::AwaitingUser {
             assert!(std::time::Instant::now() < deadline);
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }

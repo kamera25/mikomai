@@ -16,8 +16,8 @@ struct TaskContractTests {
         let id=try service.submit(command:.contract(fixtureJson:fixture))
         let deadline=Date().addingTimeInterval(20)
         var snapshot=try service.query(query:.task(taskId:id))
-        while !["completed","failed"].contains(snapshot.state) && Date()<deadline {Thread.sleep(forTimeInterval:0.005);snapshot=try service.query(query:.task(taskId:id))}
-        #expect(snapshot.state=="completed")
+        while ![.completed, .failed].contains(snapshot.state) && Date()<deadline {Thread.sleep(forTimeInterval:0.005);snapshot=try service.query(query:.task(taskId:id))}
+        #expect(snapshot.state == .completed)
         #expect(snapshot.result==expected["result"] as? String)
         #expect(snapshot.events.map(\.kind)==expected["kinds"] as? [String])
         #expect(snapshot.events.map(\.seq)==Array(1...UInt64(snapshot.events.count)))

@@ -1,0 +1,42 @@
+# 再構築の実装・検証記録
+
+基準: `a45dba0`。設計は `greenfield_redesign.md` v4、追加棚卸しは
+`/Users/kamera25/Desktop/rebuild_findings.md`（2026-10-11）。
+添付棚卸しは設計資料であり、実装上の完了判定はソースと検証結果に基づく。
+
+## 実施順と残作業
+
+- D1 / A3: 状態・エラー・イベント・入力DTOの型付け。
+  - タスク状態: `TaskState` をRust / UniFFI / Swift / C#に導入。
+    保存・CLIのsnake_case状態名は維持。不正な保存状態は復元時に拒否。
+  - **未完了**: エラー型、イベントkind/payload、Chat入力のRecord化。
+- B1 / B2 / B3: サービス所有の状態、明示的TaskContext、並列テスト。未着手。
+- A1 / A2 / A4 / A5: 旧ABI・文字列RPCの撤去、Paths/HostNetwork、エラーコード分岐。未着手。
+- C1–C4: ポートと合成ルート、依存整理。未着手。
+- E1 / E2 / G1: OS別ブローカー、SurrealDB正本化、Windows CI。未着手。
+- C5 / F1 / F2: ワーカー資産・配布整理、旧バイナリ撤去。未着手。
+- Windows platform / WinUI、残りのG項目: 未着手。
+
+前の計画の「完了」表示をこの再構築の完了として流用しない。
+段階ごとに検証し、機能を維持したまとまりでコミットする。
+
+## 状態型の受入条件
+
+1. 9状態が旧保存形式と往復でき、不正状態を拒否する。
+2. Swift / C# / CLIの契約fixtureでイベント列、結果、callback/query復元が一致する。
+3. `chat --debug-jsonl` 全行を解析し、内部処理と最終応答status=0を確認する。
+
+ログは `/tmp/mikomai-state-*`、`/tmp/mikomai-rebuild-state.*`。
+CLIのモデル未設定経路はMarkdown検索。LLM・実機・UI操作の成功とは扱わない。
+
+### 検証結果（2026-10-11、状態型）
+
+- **合格**: Rustの全状態往復・不正状態拒否、ロック待機後の明示的再開。
+- **合格**: Swiftアプリをビルド。Swift / C# / CLIのfixture結果をJSON解析し、
+  既存のイベント列・日本語結果・連番・callback/query一致を確認。
+- **合格（形式・実行）**: CLI終了コード0、JSONL全7行の入力・agent_event・
+  core_responseを確認、最後のstatus=0、連番1–7。
+- **不合格（既存回答品質）**: モデル未設定のMarkdown検索はF220資料に加え、
+  無関係なCisco資料と資料中の内部向け抽出説明を表示する。
+  既存経路の問題として記録し、回答品質・LLM検証の合格に含めない。
+- **未検証**: 実機接続、GUI画面操作、Windows実行。

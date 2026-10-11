@@ -17,8 +17,8 @@ static class Program {
         var id = service.Submit(new Command.Contract(File.ReadAllText(args[0])));
         var deadline = DateTime.UtcNow.AddSeconds(20);
         Snapshot snapshot;
-        do { snapshot=service.Query(new Query.Task(id)); if (DateTime.UtcNow>deadline) throw new Exception("contract timeout");Thread.Sleep(5); } while(snapshot.State!="completed" && snapshot.State!="failed");
-        if (snapshot.State!="completed") throw new Exception(snapshot.Result);
+        do { snapshot=service.Query(new Query.Task(id)); if (DateTime.UtcNow>deadline) throw new Exception("contract timeout");Thread.Sleep(5); } while(snapshot.State!=TaskState.Completed && snapshot.State!=TaskState.Failed);
+        if (snapshot.State!=TaskState.Completed) throw new Exception(snapshot.Result);
         var events=snapshot.Events;
         if (!events.Select(e=>e.Seq).SequenceEqual(Enumerable.Range(1,events.Length).Select(n=>(ulong)n))) throw new Exception("event sequence gap");
         if(events.Any(e=>e.Version!=1||e.TaskId!=id)) throw new Exception("event contract mismatch");

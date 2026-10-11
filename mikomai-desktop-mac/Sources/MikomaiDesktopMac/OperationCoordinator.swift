@@ -22,13 +22,13 @@ final class OperationCoordinator: ObservableObject {
             defer {model.operationTaskID=nil;model.operationWaitingDecision=false}
             while true {
                 let snapshot=try service.query(query:.task(taskId:id))
-                model.operationWaitingDecision=snapshot.state == "awaiting_user"
+                model.operationWaitingDecision=snapshot.state == .awaitingUser
                 if model.operationWaitingDecision {model.operationPhase="機器のロック待ちが続いています。継続か中止を選んでください。"}
-                if ["completed","failed","cancelled","unknown"].contains(snapshot.state) {
+                if [.completed, .failed, .cancelled, .unknown].contains(snapshot.state) {
                     model.operationLogs.append(snapshot.result)
                     let result=legacyInvoke(op:"mikomai_operation_plan_get",args:[plan.id],listener:nil)
                     if result.status == 0 {model.operationPlan=try? JSONDecoder().decode(NativeOperationPlan.self,from:Data(result.text.utf8))}
-                    if snapshot.state == "completed" {
+                    if snapshot.state == .completed {
                         if let object=try? JSONSerialization.jsonObject(with:Data(snapshot.result.utf8)) as? [String:Any] {
                             model.operationBeforeConfig=object["before_config"] as? String ?? ""
                             model.operationAfterConfig=object["after_config"] as? String ?? ""
@@ -36,7 +36,7 @@ final class OperationCoordinator: ObservableObject {
                         }
                         model.operationPhase="操作完了・差分を確認";return nil
                     }
-                    model.operationPhase=snapshot.state == "unknown" ? "結果不明・実機を確認してください" : "操作を完了できませんでした"
+                    model.operationPhase=snapshot.state == .unknown ? "結果不明・実機を確認してください" : "操作を完了できませんでした"
                     return snapshot.result.isEmpty ? "操作を中止しました。" : snapshot.result
                 }
                 try await Task.sleep(for:.milliseconds(20))

@@ -2034,7 +2034,7 @@ class FfiConverterTypeLegacyResult: FfiConverterRustBuffer<LegacyResult> {
 
 internal record Snapshot (
     string TaskId,
-    string State,
+    TaskState State,
     ulong Seq,
     string Result,
     TaskEvent[] Events
@@ -2047,7 +2047,7 @@ class FfiConverterTypeSnapshot: FfiConverterRustBuffer<Snapshot> {
     public override Snapshot Read(BigEndianStream stream) {
         return new Snapshot(
             TaskId: FfiConverterString.INSTANCE.Read(stream),
-            State: FfiConverterString.INSTANCE.Read(stream),
+            State: FfiConverterTypeTaskState.INSTANCE.Read(stream),
             Seq: FfiConverterUInt64.INSTANCE.Read(stream),
             Result: FfiConverterString.INSTANCE.Read(stream),
             Events: FfiConverterSequenceTypeTaskEvent.INSTANCE.Read(stream)
@@ -2057,7 +2057,7 @@ class FfiConverterTypeSnapshot: FfiConverterRustBuffer<Snapshot> {
     public override int AllocationSize(Snapshot value) {
         return 0
             + FfiConverterString.INSTANCE.AllocationSize(value.TaskId)
-            + FfiConverterString.INSTANCE.AllocationSize(value.State)
+            + FfiConverterTypeTaskState.INSTANCE.AllocationSize(value.State)
             + FfiConverterUInt64.INSTANCE.AllocationSize(value.Seq)
             + FfiConverterString.INSTANCE.AllocationSize(value.Result)
             + FfiConverterSequenceTypeTaskEvent.INSTANCE.AllocationSize(value.Events);
@@ -2065,7 +2065,7 @@ class FfiConverterTypeSnapshot: FfiConverterRustBuffer<Snapshot> {
 
     public override void Write(Snapshot value, BigEndianStream stream) {
             FfiConverterString.INSTANCE.Write(value.TaskId, stream);
-            FfiConverterString.INSTANCE.Write(value.State, stream);
+            FfiConverterTypeTaskState.INSTANCE.Write(value.State, stream);
             FfiConverterUInt64.INSTANCE.Write(value.Seq, stream);
             FfiConverterString.INSTANCE.Write(value.Result, stream);
             FfiConverterSequenceTypeTaskEvent.INSTANCE.Write(value.Events, stream);
@@ -2360,6 +2360,63 @@ class FfiConverterTypeQuery : FfiConverterRustBuffer<Query>{
                 break;
             default:
                 throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeQuery.Write()", value));
+        }
+    }
+}
+
+
+
+
+
+
+
+internal enum TaskState: int {
+    Queued,
+    Running,
+    WaitingDevice,
+    AwaitingUser,
+    AwaitingApproval,
+    Completed,
+    Failed,
+    Cancelled,
+    Unknown
+}
+
+class FfiConverterTypeTaskState: FfiConverterRustBuffer<TaskState> {
+    public static FfiConverterTypeTaskState INSTANCE = new FfiConverterTypeTaskState();
+
+    public override TaskState Read(BigEndianStream stream) {
+        var value = stream.ReadInt();
+        switch (value) {
+            case 1: return TaskState.Queued;
+            case 2: return TaskState.Running;
+            case 3: return TaskState.WaitingDevice;
+            case 4: return TaskState.AwaitingUser;
+            case 5: return TaskState.AwaitingApproval;
+            case 6: return TaskState.Completed;
+            case 7: return TaskState.Failed;
+            case 8: return TaskState.Cancelled;
+            case 9: return TaskState.Unknown;
+            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeTaskState.Read()", value));
+        }
+    }
+
+    public override int AllocationSize(TaskState value) {
+        return 4;
+    }
+
+    public override void Write(TaskState value, BigEndianStream stream) {
+        switch (value) {
+            case TaskState.Queued: stream.WriteInt(1); break;
+            case TaskState.Running: stream.WriteInt(2); break;
+            case TaskState.WaitingDevice: stream.WriteInt(3); break;
+            case TaskState.AwaitingUser: stream.WriteInt(4); break;
+            case TaskState.AwaitingApproval: stream.WriteInt(5); break;
+            case TaskState.Completed: stream.WriteInt(6); break;
+            case TaskState.Failed: stream.WriteInt(7); break;
+            case TaskState.Cancelled: stream.WriteInt(8); break;
+            case TaskState.Unknown: stream.WriteInt(9); break;
+            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeTaskState.Write()", value));
         }
     }
 }

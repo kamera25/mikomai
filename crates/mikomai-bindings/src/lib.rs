@@ -88,10 +88,38 @@ impl From<mikomai_app::api::TaskEvent> for TaskEvent {
         }
     }
 }
+#[derive(uniffi::Enum)]
+pub enum TaskState {
+    Queued,
+    Running,
+    WaitingDevice,
+    AwaitingUser,
+    AwaitingApproval,
+    Completed,
+    Failed,
+    Cancelled,
+    Unknown,
+}
+impl From<mikomai_app::api::TaskState> for TaskState {
+    fn from(state: mikomai_app::api::TaskState) -> Self {
+        use mikomai_app::api::TaskState as S;
+        match state {
+            S::Queued => Self::Queued,
+            S::Running => Self::Running,
+            S::WaitingDevice => Self::WaitingDevice,
+            S::AwaitingUser => Self::AwaitingUser,
+            S::AwaitingApproval => Self::AwaitingApproval,
+            S::Completed => Self::Completed,
+            S::Failed => Self::Failed,
+            S::Cancelled => Self::Cancelled,
+            S::Unknown => Self::Unknown,
+        }
+    }
+}
 #[derive(uniffi::Record)]
 pub struct Snapshot {
     pub task_id: String,
-    pub state: String,
+    pub state: TaskState,
     pub seq: u64,
     pub result: String,
     pub events: Vec<TaskEvent>,
@@ -163,7 +191,7 @@ impl MikomaiService {
         let s = self.engine.query(&task_id).map_err(failure)?;
         Ok(Snapshot {
             task_id: s.task_id,
-            state: s.state,
+            state: s.state.into(),
             seq: s.seq,
             result: s.result,
             events: s.events.into_iter().map(Into::into).collect(),
