@@ -60,15 +60,13 @@ fn is_ip_or_network_token(token: &str) -> bool {
     let address = address
         .split_once('%')
         .map_or(address, |(address, _zone)| address);
-    if address.parse::<std::net::IpAddr>().is_err() {
+    let Ok(address) = address.parse::<std::net::IpAddr>() else {
         return false;
-    }
-    prefix.map_or(true, |prefix| {
-        prefix.parse::<u8>().is_ok_and(|prefix| {
-            match address.parse::<std::net::IpAddr>().unwrap() {
-                std::net::IpAddr::V4(_) => prefix <= 32,
-                std::net::IpAddr::V6(_) => prefix <= 128,
-            }
+    };
+    prefix.is_none_or(|prefix| {
+        prefix.parse::<u8>().is_ok_and(|prefix| match address {
+            std::net::IpAddr::V4(_) => prefix <= 32,
+            std::net::IpAddr::V6(_) => prefix <= 128,
         })
     })
 }

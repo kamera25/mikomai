@@ -1,3 +1,6 @@
+[workspace.package]
+rust-version = "1.99"
+
 [workspace]
 resolver = "2"
 members = [

@@ -156,7 +156,7 @@ pub fn reconstruct_and_validate(
                     })
                     && entry
                         .interface_idx
-                        .map_or(true, |index| line.interface_indexes.contains(&index))
+                        .is_none_or(|index| line.interface_indexes.contains(&index))
             });
             if !covered {
                 return Err("ARP selection has missing source-line relationships".into());
@@ -205,10 +205,10 @@ pub fn reconstruct_and_validate(
                 line.ip_indexes.contains(&selected.ip_idx)
                     && selected
                         .mac_idx
-                        .map_or(true, |index| line.mac_indexes.contains(&index))
+                        .is_none_or(|index| line.mac_indexes.contains(&index))
                     && selected
                         .interface_idx
-                        .map_or(true, |index| line.interface_indexes.contains(&index))
+                        .is_none_or(|index| line.interface_indexes.contains(&index))
             })
             .collect::<Vec<_>>();
         if selected.mac_idx.is_none()

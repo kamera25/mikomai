@@ -2,6 +2,7 @@
 name = "mikomai-llm-apple"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.99"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 mikomai-llm = { path = "../mikomai-llm" }

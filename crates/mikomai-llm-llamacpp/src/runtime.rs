@@ -123,9 +123,8 @@ fn run(rx: Receiver<Request>) {
     let mut loaded = None;
     let mut pending = None;
     loop {
-        let request = match pending.take().or_else(|| rx.recv().ok()) {
-            Some(request) => request,
-            None => return,
+        let Some(request) = pending.take().or_else(|| rx.recv().ok()) else {
+            return;
         };
         match request {
             Request::Load(path, reply) => {
@@ -173,9 +172,8 @@ fn run(rx: Receiver<Request>) {
                 let mut constrained = None;
                 let mut next = Some(request);
                 loop {
-                    let request = match next.take().or_else(|| rx.recv().ok()) {
-                        Some(request) => request,
-                        None => return,
+                    let Some(request) = next.take().or_else(|| rx.recv().ok()) else {
+                        return;
                     };
                     match request {
                         control @ (Request::Load(..) | Request::Shutdown(..)) => {

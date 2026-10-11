@@ -882,9 +882,8 @@ DEFINE INDEX IF NOT EXISTS rag_chunk_embedding ON TABLE rag_chunk FIELDS embeddi
     }
 
     async fn devices_for_ip(&self, ip: &str) -> Result<Vec<Value>, String> {
-        let target: Ipv4Addr = match ip.parse() {
-            Ok(ip) => ip,
-            Err(_) => return Ok(vec![]),
+        let Ok(target) = ip.parse::<Ipv4Addr>() else {
+            return Ok(vec![]);
         };
         let mut response = self.db.query("SELECT device_name, canonical, collected_at FROM observation WHERE kind = 'interfaces' ORDER BY collected_at DESC LIMIT 200;")
             .await.map_err(|e| e.to_string())?;
