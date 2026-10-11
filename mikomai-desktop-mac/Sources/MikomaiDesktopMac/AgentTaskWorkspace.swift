@@ -1,5 +1,6 @@
 import SwiftUI
 import MikomaiDesktopCore
+import MikomaiBindings
 
 struct HistorySelectionRow<Content: View>: View {
     let title: String
@@ -49,7 +50,7 @@ struct AgentTaskHistoryList: View {
                     historyDayDivider(group.date.map { AgentTaskHistoryPresentation.dateLabel($0) } ?? "日時不明")
                     ForEach(group.tasks) { task in
                         HStack(spacing: 0) {
-                            HistorySelectionRow("\(task.goal)、\(task.status)、\(task.eventCount)件", isSelected: task.id == selectedTaskID, action: {
+                            HistorySelectionRow("\(task.goal)、\(AgentTaskHistoryIcon(status: task.status).accessibilityLabel)、\(task.eventCount)件", isSelected: task.id == selectedTaskID, action: {
                                 selectedTaskID = task.id
                                 onSelect(task)
                             }) {
@@ -93,6 +94,7 @@ struct AgentTaskHistoryList: View {
 
 struct AgentTaskWorkspace: View {
     let tasks: [NativeAgentTask]
+    var errorMessage: String = ""
     @Binding var selectedTaskID: String?
     let selectedHistory: [AgentTaskHistoryItem]
     let onRefresh: () -> Void
@@ -107,6 +109,7 @@ struct AgentTaskWorkspace: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if !errorMessage.isEmpty { Text(errorMessage).foregroundStyle(.red).textSelection(.enabled) }
             HStack {
                 Text("エージェント実行履歴").font(.system(size: 16, weight: .semibold))
                 Spacer()
@@ -267,7 +270,7 @@ struct AgentTaskWorkspace: View {
 }
 
 struct AgentTaskStatusLabel: View {
-    let status: String
+    let status: AgentTaskStatus
     let updatedAt: String?
     var showsStatusName = false
     var showsUnknownTime = false

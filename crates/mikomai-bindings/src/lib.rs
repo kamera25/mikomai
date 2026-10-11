@@ -610,6 +610,10 @@ impl From<mikomai_app::model::ModelStatusRecord> for ModelStatusRecord {
 }
 #[derive(uniffi::Enum)]
 pub enum Command {
+    DeleteAgentTask {
+        task_id: String,
+    },
+    DeleteAllAgentTasks,
     ConfigureModel {
         configuration: ModelConfiguration,
     },
@@ -1210,6 +1214,46 @@ impl From<mikomai_app::queries::HostNetworkObservation> for HostNetworkObservati
     }
 }
 #[derive(uniffi::Enum)]
+pub enum AgentTaskStatus {
+    Pending,
+    Running,
+    AwaitingApproval,
+    AwaitingInput,
+    Completed,
+    Failed,
+    Unknown,
+}
+#[derive(uniffi::Record)]
+pub struct AgentTaskSummary {
+    pub task_id: String,
+    pub started_at: String,
+    pub goal: String,
+    pub last_event_at: String,
+    pub event_count: u64,
+    pub status: AgentTaskStatus,
+}
+impl From<mikomai_app::queries::AgentTaskSummary> for AgentTaskSummary {
+    fn from(v: mikomai_app::queries::AgentTaskSummary) -> Self {
+        use mikomai_app::queries::AgentTaskStatus as S;
+        Self {
+            task_id: v.task_id,
+            started_at: v.started_at,
+            goal: v.goal,
+            last_event_at: v.last_event_at,
+            event_count: v.event_count,
+            status: match v.status {
+                S::Pending => AgentTaskStatus::Pending,
+                S::Running => AgentTaskStatus::Running,
+                S::AwaitingApproval => AgentTaskStatus::AwaitingApproval,
+                S::AwaitingInput => AgentTaskStatus::AwaitingInput,
+                S::Completed => AgentTaskStatus::Completed,
+                S::Failed => AgentTaskStatus::Failed,
+                S::Unknown => AgentTaskStatus::Unknown,
+            },
+        }
+    }
+}
+#[derive(uniffi::Enum)]
 pub enum DispatchMode {
     Worker,
     FastRouter,
@@ -1217,6 +1261,7 @@ pub enum DispatchMode {
 }
 #[derive(uniffi::Enum)]
 pub enum Query {
+    AgentTasks,
     Dispatch {
         message: String,
         device_names: Vec<String>,
@@ -1302,6 +1347,7 @@ impl From<Query> for mikomai_app::queries::Query {
     fn from(v: Query) -> Self {
         use Query as V;
         match v {
+            V::AgentTasks => Self::AgentTasks,
             V::Dispatch {
                 message,
                 device_names,
@@ -1390,6 +1436,7 @@ impl From<Query> for mikomai_app::queries::Query {
 }
 #[derive(uniffi::Enum)]
 pub enum QueryResponse {
+    AgentTasks { tasks: Vec<AgentTaskSummary> },
     Dispatch { mode: DispatchMode },
     ModelStatus { status: ModelStatusRecord },
     HostNetwork { observation: HostNetworkObservation },
@@ -1418,6 +1465,9 @@ impl From<mikomai_app::queries::QueryResponse> for QueryResponse {
     fn from(v: mikomai_app::queries::QueryResponse) -> Self {
         use mikomai_app::queries::QueryResponse as V;
         match v {
+            V::AgentTasks { tasks } => Self::AgentTasks {
+                tasks: tasks.into_iter().map(Into::into).collect(),
+            },
             V::Dispatch { mode } => Self::Dispatch {
                 mode: match mode {
                     mikomai_app::queries::DispatchMode::Worker => DispatchMode::Worker,
@@ -1514,6 +1564,8 @@ impl MikomaiService {
     pub fn submit(&self, command: Command) -> Result<String, AppError> {
         use mikomai_app::api::Command as C;
         let command = match command {
+            Command::DeleteAgentTask { task_id } => C::DeleteAgentTask { task_id },
+            Command::DeleteAllAgentTasks => C::DeleteAllAgentTasks,
             Command::ConfigureModel { configuration } => C::ConfigureModel {
                 configuration: configuration.into(),
             },

@@ -194,10 +194,10 @@ struct AgentTaskPresentationTests {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try #require(TimeZone(identifier: "Asia/Tokyo"))
         let tasks = [
-            NativeAgentTask(taskId: "newer", goal: "newer", status: "running", startedAt: "", lastEventAt: "2026-10-02T02:30:00Z", eventCount: 2),
-            NativeAgentTask(taskId: "same-day", goal: "same day", status: "pending", startedAt: "", lastEventAt: "2026-10-01T15:04:05.123Z", eventCount: 1),
-            NativeAgentTask(taskId: "previous-day", goal: "previous day", status: "completed", startedAt: "", lastEventAt: "2026-10-01T14:59:00Z", eventCount: 4),
-            NativeAgentTask(taskId: "bad-date", goal: "bad date", status: "unknown", startedAt: "", lastEventAt: "not-a-date", eventCount: 0)
+            NativeAgentTask(taskId: "newer", goal: "newer", status: .running, startedAt: "", lastEventAt: "2026-10-02T02:30:00Z", eventCount: 2),
+            NativeAgentTask(taskId: "same-day", goal: "same day", status: .pending, startedAt: "", lastEventAt: "2026-10-01T15:04:05.123Z", eventCount: 1),
+            NativeAgentTask(taskId: "previous-day", goal: "previous day", status: .completed, startedAt: "", lastEventAt: "2026-10-01T14:59:00Z", eventCount: 4),
+            NativeAgentTask(taskId: "bad-date", goal: "bad date", status: .unknown, startedAt: "", lastEventAt: "not-a-date", eventCount: 0)
         ]
 
         let groups = AgentTaskHistoryPresentation.taskDateGroups(tasks, calendar: calendar)

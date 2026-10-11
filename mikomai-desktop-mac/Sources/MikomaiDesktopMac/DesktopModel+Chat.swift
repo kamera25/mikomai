@@ -283,15 +283,25 @@ extension DesktopModel {
             }
             // Audit listing can perform disk/DB work; keep it off the UI queue
             // and outside the response lifecycle so completion paints promptly.
-            let taskList = Self.callRust { mikomai_agent_task_list() }
-            if let data = taskList.data(using: .utf8),
-               let tasks = try? JSONDecoder().decode([NativeAgentTask].self, from: data) {
-                DispatchQueue.main.async {
+            let historyRevision = await MainActor.run { self.agentTaskRevision }
+            do {
+                let tasks = try NativeAgentTasks.list()
+                await MainActor.run {
+                    guard self.agentTaskRevision == historyRevision else { return }
+                    self.agentTaskError = ""
                     self.agentTasks = tasks
                     if let selectedID = self.selectedAgentTaskID,
                        let selected = tasks.first(where: { $0.id == selectedID }) {
                         self.loadAgentTaskHistory(selected)
+                    } else if self.selectedAgentTaskID != nil {
+                        self.selectedAgentTaskID = nil
+                        self.selectedTaskHistory = []
                     }
+                }
+            } catch {
+                await MainActor.run {
+                    guard self.agentTaskRevision == historyRevision else { return }
+                    self.agentTaskError = NativeModel.errorMessage(error)
                 }
             }
         }

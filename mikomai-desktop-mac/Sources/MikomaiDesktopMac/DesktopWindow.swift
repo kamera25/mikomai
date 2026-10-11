@@ -444,6 +444,7 @@ struct DesktopWindow: View {
     private var agentHistoryWorkspace: some View {
         AgentTaskWorkspace(
             tasks: model.agentTasks,
+            errorMessage: model.agentTaskError,
             selectedTaskID: $model.selectedAgentTaskID,
             selectedHistory: model.selectedTaskHistory,
             onRefresh: { model.refreshAgentTasks() },

@@ -33,8 +33,7 @@ mod watch;
 pub use agent_chat::mikomai_agent_chat_streaming;
 pub use agent_executor::local_arp_state;
 pub use audit::{
-    mikomai_agent_task_delete, mikomai_agent_task_delete_all, mikomai_agent_task_history,
-    mikomai_agent_task_list, mikomai_operation_audit_list,
+    mikomai_agent_task_history, mikomai_operation_audit_list,
 };
 pub use bridge::{
     mikomai_result_free, MikomaiPlanCallback, MikomaiResult, MikomaiStreamCallback,

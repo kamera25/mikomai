@@ -43,6 +43,8 @@ final class DesktopModel: ObservableObject {
     @Published var watchMessage = "CPU 使用率がしきい値を超えました"
     @Published var watchEditingID: String?
     @Published var agentTasks: [NativeAgentTask] = []
+    @Published var agentTaskError = ""
+    var agentTaskRevision: UInt64 = 0
     @Published var selectedTaskHistory: [AgentTaskHistoryItem] = []
     @Published var chatQueue = ChatSubmissionQueue()
     @Published var selectedExecutionMessageID: UUID?
@@ -146,11 +148,8 @@ final class DesktopModel: ObservableObject {
     }
 
     func refreshAgentTasks() {
-        let response = mikomai_agent_task_list()
-        defer { mikomai_result_free(response) }
-        guard response.status == 0, let text = response.message,
-              let decoded = try? JSONDecoder().decode([NativeAgentTask].self, from: Data(String(cString: text).utf8)) else { return }
-        agentTasks = decoded
+        do { agentTasks = try NativeAgentTasks.list(); agentTaskError = "" }
+        catch { agentTaskError = NativeModel.errorMessage(error); return }
         if let selectedID = selectedAgentTaskID {
             if let selected = agentTasks.first(where: { $0.id == selectedID }) {
                 loadAgentTaskHistory(selected)
@@ -162,21 +161,25 @@ final class DesktopModel: ObservableObject {
     }
 
     func deleteAgentTask(_ task: NativeAgentTask) {
-        let response = task.id.withCString { mikomai_agent_task_delete($0) }
-        defer { mikomai_result_free(response) }
-        agentTasks.removeAll { $0.id == task.id }
-        if selectedAgentTaskID == task.id {
-            selectedAgentTaskID = nil
-            selectedTaskHistory = []
+        Task {
+            do {
+                try await NativeAgentTasks.delete(task.id)
+                agentTaskRevision &+= 1
+                agentTaskError = ""
+                refreshAgentTasks()
+            } catch { agentTaskError = NativeModel.errorMessage(error) }
         }
     }
 
     func deleteAllAgentTasks() {
-        let response = mikomai_agent_task_delete_all()
-        defer { mikomai_result_free(response) }
-        agentTasks.removeAll()
-        selectedAgentTaskID = nil
-        selectedTaskHistory = []
+        Task {
+            do {
+                try await NativeAgentTasks.delete(nil)
+                agentTaskRevision &+= 1
+                agentTaskError = ""
+                refreshAgentTasks()
+            } catch { agentTaskError = NativeModel.errorMessage(error) }
+        }
     }
 
     func refreshOperationAudit() {

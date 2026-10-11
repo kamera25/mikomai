@@ -513,3 +513,38 @@ TCP確認の旧C入口mikomai_test_tcp_connection、文字列bridge分岐、Swif
 - ログ: `/tmp/mikomai-dispatch-*`。
 - **未完了**: 利用中の監視/履歴/計画/チャットの旧API、
   CLIの具象依存とポート/合成ルート、内部エラー型、Windows対応など計画の残り。
+
+
+### 履歴一覧・削除の型付きAPIと旧入口撤去（A1 / A3 / A5、部分実装）
+
+Query::AgentTasksはAgentTaskSummaryの配列を返す。状態はPending / Running /
+AwaitingApproval / AwaitingInput / Completed / Failed / Unknownのenum、件数はu64。
+Swiftの一覧JSONDecoderと文字列による状態判定を撤去し、元の日時順を維持する。
+一覧処理は対象Serviceを明示して正本を読み、暗黙のtask contextへ依存しない。
+
+単件・全件削除をDeleteAgentTask / DeleteAllAgentTasks commandに変更。
+不正UUIDは登録前にInvalidInputで拒否する。削除の完了・失敗をjournalに保存し、
+agent履歴だけを更新してscheduledタスクは保持する。agent集合の型が不正な場合は
+削除を失敗させ、元のデータを残す。Swiftは完了を待ってから再読込し、失敗時は
+行を消さず履歴画面にエラーを表示する。削除前に取得した古い非同期一覧が
+削除後の画面へ戻らないよう、更新世代を確認する。
+Rust旧list/delete/delete_allの3入口・bridge分岐とSwift互換関数を削除。
+
+- **合格**: workspace全targets check、app81 / CLI6試験（ignored7）。
+  型付き一覧・単件/全件削除、不正ID拒否、agent集合不正時のStorageエラーと
+  データ保持を検証。追加の失敗CommandもFailedとして保存され、別Engineから
+  読めることを確認。最初の異常終了は試験が内部collectionへ公開save_documentを
+  使っていたためで、内部fixture保存へ修正後に全試験を再実行。
+- **合格**: Swift app build、履歴表示・型付き履歴契約15試験。
+  Rustが専用DBへ保存した同一fixtureをSwift/C#で読込み、全7状態・日本語・
+  日時順・件数、単件削除、全件削除後も削除Commandの記録が残ることを確認。
+  履歴行は引き続き既存HistorySelectionRowを利用する。
+- **合格**: C#履歴fixtureと既存タスク/モデル/保存契約。
+- **合格**: 必須F220質問の実モデルJSONL453行を全行解析。連続seq・単一task ID・
+  内部llm_request/response・最終status0、Access/Trunkとそれぞれの資料出典、
+  内部指示の露出なしを確認。履歴一覧/削除はCLI質問だけでは通らず、上記契約で検証。
+- 履歴画面の実クリック・エラー表示の目視確認は未実施。
+  Markdown fallbackの既存回答品質問題も未解決。
+- ログ: `/tmp/mikomai-history-*`。
+- **未完了**: 履歴詳細と操作監査のJSON入口、監視/計画/チャットの残存旧API、
+  port/合成ルート・内部エラー型・Windows対応など再構築計画の残り。

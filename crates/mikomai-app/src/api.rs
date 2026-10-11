@@ -13,6 +13,10 @@ use tokio::sync::watch;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Command {
+    DeleteAgentTask {
+        task_id: String,
+    },
+    DeleteAllAgentTasks,
     ConfigureModel {
         configuration: crate::model::ModelConfiguration,
     },
@@ -239,6 +243,9 @@ impl Engine {
         query: crate::queries::Query,
     ) -> Result<crate::queries::QueryResponse, AppError> {
         match query {
+            crate::queries::Query::AgentTasks => crate::audit::agent_task_summaries(&self.service)
+                .map(|tasks| crate::queries::QueryResponse::AgentTasks { tasks })
+                .map_err(AppError::storage),
             crate::queries::Query::ModelStatus => crate::model::status(&self.service)
                 .map(|status| crate::queries::QueryResponse::ModelStatus { status })
                 .map_err(AppError::internal),
@@ -403,6 +410,15 @@ impl Engine {
         Ok(())
     }
     pub fn submit(self: &Arc<Self>, command: Command) -> Result<String, AppError> {
+        if let Command::DeleteAgentTask { task_id } = &command {
+            uuid::Uuid::parse_str(task_id).map_err(|_| {
+                AppError::new(
+                    crate::error::ErrorCode::InvalidInput,
+                    false,
+                    "invalid agent task id",
+                )
+            })?;
+        }
         if let Command::ConfigureModel { configuration } = &command {
             configuration.validate()?;
         }
@@ -595,6 +611,17 @@ impl Engine {
         let mut permit = Some(self.scheduler.acquire(&mut cancel).await?);
         self.event(id, TaskEventKind::Running, String::new())?;
         match command {
+            Command::DeleteAgentTask { task_id } => {
+                crate::audit::delete_agent_audit_for(
+                    &self.service,
+                    uuid::Uuid::parse_str(&task_id).map_err(|e| e.to_string())?,
+                )?;
+                Ok((TaskEventKind::Completed, String::new()))
+            }
+            Command::DeleteAllAgentTasks => {
+                crate::audit::delete_all_agent_audits_for(&self.service)?;
+                Ok((TaskEventKind::Completed, String::new()))
+            }
             Command::ConfigureModel { configuration } => {
                 let context = TaskContext::current().ok_or("task context missing")?;
                 let service = self.service.clone();

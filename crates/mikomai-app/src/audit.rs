@@ -69,23 +69,30 @@ pub(super) fn read_agent_audit(task_id: uuid::Uuid) -> Result<Option<PersistedAg
         .transpose()
         .map_err(|e| e.to_string())
 }
-pub(super) fn delete_agent_audit(task_id: uuid::Uuid) -> Result<(), String> {
-    shared_service().update_internal("tasks", |value| {
-        if let Some(records) = value
-            .get_mut("agent")
-            .and_then(serde_json::Value::as_object_mut)
-        {
-            records.remove(&task_id.to_string());
+pub(super) fn delete_agent_audit_for(
+    service: &crate::MikomaiService,
+    task_id: uuid::Uuid,
+) -> Result<(), String> {
+    service.update_internal("tasks", |value| {
+        if let Some(records) = value.get_mut("agent") {
+            records
+                .as_object_mut()
+                .ok_or("invalid agent audit schema")?
+                .remove(&task_id.to_string());
         }
         Ok(())
     })
 }
-pub(super) fn delete_all_agent_audits() -> Result<(), String> {
-    shared_service().update_internal("tasks", |value| {
-        value
-            .as_object_mut()
-            .ok_or("invalid tasks schema")?
-            .remove("agent");
+pub(super) fn delete_all_agent_audits_for(service: &crate::MikomaiService) -> Result<(), String> {
+    service.update_internal("tasks", |value| {
+        let tasks = value.as_object_mut().ok_or("invalid tasks schema")?;
+        if tasks
+            .get("agent")
+            .is_some_and(|records| !records.is_object())
+        {
+            return Err("invalid agent audit schema".into());
+        }
+        tasks.remove("agent");
         Ok(())
     })
 }
@@ -121,40 +128,59 @@ pub(super) fn persist_agent_audit(
     })
 }
 
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct AgentTaskSummary {
-    pub(super) task_id: uuid::Uuid,
-    pub(super) started_at: chrono::DateTime<chrono::Utc>,
-    pub(super) goal: String,
-    pub(super) last_event_at: chrono::DateTime<chrono::Utc>,
-    pub(super) event_count: usize,
-    pub(super) status: String,
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentTaskStatus {
+    Pending,
+    Running,
+    AwaitingApproval,
+    AwaitingInput,
+    Completed,
+    Failed,
+    Unknown,
 }
-
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentTaskSummary {
+    pub task_id: String,
+    pub started_at: String,
+    pub goal: String,
+    pub last_event_at: String,
+    pub event_count: u64,
+    pub status: AgentTaskStatus,
+}
 fn summarize_agent_audit(audit: &PersistedAgentAudit) -> AgentTaskSummary {
+    use mikomai_core::TaskStatus as S;
     let status = match audit.snapshot.status {
-        mikomai_core::TaskStatus::Pending => "pending",
-        mikomai_core::TaskStatus::Running => "running",
-        mikomai_core::TaskStatus::AwaitingApproval => "awaiting_approval",
-        mikomai_core::TaskStatus::AwaitingInput => "awaiting_input",
-        mikomai_core::TaskStatus::Completed => "completed",
-        mikomai_core::TaskStatus::Failed => "failed",
-        mikomai_core::TaskStatus::Unknown => "unknown",
-    }
-    .to_string();
+        S::Pending => AgentTaskStatus::Pending,
+        S::Running => AgentTaskStatus::Running,
+        S::AwaitingApproval => AgentTaskStatus::AwaitingApproval,
+        S::AwaitingInput => AgentTaskStatus::AwaitingInput,
+        S::Completed => AgentTaskStatus::Completed,
+        S::Failed => AgentTaskStatus::Failed,
+        S::Unknown => AgentTaskStatus::Unknown,
+    };
     AgentTaskSummary {
-        task_id: audit.snapshot.task.id,
-        started_at: audit.started_at,
+        task_id: audit.snapshot.task.id.to_string(),
+        started_at: audit.started_at.to_rfc3339(),
         goal: audit.snapshot.task.goal.clone(),
-        last_event_at: audit.last_event_at,
-        event_count: audit.events.len(),
+        last_event_at: audit.last_event_at.to_rfc3339(),
+        event_count: audit.events.len() as u64,
         status,
     }
 }
-
-pub(super) fn list_agent_audits() -> Result<Vec<PersistedAgentAudit>, String> {
-    let value = shared_service()
+pub(crate) fn agent_task_summaries(
+    service: &crate::MikomaiService,
+) -> Result<Vec<AgentTaskSummary>, String> {
+    Ok(list_agent_audits_for(service)?
+        .iter()
+        .map(summarize_agent_audit)
+        .collect())
+}
+pub(super) fn list_agent_audits_for(
+    service: &crate::MikomaiService,
+) -> Result<Vec<PersistedAgentAudit>, String> {
+    let value = service
         .load_document("tasks")?
         .unwrap_or(serde_json::json!({}));
     let mut audits: Vec<PersistedAgentAudit> = value
@@ -208,16 +234,6 @@ pub fn mikomai_operation_audit_list() -> MikomaiResult {
     }
 }
 
-pub fn mikomai_agent_task_list() -> MikomaiResult {
-    match list_agent_audits().and_then(|audits| {
-        let summaries = audits.iter().map(summarize_agent_audit).collect::<Vec<_>>();
-        serde_json::to_string(&summaries).map_err(|error| error.to_string())
-    }) {
-        Ok(value) => result(0, value),
-        Err(error) => error_result(error),
-    }
-}
-
 pub unsafe fn mikomai_agent_task_history(id: *const c_char) -> MikomaiResult {
     if id.is_null() {
         return error_result("agent task id must not be null".into());
@@ -243,27 +259,92 @@ pub unsafe fn mikomai_agent_task_history(id: *const c_char) -> MikomaiResult {
     }
 }
 
-pub unsafe fn mikomai_agent_task_delete(id: *const c_char) -> MikomaiResult {
-    if id.is_null() {
-        return error_result("agent task id must not be null".into());
+#[cfg(test)]
+mod typed_history_tests {
+    use super::*;
+    #[test]
+    #[ignore = "seeds isolated foreign-language history contracts"]
+    fn seed_foreign_history_contract() {
+        let root =
+            std::env::var("MIKOMAI_TEST_HISTORY_PATH").expect("isolated fixture DB required");
+        assert!(root.contains("mikomai-test-"));
+        let service = crate::MikomaiService::at(root);
+        let mut records = serde_json::Map::new();
+        for (index, status) in [
+            mikomai_core::TaskStatus::Pending,
+            mikomai_core::TaskStatus::Running,
+            mikomai_core::TaskStatus::AwaitingApproval,
+            mikomai_core::TaskStatus::AwaitingInput,
+            mikomai_core::TaskStatus::Completed,
+            mikomai_core::TaskStatus::Failed,
+            mikomai_core::TaskStatus::Unknown,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut snapshot = TaskSnapshot::new(format!("契約の履歴 {index}"));
+            snapshot.task.id = uuid::Uuid::from_u128(index as u128 + 1);
+            snapshot.status = status;
+            let timestamp =
+                chrono::DateTime::parse_from_rfc3339(&format!("2026-10-01T00:00:0{index}Z"))
+                    .unwrap()
+                    .to_utc();
+            let audit = PersistedAgentAudit {
+                snapshot,
+                events: vec![serde_json::json!({"event_type":"task_started"})],
+                started_at: timestamp,
+                last_event_at: timestamp,
+            };
+            records.insert(
+                audit.snapshot.task.id.to_string(),
+                serde_json::to_value(audit).unwrap(),
+            );
+        }
+        service
+            .save_internal(
+                "tasks",
+                &serde_json::json!({"agent":records,"scheduled":{}}),
+            )
+            .unwrap();
     }
-    let caught = std::panic::catch_unwind(|| {
-        let id = CStr::from_ptr(id)
-            .to_str()
-            .map_err(|error| error.to_string())?;
-        let id = uuid::Uuid::parse_str(id).map_err(|error| error.to_string())?;
-        delete_agent_audit(id)
-    });
-    match caught {
-        Ok(Ok(())) => result(0, "success".into()),
-        Ok(Err(error)) => error_result(error),
-        Err(_) => error_result("agent task deletion failed unexpectedly".into()),
-    }
-}
-
-pub fn mikomai_agent_task_delete_all() -> MikomaiResult {
-    match delete_all_agent_audits() {
-        Ok(()) => result(0, "success".into()),
-        Err(error) => error_result(error),
+    #[test]
+    fn malformed_history_is_storage_error_and_failed_deletion_preserves_document() {
+        let engine = crate::api::test_engine();
+        let bad = serde_json::json!({"agent":"invalid", "scheduled":{}});
+        engine.service.save_internal("tasks", &bad).unwrap();
+        assert_eq!(
+            engine
+                .query_request(crate::queries::Query::AgentTasks)
+                .err()
+                .unwrap()
+                .code,
+            crate::error::ErrorCode::Storage
+        );
+        assert!(delete_agent_audit_for(&engine.service, uuid::Uuid::new_v4()).is_err());
+        assert!(delete_all_agent_audits_for(&engine.service).is_err());
+        assert_eq!(engine.service.load_document("tasks").unwrap().unwrap(), bad);
+        let id = engine
+            .submit(crate::api::Command::DeleteAllAgentTasks)
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let snapshot = engine.query(&id).unwrap();
+            if snapshot.state.is_terminal() {
+                assert_eq!(snapshot.state, crate::api::TaskState::Failed);
+                assert!(snapshot.result.contains("invalid agent audit schema"));
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(
+            engine.service.load_document("tasks").unwrap().unwrap()["agent"],
+            "invalid"
+        );
+        let reader = crate::api::Engine::new(engine.service.clone());
+        assert_eq!(
+            reader.query(&id).unwrap().state,
+            crate::api::TaskState::Failed
+        );
     }
 }

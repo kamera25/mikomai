@@ -1,4 +1,5 @@
 //! Typed synchronous queries; no operation-name or JSON RPC envelope.
+pub use crate::audit::{AgentTaskStatus, AgentTaskSummary};
 use crate::error::{AppError, ErrorCode};
 pub use mikomai_core::DispatchMode;
 use serde::{Deserialize, Serialize};
@@ -57,6 +58,7 @@ pub enum HostResolution {
 }
 #[derive(Clone)]
 pub enum Query {
+    AgentTasks,
     Dispatch {
         message: String,
         device_names: Vec<String>,
@@ -138,6 +140,9 @@ pub enum Query {
     },
 }
 pub enum QueryResponse {
+    AgentTasks {
+        tasks: Vec<AgentTaskSummary>,
+    },
     Dispatch {
         mode: DispatchMode,
     },
@@ -215,6 +220,7 @@ pub(crate) fn evaluate(query: Query) -> Result<QueryResponse, AppError> {
     let package_error =
         |e: serde_json::Error| AppError::internal(format!("invalid packaged policy data: {e}"));
     Ok(match query {
+        Q::AgentTasks => return Err(AppError::internal("agent tasks query requires its Engine")),
         Q::Dispatch {
             message,
             device_names,

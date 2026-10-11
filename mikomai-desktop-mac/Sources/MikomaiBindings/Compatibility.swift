@@ -10,10 +10,7 @@ func event(kind:String,text:String,done:Bool) { text.withCString { p in if kind 
 }
 public func mikomai_result_free(_ value:MikomaiResult) { free(value.message) }
 private func invoke(_ op:String,_ args:[String],_ listener: LegacyListener? = nil)->MikomaiResult { let result=desktopService.legacyInvoke(op:op,args:args,listener:listener); return MikomaiResult(status:result.status,message:strdup(result.text)) }
-public func mikomai_agent_task_list()->MikomaiResult { invoke("mikomai_agent_task_list",[],nil) }
 public func mikomai_agent_task_history(_ id: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_agent_task_history",[id.map { String(cString:$0) } ?? ""],nil) }
-public func mikomai_agent_task_delete(_ id: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_agent_task_delete",[id.map { String(cString:$0) } ?? ""],nil) }
-public func mikomai_agent_task_delete_all()->MikomaiResult { invoke("mikomai_agent_task_delete_all",[],nil) }
 public func mikomai_watch_start(_ storage_path: UnsafePointer<CChar>?,_ notification_callback: MikomaiWatchNotificationCallback?,_ context: UnsafeMutableRawPointer?)->MikomaiResult { invoke("mikomai_watch_start",[storage_path.map { String(cString:$0) } ?? ""],CompatListener(notification_callback,context)) }
 public func mikomai_watch_stop()->MikomaiResult { invoke("mikomai_watch_stop",[],nil) }
 public func mikomai_watch_list()->MikomaiResult { invoke("mikomai_watch_list",[],nil) }

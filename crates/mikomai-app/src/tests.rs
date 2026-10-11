@@ -223,7 +223,7 @@ fn old_agent_events_are_rejected_while_native_audits_can_resume() {
         let resumed = crate::audit::resume_saved_agent_task(snapshot.task.id).unwrap();
         assert_ne!(resumed.task.id, snapshot.task.id);
         assert_eq!(resumed.evidence[0].content, "CPU usage 91%");
-        crate::audit::delete_agent_audit(snapshot.task.id).unwrap();
+        crate::audit::delete_agent_audit_for(&crate::shared_service(), snapshot.task.id).unwrap();
         restore_env("MIKOMAI_DATA_DIR", previous);
         std::fs::remove_dir_all(root).unwrap();
     })
@@ -234,7 +234,7 @@ fn agent_task_deletion_removes_single_and_all_audits() {
     let test_engine = crate::api::test_engine();
     test_engine.with_scope(|| {
         let _guard = TEST_ENV_LOCK.lock().unwrap();
-        crate::audit::delete_all_agent_audits().unwrap();
+        crate::audit::delete_all_agent_audits_for(&crate::shared_service()).unwrap();
         let root = std::env::temp_dir().join(format!("mikomai-agent-del-{}", uuid::Uuid::new_v4()));
         let previous = std::env::var_os("MIKOMAI_DATA_DIR");
         std::env::set_var("MIKOMAI_DATA_DIR", &root);
@@ -251,24 +251,29 @@ fn agent_task_deletion_removes_single_and_all_audits() {
         crate::audit::persist_agent_audit(&snap2, serde_json::json!({"event_type":"task_started"}))
             .unwrap();
 
-        assert_eq!(crate::audit::list_agent_audits().unwrap().len(), 2);
+        assert_eq!(crate::audit::list_agent_audits_for(&crate::shared_service()).unwrap().len(), 2);
 
-        // Delete single task
-        let c_id1 = CString::new(id1.to_string()).unwrap();
-        let res = unsafe { crate::audit::mikomai_agent_task_delete(c_id1.as_ptr()) };
-        assert_eq!(res.status, 0);
-        unsafe { crate::bridge::mikomai_result_free(res) };
-
-        let listed = crate::audit::list_agent_audits().unwrap();
+        let wait = |command| {
+            let id = test_engine.submit(command).unwrap();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                let task = test_engine.query(&id).unwrap();
+                if task.state.is_terminal() { assert_eq!(task.state, crate::api::TaskState::Completed); break; }
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        assert_eq!(test_engine.submit(crate::api::Command::DeleteAgentTask { task_id: "bad-id".into() }).unwrap_err().code, crate::error::ErrorCode::InvalidInput);
+        let crate::queries::QueryResponse::AgentTasks { tasks } = test_engine.query_request(crate::queries::Query::AgentTasks).unwrap() else { panic!("wrong query response") };
+        assert_eq!(tasks.len(), 2);
+        assert!(tasks.iter().all(|t| t.status == crate::queries::AgentTaskStatus::Pending && t.event_count == 1));
+        wait(crate::api::Command::DeleteAgentTask { task_id: id1.to_string() });
+        let listed = crate::audit::list_agent_audits_for(&crate::shared_service()).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].snapshot.task.id, id2);
 
-        // Delete all tasks
-        let res_all = crate::audit::mikomai_agent_task_delete_all();
-        assert_eq!(res_all.status, 0);
-        unsafe { crate::bridge::mikomai_result_free(res_all) };
-
-        assert_eq!(crate::audit::list_agent_audits().unwrap().len(), 0);
+        wait(crate::api::Command::DeleteAllAgentTasks);
+        assert_eq!(crate::audit::list_agent_audits_for(&crate::shared_service()).unwrap().len(), 0);
 
         if let Some(previous) = previous {
             std::env::set_var("MIKOMAI_DATA_DIR", previous);

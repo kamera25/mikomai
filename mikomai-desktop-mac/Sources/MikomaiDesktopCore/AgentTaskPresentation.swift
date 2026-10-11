@@ -1,16 +1,17 @@
 import Foundation
+import MikomaiBindings
 
 /// Agent task list row sent by the native FFI layer.
-public struct NativeAgentTask: Decodable, Identifiable, Equatable, Sendable {
+public struct NativeAgentTask: Identifiable, Equatable, Sendable {
     public var taskId: String
     public var goal: String
-    public var status: String
+    public var status: AgentTaskStatus
     public var startedAt: String
     public var lastEventAt: String
-    public var eventCount: Int
+    public var eventCount: UInt64
     public var id: String { taskId }
 
-    public init(taskId: String, goal: String, status: String, startedAt: String, lastEventAt: String, eventCount: Int) {
+    public init(taskId: String, goal: String, status: AgentTaskStatus, startedAt: String, lastEventAt: String, eventCount: UInt64) {
         self.taskId = taskId
         self.goal = goal
         self.status = status
@@ -18,6 +19,11 @@ public struct NativeAgentTask: Decodable, Identifiable, Equatable, Sendable {
         self.lastEventAt = lastEventAt
         self.eventCount = eventCount
     }
+    public init(record: AgentTaskSummary) {
+        self.init(taskId: record.taskId, goal: record.goal, status: record.status,
+            startedAt: record.startedAt, lastEventAt: record.lastEventAt, eventCount: record.eventCount)
+    }
+
 }
 
 /// A bounded result shown in the conversation sidebar after a native tool call.
@@ -465,6 +471,18 @@ public enum AgentTaskHistoryIcon: Equatable, Sendable {
     case completed
     case failed
     case unknown
+
+    public init(status: AgentTaskStatus) {
+        switch status {
+        case .pending: self = .pending
+        case .running: self = .running
+        case .awaitingApproval: self = .awaitingApproval
+        case .awaitingInput: self = .awaitingInput
+        case .completed: self = .completed
+        case .failed: self = .failed
+        case .unknown: self = .unknown
+        }
+    }
 
     public init(status: String) {
         let normalized = status.lowercased().filter(\.isLetter)

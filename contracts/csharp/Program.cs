@@ -16,6 +16,27 @@ static class Program {
         foreach (var (message, expected) in new[] { ("F220のVLAN設定方法を教えて", DispatchMode.Worker), ("router-aの現在状態", DispatchMode.Agent), ("trace 8.8.8.8", DispatchMode.FastRouter) }) {
             if (service.Query(new Query.Dispatch(message, new[] { "router-a", "192.0.2.1" })) is not QueryResponse.Dispatch dispatch || dispatch.Mode != expected) throw new Exception("dispatch query mismatch");
         }
+        if (Environment.GetEnvironmentVariable("MIKOMAI_TEST_HISTORY_CONTRACT") == "1") {
+            var tasks = (service.Query(new Query.AgentTasks()) as QueryResponse.AgentTasks)?.Tasks ?? throw new Exception("Wrong history response");
+            var statuses = new[] { AgentTaskStatus.Unknown, AgentTaskStatus.Failed, AgentTaskStatus.Completed, AgentTaskStatus.AwaitingInput, AgentTaskStatus.AwaitingApproval, AgentTaskStatus.Running, AgentTaskStatus.Pending };
+            if (tasks.Length != 7 || !tasks.Select(t => t.Status).SequenceEqual(statuses) || tasks.Any(t => t.EventCount != 1 || !t.Goal.StartsWith("契約の履歴"))) throw new Exception("typed history mismatch");
+            try { service.Submit(new Command.DeleteAgentTask("bad-id")); throw new Exception("invalid history ID accepted"); }
+            catch (AppException.Failure error) when (error.code == ErrorCode.InvalidInput && !error.retryable) { }
+            string WaitDeletion(Command command) {
+                var id = service.Submit(command); var deadline = DateTime.UtcNow.AddSeconds(10);
+                while (true) {
+                    var snapshot = service.TaskSnapshot(id);
+                    if (snapshot.State == TaskState.Completed) return id;
+                    if (snapshot.State == TaskState.Failed || DateTime.UtcNow > deadline) throw new Exception("history deletion failed: " + snapshot.Result);
+                    Thread.Sleep(5);
+                }
+            }
+            var deletion = WaitDeletion(new Command.DeleteAgentTask(tasks[0].TaskId));
+            if (service.Query(new Query.AgentTasks()) is not QueryResponse.AgentTasks remaining || !remaining.Tasks.Select(t => t.TaskId).SequenceEqual(tasks.Skip(1).Select(t => t.TaskId))) throw new Exception("single deletion mismatch");
+            var all = WaitDeletion(new Command.DeleteAllAgentTasks());
+            using var reader = new MikomaiService();
+            if (reader.Query(new Query.AgentTasks()) is not QueryResponse.AgentTasks empty || empty.Tasks.Length != 0 || reader.TaskSnapshot(deletion).State != TaskState.Completed || reader.TaskSnapshot(all).State != TaskState.Completed) throw new Exception("history deletion removed scheduled task journal");
+        }
         var listener = new Listener(); service.Subscribe(listener);
         if (service.Query(new Query.ModelPresets()) is not QueryResponse.ModelPresets presets || !presets.Presets.Any(p => p.Id == "gemma-4-e4b-ud" && p.MmprojFilename == "mmproj-F16.gguf")) throw new Exception("model catalog query mismatch");
         if (service.Query(new Query.DeviceCatalog()) is not QueryResponse.DeviceCatalog catalog || !catalog.Catalog.DeviceTypes.Contains("cisco_ios")) throw new Exception("device catalog query mismatch");

@@ -60,10 +60,7 @@ pub fn invoke(
                 Some(crate::native_execution::plan_callback),
                 context,
             ),
-            "mikomai_agent_task_list" => crate::mikomai_agent_task_list(),
             "mikomai_agent_task_history" => crate::mikomai_agent_task_history(p(0)),
-            "mikomai_agent_task_delete" => crate::mikomai_agent_task_delete(p(0)),
-            "mikomai_agent_task_delete_all" => crate::mikomai_agent_task_delete_all(),
             "mikomai_watch_start" => crate::mikomai_watch_start(
                 p(0),
                 Some(crate::native_execution::tool_callback),
