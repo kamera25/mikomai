@@ -1,30 +1,6 @@
-//! Device metadata import and TCP connectivity checks.
+//! TCP connectivity checks and credential-redacted device reports.
 use crate::bridge::{error_result, result, MikomaiResult};
-use mikomai_adapters::device::JsonDeviceRegistry;
 use std::ffi::{c_char, CStr};
-use std::path::PathBuf;
-
-pub unsafe fn mikomai_device_registry_read(path: *const c_char) -> MikomaiResult {
-    if path.is_null() {
-        return error_result("device registry path must not be null".into());
-    }
-    let caught = std::panic::catch_unwind(|| {
-        let path = PathBuf::from(CStr::from_ptr(path).to_str().map_err(|e| e.to_string())?);
-        let metadata = std::fs::metadata(&path)
-            .map_err(|e| format!("failed to read device registry metadata: {e}"))?;
-        if metadata.len() > 2 * 1024 * 1024 {
-            return Err("機器情報ファイルは2 MiB以下にしてください。".to_string());
-        }
-        let devices = JsonDeviceRegistry::at(path).list()?;
-        serde_json::to_string(&devices)
-            .map_err(|e| format!("failed to encode device metadata: {e}"))
-    });
-    match caught {
-        Ok(Ok(value)) => result(0, value),
-        Ok(Err(error)) => error_result(error),
-        Err(_) => error_result("device registry import failed unexpectedly".into()),
-    }
-}
 
 /// Tests TCP connectivity to a host and port with timeout in milliseconds.
 pub unsafe fn mikomai_test_tcp_connection(

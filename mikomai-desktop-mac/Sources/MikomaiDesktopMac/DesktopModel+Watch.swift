@@ -28,7 +28,7 @@ extension DesktopModel {
             }
         }
         let context = Unmanaged.passRetained(box).toOpaque()
-        let response = destination.path.withCString { mikomai_watch_start($0, nil, watchNotificationBridge, context) }
+        let response = destination.path.withCString { mikomai_watch_start($0, watchNotificationBridge, context) }
         defer { mikomai_result_free(response) }
         if response.status == 0 {
             watchCallbackBox = box

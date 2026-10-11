@@ -136,58 +136,6 @@ pub unsafe fn mikomai_assistant_chat_streaming(
     }
 }
 
-/// Runs the same local knowledge chat flow as `mikomai-cli chat`.
-/// `message` must point to a valid, NUL-terminated UTF-8 string.
-pub unsafe fn mikomai_chat(message: *const c_char) -> MikomaiResult {
-    if message.is_null() {
-        return error_result("chat message must not be null".into());
-    }
-
-    let caught = std::panic::catch_unwind(|| {
-        let goal = CStr::from_ptr(message)
-            .to_str()
-            .map_err(|error| error.to_string())?;
-        chat(goal)
-    });
-
-    match caught {
-        Ok(Ok(answer)) => result(0, answer),
-        Ok(Err(error)) => error_result(error),
-        Err(_) => error_result("mikomai chat failed unexpectedly".into()),
-    }
-}
-
-/// Runs local knowledge chat using explicitly selected document and index directories.
-/// The two directory arguments must be valid, NUL-terminated UTF-8 strings.
-pub unsafe fn mikomai_chat_with_paths(
-    message: *const c_char,
-    documents_dir: *const c_char,
-    knowledge_dir: *const c_char,
-) -> MikomaiResult {
-    if message.is_null() || documents_dir.is_null() || knowledge_dir.is_null() {
-        return error_result("chat message and directories must not be null".into());
-    }
-
-    let caught = std::panic::catch_unwind(|| {
-        let goal = CStr::from_ptr(message)
-            .to_str()
-            .map_err(|error| error.to_string())?;
-        let documents = CStr::from_ptr(documents_dir)
-            .to_str()
-            .map_err(|error| error.to_string())?;
-        let knowledge = CStr::from_ptr(knowledge_dir)
-            .to_str()
-            .map_err(|error| error.to_string())?;
-        chat_with_paths(goal, PathBuf::from(documents), PathBuf::from(knowledge))
-    });
-
-    match caught {
-        Ok(Ok(answer)) => result(0, answer),
-        Ok(Err(error)) => error_result(error),
-        Err(_) => error_result("mikomai chat failed unexpectedly".into()),
-    }
-}
-
 /// Rust-facing entry points used by the standalone CLI. They intentionally use
 /// the same process-local model and chat implementation as the Swift C ABI.
 pub fn load_local_model(path: &str) -> Result<(), String> {
@@ -266,16 +214,6 @@ fn local_model_chat_impl(
         )
     };
     consume_result(response)
-}
-
-pub(super) fn chat(goal: &str) -> Result<String, String> {
-    let knowledge_root = std::env::var_os("MIKOMAI_KNOWLEDGE_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("mikomai-knowledge"));
-    let documents = std::env::var_os("MIKOMAI_DOCS_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("nw-docs"));
-    chat_with_paths(goal, documents, knowledge_root)
 }
 
 pub(super) fn chat_with_paths(

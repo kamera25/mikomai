@@ -1,7 +1,6 @@
 //! Model selection, inference parameters and Vision configuration.
 use crate::bridge::{error_result, result, MikomaiResult};
 use crate::llm_runtime;
-use crate::llm_runtime::infer;
 use crate::runtime_support::expand_tilde;
 use std::ffi::{c_char, CStr};
 use std::path::Path;
@@ -71,23 +70,6 @@ pub unsafe fn mikomai_model_select_backend(name: *const c_char) -> MikomaiResult
 pub unsafe fn mikomai_model_cancel() -> MikomaiResult {
     llm_runtime::cancel();
     result(0, "生成を停止しています".into())
-}
-
-/// Reads only non-secret device metadata from a selected Tauri connections.json file.
-pub unsafe fn mikomai_model_chat(prompt: *const c_char) -> MikomaiResult {
-    if prompt.is_null() {
-        return error_result("chat prompt must not be null".into());
-    }
-    let caught = std::panic::catch_unwind(|| {
-        let prompt = CStr::from_ptr(prompt).to_str().map_err(|e| e.to_string())?;
-
-        infer(prompt)
-    });
-    match caught {
-        Ok(Ok(answer)) => result(0, answer),
-        Ok(Err(error)) => error_result(error),
-        Err(_) => error_result("model inference failed unexpectedly".into()),
-    }
 }
 
 pub unsafe fn mikomai_configure_vision(

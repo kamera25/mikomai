@@ -1,9 +1,9 @@
 //! Operation plan approval, execution claims and approved writes.
+use crate::attachment_upload;
 use crate::audit::audit_operation;
-use crate::bridge::{error_result, mikomai_result_free, result, MikomaiResult};
+use crate::bridge::{error_result, result, MikomaiResult};
 use crate::device::strip_model_credentials;
 use crate::service::shared_service;
-use crate::{attachment_upload, operation_worker};
 use mikomai_core::domain::{ChangePlanner, OperationGate, OperationPlan};
 use std::collections::HashMap;
 use std::ffi::{c_char, CStr};
@@ -457,104 +457,7 @@ pub unsafe fn mikomai_operation_plan_finish(id: *const c_char, succeeded: i32) -
     }
 }
 
-/// Synchronous compatibility entry point. The operation itself always runs on
-/// the application runtime; native UI callers should use the async entry point.
-pub unsafe fn mikomai_operation_execute_approved(
-    id: *const c_char,
-    hash: *const c_char,
-    credentials_json: *const c_char,
-) -> MikomaiResult {
-    let caught = std::panic::catch_unwind(|| {
-        let (id, hash, credentials) = owned_operation_inputs(id, hash, credentials_json)?;
-        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-        operation_worker::submit(
-            execute_approved_operation(id, hash, credentials),
-            move |output| {
-                let _ = sender.send(output);
-            },
-        )?;
-        receiver
-            .recv()
-            .map_err(|_| "operation worker disconnected".to_string())?
-    });
-    operation_execution_result(caught)
-}
-
-pub type MikomaiOperationCompletionCallback =
-    unsafe extern "C" fn(status: i32, output: *const c_char, context: *mut std::ffi::c_void);
-
-/// Copies inputs, queues execution, and returns without waiting for network I/O.
-/// On successful submission the callback fires exactly once on the worker. Its
-/// output pointer is borrowed for the duration of the callback. On submission
-/// failure no callback fires, so the caller retains ownership of its context.
-pub unsafe fn mikomai_operation_execute_approved_async(
-    id: *const c_char,
-    hash: *const c_char,
-    credentials_json: *const c_char,
-    callback: Option<MikomaiOperationCompletionCallback>,
-    context: *mut std::ffi::c_void,
-) -> MikomaiResult {
-    let caught = std::panic::catch_unwind(|| {
-        let callback =
-            callback.ok_or_else(|| "operation completion callback is required".to_string())?;
-        let (id, hash, credentials) = owned_operation_inputs(id, hash, credentials_json)?;
-        let context = context as usize;
-        operation_worker::submit(
-            execute_approved_operation(id, hash, credentials),
-            move |output| {
-                let response = match output {
-                    Ok(text) => result(0, text),
-                    Err(error) => error_result(error),
-                };
-                callback(
-                    response.status,
-                    response.message,
-                    context as *mut std::ffi::c_void,
-                );
-                mikomai_result_free(response);
-            },
-        )?;
-        Ok("approved operation queued".to_string())
-    });
-    operation_execution_result(caught)
-}
-
-unsafe fn owned_operation_inputs(
-    id: *const c_char,
-    hash: *const c_char,
-    credentials: *const c_char,
-) -> Result<(String, String, String), String> {
-    if id.is_null() || hash.is_null() || credentials.is_null() {
-        return Err("operation id, hash, and credential payload are required".into());
-    }
-    Ok((
-        CStr::from_ptr(id)
-            .to_str()
-            .map_err(|e| e.to_string())?
-            .to_owned(),
-        CStr::from_ptr(hash)
-            .to_str()
-            .map_err(|e| e.to_string())?
-            .to_owned(),
-        CStr::from_ptr(credentials)
-            .to_str()
-            .map_err(|e| e.to_string())?
-            .to_owned(),
-    ))
-}
-
-fn operation_execution_result(
-    caught: std::thread::Result<Result<String, String>>,
-) -> MikomaiResult {
-    match caught {
-        Ok(Ok(output)) => result(0, output),
-        Ok(Err(error)) => error_result(error),
-        Err(_) => error_result("approved operation failed unexpectedly".into()),
-    }
-}
-
-// Authorization and the persisted execution claim stay in this common path so
-// async and legacy callers cannot bypass the gate or execute the same plan twice.
+// Authorization and the persisted execution claim are shared by native execution.
 pub(super) async fn execute_approved_operation(
     id: String,
     hash: String,

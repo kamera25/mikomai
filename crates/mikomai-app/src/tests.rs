@@ -1794,59 +1794,7 @@ fn assistant_chat_proceeds_to_model_when_docs_missing() {
 }
 
 #[test]
-fn device_registry_import_returns_metadata_without_secrets() {
-    let test_engine = crate::api::test_engine();
-    test_engine.with_scope(|| {
-
-    let unique = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock should be after the Unix epoch")
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!("mikomai-device-registry-{unique}.json"));
-    let original = r#"[{"id":"connection-123","hostname":"router-1","ip":"192.0.2.1","port":"2222","type":"SSH","deviceType":"F220","password":"plaintext-secret","enablePassword":"enable-secret","passphrase":"key-secret"}]"#;
-    fs::write(&path, original).expect("write device registry fixture");
-    let path_arg = CString::new(path.to_string_lossy().as_bytes()).unwrap();
-    let response = unsafe { mikomai_device_registry_read(path_arg.as_ptr()) };
-    assert_eq!(response.status, 0);
-    let json = unsafe { CStr::from_ptr(response.message).to_string_lossy() };
-    assert!(json.contains("router-1"));
-    assert!(json.contains("connection-123"));
-    assert!(json.contains("192.0.2.1"));
-    assert!(json.contains("2222"));
-    assert!(json.contains("F220"));
-    assert!(!json.contains("plaintext-secret"));
-    assert!(!json.contains("enable-secret"));
-    assert!(!json.contains("key-secret"));
-    assert_eq!(fs::read_to_string(&path).unwrap(), original);
-    unsafe { mikomai_result_free(response) };
-    fs::remove_file(path).ok();
-
-        })
-}
-
-#[test]
-fn device_registry_import_rejects_oversized_files() {
-    let test_engine = crate::api::test_engine();
-    test_engine.with_scope(|| {
-        let unique = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("clock should be after the Unix epoch")
-            .as_nanos();
-        let path =
-            std::env::temp_dir().join(format!("mikomai-device-registry-large-{unique}.json"));
-        fs::write(&path, vec![b' '; 2 * 1024 * 1024 + 1]).expect("write large fixture");
-        let path_arg = CString::new(path.to_string_lossy().as_bytes()).unwrap();
-        let response = unsafe { mikomai_device_registry_read(path_arg.as_ptr()) };
-        assert_eq!(response.status, 1);
-        let error = unsafe { CStr::from_ptr(response.message).to_string_lossy() };
-        assert!(error.contains("2 MiB"));
-        unsafe { mikomai_result_free(response) };
-        fs::remove_file(path).ok();
-    })
-}
-
-#[test]
-fn c_abi_reports_errors_answers_from_local_documents_and_frees_results() {
+fn knowledge_chat_reports_errors_and_uses_selected_documents() {
     let test_engine = crate::api::test_engine();
     test_engine.with_scope(|| {
 
@@ -1864,80 +1812,14 @@ fn c_abi_reports_errors_answers_from_local_documents_and_frees_results() {
     )
     .expect("write temporary knowledge document");
 
-    let old_docs = std::env::var_os("MIKOMAI_DOCS_DIR");
-    let old_index = std::env::var_os("MIKOMAI_KNOWLEDGE_DIR");
-    std::env::set_var("MIKOMAI_DOCS_DIR", &docs);
-    std::env::set_var("MIKOMAI_KNOWLEDGE_DIR", &index);
-
-    unsafe {
-        let null_result = mikomai_chat(std::ptr::null());
-        assert_eq!(null_result.status, 1);
-        assert!(CStr::from_ptr(null_result.message)
-            .to_string_lossy()
-            .contains("must not be null"));
-        mikomai_result_free(null_result);
-
-        let empty = CString::new("").unwrap();
-        let empty_result = mikomai_chat(empty.as_ptr());
-        assert_eq!(empty_result.status, 1);
-        assert!(CStr::from_ptr(empty_result.message)
-            .to_string_lossy()
-            .contains("chat message is required"));
-        mikomai_result_free(empty_result);
-
-        let question = CString::new("F220 VLAN").unwrap();
-        let answer = mikomai_chat(question.as_ptr());
-        assert_eq!(
-            answer.status,
-            0,
-            "{}",
-            CStr::from_ptr(answer.message).to_string_lossy()
-        );
-        assert!(CStr::from_ptr(answer.message)
-            .to_string_lossy()
-            .contains("NATIVE-FFI-ANSWER-7319"));
-        mikomai_result_free(answer);
-
-        let empty_docs = root.join("empty-docs");
-        let empty_index = root.join("empty-index");
-        fs::create_dir_all(&empty_docs).expect("create unrelated docs directory");
-        std::env::set_var("MIKOMAI_DOCS_DIR", &empty_docs);
-        std::env::set_var("MIKOMAI_KNOWLEDGE_DIR", &empty_index);
-        let configured = mikomai_chat_with_paths(
-            question.as_ptr(),
-            CString::new(docs.to_string_lossy().as_bytes())
-                .unwrap()
-                .as_ptr(),
-            CString::new(index.to_string_lossy().as_bytes())
-                .unwrap()
-                .as_ptr(),
-        );
-        assert_eq!(configured.status, 0);
-        assert!(CStr::from_ptr(configured.message)
-            .to_string_lossy()
-            .contains("NATIVE-FFI-ANSWER-7319"));
-        mikomai_result_free(configured);
-        std::env::set_var("MIKOMAI_DOCS_DIR", &docs);
-        std::env::set_var("MIKOMAI_KNOWLEDGE_DIR", &index);
-
-        let missing_docs =
-            CString::new(root.join("missing-docs").to_string_lossy().as_bytes()).unwrap();
-        let configured_missing = mikomai_chat_with_paths(
-            question.as_ptr(),
-            missing_docs.as_ptr(),
-            CString::new(index.to_string_lossy().as_bytes())
-                .unwrap()
-                .as_ptr(),
-        );
-        assert_eq!(configured_missing.status, 1);
-        assert!(CStr::from_ptr(configured_missing.message)
-            .to_string_lossy()
-            .contains("documents directory is missing"));
-        mikomai_result_free(configured_missing);
-    }
-
-    restore_env("MIKOMAI_DOCS_DIR", old_docs);
-    restore_env("MIKOMAI_KNOWLEDGE_DIR", old_index);
+    let query = "F220 VLAN";
+    assert!(crate::chat::chat_with_paths("", docs.clone(), index.clone())
+        .unwrap_err().contains("chat message is required"));
+    let answer = crate::chat::chat_with_paths(query, docs.clone(), index.clone()).unwrap();
+    assert!(answer.contains("NATIVE-FFI-ANSWER-7319"));
+    let missing = crate::chat::chat_with_paths(query, root.join("missing-docs"), index)
+        .unwrap_err();
+    assert!(missing.contains("documents directory is missing"));
     fs::remove_dir_all(root).expect("remove temporary FFI test data");
 
         })
@@ -2183,8 +2065,8 @@ fn async_approved_ftp_operation_transfers_on_worker_without_blocking_and_rejects
 
 fn async_upload_worker(ftp: bool) {
     use super::{
-        mikomai_operation_execute_approved_async, mikomai_operation_plan_approve,
-        mikomai_operation_plan_begin, mikomai_operation_plan_create_generic,
+        mikomai_operation_plan_approve, mikomai_operation_plan_begin,
+        mikomai_operation_plan_create_generic,
     };
     use std::sync::{
         atomic::{AtomicUsize, Ordering},
@@ -2202,37 +2084,39 @@ fn async_upload_worker(ftp: bool) {
         tx: mpsc::Sender<(i32, String, String)>,
         calls: AtomicUsize,
     }
-    unsafe extern "C" fn completed(
-        status: i32,
-        output: *const std::ffi::c_char,
-        context: *mut std::ffi::c_void,
-    ) {
-        let state = &*(context as *const Completion);
-        state.calls.fetch_add(1, Ordering::SeqCst);
-        let _ = state.tx.send((
-            status,
-            CStr::from_ptr(output).to_string_lossy().into_owned(),
-            std::thread::current().name().unwrap_or("").to_owned(),
-        ));
-    }
     let submit = |id: &CString, hash: &CString| {
         let (tx, rx) = mpsc::channel();
         let state = Arc::new(Completion {
             tx,
             calls: AtomicUsize::new(0),
         });
-        let credentials = CString::new(r#"{"password":"worker-secret"}"#).unwrap();
-        let res = unsafe {
-            mikomai_operation_execute_approved_async(
-                id.as_ptr(),
-                hash.as_ptr(),
-                credentials.as_ptr(),
-                Some(completed),
-                Arc::as_ptr(&state) as *mut std::ffi::c_void,
-            )
-        };
-        assert_eq!(res.status, 0);
-        unsafe { mikomai_result_free(res) };
+        let service = crate::shared_service();
+        let runtime = service.runtime().unwrap();
+        let context = crate::api::TaskContext::current().unwrap();
+        let job = runtime.spawn(context.clone().scope(
+            crate::operations::execute_approved_operation(
+                id.to_str().unwrap().to_owned(),
+                hash.to_str().unwrap().to_owned(),
+                r#"{"password":"worker-secret"}"#.to_owned(),
+            ),
+        ));
+        let completion = state.clone();
+        runtime.spawn(context.scope(async move {
+            let output = job.await.expect("approved operation task panicked");
+            let (status, text) = match output {
+                Ok(text) => (0, text),
+                Err(error) => (1, error),
+            };
+            completion.calls.fetch_add(1, Ordering::SeqCst);
+            completion
+                .tx
+                .send((
+                    status,
+                    text,
+                    std::thread::current().name().unwrap_or("").to_owned(),
+                ))
+                .unwrap();
+        }));
         (state, rx)
     };
     const UPLOAD: &[u8] = b"\x89PNG\r\n\x1a\n\x00\xffbinary-image";

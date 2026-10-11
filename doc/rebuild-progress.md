@@ -377,3 +377,35 @@ native tool実行も同じportを使う。exit code/stdout/stderr/command/succee
 - ログ: `/tmp/mikomai-host-*`。実経路は`route-integration-typed.log`。
 - **未完了**: WindowsのHostNetworkPort、Ping/Trace/TCP/interface/serialの集約、
   platform crate・合成ルートへの移動、PathsPort。C3全体は未完了。
+
+### 未使用レガシー実装の撤去（利用元調査に基づく削除）
+
+現在の製品・CLI・現行ワーカーから参照されない試作アダプターを撤去。
+FileAuditLog、JSONファイルRepository/GraphStore、DeviceAdapter/JsonDeviceRegistry、
+PythonAdapter、StaticSearch、試作Reporter/Memory、未使用Inference wrapperと
+EchoPlanner/RecordingHistoryを削除した。利用中のSurrealDB保存、WorkerClient、
+FnInference、CLIのRepository/Reporterは維持する。
+旧netmiko_wrapper.pyと専用spec/testを削除し、資料を現行device-workerへ更新。
+CLIの未使用crate_boundaryライブラリも撤去。
+
+未使用Swift互換関数12個とcallback型、旧JSON機器インポート、未使用model_chat、
+旧chat/chat_with_paths C入口と既定パスhelper、承認済み操作の同期/非同期C入口と
+専用operation_workerを撤去。文字列bridgeの利用元がない8分岐と到達不能な
+重複execute分岐を削除した。監視の無視されていたSwift tool callback引数も撤去。
+FTP/TFTP実転送・非同期実行・二重実行拒否の検証は現行の共通処理で維持し、
+資料検索の検証も旧C入口から共通処理へ変更した。
+
+- **合格**: workspace全targets check、Rust281試験
+  （core152 / adapters47 / app76 / CLI6、ignored9）。最終chat入口削除後も
+  app76試験を再実行して合格。
+- **合格**: Swiftアプリbuild、実測route/NDPと入力拒否3試験。
+  専用DBでTaskContractと正本保存2試験も実行して合格。
+  別プロセス再読込試験は今回の範囲では未実行。
+- **合格**: C#現行契約、配布済み現行device-workerの
+  config_validate/config_convert/nwdiag_render。
+- **CLI形式合格 / 回答品質不合格**: 必須F220質問7行を全行JSON解析し、
+  連続seq、内部agent_event、最終status0・本文ありを確認。
+  モデル未設定のMarkdown fallbackが内部指示や対象外資料を出す既存問題は残る。
+- ログ: `/tmp/mikomai-unused-*`。
+- **未完了**: 利用中の旧API/互換bridgeの型付き移行、残りの再構築計画。
+  この削除だけでA1や計画全体を完了とはしない。

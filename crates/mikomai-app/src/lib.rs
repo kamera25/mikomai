@@ -23,7 +23,6 @@ mod model;
 pub mod native_execution;
 pub mod native_features;
 mod native_query;
-mod operation_worker;
 mod operations;
 pub mod owned_bridge;
 mod runtime_support;
@@ -43,22 +42,18 @@ pub use bridge::{
 };
 pub use chat::{
     load_local_model, local_model_chat, local_model_chat_with_callback, mikomai_assistant_chat,
-    mikomai_assistant_chat_streaming, mikomai_assistant_chat_with_attachments, mikomai_chat,
-    mikomai_chat_with_paths,
+    mikomai_assistant_chat_streaming, mikomai_assistant_chat_with_attachments,
 };
-pub use device::{
-    mikomai_device_registry_read, mikomai_test_tcp_connection, test_tcp_connection_core,
-};
+pub use device::{mikomai_test_tcp_connection, test_tcp_connection_core};
 pub use model::{
-    mikomai_configure_vision, mikomai_model_cancel, mikomai_model_chat, mikomai_model_load,
+    mikomai_configure_vision, mikomai_model_cancel, mikomai_model_load,
     mikomai_model_select_backend, mikomai_model_status, mikomai_set_inference_params,
 };
 pub use native_query::mikomai_native_query;
 pub use operations::{
-    mikomai_operation_execute_approved, mikomai_operation_execute_approved_async,
     mikomai_operation_plan_approve, mikomai_operation_plan_begin, mikomai_operation_plan_create,
     mikomai_operation_plan_create_generic, mikomai_operation_plan_finish,
-    mikomai_operation_plan_get, MikomaiOperationCompletionCallback,
+    mikomai_operation_plan_get,
 };
 use service::shared_service;
 pub use service::MikomaiService;

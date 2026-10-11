@@ -84,17 +84,11 @@ pub fn invoke(
             "mikomai_watch_disable" => crate::mikomai_watch_disable(p(0)),
             "mikomai_watch_delete" => crate::mikomai_watch_delete(p(0)),
             "mikomai_watch_run_now" => crate::mikomai_watch_run_now(p(0)),
-            "mikomai_chat" => crate::mikomai_chat(p(0)),
-            "mikomai_chat_with_paths" => crate::mikomai_chat_with_paths(p(0), p(1), p(2)),
             "mikomai_model_load" => crate::mikomai_model_load(p(0)),
             "mikomai_model_status" => crate::mikomai_model_status(),
             "mikomai_model_select_backend" => crate::mikomai_model_select_backend(p(0)),
             "mikomai_model_cancel" => crate::mikomai_model_cancel(),
             "mikomai_configure_vision" => crate::mikomai_configure_vision(n(0) as i32, p(1)),
-            "mikomai_assistant_chat" => crate::mikomai_assistant_chat(p(0), p(1), p(2), p(3)),
-            "mikomai_assistant_chat_with_attachments" => {
-                crate::mikomai_assistant_chat_with_attachments(p(0), p(1), p(2), p(3), p(4))
-            }
             "mikomai_assistant_chat_streaming" => crate::mikomai_assistant_chat_streaming(
                 p(0),
                 p(1),
@@ -113,22 +107,9 @@ pub fn invoke(
                 n(2) as u32,
                 n(3) as u32,
             ),
-            "mikomai_operation_plan_create" => {
-                crate::mikomai_operation_plan_create(p(0), p(1), p(2), p(3))
-            }
-            "mikomai_operation_plan_create_generic" => {
-                crate::mikomai_operation_plan_create_generic(p(0), p(1), p(2), p(3), p(4))
-            }
             "mikomai_operation_plan_approve" => crate::mikomai_operation_plan_approve(p(0), p(1)),
             "mikomai_operation_plan_get" => crate::mikomai_operation_plan_get(p(0)),
             "mikomai_operation_audit_list" => crate::mikomai_operation_audit_list(),
-            "mikomai_operation_plan_begin" => crate::mikomai_operation_plan_begin(p(0), p(1)),
-            "mikomai_operation_plan_finish" => {
-                crate::mikomai_operation_plan_finish(p(0), n(1) as i32)
-            }
-            "mikomai_operation_execute_approved" => {
-                crate::mikomai_operation_execute_approved(p(0), p(1), p(2))
-            }
             "mikomai_native_query" => crate::mikomai_native_query(p(0)),
             _ => return Err("unsupported bridge operation".into()),
         }
