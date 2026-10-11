@@ -2,7 +2,7 @@
 //!
 //! The host owns the Tokio runtime and supplies the device probe and
 //! notification adapters. This module persists watch definitions and run
-//! history in a `watches.json`-compatible file and never creates a runtime.
+//! history through the host's canonical store and never creates a runtime.
 
 use chrono::{DateTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
@@ -10,7 +10,6 @@ use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
     future::Future,
-    path::{Path, PathBuf},
     pin::Pin,
     sync::{Arc, Mutex},
     time::Duration,
@@ -259,43 +258,30 @@ struct WatchStore {
     running: HashSet<Uuid>,
 }
 
+type WatchPersistence = dyn Fn(&[WatchDefinition]) -> Result<(), String> + Send + Sync;
+
 pub struct PortableWatchService {
-    path: PathBuf,
-    persist: Option<Arc<dyn Fn(&[WatchDefinition])->Result<(),String> + Send + Sync>>,
+    persist: Arc<WatchPersistence>,
     store: Mutex<WatchStore>,
 }
 
 impl PortableWatchService {
-    /// Open existing Tauri-compatible watch state, or create an empty store.
-    /// The host supplies the path, usually `app-data/watches.json`.
-    pub fn at(path: impl Into<PathBuf>) -> Result<Self, String> {
-        let path = path.into();
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|error| {
-                format!(
-                    "Failed to create watch storage directory {}: {error}",
-                    parent.display()
-                )
-            })?;
+    /// Load validated definitions from the host's canonical store. Every
+    /// mutation must persist there; there is no alternate file backend.
+    pub fn with_store(
+        watches: Vec<WatchDefinition>,
+        persist: Arc<WatchPersistence>,
+    ) -> Result<Self, String> {
+        for watch in &watches {
+            watch.ir.validate()?;
         }
-        let watches = load_watches(&path);
         Ok(Self {
-            path,
-            persist: None,
+            persist,
             store: Mutex::new(WatchStore {
                 watches,
                 ..WatchStore::default()
             }),
         })
-    }
-
-    pub fn with_store(watches:Vec<WatchDefinition>,persist:Arc<dyn Fn(&[WatchDefinition])->Result<(),String>+Send+Sync>)->Result<Self,String> {
-        for watch in &watches { watch.ir.validate()?; }
-        Ok(Self {path:PathBuf::new(),persist:Some(persist),store:Mutex::new(WatchStore{watches,..WatchStore::default()})})
-    }
-
-    pub fn storage_path(&self) -> &Path {
-        &self.path
     }
 
     pub fn list(&self) -> Result<Vec<WatchDefinition>, String> {
@@ -523,7 +509,7 @@ impl PortableWatchService {
         let previous = store.watches.clone();
         let previous_due = store.next_due.clone();
         update(&mut store);
-        if let Err(error) = self.persist.as_ref().map(|save| save(&store.watches)).unwrap_or_else(||save_watches(&self.path, &store.watches)) {
+        if let Err(error) = (self.persist)(&store.watches) {
             store.watches = previous;
             store.next_due = previous_due;
             return Err(error);
@@ -558,38 +544,6 @@ impl Drop for WatchSchedulerHandle {
     fn drop(&mut self) {
         self.stop.send_replace(true);
     }
-}
-
-fn load_watches(path: &Path) -> Vec<WatchDefinition> {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|contents| serde_json::from_str(&contents).ok())
-        .unwrap_or_default()
-}
-
-fn save_watches(path: &Path, watches: &[WatchDefinition]) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|error| {
-            format!(
-                "Failed to create watch storage directory {}: {error}",
-                parent.display()
-            )
-        })?;
-    }
-    let json = serde_json::to_vec_pretty(watches).map_err(|error| error.to_string())?;
-    let mut temporary = path.as_os_str().to_owned();
-    temporary.push(format!(".{}.tmp", Uuid::new_v4()));
-    let temporary = PathBuf::from(temporary);
-    std::fs::write(&temporary, json).map_err(|error| {
-        format!(
-            "Failed to write watch state {}: {error}",
-            temporary.display()
-        )
-    })?;
-    std::fs::rename(&temporary, path).map_err(|error| {
-        let _ = std::fs::remove_file(&temporary);
-        format!("Failed to persist watch state {}: {error}", path.display())
-    })
 }
 
 fn next_boundary_after(now: DateTime<Utc>, seconds: u64) -> DateTime<Utc> {
@@ -717,8 +671,22 @@ mod tests {
         }
     }
 
-    fn path() -> PathBuf {
-        std::env::temp_dir().join(format!("mikomai-watch-{}.json", Uuid::new_v4()))
+    #[derive(Clone, Default)]
+    struct TestStore(Arc<Mutex<Vec<WatchDefinition>>>);
+
+    impl TestStore {
+        fn service(&self) -> PortableWatchService {
+            let saved = self.0.lock().unwrap().clone();
+            let store = self.clone();
+            PortableWatchService::with_store(
+                saved,
+                Arc::new(move |watches| {
+                    *store.0.lock().unwrap() = watches.to_vec();
+                    Ok(())
+                }),
+            )
+            .unwrap()
+        }
     }
 
     #[test]
@@ -756,8 +724,8 @@ mod tests {
 
     #[tokio::test]
     async fn fake_clock_polls_only_when_due_notifies_on_change_and_persists_history() {
-        let file = path();
-        let service = PortableWatchService::at(&file).unwrap();
+        let store = TestStore::default();
+        let service = store.service();
         let watch = service.create(request()).unwrap();
         let probe = FakeProbe(AtomicU64::new(90));
         let sink = FakeSink::default();
@@ -785,13 +753,12 @@ mod tests {
         assert!(second[0].notifications.is_empty());
         assert_eq!(sink.0.lock().unwrap().len(), 1);
 
-        let restored = PortableWatchService::at(&file).unwrap();
+        let restored = store.service();
         let saved = restored.get(watch.id).unwrap();
         assert!(saved.last_run_at.is_some());
         assert_eq!(saved.history.len(), 2);
         assert_eq!(saved.history[0].notifications.len(), 1);
         assert!(saved.last_error.is_none());
-        let _ = std::fs::remove_file(file);
     }
 
     #[tokio::test]
@@ -806,8 +773,8 @@ mod tests {
             }
         }
 
-        let file = path();
-        let service = PortableWatchService::at(&file).unwrap();
+        let store = TestStore::default();
+        let service = store.service();
         let watch = service.create(request()).unwrap();
         let sink = FakeSink::default();
         let failed = service
@@ -827,7 +794,6 @@ mod tests {
             .await
             .unwrap()
             .is_none());
-        let _ = std::fs::remove_file(file);
     }
 
     #[tokio::test]
@@ -844,8 +810,8 @@ mod tests {
         }
 
         for value in [json!({"usage": null}), json!({"usage": 101.0})] {
-            let file = path();
-            let service = PortableWatchService::at(&file).unwrap();
+            let store = TestStore::default();
+            let service = store.service();
             let watch = service.create(request()).unwrap();
             let record = service
                 .run_now(watch.id, &InvalidProbe(value), &FakeSink::default())
@@ -856,7 +822,6 @@ mod tests {
                 .error
                 .as_deref()
                 .is_some_and(|error| error.contains("0..=100")));
-            let _ = std::fs::remove_file(file);
         }
     }
 
@@ -876,8 +841,8 @@ mod tests {
             }
         }
 
-        let file = path();
-        let service = Arc::new(PortableWatchService::at(&file).unwrap());
+        let store = TestStore::default();
+        let service = Arc::new(store.service());
         let mut request = request();
         request.ir.schedule.every = "1s".into();
         service.create(request).unwrap();
@@ -893,31 +858,65 @@ mod tests {
         let stopped_count = probe.0.load(Ordering::SeqCst);
         tokio::time::sleep(Duration::from_millis(1_100)).await;
         assert_eq!(probe.0.load(Ordering::SeqCst), stopped_count);
-        let _ = std::fs::remove_file(file);
     }
 
     #[test]
-    fn old_watch_file_without_history_still_loads_and_corrupt_file_is_empty() {
-        let file = path();
-        let ir = serde_json::to_value(request().ir).unwrap();
+    fn canonical_definitions_without_history_load_but_invalid_ir_is_rejected() {
         let definition = json!({
-            "id": Uuid::new_v4(),
-            "name": "old watch",
-            "status": "enabled",
-            "ir": ir,
-            "createdAt": Utc::now(),
-            "lastRunAt": null,
-            "lastError": null
+            "id": Uuid::new_v4(), "name": "saved watch", "status": "enabled",
+            "ir": request().ir, "createdAt": Utc::now(),
+            "lastRunAt": null, "lastError": null
         });
-        std::fs::write(&file, serde_json::to_vec(&json!([definition])).unwrap()).unwrap();
-        let restored = PortableWatchService::at(&file).unwrap();
+        let mut watch: WatchDefinition = serde_json::from_value(definition).unwrap();
+        let restored =
+            PortableWatchService::with_store(vec![watch.clone()], Arc::new(|_| Ok(()))).unwrap();
         assert!(restored.list().unwrap()[0].history.is_empty());
-        std::fs::write(&file, "invalid json").unwrap();
-        assert!(PortableWatchService::at(&file)
+        watch.ir.schedule.every = "0s".into();
+        assert!(PortableWatchService::with_store(vec![watch], Arc::new(|_| Ok(()))).is_err());
+    }
+
+    #[tokio::test]
+    async fn canonical_save_failure_rolls_back_definition_and_run_history() {
+        use std::sync::atomic::AtomicBool;
+        let saved = TestStore::default();
+        let failed = Arc::new(AtomicBool::new(false));
+        let persist_saved = saved.clone();
+        let persist_failed = failed.clone();
+        let service = PortableWatchService::with_store(
+            vec![],
+            Arc::new(move |watches| {
+                if persist_failed.load(Ordering::SeqCst) {
+                    return Err("store unavailable".into());
+                }
+                *persist_saved.0.lock().unwrap() = watches.to_vec();
+                Ok(())
+            }),
+        )
+        .unwrap();
+        let watch = service.create(request()).unwrap();
+        failed.store(true, Ordering::SeqCst);
+        assert_eq!(service.disable(watch.id).unwrap_err(), "store unavailable");
+        assert_eq!(service.get(watch.id).unwrap().status, WatchStatus::Enabled);
+        let probe = FakeProbe(AtomicU64::new(50));
+        let sink = FakeSink::default();
+        assert_eq!(
+            service.run_now(watch.id, &probe, &sink).await.unwrap_err(),
+            "store unavailable"
+        );
+        assert!(service.get(watch.id).unwrap().history.is_empty());
+        assert!(saved.service().get(watch.id).unwrap().history.is_empty());
+        failed.store(false, Ordering::SeqCst);
+        // The failed save must release the run reservation so retry can poll.
+        assert!(service
+            .run_now(watch.id, &probe, &sink)
+            .await
             .unwrap()
-            .list()
-            .unwrap()
-            .is_empty());
-        let _ = std::fs::remove_file(file);
+            .is_some());
+        assert_eq!(saved.service().get(watch.id).unwrap().history.len(), 1);
+        service.disable(watch.id).unwrap();
+        assert_eq!(
+            saved.service().get(watch.id).unwrap().status,
+            WatchStatus::Disabled
+        );
     }
 }

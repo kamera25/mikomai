@@ -8,16 +8,6 @@ extension DesktopModel {
 
     func startWatchService() {
         guard watchCallbackContext == nil else { refreshWatches(); return }
-        let fm = FileManager.default
-        let support = (fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? fm.temporaryDirectory)
-            .appendingPathComponent("MikomaiDesktopMac", isDirectory: true)
-        let destination = support.appendingPathComponent("watches.json")
-        do {
-            try fm.createDirectory(at: support, withIntermediateDirectories: true)
-        } catch {
-            watchStatus = "監視設定の保存先を作成できませんでした: \(error.localizedDescription)"
-            return
-        }
         let box = WatchCallbackBox(connections: connections) { [weak self] data in
             Task { @MainActor [weak self] in
                 guard let self, let value = try? JSONDecoder().decode(NativeWatch.Run.Notice.self, from: data) else { return }
@@ -28,7 +18,7 @@ extension DesktopModel {
             }
         }
         let context = Unmanaged.passRetained(box).toOpaque()
-        let response = destination.path.withCString { mikomai_watch_start($0, watchNotificationBridge, context) }
+        let response = mikomai_watch_start(watchNotificationBridge, context)
         defer { mikomai_result_free(response) }
         if response.status == 0 {
             watchCallbackBox = box

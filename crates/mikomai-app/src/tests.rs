@@ -57,13 +57,9 @@ fn watch_request(name: &str) -> serde_json::Value {
 fn ffi_watch_lifecycle_runs_callback_notifies_persists_and_joins() {
     let test_engine = crate::api::test_engine();
     test_engine.with_scope(|| {
-        let path =
-            std::env::temp_dir().join(format!("mikomai-watch-{}.json", uuid::Uuid::new_v4()));
         WATCH_NOTIFICATIONS.lock().unwrap().clear();
-        let path_text = CString::new(path.to_string_lossy().as_bytes()).unwrap();
         let started = unsafe {
             crate::watch::mikomai_watch_start(
-                path_text.as_ptr(),
                 Some(fake_watch_tool),
                 Some(fake_watch_notification),
                 1usize as *mut std::ffi::c_void,
@@ -124,7 +120,47 @@ fn ffi_watch_lifecycle_runs_callback_notifies_persists_and_joins() {
         let stopped = crate::watch::mikomai_watch_stop();
         assert_eq!(stopped.status, 0);
         unsafe { crate::bridge::mikomai_result_free(stopped) };
-        let _ = std::fs::remove_file(path);
+        let canonical = crate::service::shared_service()
+            .load_document("watches")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            canonical
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|watch| watch["id"] == success_id)
+                .unwrap(),
+            persisted
+        );
+        // A fresh scheduler must restore both successful and failed run records
+        // from the same canonical document, without a caller-provided file.
+        let restarted = unsafe {
+            crate::watch::mikomai_watch_start(
+                Some(fake_watch_tool),
+                Some(fake_watch_notification),
+                1usize as *mut std::ffi::c_void,
+            )
+        };
+        assert_eq!(restarted.status, 0);
+        unsafe { crate::bridge::mikomai_result_free(restarted) };
+        let restored = crate::watch::mikomai_watch_list();
+        assert_eq!(restored.status, 0);
+        let restored: serde_json::Value =
+            serde_json::from_str(&consume_result(restored).unwrap()).unwrap();
+        assert_eq!(restored, canonical);
+        let failed = restored
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|watch| watch["id"] == invalid_id)
+            .unwrap();
+        assert_eq!(failed["history"].as_array().unwrap().len(), 1);
+        assert!(failed["lastError"]
+            .as_str()
+            .unwrap()
+            .contains("numeric usage"));
+        assert!(consume_result(crate::watch::mikomai_watch_stop()).is_ok());
     })
 }
 

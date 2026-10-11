@@ -55,7 +55,6 @@ pub fn invoke(
                 context,
             ),
             "mikomai_watch_start" => crate::mikomai_watch_start(
-                p(0),
                 Some(crate::native_execution::tool_callback),
                 Some(notification_callback),
                 context,

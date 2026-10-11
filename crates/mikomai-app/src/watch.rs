@@ -5,7 +5,6 @@ use crate::bridge::{
 use crate::runtime_support::portable_runtime;
 use crate::service::shared_service;
 use std::ffi::{c_char, CStr, CString};
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 pub(crate) struct FfiWatchRuntime {
@@ -126,20 +125,14 @@ fn active_watch_service(
 }
 
 pub unsafe fn mikomai_watch_start(
-    storage_path: *const c_char,
     tool_callback: Option<MikomaiToolCallback>,
     notification_callback: Option<MikomaiWatchNotificationCallback>,
     context: *mut std::ffi::c_void,
 ) -> MikomaiResult {
-    if storage_path.is_null() || tool_callback.is_none() || notification_callback.is_none() {
-        return error_result("Watch storage path and both native callbacks are required".into());
+    if tool_callback.is_none() || notification_callback.is_none() {
+        return error_result("Both native Watch callbacks are required".into());
     }
     let caught = std::panic::catch_unwind(|| {
-        let path = PathBuf::from(
-            CStr::from_ptr(storage_path)
-                .to_str()
-                .map_err(|error| error.to_string())?,
-        );
         let state_owner = watch_runtime();
         let mut state = state_owner
             .lock()
@@ -147,7 +140,6 @@ pub unsafe fn mikomai_watch_start(
         if state.is_some() {
             return Err("Watch scheduler is already started".into());
         }
-        let _ = path; // Caller paths are no longer authoritative or imported.
         let watches = serde_json::from_value(
             shared_service()
                 .load_document("watches")?

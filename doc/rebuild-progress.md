@@ -784,3 +784,35 @@ SwiftのOperationCoordinatorからJSONSerializationとbefore_config等の辞書�
 - ログ: `/tmp/mikomai-operation-result-*`。
 - **未完了**: CLI native query、ReadDevice結果・監視/チャットの旧API、
   内部エラー型、port/合成ルート、Windows共有ストア/配布/UI等の再構築計画の残り。
+
+### 未使用の監視JSON保存経路と保存先引数の撤去（A4 / E2、部分実装）
+
+PortableWatchService::at / storage_path と、JSONファイルの読込・一時ファイルへの
+書込・renameによる保存を削除した。atの参照は旧保存経路の単体試験だけであり、
+本番は既にServiceのwatches正本を読むwith_storeを使用していた。
+保存callbackを必須にし、保存先が指定されない場合のファイルfallbackをなくす。
+監視の初期状態は引き続き検証し、不正なIRを空の監視一覧に置き換えない。
+
+監視開始から使われていなかったstorage_path引数も削除した。
+SwiftのApplication Support / watches.jsonパス生成とフォルダ作成、そのためだけの
+エラー分岐を削除する。現行画面で使う開始・停止・CRUD・即時実行・通知の旧APIは
+まだ利用中であり、この段階で未使用と扱って削除していない。
+
+- **合格**: workspace全targets check。監視アダプター7試験。
+  時刻による実行、数値範囲/機器エラー、通知、無効監視の抑止、停止後のポーリング抑止、
+  必須保存callbackでの再読込を確認。保存失敗で定義・履歴を復元し、失敗したrunの
+  予約が残らず、次の実行を保存できることを確認した。
+- **合格**: アプリの監視ライフサイクル試験1件。本番の監視開始/作成/即時実行/停止と
+  実SurrealDB保存を使い、成功/失敗の履歴を保存する。停止後に新しいschedulerを
+  起動し、正本と同じ監視一覧・通知履歴・最終エラーを再読込できる。
+  機器の観測と通知先は模擬callbackであり、実機CPU観測や画面クリックは未実施。
+- **合格**: Swiftアプリbuild/TaskContract、C#現行契約。外国語境界の型は変更せず、
+  利用中のSwift監視wrapperだけを新しい引数数に合わせた。
+- **合格**: 最終コード変更後の必須F220実モデルJSONL453行を全行解析。
+  単一task ID・連続seq・llm_request/response・最終status0、Access/Trunkと
+  対応資料の出典、内部指示の露出なしを確認。
+  質問CLIは監視経路を通らず、監視の変更は上記の変更別試験で確認した。
+- Markdown fallbackの既存回答品質問題は引き続き未解決。
+- ログ: `/tmp/mikomai-watch-store-*`。
+- **未完了**: 監視Command/Queryと通知の型付け、チャット旧API、CLI native query、
+  内部エラー型、port/合成ルート、Windows共有ストア/配布/UI等。
