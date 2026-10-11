@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import MikomaiBindings
+import MikomaiDesktopCore
 @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["MIKOMAI_GRAPH_DB_PATH"]?.contains("mikomai-test-") == true))
 struct TaskContractTests {
     final class Listener: EventListener, @unchecked Sendable {
@@ -13,6 +14,9 @@ struct TaskContractTests {
         let fixture=try String(contentsOf:root.appendingPathComponent("contracts/fixtures/task-lifecycle.json"),encoding:.utf8)
         let expected=try JSONSerialization.jsonObject(with:Data(contentsOf:root.appendingPathComponent("contracts/fixtures/task-lifecycle.expected.json"))) as! [String:Any]
         let service=MikomaiService();let listener=Listener();service.subscribe(listener:listener)
+        for (message, expected) in [("F220のVLAN設定方法を教えて", DispatchMode.worker), ("router-aの現在状態", .agent), ("trace 8.8.8.8", .fastRouter)] {
+            #expect(try NativeDispatch.mode(message, deviceNames: ["router-a", "192.0.2.1"], service: service) == expected)
+        }
         if case let .modelPresets(presets) = try service.query(query: .modelPresets) { #expect(presets.contains { $0.id == "gemma-4-e4b-ud" && $0.mmprojFilename == "mmproj-F16.gguf" }) } else { Issue.record("Wrong model catalog result") }
         if case let .deviceCatalog(catalog) = try service.query(query: .deviceCatalog) { #expect(catalog.deviceTypes.contains("cisco_ios")) } else { Issue.record("Wrong device catalog result") }
         if case let .pingParse(command) = try service.query(query: .pingParse(input: "ping 192.0.2.1 size 64 count 3 df")) {

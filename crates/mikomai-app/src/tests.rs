@@ -129,28 +129,22 @@ fn ffi_watch_lifecycle_runs_callback_notifies_persists_and_joins() {
 }
 
 #[test]
-fn ffi_dispatch_matches_shared_agent_policy_and_device_context() {
-    let test_engine = crate::api::test_engine();
-    test_engine.with_scope(|| {
-        for (message_text, expected) in [
-            ("F220のVLAN設定方法を教えて", "worker"),
-            ("R1の状態を確認して", "agent"),
-            ("router-aの現在状態", "agent"),
-            ("traceroute 8.8.8.8", "fast_router"),
-            ("trace 8.8.8.8", "fast_router"),
-        ] {
-            let message = CString::new(message_text).unwrap();
-            let devices =
-                CString::new(r#"[{"id":"r1","hostname":"router-a","ip":"192.0.2.1"}]"#).unwrap();
-            let response = unsafe { mikomai_dispatch_mode(message.as_ptr(), devices.as_ptr()) };
-            assert_eq!(response.status, 0);
-            assert_eq!(
-                unsafe { CStr::from_ptr(response.message).to_str().unwrap() },
-                expected
-            );
-            unsafe { mikomai_result_free(response) };
-        }
-    })
+fn typed_dispatch_matches_shared_agent_policy_and_device_context() {
+    use crate::queries::{DispatchMode, Query, QueryResponse};
+    let engine = crate::api::test_engine();
+    for (message, expected) in [
+        ("F220のVLAN設定方法を教えて", DispatchMode::Worker),
+        ("R1の状態を確認して", DispatchMode::Agent),
+        ("router-aの現在状態", DispatchMode::Agent),
+        ("traceroute 8.8.8.8", DispatchMode::FastRouter),
+        ("trace 8.8.8.8", DispatchMode::FastRouter),
+        ("router-aの状態を確認して、必要なら設定して", DispatchMode::Agent),
+    ] {
+        let QueryResponse::Dispatch { mode } = engine.query_request(Query::Dispatch {
+            message: message.into(), device_names: vec!["router-a".into(), "192.0.2.1".into()],
+        }).unwrap() else { panic!("wrong dispatch response") };
+        assert_eq!(mode, expected);
+    }
 }
 
 #[test]
@@ -1873,30 +1867,14 @@ fn real_model_smoke_when_local_gguf_is_configured() {
 
 #[test]
 fn test_tcp_connection_reports_success_and_failure() {
-    let test_engine = crate::api::test_engine();
-    test_engine.with_scope(|| {
-        use crate::device::mikomai_test_tcp_connection;
-
-        // Test with invalid / closed port or unreachable host
-        let host = CString::new("127.0.0.1").unwrap();
-        // Port 1 is typically closed/unassigned
-        let response = unsafe { mikomai_test_tcp_connection(host.as_ptr(), 1, 200) };
-        assert_eq!(response.status, 1);
-        let error_msg = unsafe { CStr::from_ptr(response.message).to_string_lossy() };
-        assert!(error_msg.contains("接続失敗"));
-        unsafe { crate::bridge::mikomai_result_free(response) };
-
-        // Test with empty host
-        let empty_host = CString::new("").unwrap();
-        let empty_res = unsafe { mikomai_test_tcp_connection(empty_host.as_ptr(), 80, 200) };
-        assert_eq!(empty_res.status, 1);
-        unsafe { crate::bridge::mikomai_result_free(empty_res) };
-
-        // Test with null host
-        let null_res = unsafe { mikomai_test_tcp_connection(std::ptr::null(), 80, 200) };
-        assert_eq!(null_res.status, 1);
-        unsafe { crate::bridge::mikomai_result_free(null_res) };
-    })
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let report = test_tcp_connection_core("127.0.0.1", port, 200).unwrap();
+    assert!(report.contains("接続成功"));
+    drop(listener);
+    assert!(test_tcp_connection_core("127.0.0.1", port, 200).unwrap_err().contains("接続失敗"));
+    assert!(test_tcp_connection_core("", port, 200).is_err());
+    assert!(test_tcp_connection_core("127.0.0.1", 0, 200).is_err());
 }
 
 #[test]

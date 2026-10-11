@@ -1210,7 +1210,17 @@ impl From<mikomai_app::queries::HostNetworkObservation> for HostNetworkObservati
     }
 }
 #[derive(uniffi::Enum)]
+pub enum DispatchMode {
+    Worker,
+    FastRouter,
+    Agent,
+}
+#[derive(uniffi::Enum)]
 pub enum Query {
+    Dispatch {
+        message: String,
+        device_names: Vec<String>,
+    },
     ModelStatus,
     HostNetwork {
         request: HostNetworkRequest,
@@ -1292,6 +1302,13 @@ impl From<Query> for mikomai_app::queries::Query {
     fn from(v: Query) -> Self {
         use Query as V;
         match v {
+            V::Dispatch {
+                message,
+                device_names,
+            } => Self::Dispatch {
+                message,
+                device_names,
+            },
             V::ModelStatus => Self::ModelStatus,
             V::HostNetwork { request } => Self::HostNetwork {
                 request: request.into(),
@@ -1373,6 +1390,7 @@ impl From<Query> for mikomai_app::queries::Query {
 }
 #[derive(uniffi::Enum)]
 pub enum QueryResponse {
+    Dispatch { mode: DispatchMode },
     ModelStatus { status: ModelStatusRecord },
     HostNetwork { observation: HostNetworkObservation },
     Settings { settings: Option<SettingsRecord> },
@@ -1400,6 +1418,13 @@ impl From<mikomai_app::queries::QueryResponse> for QueryResponse {
     fn from(v: mikomai_app::queries::QueryResponse) -> Self {
         use mikomai_app::queries::QueryResponse as V;
         match v {
+            V::Dispatch { mode } => Self::Dispatch {
+                mode: match mode {
+                    mikomai_app::queries::DispatchMode::Worker => DispatchMode::Worker,
+                    mikomai_app::queries::DispatchMode::FastRouter => DispatchMode::FastRouter,
+                    mikomai_app::queries::DispatchMode::Agent => DispatchMode::Agent,
+                },
+            },
             V::ModelStatus { status } => Self::ModelStatus {
                 status: status.into(),
             },

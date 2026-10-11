@@ -1,27 +1,4 @@
 //! TCP connectivity checks and credential-redacted device reports.
-use crate::bridge::{error_result, result, MikomaiResult};
-use std::ffi::{c_char, CStr};
-
-/// Tests TCP connectivity to a host and port with timeout in milliseconds.
-pub unsafe fn mikomai_test_tcp_connection(
-    host: *const c_char,
-    port: u16,
-    timeout_ms: u32,
-) -> MikomaiResult {
-    if host.is_null() {
-        return error_result("host must not be null".into());
-    }
-    let caught = std::panic::catch_unwind(|| {
-        let host_str = CStr::from_ptr(host).to_str().map_err(|e| e.to_string())?;
-        test_tcp_connection_core(host_str, port, timeout_ms)
-    });
-    match caught {
-        Ok(Ok(report)) => result(0, report),
-        Ok(Err(error)) => error_result(error),
-        Err(_) => error_result("connection test failed unexpectedly".into()),
-    }
-}
-
 pub fn test_tcp_connection_core(host: &str, port: u16, timeout_ms: u32) -> Result<String, String> {
     use std::net::{TcpStream, ToSocketAddrs};
     use std::time::{Duration, Instant};

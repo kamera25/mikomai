@@ -1,5 +1,6 @@
 //! Typed synchronous queries; no operation-name or JSON RPC envelope.
 use crate::error::{AppError, ErrorCode};
+pub use mikomai_core::DispatchMode;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -56,6 +57,10 @@ pub enum HostResolution {
 }
 #[derive(Clone)]
 pub enum Query {
+    Dispatch {
+        message: String,
+        device_names: Vec<String>,
+    },
     ModelStatus,
     HostNetwork {
         request: mikomai_core::host_network::HostNetworkRequest,
@@ -133,6 +138,9 @@ pub enum Query {
     },
 }
 pub enum QueryResponse {
+    Dispatch {
+        mode: DispatchMode,
+    },
     ModelStatus {
         status: crate::model::ModelStatusRecord,
     },
@@ -207,6 +215,12 @@ pub(crate) fn evaluate(query: Query) -> Result<QueryResponse, AppError> {
     let package_error =
         |e: serde_json::Error| AppError::internal(format!("invalid packaged policy data: {e}"));
     Ok(match query {
+        Q::Dispatch {
+            message,
+            device_names,
+        } => R::Dispatch {
+            mode: mikomai_core::dispatch::select_dispatch_mode_for_devices(&message, &device_names),
+        },
         Q::HostNetwork { .. } => {
             return Err(AppError::internal("host network query requires its Engine"))
         }

@@ -78,8 +78,17 @@ extension DesktopModel {
         let modelSettings = settings
         let agentConnections = connections
         guard let requestID = chatResponse.begin(sessionID: id) else { return }
-        let dispatchMode = Self.dispatchMode(submissionText, connections: agentConnections)
-        let isAgentRequest = dispatchMode == "agent"
+        let dispatchMode: DispatchMode
+        do { dispatchMode = try Self.dispatchMode(submissionText, connections: agentConnections) }
+        catch {
+            if let messageIndex = sessions[index].messages.firstIndex(where: { $0.id == assistantID }) {
+                sessions[index].messages[messageIndex].text = "実行方式の確認エラー: \(NativeModel.errorMessage(error))"
+            }
+            chatResponse.finish(requestID)
+            startNextQueuedSubmission()
+            return
+        }
+        let isAgentRequest = dispatchMode == .agent
         let showsAgentProgress = isAgentRequest && !GreetingPresentation.isGreeting(userText)
         if showsAgentProgress, let messageIndex = sessions[index].messages.firstIndex(where: { $0.id == assistantID }) {
             sessions[index].messages[messageIndex].agentGoal = userText

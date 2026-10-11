@@ -24,11 +24,6 @@ pub fn invoke(
             .map(|s| s.as_ptr())
             .unwrap_or(std::ptr::null())
     };
-    let n = |i: usize| {
-        args.get(i)
-            .and_then(|s| s.parse::<f64>().ok())
-            .unwrap_or(0.)
-    };
     let listener = if op == "mikomai_watch_start" {
         let forward = crate::shared_service()
             .watch_listener
@@ -53,7 +48,6 @@ pub fn invoke(
     };
     let raw = unsafe {
         match op {
-            "mikomai_dispatch_mode" => crate::mikomai_dispatch_mode(p(0), p(1)),
             "mikomai_agent_chat_streaming" => crate::mikomai_agent_chat_streaming(
                 p(0),
                 p(1),
@@ -93,9 +87,6 @@ pub fn invoke(
                 Some(stream_callback),
                 context,
             ),
-            "mikomai_test_tcp_connection" => {
-                crate::mikomai_test_tcp_connection(p(0), n(1) as u16, n(2) as u32)
-            }
             "mikomai_operation_plan_approve" => crate::mikomai_operation_plan_approve(p(0), p(1)),
             "mikomai_operation_plan_get" => crate::mikomai_operation_plan_get(p(0)),
             "mikomai_operation_audit_list" => crate::mikomai_operation_audit_list(),

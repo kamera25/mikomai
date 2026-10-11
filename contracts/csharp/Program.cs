@@ -13,6 +13,9 @@ static class Program {
     static void Main(string[] args) {
         bool serve=args[0]=="--serve"; if(serve) args=args.Skip(1).ToArray();
         using var service = new MikomaiService();
+        foreach (var (message, expected) in new[] { ("F220のVLAN設定方法を教えて", DispatchMode.Worker), ("router-aの現在状態", DispatchMode.Agent), ("trace 8.8.8.8", DispatchMode.FastRouter) }) {
+            if (service.Query(new Query.Dispatch(message, new[] { "router-a", "192.0.2.1" })) is not QueryResponse.Dispatch dispatch || dispatch.Mode != expected) throw new Exception("dispatch query mismatch");
+        }
         var listener = new Listener(); service.Subscribe(listener);
         if (service.Query(new Query.ModelPresets()) is not QueryResponse.ModelPresets presets || !presets.Presets.Any(p => p.Id == "gemma-4-e4b-ud" && p.MmprojFilename == "mmproj-F16.gguf")) throw new Exception("model catalog query mismatch");
         if (service.Query(new Query.DeviceCatalog()) is not QueryResponse.DeviceCatalog catalog || !catalog.Catalog.DeviceTypes.Contains("cisco_ios")) throw new Exception("device catalog query mismatch");

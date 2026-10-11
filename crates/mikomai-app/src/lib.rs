@@ -30,7 +30,7 @@ pub mod scheduling;
 mod service;
 mod watch;
 
-pub use agent_chat::{mikomai_agent_chat_streaming, mikomai_dispatch_mode};
+pub use agent_chat::mikomai_agent_chat_streaming;
 pub use agent_executor::local_arp_state;
 pub use audit::{
     mikomai_agent_task_delete, mikomai_agent_task_delete_all, mikomai_agent_task_history,
@@ -44,7 +44,7 @@ pub use chat::{
     load_local_model, local_model_chat, local_model_chat_with_callback, mikomai_assistant_chat,
     mikomai_assistant_chat_streaming, mikomai_assistant_chat_with_attachments,
 };
-pub use device::{mikomai_test_tcp_connection, test_tcp_connection_core};
+pub use device::test_tcp_connection_core;
 pub use native_query::mikomai_native_query;
 pub use operations::{
     mikomai_operation_plan_approve, mikomai_operation_plan_begin, mikomai_operation_plan_create,

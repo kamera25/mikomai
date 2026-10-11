@@ -46,45 +46,6 @@ pub(super) fn resume_pending_agent_task(
     Ok(task)
 }
 
-/// Routes a request using the same portable dispatch policy as the desktop
-/// planner. `devices_json` contains public device metadata only.
-pub unsafe fn mikomai_dispatch_mode(
-    message: *const c_char,
-    devices_json: *const c_char,
-) -> MikomaiResult {
-    if message.is_null() || devices_json.is_null() {
-        return error_result("message and device metadata must not be null".into());
-    }
-    let caught = std::panic::catch_unwind(|| {
-        let message = CStr::from_ptr(message)
-            .to_str()
-            .map_err(|e| e.to_string())?;
-        let devices: Vec<mikomai_adapters::portable_device::RegisteredDevice> =
-            serde_json::from_str(
-                CStr::from_ptr(devices_json)
-                    .to_str()
-                    .map_err(|e| e.to_string())?,
-            )
-            .map_err(|e| format!("invalid device metadata: {e}"))?;
-        let names = devices
-            .into_iter()
-            .flat_map(|device| [device.hostname, device.ip.unwrap_or_default()])
-            .collect::<Vec<_>>();
-        let mode = mikomai_core::dispatch::select_dispatch_mode_for_devices(message, &names);
-        Ok(match mode {
-            DispatchMode::Agent => "agent",
-            DispatchMode::FastRouter => "fast_router",
-            DispatchMode::Worker => "worker",
-        }
-        .to_string())
-    });
-    match caught {
-        Ok(Ok(value)) => result(0, value),
-        Ok(Err(error)) => error_result(error),
-        Err(_) => error_result("dispatch classification failed unexpectedly".into()),
-    }
-}
-
 /// Runs a portable multi-step agent loop. Device execution is delegated to the
 /// host callback, which resolves credentials from its own secure store.
 pub unsafe fn mikomai_agent_chat_streaming(

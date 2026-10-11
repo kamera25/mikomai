@@ -299,22 +299,8 @@ final class DesktopModel: ObservableObject {
 
     // MARK: - Rust FFI Calls
 
-    nonisolated static func publicDevicesJSON(_ connections: [SavedConnection]) -> String {
-        let devices = connections.map { connection in
-            ["id": connection.id.uuidString, "hostname": connection.name, "ip": connection.host, "deviceType": connection.deviceType]
-        }
-        return (try? JSONSerialization.data(withJSONObject: devices)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
-    }
-
-    nonisolated static func dispatchMode(_ prompt: String, connections: [SavedConnection]) -> String {
-        let devices = publicDevicesJSON(connections)
-        return prompt.withCString { message in
-            devices.withCString { targets in
-                let result = mikomai_dispatch_mode(message, targets)
-                defer { mikomai_result_free(result) }
-                return result.message.map { String(cString: $0) } ?? "worker"
-            }
-        }
+    nonisolated static func dispatchMode(_ prompt: String, connections: [SavedConnection]) throws -> DispatchMode {
+        try NativeDispatch.mode(prompt, deviceNames: connections.flatMap { [$0.name, $0.host] })
     }
 
     nonisolated static func askRustStreaming(

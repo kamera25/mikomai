@@ -484,3 +484,32 @@ Serviceは所有するRuntimeを終了処理スレッドへ移し、DBの後処�
 - ログ: `/tmp/mikomai-store-*`。
 - **未完了**: Windowsの共有ストア経路、残存旧APIの移行・削除、
   内部エラー型・port/合成ルートなど再構築計画の残り。
+
+
+### 実行方式判定の型付きQueryと旧TCP入口撤去（A1 / A3 / A5、部分実装）
+
+チャット送信前の実行方式判定をQuery::Dispatchへ移した。入力はmessageと公開の
+機器名/IP配列、出力はWorker / FastRouter / Agentのenum。判定ポリシーはcoreの
+共有実装を維持し、SwiftはRegisteredDeviceのJSON生成、CString変換、
+文字列によるagent判定を行わない。問い合わせ失敗は要求をエラーで終了する。
+Rust旧mikomai_dispatch_mode、bridge分岐、Swift互換関数を撤去。
+
+SwiftのMikomaiFFIBridge.testTCPとdispatchModeには利用元がなく、これらも撤去。
+TCP確認の旧C入口mikomai_test_tcp_connection、文字列bridge分岐、Swift互換関数と
+結果文からlatencyを推測する処理を削除した。利用中のCLI/native executionの
+共通TCP実装は維持し、成功/接続拒否/空host/port0を直接検証する。
+
+- **合格**: workspace全targets check、app80試験・CLI6試験（ignored6）。
+  文書質問、機器の自然文問い合わせ、定型trace、複合依頼のQuery判定と共通TCPを確認。
+- **合格**: Swift/C# bindings再生成とC#現行契約。
+  両言語で3種類のDispatchModeを実際のUniFFI経由で確認。
+- **合格**: Swiftアプリbuildと最終NativeDispatch helper/TaskContractのFFI検証。
+- **合格**: 最終変更後の必須F220実モデルJSONL453行を全行解析。
+  単一task ID・連続seq・内部llm_request/response・status0、Access/Trunkと
+  対応する実資料の出典を確認し、内部指示の露出なし。
+  CLIは新QueryのUI用途を通らないため、その動作はRust/Swift/C#の契約検証で確認。
+  実機接続・UI操作は今回の移行で再実行していない。
+- 削除した旧入口名・未使用Swift helperのコード参照は0件。
+- ログ: `/tmp/mikomai-dispatch-*`。
+- **未完了**: 利用中の監視/履歴/計画/チャットの旧API、
+  CLIの具象依存とポート/合成ルート、内部エラー型、Windows対応など計画の残り。

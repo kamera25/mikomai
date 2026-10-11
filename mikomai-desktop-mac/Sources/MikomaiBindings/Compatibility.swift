@@ -10,7 +10,6 @@ func event(kind:String,text:String,done:Bool) { text.withCString { p in if kind 
 }
 public func mikomai_result_free(_ value:MikomaiResult) { free(value.message) }
 private func invoke(_ op:String,_ args:[String],_ listener: LegacyListener? = nil)->MikomaiResult { let result=desktopService.legacyInvoke(op:op,args:args,listener:listener); return MikomaiResult(status:result.status,message:strdup(result.text)) }
-public func mikomai_dispatch_mode(_ message: UnsafePointer<CChar>?,_ devices_json: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_dispatch_mode",[message.map { String(cString:$0) } ?? "",devices_json.map { String(cString:$0) } ?? ""],nil) }
 public func mikomai_agent_task_list()->MikomaiResult { invoke("mikomai_agent_task_list",[],nil) }
 public func mikomai_agent_task_history(_ id: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_agent_task_history",[id.map { String(cString:$0) } ?? ""],nil) }
 public func mikomai_agent_task_delete(_ id: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_agent_task_delete",[id.map { String(cString:$0) } ?? ""],nil) }
@@ -24,7 +23,6 @@ public func mikomai_watch_enable(_ id: UnsafePointer<CChar>?)->MikomaiResult { i
 public func mikomai_watch_disable(_ id: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_watch_disable",[id.map { String(cString:$0) } ?? ""],nil) }
 public func mikomai_watch_delete(_ id: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_watch_delete",[id.map { String(cString:$0) } ?? ""],nil) }
 public func mikomai_watch_run_now(_ id: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_watch_run_now",[id.map { String(cString:$0) } ?? ""],nil) }
-public func mikomai_test_tcp_connection(_ host: UnsafePointer<CChar>?,_ port: UInt16,_ timeout_ms: UInt32)->MikomaiResult { invoke("mikomai_test_tcp_connection",[host.map { String(cString:$0) } ?? "",String(port),String(timeout_ms)],nil) }
 public func mikomai_operation_plan_approve(_ id: UnsafePointer<CChar>?,_ plan_hash: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_operation_plan_approve",[id.map { String(cString:$0) } ?? "",plan_hash.map { String(cString:$0) } ?? ""],nil) }
 public func mikomai_operation_plan_get(_ id: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_operation_plan_get",[id.map { String(cString:$0) } ?? ""],nil) }
 public func mikomai_operation_audit_list()->MikomaiResult { invoke("mikomai_operation_audit_list",[],nil) }
