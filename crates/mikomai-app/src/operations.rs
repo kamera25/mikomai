@@ -1,12 +1,10 @@
 //! Operation plan approval, execution claims and approved writes.
 use crate::attachment_upload;
 use crate::audit::audit_operation;
-use crate::bridge::{error_result, result, MikomaiResult};
 use crate::device::strip_model_credentials;
 use crate::service::shared_service;
 use mikomai_core::domain::{ChangePlanner, OperationGate, OperationPlan};
 use std::collections::HashMap;
-use std::ffi::{c_char, CStr};
 use std::sync::Mutex;
 
 pub(super) fn operation_plans(
@@ -87,167 +85,122 @@ pub(super) fn validate_native_config_command(command: &str) -> Result<(), String
     Ok(())
 }
 
-/// Creates an immutable, hash-bound device change plan for the native desktop.
-pub unsafe fn mikomai_operation_plan_create(
-    target: *const c_char,
-    target_snapshot_json: *const c_char,
-    commands_json: *const c_char,
-    rationale: *const c_char,
-) -> MikomaiResult {
-    if target.is_null()
-        || target_snapshot_json.is_null()
-        || commands_json.is_null()
-        || rationale.is_null()
-    {
-        return error_result("operation plan fields must not be null".into());
+fn persist_new_plan(plan: OperationPlan) -> Result<OperationPlan, String> {
+    let plans_owner = operation_plans()?;
+    let mut plans = plans_owner
+        .lock()
+        .map_err(|_| "operation plan state is unavailable")?;
+    plans.insert(plan.id.to_string(), plan.clone());
+    if let Err(error) = persist_operation_plans(&plans) {
+        plans.remove(&plan.id.to_string());
+        return Err(error);
     }
-    let caught = std::panic::catch_unwind(|| {
-        let target = CStr::from_ptr(target)
-            .to_str()
-            .map_err(|e| e.to_string())?
-            .to_owned();
-        if target.trim().is_empty() {
-            return Err("a registered target device is required".into());
-        }
-        let target_snapshot: serde_json::Value = serde_json::from_str(
-            CStr::from_ptr(target_snapshot_json)
-                .to_str()
-                .map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| format!("invalid target snapshot: {e}"))?;
-        let commands: Vec<String> = serde_json::from_str(
-            CStr::from_ptr(commands_json)
-                .to_str()
-                .map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| format!("invalid command list: {e}"))?;
-        if commands.is_empty() || commands.iter().any(|line| line.trim().is_empty()) {
-            return Err("at least one non-empty configuration command is required".into());
-        }
-        for command in &commands {
-            validate_native_config_command(command)?;
-        }
-        let rationale = CStr::from_ptr(rationale)
-            .to_str()
-            .map_err(|e| e.to_string())?
-            .to_owned();
-        let plan = ChangePlanner::create(
-            "network_config".into(),
-            Some(target.clone()),
-            serde_json::json!({"deviceName": target, "deviceSnapshot": target_snapshot, "commands": commands}),
-            rationale,
-        )?;
-        let json = serde_json::to_string(&plan).map_err(|e| e.to_string())?;
-        let plans_owner = operation_plans()?;
-        let mut plans = plans_owner
-            .lock()
-            .map_err(|_| "operation plan state is unavailable".to_string())?;
-        plans.insert(plan.id.to_string(), plan.clone());
-        if let Err(error) = persist_operation_plans(&plans) {
-            plans.remove(&plan.id.to_string());
-            return Err(error);
-        }
-        audit_operation(
-            &plan,
-            "planned",
-            &serde_json::json!({"rationale":&plan.rationale,"args":&plan.args}),
-        );
-        Ok(json)
-    });
-    match caught {
-        Ok(Ok(v)) => result(0, v),
-        Ok(Err(e)) => error_result(e),
-        Err(_) => error_result("operation plan creation failed unexpectedly".into()),
-    }
+    audit_operation(
+        &plan,
+        "planned",
+        &serde_json::json!({"rationale":&plan.rationale,"args":&plan.args}),
+    );
+    Ok(plan)
 }
 
-/// Creates an immutable plan for a non-config operation while keeping the
-/// credential-bearing device snapshot outside model-controlled arguments.
-pub unsafe fn mikomai_operation_plan_create_generic(
-    target: *const c_char,
-    tool_id: *const c_char,
-    target_snapshot_json: *const c_char,
-    args_json: *const c_char,
-    rationale: *const c_char,
-) -> MikomaiResult {
-    if [target, tool_id, target_snapshot_json, args_json, rationale]
-        .iter()
-        .any(|value| value.is_null())
+pub(crate) fn config_commands(proposal: &str) -> Result<Vec<String>, String> {
+    let commands: Vec<String> = proposal
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if commands.is_empty() {
+        return Err("at least one non-empty configuration command is required".into());
+    }
+    for command in &commands {
+        validate_native_config_command(command)?;
+    }
+    Ok(commands)
+}
+
+pub(crate) fn prepare_config_plan(
+    connection_id: &str,
+    proposal: &str,
+    rationale: &str,
+) -> Result<OperationPlan, String> {
+    let commands = config_commands(proposal)?;
+    let connection = crate::native_execution::connection(connection_id)?;
+    let snapshot = crate::native_execution::snapshot(&connection)?;
+    let target = connection["name"].as_str().ok_or("device name missing")?;
+    create_config_plan(target, snapshot, commands, rationale)
+}
+
+pub(crate) fn create_config_plan(
+    target: &str,
+    snapshot: serde_json::Value,
+    commands: Vec<String>,
+    rationale: &str,
+) -> Result<OperationPlan, String> {
+    if target.trim().is_empty() {
+        return Err("a registered target device is required".into());
+    }
+    if commands.is_empty() {
+        return Err("at least one non-empty configuration command is required".into());
+    }
+    for command in &commands {
+        validate_native_config_command(command)?;
+    }
+    persist_new_plan(ChangePlanner::create(
+        "network_config".into(),
+        Some(target.into()),
+        serde_json::json!({"deviceName":target,"deviceSnapshot":snapshot,"commands":commands}),
+        rationale.into(),
+    )?)
+}
+
+/// The trusted device snapshot replaces any model-supplied identity or credential fields.
+pub(crate) fn create_generic_plan(
+    target: &str,
+    tool_id: &str,
+    snapshot: serde_json::Value,
+    mut args: serde_json::Value,
+    rationale: &str,
+) -> Result<OperationPlan, String> {
+    if target.trim().is_empty() || rationale.trim().is_empty() {
+        return Err("a registered target and rationale are required".into());
+    }
+    if !matches!(
+        tool_id,
+        "network_send_console_message"
+            | "network_config"
+            | "network_ftp_download"
+            | "network_ftp_upload"
+            | "network_tftp_download"
+            | "network_tftp_upload"
+    ) {
+        return Err(format!(
+            "generic approval plan does not allow tool `{tool_id}`"
+        ));
+    }
+    if args
+        .as_object()
+        .ok_or("operation arguments must be an object")?
+        .len()
+        > 64
     {
-        return error_result("operation plan fields must not be null".into());
+        return Err("operation arguments exceed the limit".into());
     }
-    let caught = std::panic::catch_unwind(|| {
-        let text = |value: *const c_char| -> Result<String, String> {
-            Ok(CStr::from_ptr(value)
-                .to_str()
-                .map_err(|e| e.to_string())?
-                .to_owned())
-        };
-        let target = text(target)?;
-        let tool_id = text(tool_id)?;
-        let rationale = text(rationale)?;
-        if target.trim().is_empty() || rationale.trim().is_empty() {
-            return Err("a registered target and rationale are required".into());
-        }
-        if !matches!(
-            tool_id.as_str(),
-            "network_send_console_message"
-                | "network_config"
-                | "network_ftp_download"
-                | "network_ftp_upload"
-                | "network_tftp_download"
-                | "network_tftp_upload"
-        ) {
-            return Err(format!(
-                "generic approval plan does not allow tool `{tool_id}`"
-            ));
-        }
-        let snapshot: serde_json::Value = serde_json::from_str(&text(target_snapshot_json)?)
-            .map_err(|e| format!("invalid target snapshot: {e}"))?;
-        let args: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str::<serde_json::Value>(&text(args_json)?)
-                .map_err(|e| format!("invalid operation arguments: {e}"))?
-                .as_object()
-                .cloned()
-                .ok_or_else(|| "operation arguments must be an object".to_string())?;
-        if args.len() > 64 {
-            return Err("operation arguments exceed the limit".into());
-        }
-        let mut args_value = serde_json::Value::Object(args);
-        strip_model_credentials(&mut args_value);
-        let mut args = args_value
-            .as_object()
-            .cloned()
-            .ok_or_else(|| "operation arguments must be an object".to_string())?;
-        args.insert(
-            "deviceName".into(),
-            serde_json::Value::String(target.clone()),
-        );
-        args.insert("deviceSnapshot".into(), snapshot);
-        let args = serde_json::Value::Object(args);
-        let plan = ChangePlanner::create(tool_id, Some(target), args, rationale)?;
-        let json = serde_json::to_string(&plan).map_err(|e| e.to_string())?;
-        let plans_owner = operation_plans()?;
-        let mut plans = plans_owner
-            .lock()
-            .map_err(|_| "operation plan state is unavailable".to_string())?;
-        plans.insert(plan.id.to_string(), plan.clone());
-        if let Err(error) = persist_operation_plans(&plans) {
-            plans.remove(&plan.id.to_string());
-            return Err(error);
-        }
-        audit_operation(
-            &plan,
-            "planned",
-            &serde_json::json!({"rationale":&plan.rationale,"args":&plan.args}),
-        );
-        Ok(json)
-    });
-    match caught {
-        Ok(Ok(value)) => result(0, value),
-        Ok(Err(error)) => error_result(error),
-        Err(_) => error_result("generic operation plan creation failed unexpectedly".into()),
-    }
+    strip_model_credentials(&mut args);
+    let fields = args
+        .as_object_mut()
+        .ok_or("operation arguments must be an object")?;
+    fields.insert(
+        "deviceName".into(),
+        serde_json::Value::String(target.into()),
+    );
+    fields.insert("deviceSnapshot".into(), snapshot);
+    persist_new_plan(ChangePlanner::create(
+        tool_id.into(),
+        Some(target.into()),
+        args,
+        rationale.into(),
+    )?)
 }
 
 pub(crate) fn validate_plan_id(id: &str) -> Result<String, crate::error::AppError> {
@@ -626,6 +579,148 @@ mod typed_plan_tests {
                 .code,
             crate::error::ErrorCode::InvalidInput
         );
+    }
+    #[test]
+    fn typed_creation_uses_registered_snapshot_and_journals_the_plan() {
+        let engine = crate::api::test_engine();
+        let connection_id = uuid::Uuid::new_v4().to_string();
+        engine.service.save_document("connections", &serde_json::json!([{
+            "id":connection_id, "name":"登録機器", "host":"192.0.2.10", "username":"admin", "deviceType":"furukawa_fitelnet", "connectionType":"SSH", "port":"22"
+        }])).unwrap();
+        let task = engine
+            .submit(Command::CreateOperationPlan {
+                connection_id: connection_id.clone(),
+                proposal: " hostname fixture \n\n interface GigaEthernet 1/4 ".into(),
+                rationale: "作業計画".into(),
+            })
+            .unwrap();
+        assert_eq!(wait(&engine, &task), TaskState::Completed);
+        let snapshot = engine.query(&task).unwrap();
+        let request = snapshot
+            .events
+            .iter()
+            .find_map(|event| match &event.payload {
+                crate::event_payload::TaskEventPayload::Approval { request } => Some(request),
+                _ => None,
+            })
+            .expect("typed operation plan event");
+        let plan = stored_plan(&engine.service, &request.id).unwrap();
+        assert_eq!(plan.status, mikomai_core::OperationStatus::Pending);
+        assert_eq!(plan.plan_hash, request.plan_hash);
+        assert_eq!(
+            plan.args["commands"],
+            serde_json::json!(["hostname fixture", "interface GigaEthernet 1/4"])
+        );
+        assert_eq!(plan.args["deviceSnapshot"]["id"], connection_id);
+        assert_eq!(plan.args["deviceSnapshot"]["host"], "192.0.2.10");
+        assert!(plan.args["deviceSnapshot"]["credentialsFingerprint"].is_string());
+        assert_eq!(plan.target.as_deref(), Some("登録機器"));
+        let approval = engine
+            .submit(Command::ApproveOperation {
+                plan_id: plan.id.to_string(),
+                plan_hash: plan.plan_hash,
+            })
+            .unwrap();
+        assert_eq!(wait(&engine, &approval), TaskState::Completed);
+        for proposal in [
+            " \n ",
+            "hostname fixture; reload",
+            "hostname fixture | show config",
+        ] {
+            assert_eq!(
+                engine
+                    .submit(Command::CreateOperationPlan {
+                        connection_id: connection_id.clone(),
+                        proposal: proposal.into(),
+                        rationale: "reason".into()
+                    })
+                    .unwrap_err()
+                    .code,
+                crate::error::ErrorCode::InvalidInput
+            );
+        }
+        let missing = engine
+            .submit(Command::CreateOperationPlan {
+                connection_id: uuid::Uuid::new_v4().to_string(),
+                proposal: "hostname fixture".into(),
+                rationale: "reason".into(),
+            })
+            .unwrap();
+        assert_eq!(wait(&engine, &missing), TaskState::Failed);
+        assert_eq!(
+            engine
+                .service
+                .load_document("operations")
+                .unwrap()
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+    #[test]
+    fn generic_creation_keeps_trusted_snapshot_and_removes_model_credentials() {
+        let engine = crate::api::test_engine();
+        engine.with_scope(|| {
+            let trusted = serde_json::json!({"id":"trusted", "host":"192.0.2.10", "username":"registered-admin"});
+            let plan = create_generic_plan("registered-device", "network_ftp_upload", trusted.clone(), serde_json::json!({"deviceName":"fake", "deviceSnapshot":{"id":"fake","password":"secret"}, "password":"secret", "nested":{"token":"secret","remote_path":"file.txt"}}), "理由").unwrap();
+            assert_eq!(plan.args["deviceSnapshot"], trusted);
+            assert_eq!(plan.args["deviceName"], "registered-device");
+            assert!(plan.args.get("password").is_none());
+            assert!(plan.args["nested"].get("token").is_none());
+            assert_eq!(plan.args["nested"]["remote_path"], "file.txt");
+            assert!(create_generic_plan("registered-device", "unregistered_tool", trusted, serde_json::json!({}), "理由").is_err());
+        });
+    }
+    #[test]
+    fn native_plan_callback_resolves_trusted_device_and_rejects_invalid_pointers() {
+        let engine = crate::api::test_engine();
+        let id = uuid::Uuid::new_v4().to_string();
+        engine.service.save_document("connections", &serde_json::json!([{"id":id,"name":"registered-device","host":"192.0.2.10","username":"admin","deviceType":"furukawa_fitelnet","connectionType":"SSH","port":"22"}])).unwrap();
+        engine.with_scope(|| {
+            let target = std::ffi::CString::new(id.clone()).unwrap();
+            let tool = std::ffi::CString::new("network_ftp_upload").unwrap();
+            let args = std::ffi::CString::new(
+                r#"{"deviceSnapshot":{"id":"fake"},"password":"secret","remote_path":"file.txt"}"#,
+            )
+            .unwrap();
+            let rationale = std::ffi::CString::new("reason").unwrap();
+            let mut output = vec![0i8; 16384];
+            let call = |tool, output: &mut Vec<i8>| {
+                crate::native_execution::plan_callback(
+                    target.as_ptr(),
+                    tool,
+                    args.as_ptr(),
+                    rationale.as_ptr(),
+                    output.as_mut_ptr(),
+                    output.len(),
+                    std::ptr::null_mut(),
+                )
+            };
+            assert_eq!(call(tool.as_ptr(), &mut output), 0);
+            let plan: OperationPlan = serde_json::from_str(unsafe {
+                std::ffi::CStr::from_ptr(output.as_ptr()).to_str().unwrap()
+            })
+            .unwrap();
+            assert_eq!(plan.args["deviceSnapshot"]["id"], id);
+            assert_eq!(plan.args["deviceSnapshot"]["host"], "192.0.2.10");
+            assert!(plan.args.get("password").is_none());
+            assert_eq!(
+                stored_plan(&engine.service, &plan.id.to_string())
+                    .unwrap()
+                    .plan_hash,
+                plan.plan_hash
+            );
+            assert_eq!(call(std::ptr::null(), &mut output), 1);
+            assert_eq!(
+                call(
+                    std::ffi::CString::new("invalid-tool").unwrap().as_ptr(),
+                    &mut output
+                ),
+                1
+            );
+        });
     }
     #[test]
     #[ignore = "explicit isolated foreign-language contract fixture"]

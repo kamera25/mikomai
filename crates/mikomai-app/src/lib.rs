@@ -43,7 +43,6 @@ pub use chat::{
 };
 pub use device::test_tcp_connection_core;
 pub use native_query::mikomai_native_query;
-pub use operations::{mikomai_operation_plan_create, mikomai_operation_plan_create_generic};
 use service::shared_service;
 pub use service::MikomaiService;
 pub use watch::{

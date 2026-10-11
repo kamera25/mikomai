@@ -610,6 +610,11 @@ impl From<mikomai_app::model::ModelStatusRecord> for ModelStatusRecord {
 }
 #[derive(uniffi::Enum)]
 pub enum Command {
+    CreateOperationPlan {
+        connection_id: String,
+        proposal: String,
+        rationale: String,
+    },
     ApproveOperation {
         plan_id: String,
         plan_hash: String,
@@ -1833,6 +1838,15 @@ impl MikomaiService {
     pub fn submit(&self, command: Command) -> Result<String, AppError> {
         use mikomai_app::api::Command as C;
         let command = match command {
+            Command::CreateOperationPlan {
+                connection_id,
+                proposal,
+                rationale,
+            } => C::CreateOperationPlan {
+                connection_id,
+                proposal,
+                rationale,
+            },
             Command::ApproveOperation { plan_id, plan_hash } => {
                 C::ApproveOperation { plan_id, plan_hash }
             }

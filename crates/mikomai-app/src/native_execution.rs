@@ -2,7 +2,7 @@
 use mikomai_adapters::device_worker::{WorkerPool, WorkerResult};
 use mikomai_core::{domain::OperationGate, OperationStatus};
 use serde_json::{json, Value};
-use std::ffi::{c_char, c_void, CStr, CString};
+use std::ffi::{c_char, c_void, CStr};
 use tokio::sync::watch;
 
 pub fn connection(target: &str) -> Result<Value, String> {
@@ -766,19 +766,27 @@ pub extern "C" fn plan_callback(
     capacity: usize,
     _context: *mut c_void,
 ) -> i32 {
+    if [target, tool, args, rationale]
+        .iter()
+        .any(|value| value.is_null())
+    {
+        return 1;
+    }
     unsafe {
         let result = (|| {
             let connection =
                 connection(CStr::from_ptr(target).to_str().map_err(|e| e.to_string())?)?;
-            let snapshot =
-                CString::new(snapshot(&connection)?.to_string()).map_err(|e| e.to_string())?;
-            crate::bridge::consume_result(crate::mikomai_operation_plan_create_generic(
-                target,
-                tool,
-                snapshot.as_ptr(),
-                args,
-                rationale,
-            ))
+            let plan = crate::operations::create_generic_plan(
+                CStr::from_ptr(target).to_str().map_err(|e| e.to_string())?,
+                CStr::from_ptr(tool).to_str().map_err(|e| e.to_string())?,
+                snapshot(&connection)?,
+                serde_json::from_str(CStr::from_ptr(args).to_str().map_err(|e| e.to_string())?)
+                    .map_err(|e| e.to_string())?,
+                CStr::from_ptr(rationale)
+                    .to_str()
+                    .map_err(|e| e.to_string())?,
+            )?;
+            serde_json::to_string(&plan).map_err(|e| e.to_string())
         })();
         match result {
             Ok(text) => copy_output(&text, output, capacity),

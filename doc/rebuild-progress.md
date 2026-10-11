@@ -655,3 +655,43 @@ operations / approvalsを一つのtransactionで更新する。実行権の取�
   `/tmp/mikomai-operation-{swift,csharp,cli}-*`。
 - **未完了**: 計画作成、実行結果・監視/チャットの旧API、内部エラー型、
   port/合成ルート、Windows共有ストア/配布/UI等の再構築計画の残り。
+
+
+### 操作計画作成Commandと旧作成ラッパー撤去（A1 / A2 / A3、部分実装）
+
+Command::CreateOperationPlan { connection_id, proposal, rationale }を追加。
+Rustで提案の行を整理・検証し、正本の登録機器とsecret store由来の指紋から
+deviceSnapshotを確定する。保存した計画は既存の型付きOperationPlan/Approval
+イベントで返し、完了結果にJSONを詰めない。Swiftは非同期タスクを待ち、
+イベントのIDを使ってQuery::OperationPlanで正本を取得する。
+SwiftのNativeCommands.prepareOperation、DesktopModelの同期作成処理、
+native_featuresの文字列operation_prepare振り分けを削除した。
+
+旧mikomai_operation_plan_create / create_genericのC風入口とRust再公開を削除。
+内部の作成はcreate_config_plan / create_generic_planから共通persist_new_planへ進む。
+Agentの現行plan_callbackもRust処理を直接呼び、途中のCString→旧C入口→
+MikomaiResult→JSONの往復を撤去した。モデル側のdeviceSnapshot/deviceNameは
+登録情報で上書きし、モデルが渡した秘密情報は従来どおり再帰的に除去する。
+plan_callback自体は現行チャットが使用しているため残し、null入力を拒否する。
+未使用入口は削除するが、利用中のチャットcallbackまで未使用扱いで削除しない。
+
+- **合格**: workspace全targets check、Rust247試験
+  （core152 / app89 / CLI6、app ignored8）。型付き作成イベント、正本計画との
+  hash一致、登録snapshot、空行/余白の整理、危険なコマンド・未登録対象の拒否、
+  秘密情報除去、共通承認、FTP/TFTP実転送と二重実行拒否を確認。
+  本番plan_callbackでも登録snapshotを利用し、null・不許可toolの拒否を確認。
+- **合格**: Swiftアプリbuild、作成契約と既存TaskContractの2試験。
+  型付き作成から取得・承認まで、日本語rationale、commands、登録対象と指紋、
+  不正コマンドのInvalidInputを確認。C#でも同じCommand・イベント・Queryを
+  実行し、既存契約と合わせて合格。
+- **合格**: 最終実処理変更後の必須F220実モデルJSONL453行を全行解析。
+  単一task ID・連続seq・llm_request/response・最終status0、Access/Trunkと
+  対応資料の出典、内部指示の露出なしを確認。
+  質問CLIは作成経路を通らず、作成の検証は上記の変更別試験で行う。
+- 実機変更・画面目視/クリックは今回再実行していない。内部Stringエラー、
+  チャットのlegacy callback、実行結果のJSONは引き続き移行対象。
+  Markdown fallbackの既存回答品質問題は未解決。
+- 削除した作成入口・文字列op・Swift旧作成helperの製品/試験参照は0件。
+- ログ: `/tmp/mikomai-operation-create-*`。
+- **未完了**: 操作実行結果・監視/チャット・credential/native tool等の旧API、
+  内部エラー型、port/合成ルート、Windows共有ストア/配布/UI等の再構築計画の残り。

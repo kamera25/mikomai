@@ -1917,81 +1917,24 @@ fn claim_operation_fixture(id: &str, hash: &str) -> Result<(), String> {
 }
 
 #[test]
-fn ffi_operation_plan_binds_hash_approval_and_single_execution_claim() {
+fn operation_plan_binds_hash_approval_and_single_execution_claim() {
     let test_engine = crate::api::test_engine();
     test_engine.with_scope(|| {
-        use super::{
-            mikomai_operation_plan_create,
-            mikomai_operation_plan_create_generic,
-        };
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let storage = std::env::temp_dir().join(format!("mikomai-operation-{nonce}.json"));
-        let previous = std::env::var_os("MIKOMAI_OPERATION_PLANS_PATH");
-        std::env::set_var("MIKOMAI_OPERATION_PLANS_PATH", &storage);
-        let target = CString::new("edge-01").unwrap();
-        let snapshot = CString::new(r#"{"id":"device-1","host":"192.0.2.10"}"#).unwrap();
-        let commands = CString::new(r#"["hostname edge-01"]"#).unwrap();
-        let rationale = CString::new("Approved maintenance window").unwrap();
-        let created = unsafe {
-            mikomai_operation_plan_create(
-                target.as_ptr(),
-                snapshot.as_ptr(),
-                commands.as_ptr(),
-                rationale.as_ptr(),
-            )
-        };
-        assert_eq!(created.status, 0);
-        let plan_json = unsafe {
-            CStr::from_ptr(created.message)
-                .to_string_lossy()
-                .into_owned()
-        };
-        let plan: serde_json::Value = serde_json::from_str(&plan_json).unwrap();
-        unsafe { crate::bridge::mikomai_result_free(created) };
-        let id = CString::new(plan["id"].as_str().unwrap()).unwrap();
-        let hash_text = plan["planHash"].as_str().unwrap();
-        let wrong_hash = CString::new("wrong-hash").unwrap();
-        let correct_hash = CString::new(hash_text).unwrap();
-
-        assert!(claim_operation_fixture(id.to_str().unwrap(), hash_text).is_err());
-        assert!(crate::operations::approve_plan(id.to_str().unwrap(), wrong_hash.to_str().unwrap()).is_err());
-        let fetched = test_engine.query_request(crate::queries::Query::OperationPlan { plan_id: id.to_str().unwrap().into() }).unwrap();
+        let snapshot = serde_json::json!({"id":"device-1","host":"192.0.2.10"});
+        let plan = crate::operations::create_config_plan("edge-01", snapshot.clone(), vec!["hostname edge-01".into()], "Approved maintenance window").unwrap();
+        let id = plan.id.to_string();
+        let hash = &plan.plan_hash;
+        assert!(claim_operation_fixture(&id, hash).is_err());
+        assert!(crate::operations::approve_plan(&id, "wrong-hash").is_err());
+        let fetched = test_engine.query_request(crate::queries::Query::OperationPlan { plan_id: id.clone() }).unwrap();
         assert!(matches!(fetched, crate::queries::QueryResponse::OperationPlan { record } if record.status == mikomai_core::OperationStatus::Pending));
-        crate::operations::approve_plan(id.to_str().unwrap(), correct_hash.to_str().unwrap()).unwrap();
-        claim_operation_fixture(id.to_str().unwrap(), hash_text).unwrap();
-        assert!(claim_operation_fixture(id.to_str().unwrap(), hash_text).is_err());
-
-        let generic_tool = CString::new("network_config").unwrap();
-        let generic_args = CString::new(r#"{"commands":["hostname edge-01"]}"#).unwrap();
-        let generic_plan = unsafe {
-            mikomai_operation_plan_create_generic(
-                target.as_ptr(),
-                generic_tool.as_ptr(),
-                snapshot.as_ptr(),
-                generic_args.as_ptr(),
-                rationale.as_ptr(),
-            )
-        };
-        assert_eq!(generic_plan.status, 0);
-        let generic_json = unsafe {
-            CStr::from_ptr(generic_plan.message)
-                .to_string_lossy()
-                .into_owned()
-        };
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&generic_json).unwrap()["toolId"],
-            "network_config"
-        );
-        unsafe { crate::bridge::mikomai_result_free(generic_plan) };
+        crate::operations::approve_plan(&id, hash).unwrap();
+        claim_operation_fixture(&id, hash).unwrap();
+        assert!(claim_operation_fixture(&id, hash).is_err());
+        let generic_plan = crate::operations::create_generic_plan("edge-01", "network_config", snapshot, serde_json::json!({"commands":["hostname edge-01"]}), "Approved maintenance window").unwrap();
+        assert_eq!(generic_plan.tool_id, "network_config");
         assert!(crate::operations::validate_native_config_command("hostname edge-01").is_ok());
-        assert!(
-            crate::operations::validate_native_config_command("hostname edge-01; reload").is_err()
-        );
-        let _ = std::fs::remove_file(storage);
-        restore_env("MIKOMAI_OPERATION_PLANS_PATH", previous);
+        assert!(crate::operations::validate_native_config_command("hostname edge-01; reload").is_err());
     })
 }
 
@@ -2012,9 +1955,6 @@ fn async_approved_ftp_operation_transfers_on_worker_without_blocking_and_rejects
 }
 
 fn async_upload_worker(ftp: bool) {
-    use super::{
-        mikomai_operation_plan_create_generic,
-    };
     use std::sync::{
         atomic::{AtomicUsize, Ordering},
         mpsc, Arc,
@@ -2151,19 +2091,8 @@ fn async_upload_worker(ftp: bool) {
         CString::new(r#"{"id":"loopback","host":"127.0.0.1","username":"worker-user"}"#).unwrap();
     let args = CString::new(serde_json::json!({"port":port, "remote_path":"config.txt", "local_path":source, "attachment_sha256": format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(UPLOAD))}).to_string()).unwrap();
     let reason = CString::new("worker acceptance check").unwrap();
-    let res = unsafe {
-        mikomai_operation_plan_create_generic(
-            target.as_ptr(),
-            tool.as_ptr(),
-            snapshot.as_ptr(),
-            args.as_ptr(),
-            reason.as_ptr(),
-        )
-    };
-    assert_eq!(res.status, 0);
-    let plan: serde_json::Value =
-        unsafe { serde_json::from_str(CStr::from_ptr(res.message).to_str().unwrap()).unwrap() };
-    unsafe { mikomai_result_free(res) };
+    let created = crate::operations::create_generic_plan(target.to_str().unwrap(), tool.to_str().unwrap(), serde_json::from_str(snapshot.to_str().unwrap()).unwrap(), serde_json::from_str(args.to_str().unwrap()).unwrap(), reason.to_str().unwrap()).unwrap();
+    let plan = serde_json::to_value(created).unwrap();
     let id = CString::new(plan["id"].as_str().unwrap()).unwrap();
     let hash = CString::new(plan["planHash"].as_str().unwrap()).unwrap();
     let (unapproved, rx) = submit(&id, &hash);
@@ -2299,18 +2228,16 @@ fn opaque_attachment_upload(protocol: &str, expected_tool: &'static str, port: u
         assert_eq!(CStr::from_ptr(tool).to_str().unwrap(), state.expected_tool);
         *state.args.lock().unwrap() =
             Some(serde_json::from_str(CStr::from_ptr(args).to_str().unwrap()).unwrap());
-        let snapshot = CString::new(r#"{"id":"test-server","host":"192.168.50.200"}"#).unwrap();
-        let response =
-            mikomai_operation_plan_create_generic(target, tool, snapshot.as_ptr(), args, reason);
-        assert_eq!(response.status, 0);
-        let bytes = CStr::from_ptr(response.message).to_bytes_with_nul();
+        let response = crate::operations::create_generic_plan(
+            CStr::from_ptr(target).to_str().unwrap(), CStr::from_ptr(tool).to_str().unwrap(),
+            serde_json::json!({"id":"test-server","host":"192.168.50.200"}),
+            serde_json::from_str(CStr::from_ptr(args).to_str().unwrap()).unwrap(),
+            CStr::from_ptr(reason).to_str().unwrap(),
+        ).unwrap();
+        let payload = CString::new(serde_json::to_string(&response).unwrap()).unwrap();
+        let bytes = payload.as_bytes_with_nul();
         assert!(bytes.len() <= capacity);
-        std::ptr::copy_nonoverlapping(
-            bytes.as_ptr() as *const std::ffi::c_char,
-            output,
-            bytes.len(),
-        );
-        mikomai_result_free(response);
+        std::ptr::copy_nonoverlapping(bytes.as_ptr() as *const std::ffi::c_char, output, bytes.len());
         0
     }
     let png = std::env::var_os("MIKOMAI_TEST_TRANSFER_IMAGE")

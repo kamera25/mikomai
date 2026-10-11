@@ -37,7 +37,5 @@ public enum NativeCommands {
         if let enablePassword { request["enablePassword"] = enablePassword }
         _ = try RustPolicy.data(request)
     }
-    public static func prepareOperation<T:Decodable>(id: String, proposal: String, rationale: String) throws -> T {
-        try JSONDecoder().decode(T.self,from:RustPolicy.data(["op":"operation_prepare","id":id,"proposal":proposal,"rationale":rationale]))
-    }
+
 }

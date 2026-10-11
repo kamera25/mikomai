@@ -21,33 +21,6 @@ pub fn query(request: &Value) -> Result<Value, String> {
             &request["target"],
             &request["args"]
         )?),
-        "operation_prepare" => {
-            let connection = crate::native_execution::connection(text("id"))?;
-            let snapshot =
-                std::ffi::CString::new(crate::native_execution::snapshot(&connection)?.to_string())
-                    .map_err(|e| e.to_string())?;
-            let target =
-                std::ffi::CString::new(connection["name"].as_str().ok_or("device name missing")?)
-                    .map_err(|e| e.to_string())?;
-            let commands: Vec<&str> = text("proposal")
-                .lines()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .collect();
-            let commands =
-                std::ffi::CString::new(json!(commands).to_string()).map_err(|e| e.to_string())?;
-            let rationale = std::ffi::CString::new(text("rationale")).map_err(|e| e.to_string())?;
-            serde_json::from_str(&unsafe {
-                crate::bridge::consume_result(crate::mikomai_operation_plan_create(
-                    target.as_ptr(),
-                    snapshot.as_ptr(),
-                    commands.as_ptr(),
-                    rationale.as_ptr(),
-                ))?
-            })
-            .map_err(|e| e.to_string())?
-        }
-
         _ => return Err("unknown native policy query".into()),
     })
 }

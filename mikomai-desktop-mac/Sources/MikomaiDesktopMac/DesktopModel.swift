@@ -248,17 +248,6 @@ final class DesktopModel: ObservableObject {
 
     // MARK: - Operation Plans
 
-    func createOperationPlan(target: SavedConnection, proposal: String, rationale: String) -> String? {
-        do {
-            struct CreatedPlan: Decodable { let id: String }
-            let created: CreatedPlan = try NativeCommands.prepareOperation(id: target.id.uuidString, proposal: proposal, rationale: rationale)
-            guard let plan = NativeOperationPlan(record: try NativeOperations.plan(created.id)) else { return "変更計画の対象情報を読み取れませんでした。" }
-            operationPlan = plan
-            operationPhase = "計画作成済み"
-            return nil
-        } catch { return error.localizedDescription }
-    }
-
     // MARK: - Persistence
 
 

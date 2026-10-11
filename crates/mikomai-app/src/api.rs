@@ -13,6 +13,11 @@ use tokio::sync::watch;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Command {
+    CreateOperationPlan {
+        connection_id: String,
+        proposal: String,
+        rationale: String,
+    },
     ApproveOperation {
         plan_id: String,
         plan_hash: String,
@@ -433,6 +438,29 @@ impl Engine {
         Ok(())
     }
     pub fn submit(self: &Arc<Self>, command: Command) -> Result<String, AppError> {
+        if let Command::CreateOperationPlan {
+            connection_id,
+            proposal,
+            rationale,
+        } = &command
+        {
+            uuid::Uuid::parse_str(connection_id).map_err(|_| {
+                AppError::new(
+                    crate::error::ErrorCode::InvalidInput,
+                    false,
+                    "invalid connection id",
+                )
+            })?;
+            crate::operations::config_commands(proposal)
+                .map_err(|e| AppError::new(crate::error::ErrorCode::InvalidInput, false, e))?;
+            if rationale.trim().is_empty() {
+                return Err(AppError::new(
+                    crate::error::ErrorCode::InvalidInput,
+                    false,
+                    "operation rationale is required",
+                ));
+            }
+        }
         if let Command::ApproveOperation { plan_id, plan_hash } = &command {
             crate::operations::validate_plan_id(plan_id)?;
             if plan_hash.len() != 64 || !plan_hash.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -752,6 +780,41 @@ impl Engine {
                         result.payload.to_string(),
                     ))
                 }
+            }
+            Command::CreateOperationPlan {
+                connection_id,
+                proposal,
+                rationale,
+            } => {
+                let context = TaskContext::current().ok_or("task context missing")?;
+                let plan = tokio::task::spawn_blocking(move || {
+                    context.scope_sync(|| {
+                        crate::operations::prepare_config_plan(
+                            &connection_id,
+                            &proposal,
+                            &rationale,
+                        )
+                    })
+                })
+                .await
+                .map_err(|_| "operation planning worker failed")??;
+                self.event_payload(
+                    id,
+                    TaskEventKind::OperationPlan,
+                    TaskEventPayload::Approval {
+                        request: crate::event_payload::ApprovalRequest {
+                            id: plan.id.to_string(),
+                            plan_hash: plan.plan_hash,
+                            tool_id: plan.tool_id,
+                            target: plan.target,
+                            rationale: plan.rationale,
+                            status: plan.status,
+                            args: plan.args.into(),
+                            message: String::new(),
+                        },
+                    },
+                )?;
+                Ok((TaskEventKind::Completed, String::new()))
             }
             Command::ApproveOperation { plan_id, plan_hash } => {
                 let context = TaskContext::current().ok_or("task context missing")?;

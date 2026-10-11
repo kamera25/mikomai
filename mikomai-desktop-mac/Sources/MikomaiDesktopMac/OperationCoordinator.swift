@@ -9,7 +9,13 @@ final class OperationCoordinator: ObservableObject {
     init(model: DesktopModel) { self.model = model }
     func preparePlan(connectionID: UUID, rationale: String) async -> String? {
         guard let model, let connection = model.connections.first(where: { $0.id == connectionID }) else { return "対象機器が見つかりません。" }
-        return model.createOperationPlan(target: connection, proposal: model.operationProposal, rationale: rationale)
+        do {
+            let record = try await NativeOperations.create(connectionID: connection.id.uuidString, proposal: model.operationProposal, rationale: rationale)
+            guard let plan = NativeOperationPlan(record: record) else { return "変更計画の対象情報を読み取れませんでした。" }
+            model.operationPlan = plan
+            model.operationPhase = "計画作成済み"
+            return nil
+        } catch { return error.localizedDescription }
     }
     func approveAndExecutePlan() async -> String? {
         guard let model, let plan = model.operationPlan else { return "変更計画がありません。" }

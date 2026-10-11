@@ -95,6 +95,18 @@ static class Program {
         Snapshot saved;
         do { saved = service.TaskSnapshot(saveID); if (DateTime.UtcNow > saveDeadline) throw new Exception("connection save timeout"); Thread.Sleep(5); } while (saved.State != TaskState.Completed && saved.State != TaskState.Failed);
         if (saved.State != TaskState.Completed || service.Query(new Query.LoadConnections()) is not QueryResponse.Connections records || records.ConnectionsValue.Length != 1 || records.ConnectionsValue[0] != connection) throw new Exception("connection save/load mismatch");
+        var createPlanId = service.Submit(new Command.CreateOperationPlan(connection.Id, " hostname fixture \n\n interface GigaEthernet 1/4 ", "作業計画"));
+        var createDeadline = DateTime.UtcNow.AddSeconds(10);
+        Snapshot createdTask;
+        do { createdTask = service.TaskSnapshot(createPlanId); if (DateTime.UtcNow > createDeadline) throw new Exception("operation creation timeout"); Thread.Sleep(5); } while (!new[] { TaskState.Completed, TaskState.Failed, TaskState.Cancelled, TaskState.Unknown }.Contains(createdTask.State));
+        if (createdTask.State != TaskState.Completed) throw new Exception(createdTask.Result);
+        var createdRequest = createdTask.Events.Select(e => e.Payload).OfType<TaskEventPayload.Approval>().Single().Request;
+        if (service.Query(new Query.OperationPlan(createdRequest.Id)) is not QueryResponse.OperationPlan createdPlan || createdPlan.Record.Status != OperationStatus.Pending || createdPlan.Record.PlanHash != createdRequest.PlanHash || createdPlan.Record.Target != connection.Name) throw new Exception("typed creation mismatch");
+        if (createdPlan.Record.Args is not StructuredValue.Object createdArgs || createdArgs.Fields["commands"] is not StructuredValue.Array createdCommands || !createdCommands.Items.OfType<StructuredValue.Text>().Select(v => v.Value).SequenceEqual(new[] { "hostname fixture", "interface GigaEthernet 1/4" }) || createdArgs.Fields["deviceSnapshot"] is not StructuredValue.Object createdDevice || createdDevice.Fields["id"] is not StructuredValue.Text { Value: var createdDeviceId } || createdDeviceId != connection.Id) throw new Exception("registered snapshot mismatch");
+        foreach (var unsafeProposal in new[] { " \n ", "hostname fixture; reload" }) {
+            try { service.Submit(new Command.CreateOperationPlan(connection.Id, unsafeProposal, "reason")); throw new Exception("invalid commands accepted"); }
+            catch (AppException.Failure error) when (error.code == ErrorCode.InvalidInput && !error.retryable) { }
+        }
         var sessionId = Guid.NewGuid().ToString();
         var messageId = Guid.NewGuid().ToString();
         var history = new SessionStateRecord(new[] { new SessionRecord(sessionId, "日本語の会話", new[] {
