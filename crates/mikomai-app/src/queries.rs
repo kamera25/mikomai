@@ -1,7 +1,11 @@
 //! Typed synchronous queries; no operation-name or JSON RPC envelope.
 pub use crate::audit::{AgentTaskStatus, AgentTaskSummary};
 use crate::error::{AppError, ErrorCode};
+pub use crate::history::{
+    AgentHistory, AgentHistoryEvent, AgentHistoryPayload, OperationAuditRecord,
+};
 pub use mikomai_core::DispatchMode;
+pub use mikomai_core::OperationClass;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -59,6 +63,10 @@ pub enum HostResolution {
 #[derive(Clone)]
 pub enum Query {
     AgentTasks,
+    AgentHistory {
+        task_id: String,
+    },
+    OperationAudit,
     Dispatch {
         message: String,
         device_names: Vec<String>,
@@ -140,6 +148,12 @@ pub enum Query {
     },
 }
 pub enum QueryResponse {
+    AgentHistory {
+        history: AgentHistory,
+    },
+    OperationAudit {
+        records: Vec<OperationAuditRecord>,
+    },
     AgentTasks {
         tasks: Vec<AgentTaskSummary>,
     },
@@ -220,6 +234,9 @@ pub(crate) fn evaluate(query: Query) -> Result<QueryResponse, AppError> {
     let package_error =
         |e: serde_json::Error| AppError::internal(format!("invalid packaged policy data: {e}"));
     Ok(match query {
+        Q::AgentHistory { .. } | Q::OperationAudit => {
+            return Err(AppError::internal("history query requires its Engine"))
+        }
         Q::AgentTasks => return Err(AppError::internal("agent tasks query requires its Engine")),
         Q::Dispatch {
             message,

@@ -1214,6 +1214,197 @@ impl From<mikomai_app::queries::HostNetworkObservation> for HostNetworkObservati
     }
 }
 #[derive(uniffi::Enum)]
+pub enum AgentHistoryPayload {
+    Started {
+        goal: Option<String>,
+    },
+    GoalSet {
+        goal: Option<String>,
+    },
+    Decision {
+        action_type: Option<String>,
+        objective: Option<String>,
+        reasons: Vec<String>,
+        parameters: Option<StructuredValue>,
+    },
+    Action {
+        tool: Option<String>,
+        target: Option<String>,
+        parameters: Option<StructuredValue>,
+    },
+    Result {
+        tool: Option<String>,
+        success: Option<bool>,
+        error: Option<String>,
+        output: Option<String>,
+        data: StructuredValue,
+    },
+    Observation {
+        output: Option<String>,
+        data: StructuredValue,
+    },
+    State {
+        status: AgentTaskStatus,
+        status_label: Option<String>,
+        progress: Option<AgentProgress>,
+        data: StructuredValue,
+    },
+    Approval {
+        message: Option<String>,
+    },
+    Finished {
+        answer: Option<String>,
+        error: Option<String>,
+    },
+    Other {
+        name: String,
+        detail: Option<String>,
+        data: StructuredValue,
+    },
+}
+impl From<mikomai_app::queries::AgentHistoryPayload> for AgentHistoryPayload {
+    fn from(v: mikomai_app::queries::AgentHistoryPayload) -> Self {
+        use mikomai_app::queries::AgentHistoryPayload as V;
+        match v {
+            V::Started { goal } => Self::Started { goal: goal },
+            V::GoalSet { goal } => Self::GoalSet { goal: goal },
+            V::Decision {
+                action_type,
+                objective,
+                reasons,
+                parameters,
+            } => Self::Decision {
+                action_type: action_type,
+                objective: objective,
+                reasons: reasons,
+                parameters: parameters.map(Into::into),
+            },
+            V::Action {
+                tool,
+                target,
+                parameters,
+            } => Self::Action {
+                tool: tool,
+                target: target,
+                parameters: parameters.map(Into::into),
+            },
+            V::Result {
+                tool,
+                success,
+                error,
+                output,
+                data,
+            } => Self::Result {
+                tool: tool,
+                success: success,
+                error: error,
+                output: output,
+                data: data.into(),
+            },
+            V::Observation { output, data } => Self::Observation {
+                output: output,
+                data: data.into(),
+            },
+            V::State {
+                status,
+                status_label,
+                progress,
+                data,
+            } => Self::State {
+                status: status.into(),
+                status_label: status_label,
+                progress: progress.map(Into::into),
+                data: data.into(),
+            },
+            V::Approval { message } => Self::Approval { message: message },
+            V::Finished { answer, error } => Self::Finished {
+                answer: answer,
+                error: error,
+            },
+            V::Other { name, detail, data } => Self::Other {
+                name: name,
+                detail: detail,
+                data: data.into(),
+            },
+        }
+    }
+}
+#[derive(uniffi::Record)]
+pub struct AgentHistoryEvent {
+    pub timestamp: Option<String>,
+    pub payload: AgentHistoryPayload,
+}
+impl From<mikomai_app::queries::AgentHistoryEvent> for AgentHistoryEvent {
+    fn from(v: mikomai_app::queries::AgentHistoryEvent) -> Self {
+        Self {
+            timestamp: v.timestamp,
+            payload: v.payload.into(),
+        }
+    }
+}
+#[derive(uniffi::Record)]
+pub struct AgentHistory {
+    pub summary: AgentTaskSummary,
+    pub initial_prompt: String,
+    pub events: Vec<AgentHistoryEvent>,
+}
+impl From<mikomai_app::queries::AgentHistory> for AgentHistory {
+    fn from(v: mikomai_app::queries::AgentHistory) -> Self {
+        Self {
+            summary: v.summary.into(),
+            initial_prompt: v.initial_prompt,
+            events: v.events.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+impl From<mikomai_app::queries::AgentTaskStatus> for AgentTaskStatus {
+    fn from(v: mikomai_app::queries::AgentTaskStatus) -> Self {
+        use mikomai_app::queries::AgentTaskStatus as S;
+        match v {
+            S::Pending => Self::Pending,
+            S::Running => Self::Running,
+            S::AwaitingApproval => Self::AwaitingApproval,
+            S::AwaitingInput => Self::AwaitingInput,
+            S::Completed => Self::Completed,
+            S::Failed => Self::Failed,
+            S::Unknown => Self::Unknown,
+        }
+    }
+}
+#[derive(uniffi::Enum)]
+pub enum OperationClass {
+    ReadOnly,
+    Change,
+}
+#[derive(uniffi::Record)]
+pub struct OperationAuditRecord {
+    pub id: String,
+    pub timestamp: String,
+    pub tool_id: String,
+    pub target: Option<String>,
+    pub operation_class: OperationClass,
+    pub outcome: String,
+    pub details: StructuredValue,
+    pub integrity_hash: String,
+}
+impl From<mikomai_app::queries::OperationAuditRecord> for OperationAuditRecord {
+    fn from(v: mikomai_app::queries::OperationAuditRecord) -> Self {
+        Self {
+            id: v.id,
+            timestamp: v.timestamp,
+            tool_id: v.tool_id,
+            target: v.target,
+            operation_class: match v.operation_class {
+                mikomai_app::queries::OperationClass::ReadOnly => OperationClass::ReadOnly,
+                mikomai_app::queries::OperationClass::Change => OperationClass::Change,
+            },
+            outcome: v.outcome,
+            details: v.details.into(),
+            integrity_hash: v.integrity_hash,
+        }
+    }
+}
+#[derive(uniffi::Enum)]
 pub enum AgentTaskStatus {
     Pending,
     Running,
@@ -1262,6 +1453,10 @@ pub enum DispatchMode {
 #[derive(uniffi::Enum)]
 pub enum Query {
     AgentTasks,
+    AgentHistory {
+        task_id: String,
+    },
+    OperationAudit,
     Dispatch {
         message: String,
         device_names: Vec<String>,
@@ -1347,6 +1542,8 @@ impl From<Query> for mikomai_app::queries::Query {
     fn from(v: Query) -> Self {
         use Query as V;
         match v {
+            V::AgentHistory { task_id } => Self::AgentHistory { task_id },
+            V::OperationAudit => Self::OperationAudit,
             V::AgentTasks => Self::AgentTasks,
             V::Dispatch {
                 message,
@@ -1436,6 +1633,8 @@ impl From<Query> for mikomai_app::queries::Query {
 }
 #[derive(uniffi::Enum)]
 pub enum QueryResponse {
+    AgentHistory { history: AgentHistory },
+    OperationAudit { records: Vec<OperationAuditRecord> },
     AgentTasks { tasks: Vec<AgentTaskSummary> },
     Dispatch { mode: DispatchMode },
     ModelStatus { status: ModelStatusRecord },
@@ -1465,6 +1664,12 @@ impl From<mikomai_app::queries::QueryResponse> for QueryResponse {
     fn from(v: mikomai_app::queries::QueryResponse) -> Self {
         use mikomai_app::queries::QueryResponse as V;
         match v {
+            V::AgentHistory { history } => Self::AgentHistory {
+                history: history.into(),
+            },
+            V::OperationAudit { records } => Self::OperationAudit {
+                records: records.into_iter().map(Into::into).collect(),
+            },
             V::AgentTasks { tasks } => Self::AgentTasks {
                 tasks: tasks.into_iter().map(Into::into).collect(),
             },

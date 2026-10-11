@@ -1,9 +1,7 @@
 //! Operation audit records and persisted agent task history.
-use crate::bridge::{error_result, result, MikomaiResult};
 use crate::service::shared_service;
 use mikomai_core::domain::OperationPlan;
 use mikomai_core::TaskSnapshot;
-use std::ffi::{c_char, CStr};
 
 pub(super) struct CanonicalAudit {
     service: std::sync::Arc<crate::MikomaiService>,
@@ -58,12 +56,29 @@ pub(super) struct PersistedAgentAudit {
 }
 
 pub(super) fn read_agent_audit(task_id: uuid::Uuid) -> Result<Option<PersistedAgentAudit>, String> {
-    let value = shared_service()
+    read_agent_audit_for(&shared_service(), task_id)
+}
+fn agent_records(
+    service: &crate::MikomaiService,
+) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+    let value = service
         .load_document("tasks")?
         .unwrap_or(serde_json::json!({}));
-    value
-        .get("agent")
-        .and_then(|v| v.get(task_id.to_string()))
+    let tasks = value.as_object().ok_or("invalid tasks schema")?;
+    match tasks.get("agent") {
+        Some(records) => records
+            .as_object()
+            .cloned()
+            .ok_or_else(|| "invalid agent audit schema".into()),
+        None => Ok(Default::default()),
+    }
+}
+fn read_agent_audit_for(
+    service: &crate::MikomaiService,
+    task_id: uuid::Uuid,
+) -> Result<Option<PersistedAgentAudit>, String> {
+    agent_records(service)?
+        .get(&task_id.to_string())
         .cloned()
         .map(serde_json::from_value)
         .transpose()
@@ -74,7 +89,11 @@ pub(super) fn delete_agent_audit_for(
     task_id: uuid::Uuid,
 ) -> Result<(), String> {
     service.update_internal("tasks", |value| {
-        if let Some(records) = value.get_mut("agent") {
+        if let Some(records) = value
+            .as_object_mut()
+            .ok_or("invalid tasks schema")?
+            .get_mut("agent")
+        {
             records
                 .as_object_mut()
                 .ok_or("invalid agent audit schema")?
@@ -180,17 +199,8 @@ pub(crate) fn agent_task_summaries(
 pub(super) fn list_agent_audits_for(
     service: &crate::MikomaiService,
 ) -> Result<Vec<PersistedAgentAudit>, String> {
-    let value = service
-        .load_document("tasks")?
-        .unwrap_or(serde_json::json!({}));
-    let mut audits: Vec<PersistedAgentAudit> = value
-        .get("agent")
-        .cloned()
-        .unwrap_or(serde_json::json!({}))
-        .as_object()
-        .ok_or("invalid tasks schema")?
-        .values()
-        .cloned()
+    let mut audits: Vec<PersistedAgentAudit> = agent_records(service)?
+        .into_values()
         .map(serde_json::from_value)
         .collect::<Result<_, _>>()
         .map_err(|e| e.to_string())?;
@@ -225,38 +235,20 @@ pub(super) fn audit_operation(plan: &OperationPlan, outcome: &str, details: &ser
     }
 }
 
-pub fn mikomai_operation_audit_list() -> MikomaiResult {
-    match operation_audit_log()
-        .and_then(|log| serde_json::to_string(&log.list(500)?).map_err(|error| error.to_string()))
-    {
-        Ok(value) => result(0, value),
-        Err(error) => error_result(error),
-    }
-}
-
-pub unsafe fn mikomai_agent_task_history(id: *const c_char) -> MikomaiResult {
-    if id.is_null() {
-        return error_result("agent task id must not be null".into());
-    }
-    let caught = std::panic::catch_unwind(|| {
-        let id = CStr::from_ptr(id)
-            .to_str()
-            .map_err(|error| error.to_string())?;
-        let id = uuid::Uuid::parse_str(id).map_err(|error| error.to_string())?;
-        let audit =
-            read_agent_audit(id)?.ok_or_else(|| "agent task audit was not found".to_string())?;
-        serde_json::to_string(&serde_json::json!({
-            "summary": summarize_agent_audit(&audit),
-            "snapshot": audit.snapshot,
-            "events": audit.events,
-        }))
-        .map_err(|error| error.to_string())
-    });
-    match caught {
-        Ok(Ok(value)) => result(0, value),
-        Ok(Err(error)) => error_result(error),
-        Err(_) => error_result("agent task audit lookup failed unexpectedly".into()),
-    }
+pub(crate) fn agent_history(
+    service: &crate::MikomaiService,
+    task_id: &str,
+) -> Result<crate::history::AgentHistory, crate::error::AppError> {
+    use crate::error::{AppError, ErrorCode};
+    let id = uuid::Uuid::parse_str(task_id)
+        .map_err(|_| AppError::new(ErrorCode::InvalidInput, false, "invalid agent task id"))?;
+    let audit = read_agent_audit_for(service, id)
+        .map_err(AppError::storage)?
+        .ok_or_else(|| AppError::not_found("agent task audit was not found"))?;
+    Ok(crate::history::make_history(
+        summarize_agent_audit(&audit),
+        &audit.events,
+    ))
 }
 
 #[cfg(test)]
@@ -291,7 +283,10 @@ mod typed_history_tests {
                     .to_utc();
             let audit = PersistedAgentAudit {
                 snapshot,
-                events: vec![serde_json::json!({"event_type":"task_started"})],
+                events: serde_json::from_str(include_str!(
+                    "../../../contracts/fixtures/agent-history-events.json"
+                ))
+                .unwrap(),
                 started_at: timestamp,
                 last_event_at: timestamp,
             };
@@ -305,6 +300,16 @@ mod typed_history_tests {
                 "tasks",
                 &serde_json::json!({"agent":records,"scheduled":{}}),
             )
+            .unwrap();
+        let record = mikomai_core::audit::record(
+            "config_apply",
+            Some("router-a".into()),
+            mikomai_core::OperationClass::Change,
+            "executed",
+            &serde_json::json!({"password":"fixture-secret", "large":u64::MAX}),
+        );
+        CanonicalAudit::for_service(std::sync::Arc::new(service))
+            .append(&record)
             .unwrap();
     }
     #[test]

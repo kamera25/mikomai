@@ -548,3 +548,42 @@ Rust旧list/delete/delete_allの3入口・bridge分岐とSwift互換関数を削
 - ログ: `/tmp/mikomai-history-*`。
 - **未完了**: 履歴詳細と操作監査のJSON入口、監視/計画/チャットの残存旧API、
   port/合成ルート・内部エラー型・Windows対応など再構築計画の残り。
+
+
+### 履歴詳細・操作監査の型付きQueryと旧入口撤去（A1 / A3 / A5、部分実装）
+
+AgentHistory queryはsummary、initial_prompt、型付きイベント配列を返す。
+Started / GoalSet / Decision / Action / Result / Observation / State / Approval /
+Finished / Otherのpayloadを定義し、動的な診断値だけをStructuredValueで保持する。
+過去イベントの読み取りと状態名のalias、JSON文字列で保存された進捗の変換は
+Rustのhistoryモジュールで行う。最初の空白でない開始/目標を再実行の依頼に使い、
+なければ保存済みgoalを返す。未知イベント、無効な日時、u64::MAXを失わない。
+無効UUID・未登録ID・不正な正本をInvalidInput / NotFound / Storageで区別する。
+正本のagent集合・tasksルートの型を読込時に検査する。
+
+OperationAudit queryは整合性を検証した最大500件の型付き記録を返す。
+操作種別をenum、detailsをStructuredValueにし、秘匿化とintegrity_hashを維持。
+Swiftは履歴JSONの解釈と進捗JSONの再解釈を行わず、型付きpayloadを表示へ変換する。
+監査も型付き記録から表示する。診断値のJSONは出力形式としてだけ使用する。
+Rust旧history/audit_list入口、bridge分岐、Swift互換関数を撤去。
+利用元のないSwift進捗prefix/parserも削除した。
+
+- **合格**: workspace全targets check、app85 / CLI6試験（ignored7）。
+  旧形式11イベント、初回依頼/空白/欠落時のfallback、状態alias、直接観測出力、
+  不正正本・未登録ID・監査改ざん拒否を確認。旧Swift JSON parserの検証は
+  Rustの旧形式変換とSwiftの型付き表示の検証へ置き換えた。
+- **合格**: Swiftアプリbuild、表示/履歴・監査契約8試験。
+  同一Rust保存fixtureをSwift/C#で読み、全payload・進捗・初回依頼・未知イベント、
+  読込エラー分類、秘匿化とu64::MAX、削除後のjournal保持を確認。
+- **合格**: C#の新規履歴/監査と既存契約。最初の生成コードでnested recordと
+  項目名の衝突を検出し、API名をGoalSet / action_typeへ調整して再生成。
+  生成コードを直接修正せず、最終版で両言語を再検証した。
+- **合格**: 最終変更後の必須F220実モデルJSONL453行を全行解析。
+  単一task ID・連続seq・llm_request/response・status0、Access/Trunkと
+  対応する資料出典、内部指示が露出しないことを確認。
+  履歴/監査QueryはCLIの質問では通らず、上記契約試験で検証している。
+- 履歴・監査画面の目視/実クリックと実機接続は今回再実行していない。
+  Markdown fallbackの既存回答品質問題は未解決。
+- ログ: `/tmp/mikomai-history-detail-*`。
+- **未完了**: 監視・操作計画・チャット等の旧API、内部エラー型、port/合成ルート、
+  Windows共有ストア/配布/UIなど再構築計画の残り。

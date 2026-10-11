@@ -183,37 +183,29 @@ final class DesktopModel: ObservableObject {
     }
 
     func refreshOperationAudit() {
-        let response = mikomai_operation_audit_list()
-        defer { mikomai_result_free(response) }
-        guard response.status == 0, let message = response.message else {
-            operationAuditText = response.message.map { String(cString: $0) } ?? "操作監査記録を読み込めませんでした"
-            return
-        }
-        let raw = String(cString: message)
-        if let data = raw.data(using: .utf8), let value = try? JSONSerialization.jsonObject(with: data),
-           let formatted = try? JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys]) {
-            operationAuditText = String(decoding: formatted, as: UTF8.self)
-        } else { operationAuditText = raw }
+        do { operationAuditText = NativeAgentTasks.displayOperations(try NativeAgentTasks.operations()) }
+        catch { operationAuditText = NativeModel.errorMessage(error) }
     }
 
     func loadAgentTaskHistory(_ task: NativeAgentTask) {
         selectedAgentTaskID = task.id
-        let response = task.id.withCString { mikomai_agent_task_history($0) }
-        defer { mikomai_result_free(response) }
-        let raw = response.message.map { String(cString: $0) } ?? "タスク履歴を読み込めませんでした"
-        selectedTaskHistory = AgentTaskHistoryPresentation.items(from: raw, fallbackGoal: task.goal)
+        do {
+            selectedTaskHistory = AgentTaskHistoryPresentation.items(from: try NativeAgentTasks.history(task.id))
+            agentTaskError = ""
+        } catch {
+            selectedTaskHistory = []
+            agentTaskError = NativeModel.errorMessage(error)
+        }
     }
 
     func rerunAgentTask(_ task: NativeAgentTask) {
         guard !isLoadingModel else { return }
-        let response = task.id.withCString { mikomai_agent_task_history($0) }
-        defer { mikomai_result_free(response) }
-        let history = response.message.map { String(cString: $0) } ?? ""
-        let prompt = AgentTaskHistoryPresentation.initialPrompt(from: history, fallbackGoal: task.goal)
+        let prompt: String
+        do { prompt = try NativeAgentTasks.history(task.id).initialPrompt; agentTaskError = "" }
+        catch { agentTaskError = NativeModel.errorMessage(error); return }
         guard !ChatSubmissionPolicy.normalizedPrompt(prompt).isEmpty else { return }
         createSession()
         guard let id = activeSessionID else { return }
-        // Submit a fresh request without resume IDs or unrelated composer attachments.
         chatQueue.enqueue(QueuedChatSubmission(sessionID: id, prompt: prompt, attachments: []))
         draft = ""
         startNextQueuedSubmission()

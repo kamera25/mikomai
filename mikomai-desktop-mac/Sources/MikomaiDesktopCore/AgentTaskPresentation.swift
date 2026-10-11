@@ -99,22 +99,6 @@ public enum ProbeResultPresentation {
 
 /// Converts persisted Rust Agent events into short, readable progress entries.
 public enum AgentTaskHistoryPresentation {
-    /// Read the first recorded user goal, before later goal changes or follow-ups.
-    public static func initialPrompt(from json: String, fallbackGoal: String) -> String {
-        if let data = json.data(using: .utf8),
-           let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let events = root["events"] as? [[String: Any]] {
-            for event in events {
-                guard let type = event["event_type"] as? String,
-                      type == "task_started" || type == "goal_set",
-                      let goal = event["goal"] as? String,
-                      !goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
-                return goal
-            }
-        }
-        return fallbackGoal
-    }
-
     public static func taskDateGroups(
         _ tasks: [NativeAgentTask],
         calendar: Calendar = .current
@@ -141,210 +125,57 @@ public enum AgentTaskHistoryPresentation {
         return groups
     }
 
-    public static func items(from json: String, fallbackGoal: String) -> [AgentTaskHistoryItem] {
-        guard let data = json.data(using: .utf8),
-              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let events = root["events"] as? [[String: Any]] else {
-            return json.isEmpty ? [] : [AgentTaskHistoryItem(
-                id: 0,
-                eventType: "fallback",
-                timestamp: nil,
-                icon: .unknown,
-                title: "記録",
-                detail: json
-            )]
-        }
-
-        return events.enumerated().compactMap { index, event in
-            guard let eventType = event["event_type"] as? String else { return nil }
-            let timestamp = timestamp(in: event)
-            switch eventType {
-            case "task_started":
-                let goal = event["goal"] as? String ?? fallbackGoal
-                return AgentTaskHistoryItem(
-                    id: index,
-                    eventType: eventType,
-                    timestamp: timestamp,
-                    icon: .started,
-                    title: "開始",
-                    detail: goal
-                )
-            case "goal_set":
-                let goal = event["goal"] as? String ?? fallbackGoal
-                return AgentTaskHistoryItem(
-                    id: index,
-                    eventType: eventType,
-                    timestamp: timestamp,
-                    icon: .started,
-                    title: "目標設定",
-                    detail: goal
-                )
-            case "decision":
-                let actionType = event["action_type"] as? String
-                let title = actionType.map { "判断: \($0)" } ?? "判断"
-                var details: [String] = []
-                if let objective = event["objective"] as? String, !objective.isEmpty {
-                    details.append(objective)
-                }
-                if let reason = event["reason"] as? [String], !reason.isEmpty {
-                    details.append(reason.joined(separator: "\n"))
-                } else if let reasonStr = event["reason"] as? String, !reasonStr.isEmpty {
-                    details.append(reasonStr)
-                }
-                if let params = event["parameters"] {
-                    details.append(prettyJSON(params))
-                }
-                let detail = details.isEmpty ? (event["goal"] as? String ?? "判断を実行") : details.joined(separator: "\n")
-                return AgentTaskHistoryItem(
-                    id: index,
-                    eventType: eventType,
-                    timestamp: timestamp,
-                    icon: .running,
-                    title: title,
-                    detail: detail
-                )
-            case "action":
-                let tool = event["tool"] as? String ?? ""
-                let title = tool.isEmpty ? "実行" : "実行: \(tool)"
-                let target = event["target"] as? String
-                var parts: [String] = []
-                if let target, !target.isEmpty { parts.append(target) }
-                if !tool.isEmpty { parts.append(tool) }
-                if let params = event["parameters"] {
-                    parts.append(prettyJSON(params))
-                }
-                let detail = parts.isEmpty ? "ツールを実行" : parts.joined(separator: " / ")
-                return AgentTaskHistoryItem(
-                    id: index,
-                    eventType: eventType,
-                    timestamp: timestamp,
-                    icon: .running,
-                    title: title,
-                    detail: detail
-                )
-            case "result":
-                let observation = event["observation"] as? [String: Any]
-                let source = observation?["source"] as? [String: Any]
-                let tool = source?["tool_name"] as? String ?? event["tool"] as? String ?? "ツール"
-                let success = event["success"] as? Bool
-                let error = stringValue(event["error"])
-                let title: String
-                if let error, !error.isEmpty {
-                    title = "失敗 (\(error)): \(tool)"
-                } else if success == false {
-                    title = "失敗: \(tool)"
-                } else {
-                    title = "成功: \(tool)"
-                }
-                let raw = observation?["raw"] as? String
-                    ?? observation?["content"] as? String
-                    ?? error
-                    ?? (observation.map(prettyJSON) ?? prettyJSON(event))
-                return AgentTaskHistoryItem(
-                    id: index,
-                    eventType: eventType,
-                    timestamp: timestamp,
-                    icon: (error != nil || success == false) ? .failed : .completed,
-                    title: title,
-                    detail: raw
-                )
-            case "observation":
-                let evidence = event["evidence"] as? [String: Any] ?? [:]
-                let output = evidence["content"] as? String
-                    ?? evidence["raw"] as? String
-                    ?? event["raw"] as? String
-                    ?? prettyJSON(evidence.isEmpty ? event : evidence)
-                return AgentTaskHistoryItem(
-                    id: index,
-                    eventType: eventType,
-                    timestamp: timestamp,
-                    icon: .observation,
-                    title: "観測結果",
-                    detail: output
-                )
-            case "state_updated":
-                let statusRaw = stringValue(event["status"]) ?? "更新中"
-                var displayTitle = "状態"
-                var displayDetail = statusRaw
-                var rawStatus = statusRaw
-                if let statusData = statusRaw.data(using: .utf8),
-                   let statusObj = try? JSONSerialization.jsonObject(with: statusData) as? [String: Any] {
-                    if let phase = statusObj["phase"] as? String {
-                        displayTitle = "状態 (\(phase))"
-                    }
+    public static func items(from history: AgentHistory) -> [AgentTaskHistoryItem] {
+        history.events.enumerated().map { index, event in
+            let timestamp = event.timestamp.flatMap(parseTimestamp)
+            var type: String, title: String, detail: String
+            var icon: AgentTaskHistoryIcon
+            var rawStatus: String? = nil
+            switch event.payload {
+            case let .started(goal):
+                type = "task_started"; title = "開始"; detail = goal ?? history.summary.goal; icon = .started
+            case let .goalSet(goal):
+                type = "goal_set"; title = "目標設定"; detail = goal ?? history.summary.goal; icon = .started
+            case let .decision(action, objective, reasons, parameters):
+                type = "decision"; title = action.map { "判断: \($0)" } ?? "判断"; icon = .running
+                var parts = ([objective].compactMap { $0 } + reasons).filter { !$0.isEmpty }
+                if let parameters { parts.append(StructuredValueDisplay.text(parameters)) }
+                detail = parts.isEmpty ? "判断を実行" : parts.joined(separator: "\n")
+            case let .action(tool, target, parameters):
+                type = "action"; title = tool.flatMap { $0.isEmpty ? nil : "実行: \($0)" } ?? "実行"; icon = .running
+                var parts = [target, tool].compactMap { $0 }.filter { !$0.isEmpty }
+                if let parameters { parts.append(StructuredValueDisplay.text(parameters)) }
+                detail = parts.isEmpty ? "ツールを実行" : parts.joined(separator: " / ")
+            case let .result(tool, success, error, output, data):
+                type = "result"; let tool = tool ?? "ツール"
+                if let error, !error.isEmpty { title = "失敗 (\(error)): \(tool)" }
+                else { title = success == false ? "失敗: \(tool)" : "成功: \(tool)" }
+                icon = error != nil || success == false ? .failed : .completed
+                detail = output ?? StructuredValueDisplay.text(data)
+            case let .observation(output, data):
+                type = "observation"; title = "観測結果"; icon = .observation
+                detail = output ?? StructuredValueDisplay.text(data)
+            case let .state(status, label, progress, data):
+                type = "state_updated"; title = "状態"; icon = AgentTaskHistoryIcon(status: status)
+                rawStatus = label; detail = label ?? StructuredValueDisplay.text(data)
+                if let progress {
+                    if !progress.phase.isEmpty { title = "状態 (\(progress.phase))" }
                     var parts: [String] = []
-                    if let d = statusObj["detail"] as? String, !d.isEmpty { parts.append(d) }
-                    if let n = statusObj["nextAction"] as? String, !n.isEmpty { parts.append("次: \(n)") }
-                    if !parts.isEmpty {
-                        displayDetail = parts.joined(separator: "\n")
-                    }
-                    rawStatus = statusObj["status"] as? String ?? statusRaw
+                    if !progress.detail.isEmpty { parts.append(progress.detail) }
+                    if !progress.nextAction.isEmpty { parts.append("次: \(progress.nextAction)") }
+                    if !parts.isEmpty { detail = parts.joined(separator: "\n") }
                 }
-                return AgentTaskHistoryItem(
-                    id: index,
-                    eventType: eventType,
-                    timestamp: timestamp,
-                    icon: AgentTaskHistoryIcon(status: rawStatus),
-                    title: displayTitle,
-                    detail: displayDetail,
-                    rawStatus: rawStatus
-                )
-            case "approval_required":
-                return AgentTaskHistoryItem(
-                    id: index,
-                    eventType: eventType,
-                    timestamp: timestamp,
-                    icon: .awaitingApproval,
-                    title: "承認待ち",
-                    detail: event["message"] as? String ?? "提案を確認してください"
-                )
-            case "finished":
-                if let error = stringValue(event["error"]), !error.isEmpty {
-                    return AgentTaskHistoryItem(
-                        id: index,
-                        eventType: eventType,
-                        timestamp: timestamp,
-                        icon: .failed,
-                        title: "失敗",
-                        detail: error
-                    )
-                }
-                let answer = event["answer"] as? String ?? event["reason"] as? String ?? "回答を記録しました"
-                return AgentTaskHistoryItem(
-                    id: index,
-                    eventType: eventType,
-                    timestamp: timestamp,
-                    icon: .completed,
-                    title: "完了",
-                    detail: answer
-                )
-            default:
-                let detail = event["detail"] as? String ?? event["reason"] as? String ?? prettyJSON(event)
-                return AgentTaskHistoryItem(
-                    id: index,
-                    eventType: eventType,
-                    timestamp: timestamp,
-                    icon: .unknown,
-                    title: eventType,
-                    detail: detail
-                )
+            case let .approval(message):
+                type = "approval_required"; title = "承認待ち"; icon = .awaitingApproval; detail = message ?? "提案を確認してください"
+            case let .finished(answer, error):
+                type = "finished"
+                if let error, !error.isEmpty { title = "失敗"; icon = .failed; detail = error }
+                else { title = "完了"; icon = .completed; detail = answer ?? "回答を記録しました" }
+            case let .other(name, text, data):
+                type = name; title = name; icon = .unknown; detail = text ?? StructuredValueDisplay.text(data)
             }
-        }
-    }
-
-    /// Preserves the text presentation used by older callers and history fixtures.
-    public static func lines(from json: String, fallbackGoal: String) -> [String] {
-        items(from: json, fallbackGoal: fallbackGoal).map { item in
-            switch item.eventType {
-            case "fallback": return item.detail
-            case "task_started": return "開始: \(item.detail)"
-            case "observation": return "観測結果:\n\(item.detail)"
-            case "state_updated": return "状態: \(item.rawStatus ?? item.detail)"
-            case "approval_required": return "承認待ち: \(item.detail)"
-            case "finished":
-                return item.icon == .failed ? "失敗:\n\(item.detail)" : "完了:\n\(item.detail)"
-            default: return "\(item.title): \(item.detail)"
-            }
+            return AgentTaskHistoryItem(id: index, eventType: type, timestamp: timestamp,
+                icon: icon, title: title, detail: detail, rawStatus: rawStatus)
         }
     }
 
@@ -396,12 +227,6 @@ public enum AgentTaskHistoryPresentation {
         return formatter.string(from: date)
     }
 
-    private static func timestamp(in event: [String: Any]) -> Date? {
-        let text = (event["timestamp"] ?? event["created_at"] ?? event["occurred_at"]) as? String
-        guard let text else { return nil }
-        return parseTimestamp(text)
-    }
-
     public static func parseTimestamp(_ text: String) -> Date? {
         for options: ISO8601DateFormatter.Options in [
             [.withInternetDateTime, .withFractionalSeconds],
@@ -415,18 +240,7 @@ public enum AgentTaskHistoryPresentation {
         return nil
     }
 
-    private static func stringValue(_ value: Any?) -> String? {
-        guard let value else { return nil }
-        if let text = value as? String { return text }
-        return prettyJSON(value)
-    }
 
-    private static func prettyJSON(_ value: Any) -> String {
-        guard JSONSerialization.isValidJSONObject(value),
-              let data = try? JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys]),
-              let text = String(data: data, encoding: .utf8) else { return "観測結果を記録しました" }
-        return text
-    }
 }
 
 public struct AgentTaskDateGroup: Identifiable, Equatable, Sendable {
@@ -484,19 +298,6 @@ public enum AgentTaskHistoryIcon: Equatable, Sendable {
         }
     }
 
-    public init(status: String) {
-        let normalized = status.lowercased().filter(\.isLetter)
-        switch normalized {
-        case "pending": self = .pending
-        case "running": self = .running
-        case "awaitingapproval", "approvalrequired": self = .awaitingApproval
-        case "awaitinginput", "awaitinguserinput": self = .awaitingInput
-        case "completed", "complete", "finished", "success", "succeeded": self = .completed
-        case "failed", "failure", "error": self = .failed
-        default: self = .unknown
-        }
-    }
-
     public var systemImage: String {
         switch self {
         case .started: "play.circle.fill"
@@ -539,14 +340,4 @@ public struct AgentProgressEntry: Codable, Equatable, Identifiable {
         self.detail = detail
     }
 
-    public static let streamPrefix = "__MIKOMAI_AGENT_PROGRESS__"
-    public static func parse(_ chunk: String) -> Self? {
-        guard chunk.hasPrefix(streamPrefix),
-              let data = String(chunk.dropFirst(streamPrefix.count)).data(using: .utf8),
-              let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let phase = value["phase"] as? String,
-              let next = value["nextAction"] as? String,
-              let detail = value["detail"] as? String else { return nil }
-        return Self(phase: phase, nextAction: next, detail: detail)
-    }
 }

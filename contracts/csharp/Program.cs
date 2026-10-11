@@ -19,7 +19,7 @@ static class Program {
         if (Environment.GetEnvironmentVariable("MIKOMAI_TEST_HISTORY_CONTRACT") == "1") {
             var tasks = (service.Query(new Query.AgentTasks()) as QueryResponse.AgentTasks)?.Tasks ?? throw new Exception("Wrong history response");
             var statuses = new[] { AgentTaskStatus.Unknown, AgentTaskStatus.Failed, AgentTaskStatus.Completed, AgentTaskStatus.AwaitingInput, AgentTaskStatus.AwaitingApproval, AgentTaskStatus.Running, AgentTaskStatus.Pending };
-            if (tasks.Length != 7 || !tasks.Select(t => t.Status).SequenceEqual(statuses) || tasks.Any(t => t.EventCount != 1 || !t.Goal.StartsWith("契約の履歴"))) throw new Exception("typed history mismatch");
+            if (tasks.Length != 7 || !tasks.Select(t => t.Status).SequenceEqual(statuses) || tasks.Any(t => t.EventCount != 11 || !t.Goal.StartsWith("契約の履歴"))) throw new Exception("typed history mismatch");
             try { service.Submit(new Command.DeleteAgentTask("bad-id")); throw new Exception("invalid history ID accepted"); }
             catch (AppException.Failure error) when (error.code == ErrorCode.InvalidInput && !error.retryable) { }
             string WaitDeletion(Command command) {
@@ -31,6 +31,12 @@ static class Program {
                     Thread.Sleep(5);
                 }
             }
+            if (service.Query(new Query.AgentHistory(tasks[0].TaskId)) is not QueryResponse.AgentHistory agentHistory || agentHistory.History.Events.Length != 11 || agentHistory.History.InitialPrompt != "最初の依頼\nVLAN 100を確認してください" || agentHistory.History.Events[7].Payload is not AgentHistoryPayload.State { Status: AgentTaskStatus.Running, Progress.Phase: "計画" } || agentHistory.History.Events[10].Payload is not AgentHistoryPayload.Other { Name: "custom_extension_event" }) throw new Exception("typed history detail mismatch");
+            if (service.Query(new Query.OperationAudit()) is not QueryResponse.OperationAudit audit || audit.Records.Length != 1 || audit.Records[0].OperationClass != OperationClass.Change || audit.Records[0].Details is not StructuredValue.Object fields || fields.Fields["password"] is not StructuredValue.Text { Value: "[REDACTED]" } || fields.Fields["large"] is not StructuredValue.Unsigned { Value: ulong.MaxValue }) throw new Exception("typed operation audit mismatch");
+            try { service.Query(new Query.AgentHistory("bad-id")); throw new Exception("invalid history lookup accepted"); }
+            catch (AppException.Failure error) when (error.code == ErrorCode.InvalidInput) { }
+            try { service.Query(new Query.AgentHistory(Guid.NewGuid().ToString())); throw new Exception("missing history lookup accepted"); }
+            catch (AppException.Failure error) when (error.code == ErrorCode.NotFound) { }
             var deletion = WaitDeletion(new Command.DeleteAgentTask(tasks[0].TaskId));
             if (service.Query(new Query.AgentTasks()) is not QueryResponse.AgentTasks remaining || !remaining.Tasks.Select(t => t.TaskId).SequenceEqual(tasks.Skip(1).Select(t => t.TaskId))) throw new Exception("single deletion mismatch");
             var all = WaitDeletion(new Command.DeleteAllAgentTasks());

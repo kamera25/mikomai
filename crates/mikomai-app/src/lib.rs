@@ -12,6 +12,7 @@ mod agent_reporter;
 pub mod api;
 mod attachment_upload;
 mod audit;
+mod history;
 mod bridge;
 mod callback_transport;
 mod chat;
@@ -32,9 +33,6 @@ mod watch;
 
 pub use agent_chat::mikomai_agent_chat_streaming;
 pub use agent_executor::local_arp_state;
-pub use audit::{
-    mikomai_agent_task_history, mikomai_operation_audit_list,
-};
 pub use bridge::{
     mikomai_result_free, MikomaiPlanCallback, MikomaiResult, MikomaiStreamCallback,
     MikomaiToolCallback, MikomaiWatchNotificationCallback,

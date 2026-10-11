@@ -10,7 +10,6 @@ func event(kind:String,text:String,done:Bool) { text.withCString { p in if kind 
 }
 public func mikomai_result_free(_ value:MikomaiResult) { free(value.message) }
 private func invoke(_ op:String,_ args:[String],_ listener: LegacyListener? = nil)->MikomaiResult { let result=desktopService.legacyInvoke(op:op,args:args,listener:listener); return MikomaiResult(status:result.status,message:strdup(result.text)) }
-public func mikomai_agent_task_history(_ id: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_agent_task_history",[id.map { String(cString:$0) } ?? ""],nil) }
 public func mikomai_watch_start(_ storage_path: UnsafePointer<CChar>?,_ notification_callback: MikomaiWatchNotificationCallback?,_ context: UnsafeMutableRawPointer?)->MikomaiResult { invoke("mikomai_watch_start",[storage_path.map { String(cString:$0) } ?? ""],CompatListener(notification_callback,context)) }
 public func mikomai_watch_stop()->MikomaiResult { invoke("mikomai_watch_stop",[],nil) }
 public func mikomai_watch_list()->MikomaiResult { invoke("mikomai_watch_list",[],nil) }
@@ -22,5 +21,4 @@ public func mikomai_watch_delete(_ id: UnsafePointer<CChar>?)->MikomaiResult { i
 public func mikomai_watch_run_now(_ id: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_watch_run_now",[id.map { String(cString:$0) } ?? ""],nil) }
 public func mikomai_operation_plan_approve(_ id: UnsafePointer<CChar>?,_ plan_hash: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_operation_plan_approve",[id.map { String(cString:$0) } ?? "",plan_hash.map { String(cString:$0) } ?? ""],nil) }
 public func mikomai_operation_plan_get(_ id: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_operation_plan_get",[id.map { String(cString:$0) } ?? ""],nil) }
-public func mikomai_operation_audit_list()->MikomaiResult { invoke("mikomai_operation_audit_list",[],nil) }
 public func mikomai_native_query(_ request: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_native_query",[request.map { String(cString:$0) } ?? ""],nil) }

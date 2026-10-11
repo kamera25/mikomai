@@ -8,6 +8,25 @@ public enum NativeAgentTasks {
         }
         return tasks.map(NativeAgentTask.init(record:))
     }
+    public static func history(_ id: String, service: MikomaiService = desktopService) throws -> AgentHistory {
+        guard case let .agentHistory(history) = try service.query(query: .agentHistory(taskId: id)) else {
+            throw AppError.Failure(code: .internal, retryable: false, userMessage: "Unexpected agent history response")
+        }
+        return history
+    }
+    public static func operations(service: MikomaiService = desktopService) throws -> [OperationAuditRecord] {
+        guard case let .operationAudit(records) = try service.query(query: .operationAudit) else {
+            throw AppError.Failure(code: .internal, retryable: false, userMessage: "Unexpected operation audit response")
+        }
+        return records
+    }
+    public static func displayOperations(_ records: [OperationAuditRecord]) -> String {
+        records.map { record in
+            let operation = record.operationClass == .change ? "変更" : "読み取り"
+            return "\(record.timestamp) · \(record.toolId) · \(operation) · \(record.outcome)\n" +
+                (record.target.map { "対象: \($0)\n" } ?? "") + StructuredValueDisplay.text(record.details)
+        }.joined(separator: "\n\n")
+    }
     @discardableResult
     public static func delete(_ id: String?, service: MikomaiService = desktopService) async throws -> String {
         let taskID = try service.submit(command: id.map { .deleteAgentTask(taskId: $0) } ?? .deleteAllAgentTasks)

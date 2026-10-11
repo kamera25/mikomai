@@ -60,7 +60,6 @@ pub fn invoke(
                 Some(crate::native_execution::plan_callback),
                 context,
             ),
-            "mikomai_agent_task_history" => crate::mikomai_agent_task_history(p(0)),
             "mikomai_watch_start" => crate::mikomai_watch_start(
                 p(0),
                 Some(crate::native_execution::tool_callback),
@@ -86,7 +85,6 @@ pub fn invoke(
             ),
             "mikomai_operation_plan_approve" => crate::mikomai_operation_plan_approve(p(0), p(1)),
             "mikomai_operation_plan_get" => crate::mikomai_operation_plan_get(p(0)),
-            "mikomai_operation_audit_list" => crate::mikomai_operation_audit_list(),
             "mikomai_native_query" => crate::mikomai_native_query(p(0)),
             _ => return Err("unsupported bridge operation".into()),
         }

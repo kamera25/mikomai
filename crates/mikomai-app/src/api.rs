@@ -243,6 +243,18 @@ impl Engine {
         query: crate::queries::Query,
     ) -> Result<crate::queries::QueryResponse, AppError> {
         match query {
+            crate::queries::Query::AgentHistory { task_id } => {
+                crate::audit::agent_history(&self.service, &task_id)
+                    .map(|history| crate::queries::QueryResponse::AgentHistory { history })
+            }
+            crate::queries::Query::OperationAudit => {
+                crate::audit::CanonicalAudit::for_service(self.service.clone())
+                    .list(500)
+                    .map(|records| crate::queries::QueryResponse::OperationAudit {
+                        records: records.into_iter().map(Into::into).collect(),
+                    })
+                    .map_err(AppError::storage)
+            }
             crate::queries::Query::AgentTasks => crate::audit::agent_task_summaries(&self.service)
                 .map(|tasks| crate::queries::QueryResponse::AgentTasks { tasks })
                 .map_err(AppError::storage),
