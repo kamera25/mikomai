@@ -1921,8 +1921,8 @@ fn ffi_operation_plan_binds_hash_approval_and_single_execution_claim() {
     let test_engine = crate::api::test_engine();
     test_engine.with_scope(|| {
         use super::{
-            mikomai_operation_plan_approve, mikomai_operation_plan_create,
-            mikomai_operation_plan_create_generic, mikomai_operation_plan_get,
+            mikomai_operation_plan_create,
+            mikomai_operation_plan_create_generic,
         };
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1957,17 +1957,10 @@ fn ffi_operation_plan_binds_hash_approval_and_single_execution_claim() {
         let correct_hash = CString::new(hash_text).unwrap();
 
         assert!(claim_operation_fixture(id.to_str().unwrap(), hash_text).is_err());
-        let wrong_approval =
-            unsafe { mikomai_operation_plan_approve(id.as_ptr(), wrong_hash.as_ptr()) };
-        assert_eq!(wrong_approval.status, 1);
-        unsafe { crate::bridge::mikomai_result_free(wrong_approval) };
-        let fetched = unsafe { mikomai_operation_plan_get(id.as_ptr()) };
-        assert_eq!(fetched.status, 0);
-        unsafe { crate::bridge::mikomai_result_free(fetched) };
-        let approved =
-            unsafe { mikomai_operation_plan_approve(id.as_ptr(), correct_hash.as_ptr()) };
-        assert_eq!(approved.status, 0);
-        unsafe { crate::bridge::mikomai_result_free(approved) };
+        assert!(crate::operations::approve_plan(id.to_str().unwrap(), wrong_hash.to_str().unwrap()).is_err());
+        let fetched = test_engine.query_request(crate::queries::Query::OperationPlan { plan_id: id.to_str().unwrap().into() }).unwrap();
+        assert!(matches!(fetched, crate::queries::QueryResponse::OperationPlan { record } if record.status == mikomai_core::OperationStatus::Pending));
+        crate::operations::approve_plan(id.to_str().unwrap(), correct_hash.to_str().unwrap()).unwrap();
         claim_operation_fixture(id.to_str().unwrap(), hash_text).unwrap();
         assert!(claim_operation_fixture(id.to_str().unwrap(), hash_text).is_err());
 
@@ -2020,7 +2013,7 @@ fn async_approved_ftp_operation_transfers_on_worker_without_blocking_and_rejects
 
 fn async_upload_worker(ftp: bool) {
     use super::{
-        mikomai_operation_plan_approve, mikomai_operation_plan_create_generic,
+        mikomai_operation_plan_create_generic,
     };
     use std::sync::{
         atomic::{AtomicUsize, Ordering},
@@ -2178,9 +2171,7 @@ fn async_upload_worker(ftp: bool) {
     assert_eq!(status, 1);
     assert!(text.contains("not been claimed"));
     assert_eq!(unapproved.calls.load(Ordering::SeqCst), 1);
-    let approved = unsafe { mikomai_operation_plan_approve(id.as_ptr(), hash.as_ptr()) };
-    assert_eq!(approved.status, 0);
-    unsafe { mikomai_result_free(approved) };
+    crate::operations::approve_plan(id.to_str().unwrap(), hash.to_str().unwrap()).unwrap();
     claim_operation_fixture(id.to_str().unwrap(), hash.to_str().unwrap()).unwrap();
     let (wrong_hash, rx) = submit(&id, &CString::new("wrong").unwrap());
     assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap().0, 1);

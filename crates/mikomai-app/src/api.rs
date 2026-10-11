@@ -13,6 +13,10 @@ use tokio::sync::watch;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Command {
+    ApproveOperation {
+        plan_id: String,
+        plan_hash: String,
+    },
     DeleteAgentTask {
         task_id: String,
     },
@@ -243,6 +247,13 @@ impl Engine {
         query: crate::queries::Query,
     ) -> Result<crate::queries::QueryResponse, AppError> {
         match query {
+            crate::queries::Query::OperationPlan { plan_id } => {
+                crate::operations::stored_plan(&self.service, &plan_id).map(|plan| {
+                    crate::queries::QueryResponse::OperationPlan {
+                        record: plan.into(),
+                    }
+                })
+            }
             crate::queries::Query::AgentHistory { task_id } => {
                 crate::audit::agent_history(&self.service, &task_id)
                     .map(|history| crate::queries::QueryResponse::AgentHistory { history })
@@ -422,6 +433,16 @@ impl Engine {
         Ok(())
     }
     pub fn submit(self: &Arc<Self>, command: Command) -> Result<String, AppError> {
+        if let Command::ApproveOperation { plan_id, plan_hash } = &command {
+            crate::operations::validate_plan_id(plan_id)?;
+            if plan_hash.len() != 64 || !plan_hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(AppError::new(
+                    crate::error::ErrorCode::InvalidInput,
+                    false,
+                    "invalid operation plan hash",
+                ));
+            }
+        }
         if let Command::DeleteAgentTask { task_id } = &command {
             uuid::Uuid::parse_str(task_id).map_err(|_| {
                 AppError::new(
@@ -731,6 +752,15 @@ impl Engine {
                         result.payload.to_string(),
                     ))
                 }
+            }
+            Command::ApproveOperation { plan_id, plan_hash } => {
+                let context = TaskContext::current().ok_or("task context missing")?;
+                tokio::task::spawn_blocking(move || {
+                    context.scope_sync(|| crate::operations::approve_plan(&plan_id, &plan_hash))
+                })
+                .await
+                .map_err(|_| "operation approval worker failed")??;
+                Ok((TaskEventKind::Completed, String::new()))
             }
             Command::ExecuteApproved { plan_id, plan_hash } => {
                 // Lock waiting never occupies a scheduler slot.

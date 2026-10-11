@@ -146,7 +146,10 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
             mikomai_app::native_features::register_connection(&record)?;Ok("Device registered".into())
         }
         Some("operation-approve") => {
-            mikomai_app::owned_bridge::invoke("mikomai_operation_plan_approve",&[args.get(1).ok_or("plan ID required")?.clone(),args.get(2).ok_or("plan hash required")?.clone()],None)
+            let engine=mikomai_app::api::current_engine();
+            let id=engine.submit(mikomai_app::api::Command::ApproveOperation {plan_id:args.get(1).ok_or("plan ID required")?.clone(),plan_hash:args.get(2).ok_or("plan hash required")?.clone()})?;
+            wait_task(&engine,&id)?;
+            Ok("Operation approved".into())
         }
         Some("operation-execute") => {
             let engine=mikomai_app::api::current_engine();let id=engine.submit(mikomai_app::api::Command::ExecuteApproved{plan_id:args.get(1).ok_or("plan ID required")?.clone(),plan_hash:args.get(2).ok_or("plan hash required")?.clone()})?;

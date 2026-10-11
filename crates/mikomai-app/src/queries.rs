@@ -5,7 +5,33 @@ pub use crate::history::{
     AgentHistory, AgentHistoryEvent, AgentHistoryPayload, OperationAuditRecord,
 };
 pub use mikomai_core::DispatchMode;
-pub use mikomai_core::OperationClass;
+pub use mikomai_core::{OperationClass, OperationStatus};
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct OperationPlanRecord {
+    pub id: String,
+    pub plan_hash: String,
+    pub tool_id: String,
+    pub target: Option<String>,
+    pub rationale: String,
+    pub status: OperationStatus,
+    pub operation_class: OperationClass,
+    pub args: crate::event_payload::StructuredValue,
+}
+impl From<mikomai_core::OperationPlan> for OperationPlanRecord {
+    fn from(plan: mikomai_core::OperationPlan) -> Self {
+        Self {
+            id: plan.id.to_string(),
+            plan_hash: plan.plan_hash,
+            tool_id: plan.tool_id,
+            target: plan.target,
+            rationale: plan.rationale,
+            status: plan.status,
+            operation_class: plan.operation_class,
+            args: plan.args.into(),
+        }
+    }
+}
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -62,6 +88,9 @@ pub enum HostResolution {
 }
 #[derive(Clone)]
 pub enum Query {
+    OperationPlan {
+        plan_id: String,
+    },
     AgentTasks,
     AgentHistory {
         task_id: String,
@@ -148,6 +177,9 @@ pub enum Query {
     },
 }
 pub enum QueryResponse {
+    OperationPlan {
+        record: OperationPlanRecord,
+    },
     AgentHistory {
         history: AgentHistory,
     },
@@ -234,7 +266,7 @@ pub(crate) fn evaluate(query: Query) -> Result<QueryResponse, AppError> {
     let package_error =
         |e: serde_json::Error| AppError::internal(format!("invalid packaged policy data: {e}"));
     Ok(match query {
-        Q::AgentHistory { .. } | Q::OperationAudit => {
+        Q::OperationPlan { .. } | Q::AgentHistory { .. } | Q::OperationAudit => {
             return Err(AppError::internal("history query requires its Engine"))
         }
         Q::AgentTasks => return Err(AppError::internal("agent tasks query requires its Engine")),

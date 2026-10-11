@@ -250,83 +250,51 @@ pub unsafe fn mikomai_operation_plan_create_generic(
     }
 }
 
-/// Approves only the stored plan identified by its exact id and hash.
-pub unsafe fn mikomai_operation_plan_approve(
-    id: *const c_char,
-    hash: *const c_char,
-) -> MikomaiResult {
-    if id.is_null() || hash.is_null() {
-        return error_result("operation plan id and hash must not be null".into());
-    }
-    let caught = std::panic::catch_unwind(|| {
-        let id = CStr::from_ptr(id)
-            .to_str()
-            .map_err(|e| e.to_string())?
-            .to_owned();
-        let hash = CStr::from_ptr(hash)
-            .to_str()
-            .map_err(|e| e.to_string())?
-            .to_owned();
-        let plans_owner = operation_plans()?;
-        let mut plans = plans_owner
-            .lock()
-            .map_err(|_| "operation plan state is unavailable".to_string())?;
-        let previous = plans
-            .get(&id)
-            .cloned()
-            .ok_or_else(|| "operation plan was not found".to_string())?;
-        let (output, audit_plan) = {
-            let plan = plans
-                .get_mut(&id)
-                .ok_or_else(|| "operation plan was not found".to_string())?;
-            OperationGate::approve(plan, &hash)?;
-            (
-                serde_json::to_string(plan).map_err(|e| e.to_string())?,
-                plan.clone(),
+pub(crate) fn validate_plan_id(id: &str) -> Result<String, crate::error::AppError> {
+    uuid::Uuid::parse_str(id)
+        .map(|id| id.to_string())
+        .map_err(|_| {
+            crate::error::AppError::new(
+                crate::error::ErrorCode::InvalidInput,
+                false,
+                "invalid operation plan id",
             )
-        };
-        if let Err(error) = persist_operation_plans(&plans) {
-            plans.insert(id, previous);
-            return Err(error);
-        }
-        audit_operation(
-            &audit_plan,
-            "approved",
-            &serde_json::json!({"plan_hash":audit_plan.plan_hash}),
-        );
-        Ok(output)
-    });
-    match caught {
-        Ok(Ok(v)) => result(0, v),
-        Ok(Err(e)) => error_result(e),
-        Err(_) => error_result("operation approval failed unexpectedly".into()),
-    }
+        })
 }
 
-/// Reads a stored plan by id without accepting caller-provided plan contents.
-pub unsafe fn mikomai_operation_plan_get(id: *const c_char) -> MikomaiResult {
-    if id.is_null() {
-        return error_result("operation plan id must not be null".into());
-    }
-    let caught = std::panic::catch_unwind(|| {
-        let id = CStr::from_ptr(id)
-            .to_str()
-            .map_err(|e| e.to_string())?
-            .to_owned();
-        let plans_owner = operation_plans()?;
-        let plans = plans_owner
-            .lock()
-            .map_err(|_| "operation plan state is unavailable".to_string())?;
-        let plan = plans
-            .get(&id)
-            .ok_or_else(|| "operation plan was not found".to_string())?;
-        serde_json::to_string(plan).map_err(|e| e.to_string())
-    });
-    match caught {
-        Ok(Ok(v)) => result(0, v),
-        Ok(Err(e)) => error_result(e),
-        Err(_) => error_result("operation plan lookup failed unexpectedly".into()),
-    }
+/// Always read the canonical store; another service may have approved or claimed the plan.
+pub(crate) fn stored_plan(
+    service: &crate::MikomaiService,
+    id: &str,
+) -> Result<OperationPlan, crate::error::AppError> {
+    let id = validate_plan_id(id)?;
+    let plans = service
+        .load_document("operations")
+        .map_err(crate::error::AppError::storage)?
+        .unwrap_or(serde_json::json!({}));
+    let value = plans
+        .get(&id)
+        .ok_or_else(|| crate::error::AppError::not_found("operation plan not found"))?;
+    serde_json::from_value(value.clone())
+        .map_err(|e| crate::error::AppError::storage(format!("invalid operation plan: {e}")))
+}
+
+pub(crate) fn approve_plan(id: &str, hash: &str) -> Result<(), String> {
+    let id = validate_plan_id(id)?;
+    let service = shared_service();
+    let value = service.run(service.graph()?.approve_operation(&id, hash))??;
+    let plan: OperationPlan = serde_json::from_value(value).map_err(|e| e.to_string())?;
+    // Native execution still uses this service's cache; update only this plan.
+    operation_plans()?
+        .lock()
+        .map_err(|_| "operation plan state is unavailable")?
+        .insert(id, plan.clone());
+    audit_operation(
+        &plan,
+        "approved",
+        &serde_json::json!({"plan_hash":plan.plan_hash}),
+    );
+    Ok(())
 }
 
 // Authorization and the persisted execution claim are shared by native execution.
@@ -524,4 +492,159 @@ pub(super) async fn execute_approved_operation(
         serde_json::to_string(&result).map_err(|e| e.to_string())?
     };
     Ok(output)
+}
+
+#[cfg(test)]
+mod typed_plan_tests {
+    use super::*;
+    use crate::{
+        api::{Command, Engine, TaskState},
+        queries::{Query, QueryResponse},
+    };
+    use std::sync::Arc;
+
+    fn fixture() -> OperationPlan {
+        ChangePlanner::create("network_config".into(), Some("契約機器".into()),
+            serde_json::json!({"deviceName":"契約機器","commands":["hostname fixture"],"deviceSnapshot": {
+                "id":"device-contract", "name":"契約機器", "host":"192.0.2.1", "username":"admin", "deviceType":"fitelnet", "connectionType":"SSH", "port":"22", "credentialsFingerprint":"fixture-fingerprint"
+            }}), "契約用の変更計画".into()).unwrap()
+    }
+    fn wait(engine: &Engine, id: &str) -> TaskState {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let state = engine.query(id).unwrap().state;
+            if state.is_terminal() {
+                return state;
+            }
+            assert!(std::time::Instant::now() < deadline, "approval timed out");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+    fn status(engine: &Engine, id: &str) -> mikomai_core::OperationStatus {
+        match engine
+            .query_request(Query::OperationPlan { plan_id: id.into() })
+            .unwrap()
+        {
+            QueryResponse::OperationPlan { record } => record.status,
+            _ => panic!("unexpected query response"),
+        }
+    }
+    #[test]
+    fn approval_checks_canonical_state_and_queries_bypass_stale_cache() {
+        let root = std::env::temp_dir().join(format!("mikomai-test-plan-{}", uuid::Uuid::new_v4()));
+        let first = Arc::new(Engine::new(Arc::new(crate::MikomaiService::at(
+            root.clone(),
+        ))));
+        let plan = fixture();
+        let id = plan.id.to_string();
+        let hash = plan.plan_hash.clone();
+        first
+            .service
+            .run(
+                first
+                    .service
+                    .graph()
+                    .unwrap()
+                    .save_operation_state(&serde_json::json!({id.clone():plan})),
+            )
+            .unwrap()
+            .unwrap();
+        let second = Arc::new(Engine::new(Arc::new(crate::MikomaiService::at(root))));
+        second.with_scope(|| {
+            operation_plans().unwrap();
+        });
+        let wrong = first
+            .submit(Command::ApproveOperation {
+                plan_id: id.clone(),
+                plan_hash: "0".repeat(64),
+            })
+            .unwrap();
+        assert_eq!(wait(&first, &wrong), TaskState::Failed);
+        assert_eq!(status(&second, &id), mikomai_core::OperationStatus::Pending);
+        let approval = first
+            .submit(Command::ApproveOperation {
+                plan_id: id.clone(),
+                plan_hash: hash.clone(),
+            })
+            .unwrap();
+        assert_eq!(wait(&first, &approval), TaskState::Completed);
+        assert_eq!(
+            status(&second, &id),
+            mikomai_core::OperationStatus::Approved
+        );
+        second
+            .service
+            .run(second.service.graph().unwrap().claim_operation(&id, &hash))
+            .unwrap()
+            .unwrap();
+        let duplicate = first
+            .submit(Command::ApproveOperation {
+                plan_id: id.clone(),
+                plan_hash: hash,
+            })
+            .unwrap();
+        assert_eq!(wait(&first, &duplicate), TaskState::Failed);
+        assert_eq!(
+            status(&first, &id),
+            mikomai_core::OperationStatus::Executing
+        );
+        let approvals = first.service.load_document("approvals").unwrap().unwrap();
+        assert_eq!(approvals[&id]["status"], "executing");
+        for (id, expected) in [
+            ("bad-id".into(), crate::error::ErrorCode::InvalidInput),
+            (
+                uuid::Uuid::new_v4().to_string(),
+                crate::error::ErrorCode::NotFound,
+            ),
+        ] {
+            assert_eq!(
+                first
+                    .query_request(Query::OperationPlan { plan_id: id })
+                    .err()
+                    .unwrap()
+                    .code,
+                expected
+            );
+        }
+        assert_eq!(
+            first
+                .submit(Command::ApproveOperation {
+                    plan_id: "bad-id".into(),
+                    plan_hash: "0".repeat(64)
+                })
+                .unwrap_err()
+                .code,
+            crate::error::ErrorCode::InvalidInput
+        );
+        assert_eq!(
+            first
+                .submit(Command::ApproveOperation {
+                    plan_id: plan.id.to_string(),
+                    plan_hash: "bad-hash".into()
+                })
+                .unwrap_err()
+                .code,
+            crate::error::ErrorCode::InvalidInput
+        );
+    }
+    #[test]
+    #[ignore = "explicit isolated foreign-language contract fixture"]
+    fn seed_foreign_operation_contract() {
+        let root = std::path::PathBuf::from(
+            std::env::var("MIKOMAI_TEST_OPERATION_PATH").expect("fixture path required"),
+        );
+        assert!(root.to_string_lossy().contains("mikomai-test-"));
+        let service = crate::MikomaiService::at(root);
+        let plan = fixture();
+        println!("operation-fixture {} {}", plan.id, plan.plan_hash);
+        service
+            .run(
+                service
+                    .graph()
+                    .unwrap()
+                    .save_operation_state(&serde_json::json!({plan.id.to_string():plan})),
+            )
+            .unwrap()
+            .unwrap();
+    }
 }

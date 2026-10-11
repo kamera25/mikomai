@@ -43,6 +43,32 @@ static class Program {
             using var reader = new MikomaiService();
             if (reader.Query(new Query.AgentTasks()) is not QueryResponse.AgentTasks empty || empty.Tasks.Length != 0 || reader.TaskSnapshot(deletion).State != TaskState.Completed || reader.TaskSnapshot(all).State != TaskState.Completed) throw new Exception("history deletion removed scheduled task journal");
         }
+        if (Environment.GetEnvironmentVariable("MIKOMAI_TEST_OPERATION_ID") is string operationId) {
+            var operationHash = Environment.GetEnvironmentVariable("MIKOMAI_TEST_OPERATION_HASH")!;
+            using var operationReader = new MikomaiService();
+            OperationPlanRecord ReadPlan(MikomaiService source) => source.Query(new Query.OperationPlan(operationId)) is QueryResponse.OperationPlan response ? response.Record : throw new Exception("unexpected operation response");
+            TaskState ApprovePlan(MikomaiService source, string hash) {
+                var taskId = source.Submit(new Command.ApproveOperation(operationId, hash));
+                var deadline = DateTime.UtcNow.AddSeconds(10);
+                while (true) {
+                    var snapshot = source.TaskSnapshot(taskId);
+                    if (new[] { TaskState.Completed, TaskState.Failed, TaskState.Cancelled, TaskState.Unknown }.Contains(snapshot.State)) return snapshot.State;
+                    if (DateTime.UtcNow > deadline) throw new Exception("operation approval timeout");
+                    Thread.Sleep(5);
+                }
+            }
+            var pendingPlan = ReadPlan(operationReader);
+            if (pendingPlan.Status != OperationStatus.Pending || pendingPlan.OperationClass != OperationClass.Change || pendingPlan.Rationale != "契約用の変更計画" || pendingPlan.Args is not StructuredValue.Object) throw new Exception("operation record mismatch");
+            if (ApprovePlan(service, new string('0', 64)) != TaskState.Failed || ReadPlan(operationReader).Status != OperationStatus.Pending) throw new Exception("wrong hash approval mutated plan");
+            if (ApprovePlan(service, operationHash) != TaskState.Completed || ReadPlan(operationReader).Status != OperationStatus.Approved || ReadPlan(service).PlanHash != operationHash) throw new Exception("canonical approval mismatch");
+            if (ApprovePlan(operationReader, operationHash) != TaskState.Failed) throw new Exception("duplicate approval accepted");
+            try { service.Submit(new Command.ApproveOperation(operationId, "bad-hash")); throw new Exception("invalid hash submitted"); }
+            catch (AppException.Failure error) when (error.code == ErrorCode.InvalidInput && !error.retryable) { }
+            try { service.Query(new Query.OperationPlan("bad-id")); throw new Exception("invalid plan ID accepted"); }
+            catch (AppException.Failure error) when (error.code == ErrorCode.InvalidInput && !error.retryable) { }
+            try { service.Query(new Query.OperationPlan(Guid.NewGuid().ToString())); throw new Exception("unknown plan accepted"); }
+            catch (AppException.Failure error) when (error.code == ErrorCode.NotFound && !error.retryable) { }
+        }
         var listener = new Listener(); service.Subscribe(listener);
         if (service.Query(new Query.ModelPresets()) is not QueryResponse.ModelPresets presets || !presets.Presets.Any(p => p.Id == "gemma-4-e4b-ud" && p.MmprojFilename == "mmproj-F16.gguf")) throw new Exception("model catalog query mismatch");
         if (service.Query(new Query.DeviceCatalog()) is not QueryResponse.DeviceCatalog catalog || !catalog.Catalog.DeviceTypes.Contains("cisco_ios")) throw new Exception("device catalog query mismatch");

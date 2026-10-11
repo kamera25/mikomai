@@ -93,10 +93,10 @@ enum SettingsManager {
 
 // MARK: - Chat & Saved Connections Models
 
-struct NativeOperationPlan: Decodable, Identifiable {
+struct NativeOperationPlan: Identifiable {
     let id: String
     let planHash: String
-    let status: String
+    let status: OperationStatus
     let toolId: String
     let rationale: String
     var target: String?
@@ -131,7 +131,10 @@ struct NetworkOperationOutput: Sendable {
 
 extension NativeOperationPlan {
     init?(request: ApprovalRequest) {
-        let fields = request.args.objectFields
+        self.init(record: OperationPlanRecord(id: request.id, planHash: request.planHash, toolId: request.toolId, target: request.target, rationale: request.rationale, status: request.status, operationClass: .change, args: request.args))
+    }
+    init?(record: OperationPlanRecord) {
+        let fields = record.args.objectFields
         let device = fields["deviceSnapshot"]?.objectFields ?? [:]
         guard let deviceID = device["id"]?.stringValue,
               let name = device["name"]?.stringValue,
@@ -141,6 +144,6 @@ extension NativeOperationPlan {
               let connectionType = device["connectionType"]?.stringValue,
               let port = device["port"]?.stringValue,
               let fingerprint = device["credentialsFingerprint"]?.stringValue else { return nil }
-        self.init(id: request.id, planHash: request.planHash, status: request.status, toolId: request.toolId, rationale: request.rationale, target: request.target, args: NativeOperationPlanArgs(commands: fields["commands"]?.stringItems, deviceSnapshot: NativeDeviceSnapshot(id: deviceID, name: name, host: host, username: username, deviceType: deviceType, connectionType: connectionType, port: port, credentialsFingerprint: fingerprint)))
+        self.init(id: record.id, planHash: record.planHash, status: record.status, toolId: record.toolId, rationale: record.rationale, target: record.target, args: NativeOperationPlanArgs(commands: fields["commands"]?.stringItems, deviceSnapshot: NativeDeviceSnapshot(id: deviceID, name: name, host: host, username: username, deviceType: deviceType, connectionType: connectionType, port: port, credentialsFingerprint: fingerprint)))
     }
 }

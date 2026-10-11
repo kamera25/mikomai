@@ -657,7 +657,7 @@ struct DesktopWindow: View {
                 } else if model.operationPlan == nil {
                     AccessibleButton("現状を取得して差分を確認") { Task { await prepareOperationPlan() } }
                         .accessibleButtonStyle(.prominent).disabled(selectedConnectionID == nil || model.connections.isEmpty)
-                } else if model.operationPlan?.status == "pending" {
+                } else if model.operationPlan?.status == .pending {
                     AccessibleButton("確認して承認・投入") { Task { await approveAndExecutePlan() } }
                         .accessibleButtonStyle(.prominent)
                 }
@@ -703,21 +703,21 @@ struct DesktopWindow: View {
         rightPaneTab = "logs"
         if let error = await model.operationCoordinator.approveAndExecutePlan() {
             operationAlert = error
-        } else if model.operationPlan?.status == "executed" || model.operationPhase.contains("差分を確認") {
+        } else if model.operationPlan?.status == .executed || model.operationPhase.contains("差分を確認") {
             rightPaneTab = "diff"
         }
         isOperationRunning = false
     }
 
-    private func operationStatusLabel(_ status: String) -> String {
+    private func operationStatusLabel(_ status: OperationStatus) -> String {
         switch status {
-        case "pending": "承認待ち"
-        case "approved": "承認済み"
-        case "executing": "実行中"
-        case "executed": "完了"
-        case "failed": "失敗"
-        case "rejected": "却下"
-        default: status
+        case .pending: "承認待ち"
+        case .approved: "承認済み"
+        case .executing: "実行中"
+        case .executed: "完了"
+        case .failed: "失敗"
+        case .rejected: "却下"
+        case .unknown: "結果不明"
         }
     }
 

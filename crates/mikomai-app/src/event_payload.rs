@@ -113,7 +113,7 @@ pub struct ApprovalRequest {
     pub tool_id: String,
     pub target: Option<String>,
     pub rationale: String,
-    pub status: String,
+    pub status: mikomai_core::OperationStatus,
     pub args: StructuredValue,
     pub message: String,
 }
@@ -194,7 +194,8 @@ impl TaskEventPayload {
                         tool_id: text(&plan, "toolId")?,
                         target: plan["target"].as_str().map(str::to_owned),
                         rationale: text(&plan, "rationale")?,
-                        status: text(&plan, "status")?,
+                        status: serde_json::from_value(plan["status"].clone())
+                            .map_err(|e| format!("invalid operation status: {e}"))?,
                         args: plan["args"].clone().into(),
                         message,
                     },

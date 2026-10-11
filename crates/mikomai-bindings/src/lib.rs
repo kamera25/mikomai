@@ -610,6 +610,10 @@ impl From<mikomai_app::model::ModelStatusRecord> for ModelStatusRecord {
 }
 #[derive(uniffi::Enum)]
 pub enum Command {
+    ApproveOperation {
+        plan_id: String,
+        plan_hash: String,
+    },
     DeleteAgentTask {
         task_id: String,
     },
@@ -807,7 +811,7 @@ pub struct ApprovalRequest {
     pub tool_id: String,
     pub target: Option<String>,
     pub rationale: String,
-    pub status: String,
+    pub status: OperationStatus,
     pub args: StructuredValue,
     pub message: String,
 }
@@ -819,7 +823,7 @@ impl From<mikomai_app::event_payload::ApprovalRequest> for ApprovalRequest {
             tool_id: v.tool_id,
             target: v.target,
             rationale: v.rationale,
-            status: v.status,
+            status: v.status.into(),
             args: v.args.into(),
             message: v.message,
         }
@@ -1376,6 +1380,58 @@ pub enum OperationClass {
     ReadOnly,
     Change,
 }
+#[derive(uniffi::Enum, Clone)]
+pub enum OperationStatus {
+    Unknown,
+    Pending,
+    Approved,
+    Executing,
+    Executed,
+    Failed,
+    Rejected,
+}
+impl From<mikomai_app::queries::OperationStatus> for OperationStatus {
+    fn from(value: mikomai_app::queries::OperationStatus) -> Self {
+        use mikomai_app::queries::OperationStatus as S;
+        match value {
+            S::Unknown => Self::Unknown,
+            S::Pending => Self::Pending,
+            S::Approved => Self::Approved,
+            S::Executing => Self::Executing,
+            S::Executed => Self::Executed,
+            S::Failed => Self::Failed,
+            S::Rejected => Self::Rejected,
+        }
+    }
+}
+#[derive(uniffi::Record)]
+pub struct OperationPlanRecord {
+    pub id: String,
+    pub plan_hash: String,
+    pub tool_id: String,
+    pub target: Option<String>,
+    pub rationale: String,
+    pub status: OperationStatus,
+    pub operation_class: OperationClass,
+    pub args: StructuredValue,
+}
+impl From<mikomai_app::queries::OperationPlanRecord> for OperationPlanRecord {
+    fn from(v: mikomai_app::queries::OperationPlanRecord) -> Self {
+        Self {
+            id: v.id,
+            plan_hash: v.plan_hash,
+            tool_id: v.tool_id,
+            target: v.target,
+            rationale: v.rationale,
+            status: v.status.into(),
+            operation_class: match v.operation_class {
+                mikomai_app::queries::OperationClass::ReadOnly => OperationClass::ReadOnly,
+                mikomai_app::queries::OperationClass::Change => OperationClass::Change,
+            },
+            args: v.args.into(),
+        }
+    }
+}
 #[derive(uniffi::Record)]
 pub struct OperationAuditRecord {
     pub id: String,
@@ -1452,6 +1508,9 @@ pub enum DispatchMode {
 }
 #[derive(uniffi::Enum)]
 pub enum Query {
+    OperationPlan {
+        plan_id: String,
+    },
     AgentTasks,
     AgentHistory {
         task_id: String,
@@ -1542,6 +1601,7 @@ impl From<Query> for mikomai_app::queries::Query {
     fn from(v: Query) -> Self {
         use Query as V;
         match v {
+            V::OperationPlan { plan_id } => Self::OperationPlan { plan_id },
             V::AgentHistory { task_id } => Self::AgentHistory { task_id },
             V::OperationAudit => Self::OperationAudit,
             V::AgentTasks => Self::AgentTasks,
@@ -1633,6 +1693,7 @@ impl From<Query> for mikomai_app::queries::Query {
 }
 #[derive(uniffi::Enum)]
 pub enum QueryResponse {
+    OperationPlan { record: OperationPlanRecord },
     AgentHistory { history: AgentHistory },
     OperationAudit { records: Vec<OperationAuditRecord> },
     AgentTasks { tasks: Vec<AgentTaskSummary> },
@@ -1664,6 +1725,9 @@ impl From<mikomai_app::queries::QueryResponse> for QueryResponse {
     fn from(v: mikomai_app::queries::QueryResponse) -> Self {
         use mikomai_app::queries::QueryResponse as V;
         match v {
+            V::OperationPlan { record } => Self::OperationPlan {
+                record: record.into(),
+            },
             V::AgentHistory { history } => Self::AgentHistory {
                 history: history.into(),
             },
@@ -1769,6 +1833,9 @@ impl MikomaiService {
     pub fn submit(&self, command: Command) -> Result<String, AppError> {
         use mikomai_app::api::Command as C;
         let command = match command {
+            Command::ApproveOperation { plan_id, plan_hash } => {
+                C::ApproveOperation { plan_id, plan_hash }
+            }
             Command::DeleteAgentTask { task_id } => C::DeleteAgentTask { task_id },
             Command::DeleteAllAgentTasks => C::DeleteAllAgentTasks,
             Command::ConfigureModel { configuration } => C::ConfigureModel {

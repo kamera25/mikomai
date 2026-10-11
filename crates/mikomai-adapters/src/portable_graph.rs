@@ -386,6 +386,23 @@ DEFINE INDEX IF NOT EXISTS rag_chunk_embedding ON TABLE rag_chunk FIELDS embeddi
         }
         self.commit_operation_state(&merged).await
     }
+    /// Approve the current stored plan under the same lock used for execution claims.
+    pub async fn approve_operation(&self, id: &str, hash: &str) -> Result<Value, String> {
+        #[cfg(unix)]
+        if let Some(socket) = &self.remote {
+            return socket.call("approve_operation", json!({"id":id,"hash":hash})).await;
+        }
+        let _guard = self.operations_lock.lock().await;
+        let mut plans = self.load_app_document("operations").await?.unwrap_or(json!({}));
+        let value = plans.get_mut(id).ok_or("operation plan not found")?;
+        let mut plan: mikomai_core::OperationPlan = serde_json::from_value(value.clone())
+            .map_err(|e| format!("invalid operation plan: {e}"))?;
+        mikomai_core::OperationGate::approve(&mut plan, hash)?;
+        *value = serde_json::to_value(plan).map_err(|e| e.to_string())?;
+        let approved = value.clone();
+        self.commit_operation_state(&plans).await?;
+        Ok(approved)
+    }
     pub async fn claim_operation(&self,id:&str,hash:&str)->Result<Value,String>{
         #[cfg(unix)]
         if let Some(socket)=&self.remote{return socket.call("claim_operation",json!({"id":id,"hash":hash})).await;}
@@ -1608,9 +1625,16 @@ mod canonical_concurrency_tests {
         owner.merge_app_document("tasks",&json!({}),&json!({"scheduled":{"one":{"seq":1}}})).await.unwrap();
         client.merge_app_document("tasks",&json!({}),&json!({"scheduled":{"two":{"seq":1}}})).await.unwrap();
         let tasks=owner.load_app_document("tasks").await.unwrap().unwrap();assert_eq!(tasks["scheduled"].as_object().unwrap().len(),2);
-        let mut plan=mikomai_core::OperationPlan::new("network_config",Some("fixture".into()),json!({"commands":["hostname fixture"]}),"test").unwrap();
-        let hash=plan.plan_hash.clone();mikomai_core::OperationGate::approve(&mut plan,&hash).unwrap();let id=plan.id.to_string();
+        let plan=mikomai_core::OperationPlan::new("network_config",Some("fixture".into()),json!({"commands":["hostname fixture"]}),"test").unwrap();
+        let hash=plan.plan_hash.clone();let id=plan.id.to_string();
         owner.save_operation_state(&json!({id.clone():plan})).await.unwrap();
+        assert!(client.approve_operation(&id,"wrong").await.is_err());
+        owner.db.query("DEFINE FIELD OVERWRITE payload ON TABLE approvals TYPE int;").await.unwrap().check().unwrap();
+        assert!(client.approve_operation(&id,&hash).await.is_err());
+        assert_eq!(owner.load_app_document("operations").await.unwrap().unwrap()[&id]["status"],"pending");
+        owner.db.query("REMOVE FIELD payload ON TABLE approvals;").await.unwrap().check().unwrap();
+        assert_eq!(client.approve_operation(&id,&hash).await.unwrap()["status"],"approved");
+        assert!(owner.approve_operation(&id,&hash).await.is_err());
         assert!(client.claim_operation(&id,"wrong").await.is_err());
         owner.db.query("DEFINE FIELD OVERWRITE payload ON TABLE approvals TYPE int;").await.unwrap().check().unwrap();
         assert!(client.claim_operation(&id,&hash).await.is_err());

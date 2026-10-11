@@ -13,10 +13,14 @@ final class OperationCoordinator: ObservableObject {
     }
     func approveAndExecutePlan() async -> String? {
         guard let model, let plan = model.operationPlan else { return "変更計画がありません。" }
-        if let error = model.approveOperationPlan() { return error }
-        model.operationPhase = "承認済み操作を実行中…"
+        model.operationPhase = "計画を承認中…"
         let service=desktopService
         do {
+            let approved = try await NativeOperations.approve(plan.id, hash: plan.planHash, service: service)
+            guard let nativePlan = NativeOperationPlan(record: approved) else { return "承認した計画の対象情報を読み取れませんでした。" }
+            model.operationPlan = nativePlan
+            model.operationLogs.append("[STATUS] ハッシュを照合し、計画を承認しました")
+            model.operationPhase = "承認済み操作を実行中…"
             let id=try service.submit(command:.executeApproved(planId:plan.id,planHash:plan.planHash))
             model.operationTaskID=id
             defer {model.operationTaskID=nil;model.operationWaitingDecision=false}
@@ -26,8 +30,7 @@ final class OperationCoordinator: ObservableObject {
                 if model.operationWaitingDecision {model.operationPhase="機器のロック待ちが続いています。継続か中止を選んでください。"}
                 if [.completed, .failed, .cancelled, .unknown].contains(snapshot.state) {
                     model.operationLogs.append(snapshot.result)
-                    let result=service.legacyInvoke(op:"mikomai_operation_plan_get",args:[plan.id],listener:nil)
-                    if result.status == 0 {model.operationPlan=try? JSONDecoder().decode(NativeOperationPlan.self,from:Data(result.text.utf8))}
+                    model.operationPlan = NativeOperationPlan(record: try NativeOperations.plan(plan.id, service: service))
                     if snapshot.state == .completed {
                         if let object=try? JSONSerialization.jsonObject(with:Data(snapshot.result.utf8)) as? [String:Any] {
                             model.operationBeforeConfig=object["before_config"] as? String ?? ""

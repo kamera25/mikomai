@@ -19,6 +19,4 @@ public func mikomai_watch_enable(_ id: UnsafePointer<CChar>?)->MikomaiResult { i
 public func mikomai_watch_disable(_ id: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_watch_disable",[id.map { String(cString:$0) } ?? ""],nil) }
 public func mikomai_watch_delete(_ id: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_watch_delete",[id.map { String(cString:$0) } ?? ""],nil) }
 public func mikomai_watch_run_now(_ id: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_watch_run_now",[id.map { String(cString:$0) } ?? ""],nil) }
-public func mikomai_operation_plan_approve(_ id: UnsafePointer<CChar>?,_ plan_hash: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_operation_plan_approve",[id.map { String(cString:$0) } ?? "",plan_hash.map { String(cString:$0) } ?? ""],nil) }
-public func mikomai_operation_plan_get(_ id: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_operation_plan_get",[id.map { String(cString:$0) } ?? ""],nil) }
 public func mikomai_native_query(_ request: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_native_query",[request.map { String(cString:$0) } ?? ""],nil) }

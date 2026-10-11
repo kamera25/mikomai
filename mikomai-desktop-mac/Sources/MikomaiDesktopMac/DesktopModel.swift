@@ -250,30 +250,13 @@ final class DesktopModel: ObservableObject {
 
     func createOperationPlan(target: SavedConnection, proposal: String, rationale: String) -> String? {
         do {
-            operationPlan = try NativeCommands.prepareOperation(id: target.id.uuidString, proposal: proposal, rationale: rationale)
+            struct CreatedPlan: Decodable { let id: String }
+            let created: CreatedPlan = try NativeCommands.prepareOperation(id: target.id.uuidString, proposal: proposal, rationale: rationale)
+            guard let plan = NativeOperationPlan(record: try NativeOperations.plan(created.id)) else { return "変更計画の対象情報を読み取れませんでした。" }
+            operationPlan = plan
             operationPhase = "計画作成済み"
             return nil
         } catch { return error.localizedDescription }
-    }
-
-    func approveOperationPlan() -> String? {
-        guard let plan = operationPlan else { return "承認する変更計画がありません。" }
-        let responseText = plan.id.withCString { id in
-            plan.planHash.withCString { hash in
-                let response = mikomai_operation_plan_approve(id, hash)
-                defer { mikomai_result_free(response) }
-                guard let message = response.message else { return "エラー: 応答がありません。" }
-                let text = String(cString: message)
-                return response.status == 0 ? text : "エラー: \(text)"
-            }
-        }
-        guard !responseText.hasPrefix("エラー:") else { return responseText }
-        do {
-            operationPlan = try JSONDecoder().decode(NativeOperationPlan.self, from: Data(responseText.utf8))
-            operationPhase = "承認済み"
-            operationLogs.append("[STATUS] ハッシュを照合し、計画を承認しました")
-            return nil
-        } catch { return "承認状態を読み取れませんでした: \(error.localizedDescription)" }
     }
 
     // MARK: - Persistence

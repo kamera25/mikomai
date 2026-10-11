@@ -614,3 +614,44 @@ Rust再公開を削除。使用先は試験だけで、現行native_executionは
 - ログ: `/tmp/mikomai-operation-unused-*`。
 - **未完了**: 利用中の操作計画作成・取得・承認の型付きAPI移行、
   監視/チャットの残存旧API、内部エラー型・port/合成ルート・Windows対応等。
+
+
+### 操作計画の型付き取得・承認と正本状態照合（A1 / A3 / E2、部分実装）
+
+Query::OperationPlanとCommand::ApproveOperationを追加。計画のstatusと承認イベントの
+statusを共通OperationStatus enumへ変更し、argsはStructuredValueで渡す。
+Swift/C# bindingsを再生成し、Swift画面の状態判定もenumへ変更した。
+Swiftの承認は非同期タスクの終了を待ち、正本Queryで計画を読み直す。
+CLIのoperation-approveも同じCommandを利用する。
+
+旧mikomai_operation_plan_get / approveのC風入口、Rust再公開、legacyInvokeの
+振り分けとSwift互換wrapperを削除。Swiftの旧JSON計画デコードとエラーprefix判定も
+撤去した。利用中の計画作成経路はまだ旧native queryを使うが、Swiftは作成結果のID
+だけを取り出し、内容は型付きQueryから読む。作成API移行は未完了。
+
+取得QueryはServiceの読込済みcacheを使わず、毎回正本DBから読む。
+承認はDB所有者のoperations lock内で現在の計画にOperationGateを適用し、
+operations / approvalsを一つのtransactionで更新する。実行権の取得と同じlockを使い、
+古い承認がExecutingへ戻ったり、重複承認が成功したりしない。
+実行前の計画確認も正本から読み、そのServiceの互換cacheへ反映する。
+不正UUID/不正hash形式は承認タスク登録前に拒否し、取得は不正IDと未登録を区別する。
+
+- **合格**: workspace全targets check、Rust244試験
+  （core152 / app86 / CLI6、app ignored8）。追加の共有DB試験1件も合格。
+  別Serviceに残るPending cacheを経由しない取得、誤hashの拒否、承認後の共有、
+  実行開始後の重複承認拒否、approval記録のExecuting維持を確認。
+  broker経由で承認・claimを実行し、transaction失敗時にPending/Approvedを保持する。
+- **合格**: Swift app build、操作計画契約と既存TaskContractの2試験。
+  同じRust fixtureをSwift/C#で読み、型付きstatus/args、日本語内容、誤hashと
+  重複承認、別Serviceでの最新状態、不正入力/未登録Queryのエラー分類を確認。
+- **合格**: C#操作計画契約と既存契約。CLI承認実行は初回exit0、重複exit1。
+- **合格**: 必須F220実モデルJSONL453行を全行解析。単一task ID・連続seq・
+  llm_request/response・最終status0、Access/Trunkと対応資料の出典、内部指示の
+  露出なしを確認。操作計画の経路は上記の変更別試験で検証する。
+- 実機変更・画面目視/クリックは今回再実行していない。タスク内部のStringエラーと
+  Swiftの失敗時表示分類は引き続き移行対象。Markdown fallbackの既存品質問題は未解決。
+- 削除した取得/承認入口の製品・試験コード参照は0件。
+- ログ: `/tmp/mikomai-operation-typed-*`、各言語fixtureログは
+  `/tmp/mikomai-operation-{swift,csharp,cli}-*`。
+- **未完了**: 計画作成、実行結果・監視/チャットの旧API、内部エラー型、
+  port/合成ルート、Windows共有ストア/配布/UI等の再構築計画の残り。

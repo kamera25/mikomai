@@ -516,14 +516,13 @@ pub fn execute_approved_with_cancel(
     if *cancel.borrow() {
         return Err("cancelled".into());
     }
-    let plan = {
-        crate::operations::operation_plans()?
-            .lock()
-            .map_err(|_| "operation state unavailable")?
-            .get(id)
-            .cloned()
-            .ok_or("operation plan not found")?
-    };
+    let canonical_id = crate::operations::validate_plan_id(id)?;
+    let id = canonical_id.as_str();
+    let plan = crate::operations::stored_plan(&crate::shared_service(), id)?;
+    crate::operations::operation_plans()?
+        .lock()
+        .map_err(|_| "operation state unavailable")?
+        .insert(id.to_owned(), plan.clone());
     if plan.status != OperationStatus::Approved {
         return Err("operation requires an unclaimed approval".into());
     }

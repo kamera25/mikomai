@@ -83,8 +83,6 @@ pub fn invoke(
                 Some(stream_callback),
                 context,
             ),
-            "mikomai_operation_plan_approve" => crate::mikomai_operation_plan_approve(p(0), p(1)),
-            "mikomai_operation_plan_get" => crate::mikomai_operation_plan_get(p(0)),
             "mikomai_native_query" => crate::mikomai_native_query(p(0)),
             _ => return Err("unsupported bridge operation".into()),
         }
