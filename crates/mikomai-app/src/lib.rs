@@ -25,6 +25,7 @@ pub mod model;
 pub mod native_execution;
 pub mod native_features;
 mod operations;
+pub mod operation_result;
 pub mod owned_bridge;
 mod runtime_support;
 pub mod scheduling;

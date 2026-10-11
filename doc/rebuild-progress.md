@@ -743,3 +743,44 @@ CLIのnative-queryは現行device_snapshot/native_tool経路が残るため、�
 - ログ: `/tmp/mikomai-credentials-*`。
 - **未完了**: CLIのnative query、操作実行結果・監視/チャットの旧API、
   内部エラー型、port/合成ルート、Windows共有ストア/配布/UI等の再構築計画の残り。
+
+
+### 操作実行結果の型付きイベントと不明結果の保持（A3 / B3 / D1、部分実装）
+
+OperationExecutionRecordとOperationOutcome / OperationVerification enumを追加し、
+TaskEventKind::OperationExecutionから渡す。実行結果は完了・失敗・中止・不明を
+閉じた型で表し、変更前/後の設定、差分、出力、理由、読戻し状態をrecordに保存する。
+Snapshot.resultは表示用テキストとし、成功結果のJSON DTOを詰めない。
+SwiftのOperationCoordinatorからJSONSerializationとbefore_config等の辞書参照を削除し、
+型付きイベントを表示に利用する。計画Queryの失敗で、既に得られた実行結果を捨てない。
+
+送信後/読戻しの失敗ではUnknownを型で返し、変更前の観測と送信時の出力を保持する。
+読戻しが成功しても操作計画の最終保存に失敗した場合はUnknownとし、観測できた
+変更後設定/差分と保存エラーを併存させる。ワーカー停止で結果が得られない場合も
+結果不明として扱う。中止時にも理由のテキストをタスクへ保存する。
+正本operationsがobjectではない場合、更新中のpanicを避けて保存エラーを返し、
+型付き計画QueryはNotFoundではなくStorageとして拒否する。
+
+- **合格**: workspace全targets check、Rust249試験
+  （core152 / app91 / CLI6、app ignored9）。追加の共有DB/transaction試験1件も合格。
+- **合格**: 本番のCreate/Approve/ExecuteApprovedと実ワーカープロセス境界を使う
+  模擬機器試験の6ケース。読戻し成功、送信後失敗、読戻し失敗、送信前拒否、
+  送信前中止、送信後の正本保存障害を確認。後者は送信後に正本を不正形状へ変更し、
+  Unknownと読戻し観測が保存される。全ケースで再実行を拒否し、config要求が
+  一度だけであること、別Serviceで型付き結果とterminal状態を再読込できることを確認。
+- **合格**: Swiftアプリbuild/TaskContract、C#現行契約。共通fixtureで4種類の
+  outcome、日本語出力、変更前/後、diff、nullable項目、読戻しenumを確認。
+- 全体試験で新イベント名のfrom_wire追加漏れを検出し、修正後に全体を再実行した。
+  最初の模擬機器試験の末尾改行期待も、既存の出力正規化へ合わせて修正した。
+- **合格**: 最終変更後の必須F220実モデルJSONL453行を全行解析。
+  単一task ID・連続seq・llm_request/response・最終status0、Access/Trunkと
+  対応資料の出典、内部指示の露出なしを確認。
+  設定変更の経路は質問CLIでは通らず、上記の変更別試験で確認する。
+- 模擬ワーカー試験は本番の実行経路を通すが、実Netmiko/実機設定変更を
+  今回実施したものではない。画面の目視・クリックも未実施。
+- 操作計画の保存障害はUnknownへ改善したが、TaskEvent journal自体の保存障害と
+  内部Stringエラーの全経路は引き続きD1/B3の対象。ワーカー境界や一部転送/観測の
+  内部JSONも残る。Markdown fallbackの既存回答品質問題は未解決。
+- ログ: `/tmp/mikomai-operation-result-*`。
+- **未完了**: CLI native query、ReadDevice結果・監視/チャットの旧API、
+  内部エラー型、port/合成ルート、Windows共有ストア/配布/UI等の再構築計画の残り。

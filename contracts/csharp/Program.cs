@@ -182,6 +182,9 @@ static class Program {
         if (bodies[4] is not TaskEventPayload.LockWait { Wait.WaitSeconds: 30 }) throw new Exception("lock payload mismatch");
         if (bodies[5] is not TaskEventPayload.Diagnostic { Record.ToolResult.Output: "日本語の観測" } diagnostic || diagnostic.Record.Data is not StructuredValue.Object data || data.Fields["large"] is not StructuredValue.Unsigned { Value: ulong.MaxValue }) throw new Exception("diagnostic payload mismatch");
         if (bodies[6] is not TaskEventPayload.Approval { Request.PlanHash: "review-hash" }) throw new Exception("approval payload mismatch");
+        var executions = bodies.OfType<TaskEventPayload.OperationExecution>().Select(p => p.Result).ToArray();
+        if (!executions.Select(r => r.Outcome).SequenceEqual(new[] { OperationOutcome.Completed, OperationOutcome.Unknown, OperationOutcome.Failed, OperationOutcome.Cancelled })) throw new Exception("execution outcomes mismatch");
+        if (executions[0] is not { Output: "設定を投入しました", BeforeConfig: "hostname old", AfterConfig: "hostname fixture", Verification: OperationVerification.ConfigurationReadBack } || !executions[0].Diff.SequenceEqual(new[] { "- hostname old", "+ hostname fixture" }) || executions[1] is not { AfterConfig: null, Verification: OperationVerification.Incomplete } || executions[2].Verification != OperationVerification.NotRequired) throw new Exception("typed execution record mismatch");
         var id = service.Submit(new Command.Contract(File.ReadAllText(args[0])));
         var deadline = DateTime.UtcNow.AddSeconds(20);
         Snapshot snapshot;

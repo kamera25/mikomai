@@ -508,7 +508,7 @@ pub fn execute_approved_with_cancel(
     id: &str,
     hash: &str,
     mut cancel: watch::Receiver<bool>,
-) -> Result<String, String> {
+) -> Result<crate::operation_result::OperationExecutionRecord, String> {
     if *cancel.borrow() {
         return Err("cancelled".into());
     }
@@ -645,13 +645,15 @@ pub fn execute_approved_with_cancel(
                 command.as_str().ok_or("invalid command")?,
             )?;
         }
-        crate::shared_service().run(device_locked(
-            &connection,
-            "config",
-            plan.args["commands"].clone(),
-            120.,
-            cancel.clone(),
-        ))?
+        crate::shared_service()
+            .run(device_locked(
+                &connection,
+                "config",
+                plan.args["commands"].clone(),
+                120.,
+                cancel.clone(),
+            ))
+            .and_then(|result| result)
     } else {
         let secrets = mikomai_adapters::secrets::load(connection["id"].as_str().unwrap())?;
         crate::shared_service()
@@ -674,13 +676,15 @@ pub fn execute_approved_with_cancel(
                 )
                 .unwrap()
                 .is_match(&output);
-                let after = crate::shared_service().run(device_locked(
-                    &connection,
-                    "show",
-                    json!([show_config(&connection)]),
-                    60.,
-                    cancel.clone(),
-                ))?;
+                let after = crate::shared_service()
+                    .run(device_locked(
+                        &connection,
+                        "show",
+                        json!([show_config(&connection)]),
+                        60.,
+                        cancel.clone(),
+                    ))
+                    .and_then(|result| result);
                 match after {
                     Ok(after) if after.status == "completed" && !rejected => {
                         let text = after.payload["output"].as_str().unwrap_or("");
@@ -688,7 +692,7 @@ pub fn execute_approved_with_cancel(
                     }
                     _ => {
                         result.status = "unknown".into();
-                        result.payload = json!({"error":"configuration was sent but verification did not complete; inspect device before creating a new plan"});
+                        result.payload = json!({"output":output,"error":"configuration was sent but verification did not complete; inspect device before creating a new plan"});
                     }
                 }
             }
@@ -700,27 +704,67 @@ pub fn execute_approved_with_cancel(
         Err(_) if plan.tool_id != "network_config" => OperationStatus::Unknown,
         _ => OperationStatus::Failed,
     };
-    {
+    let worker_cancelled = matches!(&outcome, Ok(result) if result.status == "cancelled");
+    let save_result = (|| -> Result<(), String> {
         let plans_owner = crate::operations::operation_plans()?;
         let mut plans = plans_owner
             .lock()
             .map_err(|_| "operation state unavailable")?;
         plans.get_mut(id).ok_or("plan missing")?.status = status;
-        crate::operations::persist_operation_plans(&plans)?;
+        crate::operations::persist_operation_plans(&plans)
+    })();
+    use crate::operation_result::{
+        OperationExecutionRecord, OperationOutcome, OperationVerification,
+    };
+    let (output, mut message, after_config, diff, verified) = match outcome {
+        Ok(result) => (
+            result.payload["output"].as_str().unwrap_or("").to_owned(),
+            result.payload["error"].as_str().unwrap_or("").to_owned(),
+            result.payload["after_config"].as_str().map(str::to_owned),
+            result.payload["diff"]
+                .as_array()
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            result.payload["verification"] == "configuration_read_back",
+        ),
+        Err(error) => (String::new(), error, None, Vec::new(), false),
+    };
+    let outcome = if save_result.is_err() || status == OperationStatus::Unknown {
+        OperationOutcome::Unknown
+    } else if status == OperationStatus::Executed {
+        OperationOutcome::Completed
+    } else if worker_cancelled || *cancel.borrow() {
+        OperationOutcome::Cancelled
+    } else {
+        OperationOutcome::Failed
+    };
+    if let Err(error) = save_result {
+        message =
+            format!("operation result could not be saved; inspect device before retrying: {error}");
     }
-    let result = outcome.map_err(|error| {
-        if status == OperationStatus::Unknown {
-            format!("unknown: {error}")
+    Ok(OperationExecutionRecord {
+        plan_id: id.into(),
+        outcome,
+        output,
+        message,
+        before_config: (plan.tool_id == "network_config").then_some(before),
+        after_config,
+        diff,
+        verification: if plan.tool_id != "network_config" {
+            OperationVerification::NotRequired
+        } else if verified {
+            OperationVerification::ConfigurationReadBack
         } else {
-            error
-        }
-    })?;
-    if result.status != "completed" {
-        return Err(format!("{}: {}", result.status, result.payload));
-    }
-    Ok(result.payload.to_string())
+            OperationVerification::Incomplete
+        },
+    })
 }
-
 pub extern "C" fn tool_callback(
     tool: *const c_char,
     target: *const c_char,

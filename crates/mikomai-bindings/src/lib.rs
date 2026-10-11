@@ -683,6 +683,7 @@ pub enum TaskEventKind {
     Stream,
     Debug,
     OperationPlan,
+    OperationExecution,
     CliRequest,
     CoreStream,
     CoreResponse,
@@ -730,6 +731,7 @@ impl From<mikomai_app::api::TaskEventKind> for TaskEventKind {
             K::Stream => Self::Stream,
             K::Debug => Self::Debug,
             K::OperationPlan => Self::OperationPlan,
+            K::OperationExecution => Self::OperationExecution,
             K::CliRequest => Self::CliRequest,
             K::CoreStream => Self::CoreStream,
             K::CoreResponse => Self::CoreResponse,
@@ -897,6 +899,54 @@ impl From<mikomai_app::event_payload::StructuredValue> for StructuredValue {
     }
 }
 #[derive(uniffi::Enum, Clone)]
+pub enum OperationOutcome {
+    Completed,
+    Failed,
+    Cancelled,
+    Unknown,
+}
+#[derive(uniffi::Enum, Clone)]
+pub enum OperationVerification {
+    NotRequired,
+    ConfigurationReadBack,
+    Incomplete,
+}
+#[derive(uniffi::Record, Clone)]
+pub struct OperationExecutionRecord {
+    pub plan_id: String,
+    pub outcome: OperationOutcome,
+    pub output: String,
+    pub message: String,
+    pub before_config: Option<String>,
+    pub after_config: Option<String>,
+    pub diff: Vec<String>,
+    pub verification: OperationVerification,
+}
+impl From<mikomai_app::operation_result::OperationExecutionRecord> for OperationExecutionRecord {
+    fn from(v: mikomai_app::operation_result::OperationExecutionRecord) -> Self {
+        use mikomai_app::operation_result::{OperationOutcome as O, OperationVerification as V};
+        Self {
+            plan_id: v.plan_id,
+            outcome: match v.outcome {
+                O::Completed => OperationOutcome::Completed,
+                O::Failed => OperationOutcome::Failed,
+                O::Cancelled => OperationOutcome::Cancelled,
+                O::Unknown => OperationOutcome::Unknown,
+            },
+            output: v.output,
+            message: v.message,
+            before_config: v.before_config,
+            after_config: v.after_config,
+            diff: v.diff,
+            verification: match v.verification {
+                V::NotRequired => OperationVerification::NotRequired,
+                V::ConfigurationReadBack => OperationVerification::ConfigurationReadBack,
+                V::Incomplete => OperationVerification::Incomplete,
+            },
+        }
+    }
+}
+#[derive(uniffi::Enum, Clone)]
 pub enum TaskEventPayload {
     Lifecycle { text: String },
     Stream { text: String, done: bool },
@@ -904,6 +954,7 @@ pub enum TaskEventPayload {
     Progress { progress: AgentProgress },
     Diagnostic { record: DiagnosticRecord },
     Approval { request: ApprovalRequest },
+    OperationExecution { result: OperationExecutionRecord },
     Response { status: i32, text: String },
     Data { value: StructuredValue },
 }
@@ -922,6 +973,9 @@ impl From<mikomai_app::event_payload::TaskEventPayload> for TaskEventPayload {
             },
             P::Approval { request } => Self::Approval {
                 request: request.into(),
+            },
+            P::OperationExecution { result } => Self::OperationExecution {
+                result: result.into(),
             },
             P::Response { status, text } => Self::Response { status, text },
             P::Data { value } => Self::Data {

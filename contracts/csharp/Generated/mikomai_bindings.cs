@@ -2986,6 +2986,60 @@ class FfiConverterTypeOperationAuditRecord: FfiConverterRustBuffer<OperationAudi
 
 
 
+internal record OperationExecutionRecord (
+    string PlanId,
+    OperationOutcome Outcome,
+    string Output,
+    string Message,
+    string? BeforeConfig,
+    string? AfterConfig,
+    string[] Diff,
+    OperationVerification Verification
+) {
+}
+
+class FfiConverterTypeOperationExecutionRecord: FfiConverterRustBuffer<OperationExecutionRecord> {
+    public static FfiConverterTypeOperationExecutionRecord INSTANCE = new FfiConverterTypeOperationExecutionRecord();
+
+    public override OperationExecutionRecord Read(BigEndianStream stream) {
+        return new OperationExecutionRecord(
+            PlanId: FfiConverterString.INSTANCE.Read(stream),
+            Outcome: FfiConverterTypeOperationOutcome.INSTANCE.Read(stream),
+            Output: FfiConverterString.INSTANCE.Read(stream),
+            Message: FfiConverterString.INSTANCE.Read(stream),
+            BeforeConfig: FfiConverterOptionalString.INSTANCE.Read(stream),
+            AfterConfig: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Diff: FfiConverterSequenceString.INSTANCE.Read(stream),
+            Verification: FfiConverterTypeOperationVerification.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(OperationExecutionRecord value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.PlanId)
+            + FfiConverterTypeOperationOutcome.INSTANCE.AllocationSize(value.Outcome)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Output)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Message)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.BeforeConfig)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.AfterConfig)
+            + FfiConverterSequenceString.INSTANCE.AllocationSize(value.Diff)
+            + FfiConverterTypeOperationVerification.INSTANCE.AllocationSize(value.Verification);
+    }
+
+    public override void Write(OperationExecutionRecord value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.PlanId, stream);
+            FfiConverterTypeOperationOutcome.INSTANCE.Write(value.Outcome, stream);
+            FfiConverterString.INSTANCE.Write(value.Output, stream);
+            FfiConverterString.INSTANCE.Write(value.Message, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.BeforeConfig, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.AfterConfig, stream);
+            FfiConverterSequenceString.INSTANCE.Write(value.Diff, stream);
+            FfiConverterTypeOperationVerification.INSTANCE.Write(value.Verification, stream);
+    }
+}
+
+
+
 internal record OperationPlanRecord (
     string Id,
     string PlanHash,
@@ -4739,6 +4793,48 @@ class FfiConverterTypeOperationClass: FfiConverterRustBuffer<OperationClass> {
 
 
 
+internal enum OperationOutcome: int {
+    Completed,
+    Failed,
+    Cancelled,
+    Unknown
+}
+
+class FfiConverterTypeOperationOutcome: FfiConverterRustBuffer<OperationOutcome> {
+    public static FfiConverterTypeOperationOutcome INSTANCE = new FfiConverterTypeOperationOutcome();
+
+    public override OperationOutcome Read(BigEndianStream stream) {
+        var value = stream.ReadInt();
+        switch (value) {
+            case 1: return OperationOutcome.Completed;
+            case 2: return OperationOutcome.Failed;
+            case 3: return OperationOutcome.Cancelled;
+            case 4: return OperationOutcome.Unknown;
+            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeOperationOutcome.Read()", value));
+        }
+    }
+
+    public override int AllocationSize(OperationOutcome value) {
+        return 4;
+    }
+
+    public override void Write(OperationOutcome value, BigEndianStream stream) {
+        switch (value) {
+            case OperationOutcome.Completed: stream.WriteInt(1); break;
+            case OperationOutcome.Failed: stream.WriteInt(2); break;
+            case OperationOutcome.Cancelled: stream.WriteInt(3); break;
+            case OperationOutcome.Unknown: stream.WriteInt(4); break;
+            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeOperationOutcome.Write()", value));
+        }
+    }
+}
+
+
+
+
+
+
+
 internal enum OperationStatus: int {
     Unknown,
     Pending,
@@ -4780,6 +4876,45 @@ class FfiConverterTypeOperationStatus: FfiConverterRustBuffer<OperationStatus> {
             case OperationStatus.Failed: stream.WriteInt(6); break;
             case OperationStatus.Rejected: stream.WriteInt(7); break;
             default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeOperationStatus.Write()", value));
+        }
+    }
+}
+
+
+
+
+
+
+
+internal enum OperationVerification: int {
+    NotRequired,
+    ConfigurationReadBack,
+    Incomplete
+}
+
+class FfiConverterTypeOperationVerification: FfiConverterRustBuffer<OperationVerification> {
+    public static FfiConverterTypeOperationVerification INSTANCE = new FfiConverterTypeOperationVerification();
+
+    public override OperationVerification Read(BigEndianStream stream) {
+        var value = stream.ReadInt();
+        switch (value) {
+            case 1: return OperationVerification.NotRequired;
+            case 2: return OperationVerification.ConfigurationReadBack;
+            case 3: return OperationVerification.Incomplete;
+            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeOperationVerification.Read()", value));
+        }
+    }
+
+    public override int AllocationSize(OperationVerification value) {
+        return 4;
+    }
+
+    public override void Write(OperationVerification value, BigEndianStream stream) {
+        switch (value) {
+            case OperationVerification.NotRequired: stream.WriteInt(1); break;
+            case OperationVerification.ConfigurationReadBack: stream.WriteInt(2); break;
+            case OperationVerification.Incomplete: stream.WriteInt(3); break;
+            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeOperationVerification.Write()", value));
         }
     }
 }
@@ -6103,6 +6238,7 @@ internal enum TaskEventKind: int {
     Stream,
     Debug,
     OperationPlan,
+    OperationExecution,
     CliRequest,
     CoreStream,
     CoreResponse,
@@ -6153,36 +6289,37 @@ class FfiConverterTypeTaskEventKind: FfiConverterRustBuffer<TaskEventKind> {
             case 10: return TaskEventKind.Stream;
             case 11: return TaskEventKind.Debug;
             case 12: return TaskEventKind.OperationPlan;
-            case 13: return TaskEventKind.CliRequest;
-            case 14: return TaskEventKind.CoreStream;
-            case 15: return TaskEventKind.CoreResponse;
-            case 16: return TaskEventKind.AgentEvent;
-            case 17: return TaskEventKind.FastRoute;
-            case 18: return TaskEventKind.FastRouteResult;
-            case 19: return TaskEventKind.InvalidDebugRecord;
-            case 20: return TaskEventKind.DeterministicReply;
-            case 21: return TaskEventKind.ReferenceContext;
-            case 22: return TaskEventKind.ReferenceContextCompaction;
-            case 23: return TaskEventKind.WorkerFallback;
-            case 24: return TaskEventKind.ToolResponse;
-            case 25: return TaskEventKind.AgentQuery;
-            case 26: return TaskEventKind.LlmRequest;
-            case 27: return TaskEventKind.LlmResponse;
-            case 28: return TaskEventKind.RagTranslationRequest;
-            case 29: return TaskEventKind.RagTranslationResponse;
-            case 30: return TaskEventKind.LlmContextRequest;
-            case 31: return TaskEventKind.InterfaceStateRequest;
-            case 32: return TaskEventKind.InterfaceGraphState;
-            case 33: return TaskEventKind.RouterStateRequest;
-            case 34: return TaskEventKind.RouterGraphState;
-            case 35: return TaskEventKind.AttachmentRoute;
-            case 36: return TaskEventKind.AttachmentTransfer;
-            case 37: return TaskEventKind.RouterCanonicalizationRequest;
-            case 38: return TaskEventKind.RouterCanonicalizationResponse;
-            case 39: return TaskEventKind.InterfaceCanonicalizationRequest;
-            case 40: return TaskEventKind.InterfaceCanonicalizationResponse;
-            case 41: return TaskEventKind.ArpCanonicalizationRequest;
-            case 42: return TaskEventKind.ArpCanonicalizationResponse;
+            case 13: return TaskEventKind.OperationExecution;
+            case 14: return TaskEventKind.CliRequest;
+            case 15: return TaskEventKind.CoreStream;
+            case 16: return TaskEventKind.CoreResponse;
+            case 17: return TaskEventKind.AgentEvent;
+            case 18: return TaskEventKind.FastRoute;
+            case 19: return TaskEventKind.FastRouteResult;
+            case 20: return TaskEventKind.InvalidDebugRecord;
+            case 21: return TaskEventKind.DeterministicReply;
+            case 22: return TaskEventKind.ReferenceContext;
+            case 23: return TaskEventKind.ReferenceContextCompaction;
+            case 24: return TaskEventKind.WorkerFallback;
+            case 25: return TaskEventKind.ToolResponse;
+            case 26: return TaskEventKind.AgentQuery;
+            case 27: return TaskEventKind.LlmRequest;
+            case 28: return TaskEventKind.LlmResponse;
+            case 29: return TaskEventKind.RagTranslationRequest;
+            case 30: return TaskEventKind.RagTranslationResponse;
+            case 31: return TaskEventKind.LlmContextRequest;
+            case 32: return TaskEventKind.InterfaceStateRequest;
+            case 33: return TaskEventKind.InterfaceGraphState;
+            case 34: return TaskEventKind.RouterStateRequest;
+            case 35: return TaskEventKind.RouterGraphState;
+            case 36: return TaskEventKind.AttachmentRoute;
+            case 37: return TaskEventKind.AttachmentTransfer;
+            case 38: return TaskEventKind.RouterCanonicalizationRequest;
+            case 39: return TaskEventKind.RouterCanonicalizationResponse;
+            case 40: return TaskEventKind.InterfaceCanonicalizationRequest;
+            case 41: return TaskEventKind.InterfaceCanonicalizationResponse;
+            case 42: return TaskEventKind.ArpCanonicalizationRequest;
+            case 43: return TaskEventKind.ArpCanonicalizationResponse;
             default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeTaskEventKind.Read()", value));
         }
     }
@@ -6205,36 +6342,37 @@ class FfiConverterTypeTaskEventKind: FfiConverterRustBuffer<TaskEventKind> {
             case TaskEventKind.Stream: stream.WriteInt(10); break;
             case TaskEventKind.Debug: stream.WriteInt(11); break;
             case TaskEventKind.OperationPlan: stream.WriteInt(12); break;
-            case TaskEventKind.CliRequest: stream.WriteInt(13); break;
-            case TaskEventKind.CoreStream: stream.WriteInt(14); break;
-            case TaskEventKind.CoreResponse: stream.WriteInt(15); break;
-            case TaskEventKind.AgentEvent: stream.WriteInt(16); break;
-            case TaskEventKind.FastRoute: stream.WriteInt(17); break;
-            case TaskEventKind.FastRouteResult: stream.WriteInt(18); break;
-            case TaskEventKind.InvalidDebugRecord: stream.WriteInt(19); break;
-            case TaskEventKind.DeterministicReply: stream.WriteInt(20); break;
-            case TaskEventKind.ReferenceContext: stream.WriteInt(21); break;
-            case TaskEventKind.ReferenceContextCompaction: stream.WriteInt(22); break;
-            case TaskEventKind.WorkerFallback: stream.WriteInt(23); break;
-            case TaskEventKind.ToolResponse: stream.WriteInt(24); break;
-            case TaskEventKind.AgentQuery: stream.WriteInt(25); break;
-            case TaskEventKind.LlmRequest: stream.WriteInt(26); break;
-            case TaskEventKind.LlmResponse: stream.WriteInt(27); break;
-            case TaskEventKind.RagTranslationRequest: stream.WriteInt(28); break;
-            case TaskEventKind.RagTranslationResponse: stream.WriteInt(29); break;
-            case TaskEventKind.LlmContextRequest: stream.WriteInt(30); break;
-            case TaskEventKind.InterfaceStateRequest: stream.WriteInt(31); break;
-            case TaskEventKind.InterfaceGraphState: stream.WriteInt(32); break;
-            case TaskEventKind.RouterStateRequest: stream.WriteInt(33); break;
-            case TaskEventKind.RouterGraphState: stream.WriteInt(34); break;
-            case TaskEventKind.AttachmentRoute: stream.WriteInt(35); break;
-            case TaskEventKind.AttachmentTransfer: stream.WriteInt(36); break;
-            case TaskEventKind.RouterCanonicalizationRequest: stream.WriteInt(37); break;
-            case TaskEventKind.RouterCanonicalizationResponse: stream.WriteInt(38); break;
-            case TaskEventKind.InterfaceCanonicalizationRequest: stream.WriteInt(39); break;
-            case TaskEventKind.InterfaceCanonicalizationResponse: stream.WriteInt(40); break;
-            case TaskEventKind.ArpCanonicalizationRequest: stream.WriteInt(41); break;
-            case TaskEventKind.ArpCanonicalizationResponse: stream.WriteInt(42); break;
+            case TaskEventKind.OperationExecution: stream.WriteInt(13); break;
+            case TaskEventKind.CliRequest: stream.WriteInt(14); break;
+            case TaskEventKind.CoreStream: stream.WriteInt(15); break;
+            case TaskEventKind.CoreResponse: stream.WriteInt(16); break;
+            case TaskEventKind.AgentEvent: stream.WriteInt(17); break;
+            case TaskEventKind.FastRoute: stream.WriteInt(18); break;
+            case TaskEventKind.FastRouteResult: stream.WriteInt(19); break;
+            case TaskEventKind.InvalidDebugRecord: stream.WriteInt(20); break;
+            case TaskEventKind.DeterministicReply: stream.WriteInt(21); break;
+            case TaskEventKind.ReferenceContext: stream.WriteInt(22); break;
+            case TaskEventKind.ReferenceContextCompaction: stream.WriteInt(23); break;
+            case TaskEventKind.WorkerFallback: stream.WriteInt(24); break;
+            case TaskEventKind.ToolResponse: stream.WriteInt(25); break;
+            case TaskEventKind.AgentQuery: stream.WriteInt(26); break;
+            case TaskEventKind.LlmRequest: stream.WriteInt(27); break;
+            case TaskEventKind.LlmResponse: stream.WriteInt(28); break;
+            case TaskEventKind.RagTranslationRequest: stream.WriteInt(29); break;
+            case TaskEventKind.RagTranslationResponse: stream.WriteInt(30); break;
+            case TaskEventKind.LlmContextRequest: stream.WriteInt(31); break;
+            case TaskEventKind.InterfaceStateRequest: stream.WriteInt(32); break;
+            case TaskEventKind.InterfaceGraphState: stream.WriteInt(33); break;
+            case TaskEventKind.RouterStateRequest: stream.WriteInt(34); break;
+            case TaskEventKind.RouterGraphState: stream.WriteInt(35); break;
+            case TaskEventKind.AttachmentRoute: stream.WriteInt(36); break;
+            case TaskEventKind.AttachmentTransfer: stream.WriteInt(37); break;
+            case TaskEventKind.RouterCanonicalizationRequest: stream.WriteInt(38); break;
+            case TaskEventKind.RouterCanonicalizationResponse: stream.WriteInt(39); break;
+            case TaskEventKind.InterfaceCanonicalizationRequest: stream.WriteInt(40); break;
+            case TaskEventKind.InterfaceCanonicalizationResponse: stream.WriteInt(41); break;
+            case TaskEventKind.ArpCanonicalizationRequest: stream.WriteInt(42); break;
+            case TaskEventKind.ArpCanonicalizationResponse: stream.WriteInt(43); break;
             default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeTaskEventKind.Write()", value));
         }
     }
@@ -6271,6 +6409,10 @@ internal record TaskEventPayload {
 
     public record Approval (
         ApprovalRequest Request
+    ) : TaskEventPayload {}
+
+    public record OperationExecution (
+        OperationExecutionRecord Result
     ) : TaskEventPayload {}
 
     public record Response (
@@ -6318,11 +6460,15 @@ class FfiConverterTypeTaskEventPayload : FfiConverterRustBuffer<TaskEventPayload
                     FfiConverterTypeApprovalRequest.INSTANCE.Read(stream)
                 );
             case 7:
+                return new TaskEventPayload.OperationExecution(
+                    FfiConverterTypeOperationExecutionRecord.INSTANCE.Read(stream)
+                );
+            case 8:
                 return new TaskEventPayload.Response(
                     FfiConverterInt32.INSTANCE.Read(stream),
                     FfiConverterString.INSTANCE.Read(stream)
                 );
-            case 8:
+            case 9:
                 return new TaskEventPayload.Data(
                     FfiConverterTypeStructuredValue.INSTANCE.Read(stream)
                 );
@@ -6352,6 +6498,9 @@ class FfiConverterTypeTaskEventPayload : FfiConverterRustBuffer<TaskEventPayload
             case TaskEventPayload.Approval variant_value:
                 return 4
                     + FfiConverterTypeApprovalRequest.INSTANCE.AllocationSize(variant_value.Request);
+            case TaskEventPayload.OperationExecution variant_value:
+                return 4
+                    + FfiConverterTypeOperationExecutionRecord.INSTANCE.AllocationSize(variant_value.Result);
             case TaskEventPayload.Response variant_value:
                 return 4
                     + FfiConverterInt32.INSTANCE.AllocationSize(variant_value.Status)
@@ -6391,13 +6540,17 @@ class FfiConverterTypeTaskEventPayload : FfiConverterRustBuffer<TaskEventPayload
                 stream.WriteInt(6);
                 FfiConverterTypeApprovalRequest.INSTANCE.Write(variant_value.Request, stream);
                 break;
-            case TaskEventPayload.Response variant_value:
+            case TaskEventPayload.OperationExecution variant_value:
                 stream.WriteInt(7);
+                FfiConverterTypeOperationExecutionRecord.INSTANCE.Write(variant_value.Result, stream);
+                break;
+            case TaskEventPayload.Response variant_value:
+                stream.WriteInt(8);
                 FfiConverterInt32.INSTANCE.Write(variant_value.Status, stream);
                 FfiConverterString.INSTANCE.Write(variant_value.Text, stream);
                 break;
             case TaskEventPayload.Data variant_value:
-                stream.WriteInt(8);
+                stream.WriteInt(9);
                 FfiConverterTypeStructuredValue.INSTANCE.Write(variant_value.Value, stream);
                 break;
             default:

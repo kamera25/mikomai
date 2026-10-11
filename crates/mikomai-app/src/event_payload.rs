@@ -120,14 +120,35 @@ pub struct ApprovalRequest {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum TaskEventPayload {
-    Lifecycle { text: String },
-    Stream { text: String, done: bool },
-    LockWait { wait: DeviceLockWait },
-    Progress { progress: AgentProgress },
-    Diagnostic { record: DiagnosticRecord },
-    Approval { request: ApprovalRequest },
-    Response { status: i32, text: String },
-    Data { value: StructuredValue },
+    Lifecycle {
+        text: String,
+    },
+    Stream {
+        text: String,
+        done: bool,
+    },
+    LockWait {
+        wait: DeviceLockWait,
+    },
+    Progress {
+        progress: AgentProgress,
+    },
+    Diagnostic {
+        record: DiagnosticRecord,
+    },
+    Approval {
+        request: ApprovalRequest,
+    },
+    OperationExecution {
+        result: crate::operation_result::OperationExecutionRecord,
+    },
+    Response {
+        status: i32,
+        text: String,
+    },
+    Data {
+        value: StructuredValue,
+    },
 }
 impl TaskEventPayload {
     pub(crate) fn from_legacy(kind: TaskEventKind, payload: String) -> Result<Self, String> {
@@ -142,6 +163,12 @@ impl TaskEventPayload {
                 .map(str::to_owned)
                 .ok_or_else(|| format!("event {key} missing"))
         };
+        if kind == K::OperationExecution {
+            return Ok(Self::OperationExecution {
+                result: serde_json::from_str(&payload)
+                    .map_err(|e| format!("invalid operation result: {e}"))?,
+            });
+        }
         if matches!(kind, K::Stream | K::Debug | K::OperationPlan) {
             let v = parse(&payload)?;
             let content = text(&v, "text")?;
@@ -249,12 +276,17 @@ impl TaskEventPayload {
             Self::LockWait { .. } => kind == K::AwaitingUser,
             Self::Diagnostic { .. } => kind == K::Debug,
             Self::Approval { .. } => kind == K::OperationPlan,
+            Self::OperationExecution { .. } => kind == K::OperationExecution,
             Self::Response { .. } => kind == K::CoreResponse,
             Self::Data { .. } => {
                 crate::api::TaskState::from_event(kind).is_none()
                     && !matches!(
                         kind,
-                        K::Stream | K::Debug | K::OperationPlan | K::CoreResponse
+                        K::Stream
+                            | K::Debug
+                            | K::OperationPlan
+                            | K::OperationExecution
+                            | K::CoreResponse
                     )
             }
         }
@@ -278,6 +310,9 @@ impl TaskEventPayload {
             }
             Self::Approval { request } => {
                 json!({"id":request.id,"planHash":request.plan_hash,"toolId":request.tool_id,"target":request.target,"rationale":request.rationale,"status":request.status,"args":serde_json::Value::from(request.args.clone()),"message":request.message})
+            }
+            Self::OperationExecution { result } => {
+                serde_json::to_value(result).expect("typed operation result")
             }
             Self::Response { status, text } => json!({"status":status,"text":text}),
             Self::Data { value } => value.clone().into(),

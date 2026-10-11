@@ -36,13 +36,19 @@ final class OperationCoordinator: ObservableObject {
                 if model.operationWaitingDecision {model.operationPhase="機器のロック待ちが続いています。継続か中止を選んでください。"}
                 if [.completed, .failed, .cancelled, .unknown].contains(snapshot.state) {
                     model.operationLogs.append(snapshot.result)
-                    model.operationPlan = NativeOperationPlan(record: try NativeOperations.plan(plan.id, service: service))
+                    let execution = snapshot.events.reversed().compactMap { event -> OperationExecutionRecord? in
+                        if case let .operationExecution(result) = event.payload { return result }
+                        return nil
+                    }.first
+                    if let execution {
+                        model.operationBeforeConfig = execution.beforeConfig ?? ""
+                        model.operationAfterConfig = execution.afterConfig ?? ""
+                        model.operationDiffLines = execution.diff
+                    }
+                    do { model.operationPlan = NativeOperationPlan(record: try NativeOperations.plan(plan.id, service: service)) }
+                    catch { model.operationLogs.append("計画の最新状態を読み取れませんでした: \(error.localizedDescription)") }
                     if snapshot.state == .completed {
-                        if let object=try? JSONSerialization.jsonObject(with:Data(snapshot.result.utf8)) as? [String:Any] {
-                            model.operationBeforeConfig=object["before_config"] as? String ?? ""
-                            model.operationAfterConfig=object["after_config"] as? String ?? ""
-                            model.operationDiffLines=object["diff"] as? [String] ?? []
-                        }
+                        guard execution?.outcome == .completed else { return "操作結果の記録を読み取れませんでした。" }
                         model.operationPhase="操作完了・差分を確認";return nil
                     }
                     model.operationPhase=snapshot.state == .unknown ? "結果不明・実機を確認してください" : "操作を完了できませんでした"

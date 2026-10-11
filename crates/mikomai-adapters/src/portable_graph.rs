@@ -375,6 +375,7 @@ DEFINE INDEX IF NOT EXISTS rag_chunk_embedding ON TABLE rag_chunk FIELDS embeddi
 
         let _guard=self.operations_lock.lock().await;
         let mut merged=self.load_app_document("operations").await?.unwrap_or(json!({}));
+        if !merged.is_object() {return Err("invalid stored operation state".into());}
         for (id,plan) in plans.as_object().ok_or("invalid operation state")? {
             if let Some(previous)=merged.get(id) {
                 for key in ["id","toolId","target","args","rationale","planHash","operationClass"] {

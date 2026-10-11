@@ -225,6 +225,9 @@ pub(crate) fn stored_plan(
         .load_document("operations")
         .map_err(crate::error::AppError::storage)?
         .unwrap_or(serde_json::json!({}));
+    if !plans.is_object() {
+        return Err(crate::error::AppError::storage("invalid operation store"));
+    }
     let value = plans
         .get(&id)
         .ok_or_else(|| crate::error::AppError::not_found("operation plan not found"))?;

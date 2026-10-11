@@ -72,6 +72,15 @@ struct TaskContractTests {
             #expect(record.data.objectFields["large"] == .unsigned(value: UInt64.max))
         } else { Issue.record("Missing diagnostic record") }
         if case let .approval(request) = payloadSnapshot.events[6].payload { #expect(request.planHash == "review-hash"); #expect(request.args.objectFields["commands"]?.stringItems == ["show version"]) } else { Issue.record("Missing approval record") }
+        let executions = payloadSnapshot.events.compactMap { event -> OperationExecutionRecord? in
+            if case let .operationExecution(result) = event.payload { return result }
+            return nil
+        }
+        #expect(executions.map(\.outcome) == [.completed, .unknown, .failed, .cancelled])
+        #expect(executions[0].output == "設定を投入しました" && executions[0].beforeConfig == "hostname old" && executions[0].afterConfig == "hostname fixture")
+        #expect(executions[0].diff == ["- hostname old", "+ hostname fixture"] && executions[0].verification == .configurationReadBack)
+        #expect(executions[1].afterConfig == nil && executions[1].verification == .incomplete)
+        #expect(executions[2].verification == .notRequired && executions[3].outcome == .cancelled)
         let id=try service.submit(command:.contract(fixtureJson:fixture))
         let deadline=Date().addingTimeInterval(20)
         var snapshot=try service.taskSnapshot(taskId: id)

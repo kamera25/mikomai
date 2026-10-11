@@ -2184,6 +2184,84 @@ public func FfiConverterTypeOperationAuditRecord_lower(_ value: OperationAuditRe
 }
 
 
+public struct OperationExecutionRecord: Equatable, Hashable {
+    public var planId: String
+    public var outcome: OperationOutcome
+    public var output: String
+    public var message: String
+    public var beforeConfig: String?
+    public var afterConfig: String?
+    public var diff: [String]
+    public var verification: OperationVerification
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(planId: String, outcome: OperationOutcome, output: String, message: String, beforeConfig: String?, afterConfig: String?, diff: [String], verification: OperationVerification) {
+        self.planId = planId
+        self.outcome = outcome
+        self.output = output
+        self.message = message
+        self.beforeConfig = beforeConfig
+        self.afterConfig = afterConfig
+        self.diff = diff
+        self.verification = verification
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension OperationExecutionRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOperationExecutionRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OperationExecutionRecord {
+        return
+            try OperationExecutionRecord(
+                planId: FfiConverterString.read(from: &buf),
+                outcome: FfiConverterTypeOperationOutcome.read(from: &buf),
+                output: FfiConverterString.read(from: &buf),
+                message: FfiConverterString.read(from: &buf),
+                beforeConfig: FfiConverterOptionString.read(from: &buf),
+                afterConfig: FfiConverterOptionString.read(from: &buf),
+                diff: FfiConverterSequenceString.read(from: &buf),
+                verification: FfiConverterTypeOperationVerification.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: OperationExecutionRecord, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.planId, into: &buf)
+        FfiConverterTypeOperationOutcome.write(value.outcome, into: &buf)
+        FfiConverterString.write(value.output, into: &buf)
+        FfiConverterString.write(value.message, into: &buf)
+        FfiConverterOptionString.write(value.beforeConfig, into: &buf)
+        FfiConverterOptionString.write(value.afterConfig, into: &buf)
+        FfiConverterSequenceString.write(value.diff, into: &buf)
+        FfiConverterTypeOperationVerification.write(value.verification, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOperationExecutionRecord_lift(_ buf: RustBuffer) throws -> OperationExecutionRecord {
+    return try FfiConverterTypeOperationExecutionRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOperationExecutionRecord_lower(_ value: OperationExecutionRecord) -> RustBuffer {
+    return FfiConverterTypeOperationExecutionRecord.lower(value)
+}
+
+
 public struct OperationPlanRecord: Equatable, Hashable {
     public var id: String
     public var planHash: String
@@ -4401,6 +4479,87 @@ public func FfiConverterTypeOperationClass_lower(_ value: OperationClass) -> Rus
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 
+public enum OperationOutcome: Equatable, Hashable {
+
+    case completed
+    case failed
+    case cancelled
+    case unknown
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension OperationOutcome: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOperationOutcome: FfiConverterRustBuffer {
+    typealias SwiftType = OperationOutcome
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OperationOutcome {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .completed
+
+        case 2: return .failed
+
+        case 3: return .cancelled
+
+        case 4: return .unknown
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: OperationOutcome, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .completed:
+            writeInt(&buf, Int32(1))
+
+
+        case .failed:
+            writeInt(&buf, Int32(2))
+
+
+        case .cancelled:
+            writeInt(&buf, Int32(3))
+
+
+        case .unknown:
+            writeInt(&buf, Int32(4))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOperationOutcome_lift(_ buf: RustBuffer) throws -> OperationOutcome {
+    return try FfiConverterTypeOperationOutcome.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOperationOutcome_lower(_ value: OperationOutcome) -> RustBuffer {
+    return FfiConverterTypeOperationOutcome.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 public enum OperationStatus: Equatable, Hashable {
 
     case unknown
@@ -4497,6 +4656,80 @@ public func FfiConverterTypeOperationStatus_lift(_ buf: RustBuffer) throws -> Op
 #endif
 public func FfiConverterTypeOperationStatus_lower(_ value: OperationStatus) -> RustBuffer {
     return FfiConverterTypeOperationStatus.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
+public enum OperationVerification: Equatable, Hashable {
+
+    case notRequired
+    case configurationReadBack
+    case incomplete
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension OperationVerification: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOperationVerification: FfiConverterRustBuffer {
+    typealias SwiftType = OperationVerification
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OperationVerification {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .notRequired
+
+        case 2: return .configurationReadBack
+
+        case 3: return .incomplete
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: OperationVerification, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .notRequired:
+            writeInt(&buf, Int32(1))
+
+
+        case .configurationReadBack:
+            writeInt(&buf, Int32(2))
+
+
+        case .incomplete:
+            writeInt(&buf, Int32(3))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOperationVerification_lift(_ buf: RustBuffer) throws -> OperationVerification {
+    return try FfiConverterTypeOperationVerification.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOperationVerification_lower(_ value: OperationVerification) -> RustBuffer {
+    return FfiConverterTypeOperationVerification.lower(value)
 }
 
 
@@ -5560,6 +5793,7 @@ public enum TaskEventKind: Equatable, Hashable {
     case stream
     case debug
     case operationPlan
+    case operationExecution
     case cliRequest
     case coreStream
     case coreResponse
@@ -5635,65 +5869,67 @@ public struct FfiConverterTypeTaskEventKind: FfiConverterRustBuffer {
 
         case 12: return .operationPlan
 
-        case 13: return .cliRequest
+        case 13: return .operationExecution
 
-        case 14: return .coreStream
+        case 14: return .cliRequest
 
-        case 15: return .coreResponse
+        case 15: return .coreStream
 
-        case 16: return .agentEvent
+        case 16: return .coreResponse
 
-        case 17: return .fastRoute
+        case 17: return .agentEvent
 
-        case 18: return .fastRouteResult
+        case 18: return .fastRoute
 
-        case 19: return .invalidDebugRecord
+        case 19: return .fastRouteResult
 
-        case 20: return .deterministicReply
+        case 20: return .invalidDebugRecord
 
-        case 21: return .referenceContext
+        case 21: return .deterministicReply
 
-        case 22: return .referenceContextCompaction
+        case 22: return .referenceContext
 
-        case 23: return .workerFallback
+        case 23: return .referenceContextCompaction
 
-        case 24: return .toolResponse
+        case 24: return .workerFallback
 
-        case 25: return .agentQuery
+        case 25: return .toolResponse
 
-        case 26: return .llmRequest
+        case 26: return .agentQuery
 
-        case 27: return .llmResponse
+        case 27: return .llmRequest
 
-        case 28: return .ragTranslationRequest
+        case 28: return .llmResponse
 
-        case 29: return .ragTranslationResponse
+        case 29: return .ragTranslationRequest
 
-        case 30: return .llmContextRequest
+        case 30: return .ragTranslationResponse
 
-        case 31: return .interfaceStateRequest
+        case 31: return .llmContextRequest
 
-        case 32: return .interfaceGraphState
+        case 32: return .interfaceStateRequest
 
-        case 33: return .routerStateRequest
+        case 33: return .interfaceGraphState
 
-        case 34: return .routerGraphState
+        case 34: return .routerStateRequest
 
-        case 35: return .attachmentRoute
+        case 35: return .routerGraphState
 
-        case 36: return .attachmentTransfer
+        case 36: return .attachmentRoute
 
-        case 37: return .routerCanonicalizationRequest
+        case 37: return .attachmentTransfer
 
-        case 38: return .routerCanonicalizationResponse
+        case 38: return .routerCanonicalizationRequest
 
-        case 39: return .interfaceCanonicalizationRequest
+        case 39: return .routerCanonicalizationResponse
 
-        case 40: return .interfaceCanonicalizationResponse
+        case 40: return .interfaceCanonicalizationRequest
 
-        case 41: return .arpCanonicalizationRequest
+        case 41: return .interfaceCanonicalizationResponse
 
-        case 42: return .arpCanonicalizationResponse
+        case 42: return .arpCanonicalizationRequest
+
+        case 43: return .arpCanonicalizationResponse
 
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -5751,124 +5987,128 @@ public struct FfiConverterTypeTaskEventKind: FfiConverterRustBuffer {
             writeInt(&buf, Int32(12))
 
 
-        case .cliRequest:
+        case .operationExecution:
             writeInt(&buf, Int32(13))
 
 
-        case .coreStream:
+        case .cliRequest:
             writeInt(&buf, Int32(14))
 
 
-        case .coreResponse:
+        case .coreStream:
             writeInt(&buf, Int32(15))
 
 
-        case .agentEvent:
+        case .coreResponse:
             writeInt(&buf, Int32(16))
 
 
-        case .fastRoute:
+        case .agentEvent:
             writeInt(&buf, Int32(17))
 
 
-        case .fastRouteResult:
+        case .fastRoute:
             writeInt(&buf, Int32(18))
 
 
-        case .invalidDebugRecord:
+        case .fastRouteResult:
             writeInt(&buf, Int32(19))
 
 
-        case .deterministicReply:
+        case .invalidDebugRecord:
             writeInt(&buf, Int32(20))
 
 
-        case .referenceContext:
+        case .deterministicReply:
             writeInt(&buf, Int32(21))
 
 
-        case .referenceContextCompaction:
+        case .referenceContext:
             writeInt(&buf, Int32(22))
 
 
-        case .workerFallback:
+        case .referenceContextCompaction:
             writeInt(&buf, Int32(23))
 
 
-        case .toolResponse:
+        case .workerFallback:
             writeInt(&buf, Int32(24))
 
 
-        case .agentQuery:
+        case .toolResponse:
             writeInt(&buf, Int32(25))
 
 
-        case .llmRequest:
+        case .agentQuery:
             writeInt(&buf, Int32(26))
 
 
-        case .llmResponse:
+        case .llmRequest:
             writeInt(&buf, Int32(27))
 
 
-        case .ragTranslationRequest:
+        case .llmResponse:
             writeInt(&buf, Int32(28))
 
 
-        case .ragTranslationResponse:
+        case .ragTranslationRequest:
             writeInt(&buf, Int32(29))
 
 
-        case .llmContextRequest:
+        case .ragTranslationResponse:
             writeInt(&buf, Int32(30))
 
 
-        case .interfaceStateRequest:
+        case .llmContextRequest:
             writeInt(&buf, Int32(31))
 
 
-        case .interfaceGraphState:
+        case .interfaceStateRequest:
             writeInt(&buf, Int32(32))
 
 
-        case .routerStateRequest:
+        case .interfaceGraphState:
             writeInt(&buf, Int32(33))
 
 
-        case .routerGraphState:
+        case .routerStateRequest:
             writeInt(&buf, Int32(34))
 
 
-        case .attachmentRoute:
+        case .routerGraphState:
             writeInt(&buf, Int32(35))
 
 
-        case .attachmentTransfer:
+        case .attachmentRoute:
             writeInt(&buf, Int32(36))
 
 
-        case .routerCanonicalizationRequest:
+        case .attachmentTransfer:
             writeInt(&buf, Int32(37))
 
 
-        case .routerCanonicalizationResponse:
+        case .routerCanonicalizationRequest:
             writeInt(&buf, Int32(38))
 
 
-        case .interfaceCanonicalizationRequest:
+        case .routerCanonicalizationResponse:
             writeInt(&buf, Int32(39))
 
 
-        case .interfaceCanonicalizationResponse:
+        case .interfaceCanonicalizationRequest:
             writeInt(&buf, Int32(40))
 
 
-        case .arpCanonicalizationRequest:
+        case .interfaceCanonicalizationResponse:
             writeInt(&buf, Int32(41))
 
 
-        case .arpCanonicalizationResponse:
+        case .arpCanonicalizationRequest:
             writeInt(&buf, Int32(42))
+
+
+        case .arpCanonicalizationResponse:
+            writeInt(&buf, Int32(43))
 
         }
     }
@@ -5906,6 +6146,8 @@ public enum TaskEventPayload: Equatable, Hashable {
     case diagnostic(record: DiagnosticRecord
     )
     case approval(request: ApprovalRequest
+    )
+    case operationExecution(result: OperationExecutionRecord
     )
     case response(status: Int32, text: String
     )
@@ -5950,10 +6192,13 @@ public struct FfiConverterTypeTaskEventPayload: FfiConverterRustBuffer {
         case 6: return .approval(request: try FfiConverterTypeApprovalRequest.read(from: &buf)
         )
 
-        case 7: return .response(status: try FfiConverterInt32.read(from: &buf), text: try FfiConverterString.read(from: &buf)
+        case 7: return .operationExecution(result: try FfiConverterTypeOperationExecutionRecord.read(from: &buf)
         )
 
-        case 8: return .data(value: try FfiConverterTypeStructuredValue.read(from: &buf)
+        case 8: return .response(status: try FfiConverterInt32.read(from: &buf), text: try FfiConverterString.read(from: &buf)
+        )
+
+        case 9: return .data(value: try FfiConverterTypeStructuredValue.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -5995,14 +6240,19 @@ public struct FfiConverterTypeTaskEventPayload: FfiConverterRustBuffer {
             FfiConverterTypeApprovalRequest.write(request, into: &buf)
 
 
-        case let .response(status,text):
+        case let .operationExecution(result):
             writeInt(&buf, Int32(7))
+            FfiConverterTypeOperationExecutionRecord.write(result, into: &buf)
+
+
+        case let .response(status,text):
+            writeInt(&buf, Int32(8))
             FfiConverterInt32.write(status, into: &buf)
             FfiConverterString.write(text, into: &buf)
 
 
         case let .data(value):
-            writeInt(&buf, Int32(8))
+            writeInt(&buf, Int32(9))
             FfiConverterTypeStructuredValue.write(value, into: &buf)
 
         }

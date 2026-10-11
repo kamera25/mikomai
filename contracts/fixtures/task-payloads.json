@@ -131,6 +131,73 @@
           }
         }
       }
+    },
+    {
+      "kind": "operation_execution",
+      "payload": {
+        "type": "operation_execution",
+        "result": {
+          "plan_id": "plan-completed",
+          "outcome": "completed",
+          "output": "設定を投入しました",
+          "message": "",
+          "before_config": "hostname old",
+          "after_config": "hostname fixture",
+          "diff": [
+            "- hostname old",
+            "+ hostname fixture"
+          ],
+          "verification": "configuration_read_back"
+        }
+      }
+    },
+    {
+      "kind": "operation_execution",
+      "payload": {
+        "type": "operation_execution",
+        "result": {
+          "plan_id": "plan-unknown",
+          "outcome": "unknown",
+          "output": "",
+          "message": "操作を確認してください",
+          "before_config": "hostname old",
+          "after_config": null,
+          "diff": [],
+          "verification": "incomplete"
+        }
+      }
+    },
+    {
+      "kind": "operation_execution",
+      "payload": {
+        "type": "operation_execution",
+        "result": {
+          "plan_id": "plan-failed",
+          "outcome": "failed",
+          "output": "",
+          "message": "操作を確認してください",
+          "before_config": null,
+          "after_config": null,
+          "diff": [],
+          "verification": "not_required"
+        }
+      }
+    },
+    {
+      "kind": "operation_execution",
+      "payload": {
+        "type": "operation_execution",
+        "result": {
+          "plan_id": "plan-cancelled",
+          "outcome": "cancelled",
+          "output": "",
+          "message": "操作を確認してください",
+          "before_config": null,
+          "after_config": null,
+          "diff": [],
+          "verification": "not_required"
+        }
+      }
     }
   ]
 }

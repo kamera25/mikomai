@@ -398,6 +398,7 @@ impl Engine {
                         kind,
                         TaskEventKind::Completed
                             | TaskEventKind::Failed
+                            | TaskEventKind::Cancelled
                             | TaskEventKind::Unknown
                             | TaskEventKind::AwaitingUser
                             | TaskEventKind::AwaitingApproval
@@ -853,8 +854,15 @@ impl Engine {
                     })
                 })
                 .await
-                .map_err(|_| "operation worker failed")??;
-                Ok((TaskEventKind::Completed, result))
+                .map_err(|_| "unknown: operation worker stopped before reporting its result")??;
+                let kind = result.terminal_kind();
+                let text = result.display_text();
+                self.event_payload(
+                    id,
+                    TaskEventKind::OperationExecution,
+                    TaskEventPayload::OperationExecution { result },
+                )?;
+                Ok((kind, text))
             }
             Command::Chat { request } => {
                 let agent = request.agent;
