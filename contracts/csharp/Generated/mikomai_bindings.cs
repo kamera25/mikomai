@@ -2230,7 +2230,7 @@ internal record TaskEvent (
     string TaskId,
     ulong Seq,
     uint Version,
-    string Kind,
+    TaskEventKind Kind,
     string Payload
 ) {
 }
@@ -2243,7 +2243,7 @@ class FfiConverterTypeTaskEvent: FfiConverterRustBuffer<TaskEvent> {
             TaskId: FfiConverterString.INSTANCE.Read(stream),
             Seq: FfiConverterUInt64.INSTANCE.Read(stream),
             Version: FfiConverterUInt32.INSTANCE.Read(stream),
-            Kind: FfiConverterString.INSTANCE.Read(stream),
+            Kind: FfiConverterTypeTaskEventKind.INSTANCE.Read(stream),
             Payload: FfiConverterString.INSTANCE.Read(stream)
         );
     }
@@ -2253,7 +2253,7 @@ class FfiConverterTypeTaskEvent: FfiConverterRustBuffer<TaskEvent> {
             + FfiConverterString.INSTANCE.AllocationSize(value.TaskId)
             + FfiConverterUInt64.INSTANCE.AllocationSize(value.Seq)
             + FfiConverterUInt32.INSTANCE.AllocationSize(value.Version)
-            + FfiConverterString.INSTANCE.AllocationSize(value.Kind)
+            + FfiConverterTypeTaskEventKind.INSTANCE.AllocationSize(value.Kind)
             + FfiConverterString.INSTANCE.AllocationSize(value.Payload);
     }
 
@@ -2261,7 +2261,7 @@ class FfiConverterTypeTaskEvent: FfiConverterRustBuffer<TaskEvent> {
             FfiConverterString.INSTANCE.Write(value.TaskId, stream);
             FfiConverterUInt64.INSTANCE.Write(value.Seq, stream);
             FfiConverterUInt32.INSTANCE.Write(value.Version, stream);
-            FfiConverterString.INSTANCE.Write(value.Kind, stream);
+            FfiConverterTypeTaskEventKind.INSTANCE.Write(value.Kind, stream);
             FfiConverterString.INSTANCE.Write(value.Payload, stream);
     }
 }
@@ -2674,6 +2674,162 @@ class FfiConverterTypeQuery : FfiConverterRustBuffer<Query>{
                 break;
             default:
                 throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeQuery.Write()", value));
+        }
+    }
+}
+
+
+
+
+
+
+
+internal enum TaskEventKind: int {
+    Queued,
+    Running,
+    WaitingDevice,
+    AwaitingUser,
+    AwaitingApproval,
+    Completed,
+    Failed,
+    Cancelled,
+    Unknown,
+    Stream,
+    Debug,
+    OperationPlan,
+    CliRequest,
+    CoreStream,
+    CoreResponse,
+    AgentEvent,
+    FastRoute,
+    FastRouteResult,
+    InvalidDebugRecord,
+    DeterministicReply,
+    ReferenceContext,
+    ReferenceContextCompaction,
+    WorkerFallback,
+    ToolResponse,
+    AgentQuery,
+    LlmRequest,
+    LlmResponse,
+    RagTranslationRequest,
+    RagTranslationResponse,
+    LlmContextRequest,
+    InterfaceStateRequest,
+    InterfaceGraphState,
+    RouterStateRequest,
+    RouterGraphState,
+    AttachmentRoute,
+    AttachmentTransfer,
+    RouterCanonicalizationRequest,
+    RouterCanonicalizationResponse,
+    InterfaceCanonicalizationRequest,
+    InterfaceCanonicalizationResponse,
+    ArpCanonicalizationRequest,
+    ArpCanonicalizationResponse
+}
+
+class FfiConverterTypeTaskEventKind: FfiConverterRustBuffer<TaskEventKind> {
+    public static FfiConverterTypeTaskEventKind INSTANCE = new FfiConverterTypeTaskEventKind();
+
+    public override TaskEventKind Read(BigEndianStream stream) {
+        var value = stream.ReadInt();
+        switch (value) {
+            case 1: return TaskEventKind.Queued;
+            case 2: return TaskEventKind.Running;
+            case 3: return TaskEventKind.WaitingDevice;
+            case 4: return TaskEventKind.AwaitingUser;
+            case 5: return TaskEventKind.AwaitingApproval;
+            case 6: return TaskEventKind.Completed;
+            case 7: return TaskEventKind.Failed;
+            case 8: return TaskEventKind.Cancelled;
+            case 9: return TaskEventKind.Unknown;
+            case 10: return TaskEventKind.Stream;
+            case 11: return TaskEventKind.Debug;
+            case 12: return TaskEventKind.OperationPlan;
+            case 13: return TaskEventKind.CliRequest;
+            case 14: return TaskEventKind.CoreStream;
+            case 15: return TaskEventKind.CoreResponse;
+            case 16: return TaskEventKind.AgentEvent;
+            case 17: return TaskEventKind.FastRoute;
+            case 18: return TaskEventKind.FastRouteResult;
+            case 19: return TaskEventKind.InvalidDebugRecord;
+            case 20: return TaskEventKind.DeterministicReply;
+            case 21: return TaskEventKind.ReferenceContext;
+            case 22: return TaskEventKind.ReferenceContextCompaction;
+            case 23: return TaskEventKind.WorkerFallback;
+            case 24: return TaskEventKind.ToolResponse;
+            case 25: return TaskEventKind.AgentQuery;
+            case 26: return TaskEventKind.LlmRequest;
+            case 27: return TaskEventKind.LlmResponse;
+            case 28: return TaskEventKind.RagTranslationRequest;
+            case 29: return TaskEventKind.RagTranslationResponse;
+            case 30: return TaskEventKind.LlmContextRequest;
+            case 31: return TaskEventKind.InterfaceStateRequest;
+            case 32: return TaskEventKind.InterfaceGraphState;
+            case 33: return TaskEventKind.RouterStateRequest;
+            case 34: return TaskEventKind.RouterGraphState;
+            case 35: return TaskEventKind.AttachmentRoute;
+            case 36: return TaskEventKind.AttachmentTransfer;
+            case 37: return TaskEventKind.RouterCanonicalizationRequest;
+            case 38: return TaskEventKind.RouterCanonicalizationResponse;
+            case 39: return TaskEventKind.InterfaceCanonicalizationRequest;
+            case 40: return TaskEventKind.InterfaceCanonicalizationResponse;
+            case 41: return TaskEventKind.ArpCanonicalizationRequest;
+            case 42: return TaskEventKind.ArpCanonicalizationResponse;
+            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeTaskEventKind.Read()", value));
+        }
+    }
+
+    public override int AllocationSize(TaskEventKind value) {
+        return 4;
+    }
+
+    public override void Write(TaskEventKind value, BigEndianStream stream) {
+        switch (value) {
+            case TaskEventKind.Queued: stream.WriteInt(1); break;
+            case TaskEventKind.Running: stream.WriteInt(2); break;
+            case TaskEventKind.WaitingDevice: stream.WriteInt(3); break;
+            case TaskEventKind.AwaitingUser: stream.WriteInt(4); break;
+            case TaskEventKind.AwaitingApproval: stream.WriteInt(5); break;
+            case TaskEventKind.Completed: stream.WriteInt(6); break;
+            case TaskEventKind.Failed: stream.WriteInt(7); break;
+            case TaskEventKind.Cancelled: stream.WriteInt(8); break;
+            case TaskEventKind.Unknown: stream.WriteInt(9); break;
+            case TaskEventKind.Stream: stream.WriteInt(10); break;
+            case TaskEventKind.Debug: stream.WriteInt(11); break;
+            case TaskEventKind.OperationPlan: stream.WriteInt(12); break;
+            case TaskEventKind.CliRequest: stream.WriteInt(13); break;
+            case TaskEventKind.CoreStream: stream.WriteInt(14); break;
+            case TaskEventKind.CoreResponse: stream.WriteInt(15); break;
+            case TaskEventKind.AgentEvent: stream.WriteInt(16); break;
+            case TaskEventKind.FastRoute: stream.WriteInt(17); break;
+            case TaskEventKind.FastRouteResult: stream.WriteInt(18); break;
+            case TaskEventKind.InvalidDebugRecord: stream.WriteInt(19); break;
+            case TaskEventKind.DeterministicReply: stream.WriteInt(20); break;
+            case TaskEventKind.ReferenceContext: stream.WriteInt(21); break;
+            case TaskEventKind.ReferenceContextCompaction: stream.WriteInt(22); break;
+            case TaskEventKind.WorkerFallback: stream.WriteInt(23); break;
+            case TaskEventKind.ToolResponse: stream.WriteInt(24); break;
+            case TaskEventKind.AgentQuery: stream.WriteInt(25); break;
+            case TaskEventKind.LlmRequest: stream.WriteInt(26); break;
+            case TaskEventKind.LlmResponse: stream.WriteInt(27); break;
+            case TaskEventKind.RagTranslationRequest: stream.WriteInt(28); break;
+            case TaskEventKind.RagTranslationResponse: stream.WriteInt(29); break;
+            case TaskEventKind.LlmContextRequest: stream.WriteInt(30); break;
+            case TaskEventKind.InterfaceStateRequest: stream.WriteInt(31); break;
+            case TaskEventKind.InterfaceGraphState: stream.WriteInt(32); break;
+            case TaskEventKind.RouterStateRequest: stream.WriteInt(33); break;
+            case TaskEventKind.RouterGraphState: stream.WriteInt(34); break;
+            case TaskEventKind.AttachmentRoute: stream.WriteInt(35); break;
+            case TaskEventKind.AttachmentTransfer: stream.WriteInt(36); break;
+            case TaskEventKind.RouterCanonicalizationRequest: stream.WriteInt(37); break;
+            case TaskEventKind.RouterCanonicalizationResponse: stream.WriteInt(38); break;
+            case TaskEventKind.InterfaceCanonicalizationRequest: stream.WriteInt(39); break;
+            case TaskEventKind.InterfaceCanonicalizationResponse: stream.WriteInt(40); break;
+            case TaskEventKind.ArpCanonicalizationRequest: stream.WriteInt(41); break;
+            case TaskEventKind.ArpCanonicalizationResponse: stream.WriteInt(42); break;
+            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeTaskEventKind.Write()", value));
         }
     }
 }

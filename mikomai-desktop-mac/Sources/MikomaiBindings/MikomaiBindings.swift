@@ -1050,12 +1050,12 @@ public struct TaskEvent: Equatable, Hashable {
     public var taskId: String
     public var seq: UInt64
     public var version: UInt32
-    public var kind: String
+    public var kind: TaskEventKind
     public var payload: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(taskId: String, seq: UInt64, version: UInt32, kind: String, payload: String) {
+    public init(taskId: String, seq: UInt64, version: UInt32, kind: TaskEventKind, payload: String) {
         self.taskId = taskId
         self.seq = seq
         self.version = version
@@ -1082,7 +1082,7 @@ public struct FfiConverterTypeTaskEvent: FfiConverterRustBuffer {
                 taskId: FfiConverterString.read(from: &buf),
                 seq: FfiConverterUInt64.read(from: &buf),
                 version: FfiConverterUInt32.read(from: &buf),
-                kind: FfiConverterString.read(from: &buf),
+                kind: FfiConverterTypeTaskEventKind.read(from: &buf),
                 payload: FfiConverterString.read(from: &buf)
         )
     }
@@ -1091,7 +1091,7 @@ public struct FfiConverterTypeTaskEvent: FfiConverterRustBuffer {
         FfiConverterString.write(value.taskId, into: &buf)
         FfiConverterUInt64.write(value.seq, into: &buf)
         FfiConverterUInt32.write(value.version, into: &buf)
-        FfiConverterString.write(value.kind, into: &buf)
+        FfiConverterTypeTaskEventKind.write(value.kind, into: &buf)
         FfiConverterString.write(value.payload, into: &buf)
     }
 }
@@ -1597,6 +1597,353 @@ public func FfiConverterTypeQuery_lift(_ buf: RustBuffer) throws -> Query {
 #endif
 public func FfiConverterTypeQuery_lower(_ value: Query) -> RustBuffer {
     return FfiConverterTypeQuery.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
+public enum TaskEventKind: Equatable, Hashable {
+
+    case queued
+    case running
+    case waitingDevice
+    case awaitingUser
+    case awaitingApproval
+    case completed
+    case failed
+    case cancelled
+    case unknown
+    case stream
+    case debug
+    case operationPlan
+    case cliRequest
+    case coreStream
+    case coreResponse
+    case agentEvent
+    case fastRoute
+    case fastRouteResult
+    case invalidDebugRecord
+    case deterministicReply
+    case referenceContext
+    case referenceContextCompaction
+    case workerFallback
+    case toolResponse
+    case agentQuery
+    case llmRequest
+    case llmResponse
+    case ragTranslationRequest
+    case ragTranslationResponse
+    case llmContextRequest
+    case interfaceStateRequest
+    case interfaceGraphState
+    case routerStateRequest
+    case routerGraphState
+    case attachmentRoute
+    case attachmentTransfer
+    case routerCanonicalizationRequest
+    case routerCanonicalizationResponse
+    case interfaceCanonicalizationRequest
+    case interfaceCanonicalizationResponse
+    case arpCanonicalizationRequest
+    case arpCanonicalizationResponse
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension TaskEventKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTaskEventKind: FfiConverterRustBuffer {
+    typealias SwiftType = TaskEventKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TaskEventKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .queued
+
+        case 2: return .running
+
+        case 3: return .waitingDevice
+
+        case 4: return .awaitingUser
+
+        case 5: return .awaitingApproval
+
+        case 6: return .completed
+
+        case 7: return .failed
+
+        case 8: return .cancelled
+
+        case 9: return .unknown
+
+        case 10: return .stream
+
+        case 11: return .debug
+
+        case 12: return .operationPlan
+
+        case 13: return .cliRequest
+
+        case 14: return .coreStream
+
+        case 15: return .coreResponse
+
+        case 16: return .agentEvent
+
+        case 17: return .fastRoute
+
+        case 18: return .fastRouteResult
+
+        case 19: return .invalidDebugRecord
+
+        case 20: return .deterministicReply
+
+        case 21: return .referenceContext
+
+        case 22: return .referenceContextCompaction
+
+        case 23: return .workerFallback
+
+        case 24: return .toolResponse
+
+        case 25: return .agentQuery
+
+        case 26: return .llmRequest
+
+        case 27: return .llmResponse
+
+        case 28: return .ragTranslationRequest
+
+        case 29: return .ragTranslationResponse
+
+        case 30: return .llmContextRequest
+
+        case 31: return .interfaceStateRequest
+
+        case 32: return .interfaceGraphState
+
+        case 33: return .routerStateRequest
+
+        case 34: return .routerGraphState
+
+        case 35: return .attachmentRoute
+
+        case 36: return .attachmentTransfer
+
+        case 37: return .routerCanonicalizationRequest
+
+        case 38: return .routerCanonicalizationResponse
+
+        case 39: return .interfaceCanonicalizationRequest
+
+        case 40: return .interfaceCanonicalizationResponse
+
+        case 41: return .arpCanonicalizationRequest
+
+        case 42: return .arpCanonicalizationResponse
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: TaskEventKind, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .queued:
+            writeInt(&buf, Int32(1))
+
+
+        case .running:
+            writeInt(&buf, Int32(2))
+
+
+        case .waitingDevice:
+            writeInt(&buf, Int32(3))
+
+
+        case .awaitingUser:
+            writeInt(&buf, Int32(4))
+
+
+        case .awaitingApproval:
+            writeInt(&buf, Int32(5))
+
+
+        case .completed:
+            writeInt(&buf, Int32(6))
+
+
+        case .failed:
+            writeInt(&buf, Int32(7))
+
+
+        case .cancelled:
+            writeInt(&buf, Int32(8))
+
+
+        case .unknown:
+            writeInt(&buf, Int32(9))
+
+
+        case .stream:
+            writeInt(&buf, Int32(10))
+
+
+        case .debug:
+            writeInt(&buf, Int32(11))
+
+
+        case .operationPlan:
+            writeInt(&buf, Int32(12))
+
+
+        case .cliRequest:
+            writeInt(&buf, Int32(13))
+
+
+        case .coreStream:
+            writeInt(&buf, Int32(14))
+
+
+        case .coreResponse:
+            writeInt(&buf, Int32(15))
+
+
+        case .agentEvent:
+            writeInt(&buf, Int32(16))
+
+
+        case .fastRoute:
+            writeInt(&buf, Int32(17))
+
+
+        case .fastRouteResult:
+            writeInt(&buf, Int32(18))
+
+
+        case .invalidDebugRecord:
+            writeInt(&buf, Int32(19))
+
+
+        case .deterministicReply:
+            writeInt(&buf, Int32(20))
+
+
+        case .referenceContext:
+            writeInt(&buf, Int32(21))
+
+
+        case .referenceContextCompaction:
+            writeInt(&buf, Int32(22))
+
+
+        case .workerFallback:
+            writeInt(&buf, Int32(23))
+
+
+        case .toolResponse:
+            writeInt(&buf, Int32(24))
+
+
+        case .agentQuery:
+            writeInt(&buf, Int32(25))
+
+
+        case .llmRequest:
+            writeInt(&buf, Int32(26))
+
+
+        case .llmResponse:
+            writeInt(&buf, Int32(27))
+
+
+        case .ragTranslationRequest:
+            writeInt(&buf, Int32(28))
+
+
+        case .ragTranslationResponse:
+            writeInt(&buf, Int32(29))
+
+
+        case .llmContextRequest:
+            writeInt(&buf, Int32(30))
+
+
+        case .interfaceStateRequest:
+            writeInt(&buf, Int32(31))
+
+
+        case .interfaceGraphState:
+            writeInt(&buf, Int32(32))
+
+
+        case .routerStateRequest:
+            writeInt(&buf, Int32(33))
+
+
+        case .routerGraphState:
+            writeInt(&buf, Int32(34))
+
+
+        case .attachmentRoute:
+            writeInt(&buf, Int32(35))
+
+
+        case .attachmentTransfer:
+            writeInt(&buf, Int32(36))
+
+
+        case .routerCanonicalizationRequest:
+            writeInt(&buf, Int32(37))
+
+
+        case .routerCanonicalizationResponse:
+            writeInt(&buf, Int32(38))
+
+
+        case .interfaceCanonicalizationRequest:
+            writeInt(&buf, Int32(39))
+
+
+        case .interfaceCanonicalizationResponse:
+            writeInt(&buf, Int32(40))
+
+
+        case .arpCanonicalizationRequest:
+            writeInt(&buf, Int32(41))
+
+
+        case .arpCanonicalizationResponse:
+            writeInt(&buf, Int32(42))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTaskEventKind_lift(_ buf: RustBuffer) throws -> TaskEventKind {
+    return try FfiConverterTypeTaskEventKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTaskEventKind_lower(_ value: TaskEventKind) -> RustBuffer {
+    return FfiConverterTypeTaskEventKind.lower(value)
 }
 
 

@@ -46,7 +46,7 @@ struct TaskContractTests {
         while ![.completed, .failed].contains(snapshot.state) && Date()<deadline {Thread.sleep(forTimeInterval:0.005);snapshot=try service.query(query:.task(taskId:id))}
         #expect(snapshot.state == .completed)
         #expect(snapshot.result==expected["result"] as? String)
-        #expect(snapshot.events.map(\.kind)==expected["kinds"] as? [String])
+        #expect(snapshot.events.map { $0.kind.wireValue }==expected["kinds"] as? [String])
         #expect(snapshot.events.map(\.seq)==Array(1...UInt64(snapshot.events.count)))
         #expect(snapshot.events.allSatisfy{$0.version==1 && $0.taskId==id})
         while listener.received(id:id).count<snapshot.events.count && Date()<deadline {Thread.sleep(forTimeInterval:0.001)}
@@ -60,7 +60,7 @@ struct TaskContractTests {
             #expect(!retryable)
         }
         if let path=ProcessInfo.processInfo.environment["MIKOMAI_CONTRACT_RESULT_PATH"] {
-            let result:[String:Any]=["version":1,"kinds":snapshot.events.map(\.kind),"result":snapshot.result]
+            let result:[String:Any]=["version":1,"kinds":snapshot.events.map { $0.kind.wireValue },"result":snapshot.result]
             try JSONSerialization.data(withJSONObject:result,options:[.sortedKeys]).write(to:URL(fileURLWithPath:path))
         }
     }

@@ -1,0 +1,210 @@
+//! Closed event vocabulary shared by storage, application and native clients.
+use serde::{Deserialize, Serialize};
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskEventKind {
+    Queued,
+    Running,
+    WaitingDevice,
+    AwaitingUser,
+    AwaitingApproval,
+    Completed,
+    Failed,
+    Cancelled,
+    Unknown,
+    Stream,
+    Debug,
+    OperationPlan,
+    CliRequest,
+    CoreStream,
+    CoreResponse,
+    AgentEvent,
+    FastRoute,
+    FastRouteResult,
+    InvalidDebugRecord,
+    DeterministicReply,
+    ReferenceContext,
+    ReferenceContextCompaction,
+    WorkerFallback,
+    ToolResponse,
+    AgentQuery,
+    LlmRequest,
+    LlmResponse,
+    RagTranslationRequest,
+    RagTranslationResponse,
+    LlmContextRequest,
+    InterfaceStateRequest,
+    InterfaceGraphState,
+    RouterStateRequest,
+    RouterGraphState,
+    AttachmentRoute,
+    AttachmentTransfer,
+    RouterCanonicalizationRequest,
+    RouterCanonicalizationResponse,
+    InterfaceCanonicalizationRequest,
+    InterfaceCanonicalizationResponse,
+    ArpCanonicalizationRequest,
+    ArpCanonicalizationResponse,
+}
+impl TaskEventKind {
+    pub const ALL: &[Self] = &[
+        Self::Queued,
+        Self::Running,
+        Self::WaitingDevice,
+        Self::AwaitingUser,
+        Self::AwaitingApproval,
+        Self::Completed,
+        Self::Failed,
+        Self::Cancelled,
+        Self::Unknown,
+        Self::Stream,
+        Self::Debug,
+        Self::OperationPlan,
+        Self::CliRequest,
+        Self::CoreStream,
+        Self::CoreResponse,
+        Self::AgentEvent,
+        Self::FastRoute,
+        Self::FastRouteResult,
+        Self::InvalidDebugRecord,
+        Self::DeterministicReply,
+        Self::ReferenceContext,
+        Self::ReferenceContextCompaction,
+        Self::WorkerFallback,
+        Self::ToolResponse,
+        Self::AgentQuery,
+        Self::LlmRequest,
+        Self::LlmResponse,
+        Self::RagTranslationRequest,
+        Self::RagTranslationResponse,
+        Self::LlmContextRequest,
+        Self::InterfaceStateRequest,
+        Self::InterfaceGraphState,
+        Self::RouterStateRequest,
+        Self::RouterGraphState,
+        Self::AttachmentRoute,
+        Self::AttachmentTransfer,
+        Self::RouterCanonicalizationRequest,
+        Self::RouterCanonicalizationResponse,
+        Self::InterfaceCanonicalizationRequest,
+        Self::InterfaceCanonicalizationResponse,
+        Self::ArpCanonicalizationRequest,
+        Self::ArpCanonicalizationResponse,
+    ];
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Running => "running",
+            Self::WaitingDevice => "waiting_device",
+            Self::AwaitingUser => "awaiting_user",
+            Self::AwaitingApproval => "awaiting_approval",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+            Self::Unknown => "unknown",
+            Self::Stream => "stream",
+            Self::Debug => "debug",
+            Self::OperationPlan => "operation_plan",
+            Self::CliRequest => "cli_request",
+            Self::CoreStream => "core_stream",
+            Self::CoreResponse => "core_response",
+            Self::AgentEvent => "agent_event",
+            Self::FastRoute => "fast_route",
+            Self::FastRouteResult => "fast_route_result",
+            Self::InvalidDebugRecord => "invalid_debug_record",
+            Self::DeterministicReply => "deterministic_reply",
+            Self::ReferenceContext => "reference_context",
+            Self::ReferenceContextCompaction => "reference_context_compaction",
+            Self::WorkerFallback => "worker_fallback",
+            Self::ToolResponse => "tool_response",
+            Self::AgentQuery => "agent_query",
+            Self::LlmRequest => "llm_request",
+            Self::LlmResponse => "llm_response",
+            Self::RagTranslationRequest => "rag_translation_request",
+            Self::RagTranslationResponse => "rag_translation_response",
+            Self::LlmContextRequest => "llm_context_request",
+            Self::InterfaceStateRequest => "interface_state_request",
+            Self::InterfaceGraphState => "interface_graph_state",
+            Self::RouterStateRequest => "router_state_request",
+            Self::RouterGraphState => "router_graph_state",
+            Self::AttachmentRoute => "attachment_route",
+            Self::AttachmentTransfer => "attachment_transfer",
+            Self::RouterCanonicalizationRequest => "router_canonicalization_request",
+            Self::RouterCanonicalizationResponse => "router_canonicalization_response",
+            Self::InterfaceCanonicalizationRequest => "interface_canonicalization_request",
+            Self::InterfaceCanonicalizationResponse => "interface_canonicalization_response",
+            Self::ArpCanonicalizationRequest => "arp_canonicalization_request",
+            Self::ArpCanonicalizationResponse => "arp_canonicalization_response",
+        }
+    }
+    pub fn from_wire(value: &str) -> Result<Self, String> {
+        match value {
+            "queued" => Ok(Self::Queued),
+            "running" => Ok(Self::Running),
+            "waiting_device" => Ok(Self::WaitingDevice),
+            "awaiting_user" => Ok(Self::AwaitingUser),
+            "awaiting_approval" => Ok(Self::AwaitingApproval),
+            "completed" => Ok(Self::Completed),
+            "failed" => Ok(Self::Failed),
+            "cancelled" => Ok(Self::Cancelled),
+            "unknown" => Ok(Self::Unknown),
+            "stream" => Ok(Self::Stream),
+            "debug" => Ok(Self::Debug),
+            "operation_plan" => Ok(Self::OperationPlan),
+            "cli_request" => Ok(Self::CliRequest),
+            "core_stream" => Ok(Self::CoreStream),
+            "core_response" => Ok(Self::CoreResponse),
+            "agent_event" => Ok(Self::AgentEvent),
+            "fast_route" => Ok(Self::FastRoute),
+            "fast_route_result" => Ok(Self::FastRouteResult),
+            "invalid_debug_record" => Ok(Self::InvalidDebugRecord),
+            "deterministic_reply" => Ok(Self::DeterministicReply),
+            "reference_context" => Ok(Self::ReferenceContext),
+            "reference_context_compaction" => Ok(Self::ReferenceContextCompaction),
+            "worker_fallback" => Ok(Self::WorkerFallback),
+            "tool_response" => Ok(Self::ToolResponse),
+            "agent_query" => Ok(Self::AgentQuery),
+            "llm_request" => Ok(Self::LlmRequest),
+            "llm_response" => Ok(Self::LlmResponse),
+            "rag_translation_request" => Ok(Self::RagTranslationRequest),
+            "rag_translation_response" => Ok(Self::RagTranslationResponse),
+            "llm_context_request" => Ok(Self::LlmContextRequest),
+            "interface_state_request" => Ok(Self::InterfaceStateRequest),
+            "interface_graph_state" => Ok(Self::InterfaceGraphState),
+            "router_state_request" => Ok(Self::RouterStateRequest),
+            "router_graph_state" => Ok(Self::RouterGraphState),
+            "attachment_route" => Ok(Self::AttachmentRoute),
+            "attachment_transfer" => Ok(Self::AttachmentTransfer),
+            "router_canonicalization_request" => Ok(Self::RouterCanonicalizationRequest),
+            "router_canonicalization_response" => Ok(Self::RouterCanonicalizationResponse),
+            "interface_canonicalization_request" => Ok(Self::InterfaceCanonicalizationRequest),
+            "interface_canonicalization_response" => Ok(Self::InterfaceCanonicalizationResponse),
+            "arp_canonicalization_request" => Ok(Self::ArpCanonicalizationRequest),
+            "arp_canonicalization_response" => Ok(Self::ArpCanonicalizationResponse),
+            _ => Err(format!("unsupported task event kind: {value}")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn every_kind_has_a_unique_stable_wire_name_and_unknown_names_fail() {
+        let mut names = std::collections::HashSet::new();
+        for &kind in TaskEventKind::ALL {
+            assert!(names.insert(kind.as_str()));
+            let wire = serde_json::to_string(&kind).unwrap();
+            assert_eq!(wire, format!("\"{}\"", kind.as_str()));
+            assert_eq!(serde_json::from_str::<TaskEventKind>(&wire).unwrap(), kind);
+            assert_eq!(TaskEventKind::from_wire(kind.as_str()).unwrap(), kind);
+        }
+        for unknown in ["compeleted", "", "future_event", "Running"] {
+            assert!(TaskEventKind::from_wire(unknown).is_err());
+            assert!(
+                serde_json::from_value::<TaskEventKind>(serde_json::Value::String(unknown.into()))
+                    .is_err()
+            );
+        }
+    }
+}

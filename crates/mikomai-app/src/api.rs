@@ -1,5 +1,6 @@
 //! Synchronous submission/query/cancellation with ordered recoverable events.
 use crate::error::AppError;
+pub use crate::event_kind::TaskEventKind;
 use crate::scheduling::TaskScheduler;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -31,10 +32,24 @@ pub enum Command {
 pub struct TaskEvent {
     pub task_id: String,
     pub seq: u64,
+    #[serde(deserialize_with = "deserialize_event_version")]
     pub version: u32,
-    pub kind: String,
+    pub kind: TaskEventKind,
     pub payload: String,
 }
+fn deserialize_event_version<'de, D: serde::Deserializer<'de>>(
+    decoder: D,
+) -> Result<u32, D::Error> {
+    let version = u32::deserialize(decoder)?;
+    if version == 1 {
+        Ok(version)
+    } else {
+        Err(serde::de::Error::custom(format!(
+            "unsupported TaskEvent version: {version}"
+        )))
+    }
+}
+
 /// Stable task lifecycle shared by native clients and the durable journal.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -63,17 +78,17 @@ impl TaskState {
             Self::Unknown => "unknown",
         }
     }
-    pub fn from_event(kind: &str) -> Option<Self> {
+    pub fn from_event(kind: TaskEventKind) -> Option<Self> {
         Some(match kind {
-            "queued" => Self::Queued,
-            "running" => Self::Running,
-            "waiting_device" => Self::WaitingDevice,
-            "awaiting_user" => Self::AwaitingUser,
-            "awaiting_approval" => Self::AwaitingApproval,
-            "completed" => Self::Completed,
-            "failed" => Self::Failed,
-            "cancelled" => Self::Cancelled,
-            "unknown" => Self::Unknown,
+            TaskEventKind::Queued => Self::Queued,
+            TaskEventKind::Running => Self::Running,
+            TaskEventKind::WaitingDevice => Self::WaitingDevice,
+            TaskEventKind::AwaitingUser => Self::AwaitingUser,
+            TaskEventKind::AwaitingApproval => Self::AwaitingApproval,
+            TaskEventKind::Completed => Self::Completed,
+            TaskEventKind::Failed => Self::Failed,
+            TaskEventKind::Cancelled => Self::Cancelled,
+            TaskEventKind::Unknown => Self::Unknown,
             _ => return None,
         })
     }
@@ -163,7 +178,12 @@ impl Engine {
         }
     }
     /// Journal a CLI controller's events through the same durable TaskEvent store.
-    pub fn trace_event(&self, id: &str, kind: &str, payload: String) -> Result<TaskEvent, String> {
+    pub fn trace_event(
+        &self,
+        id: &str,
+        kind: TaskEventKind,
+        payload: String,
+    ) -> Result<TaskEvent, String> {
         if !self
             .tasks
             .lock()
@@ -222,13 +242,13 @@ impl Engine {
         serde_json::from_value(value.clone())
             .map_err(|e| AppError::storage(format!("invalid task snapshot: {e}")))
     }
-    fn event(&self, id: &str, kind: &str, payload: String) -> Result<(), String> {
+    fn event(&self, id: &str, kind: TaskEventKind, payload: String) -> Result<(), String> {
         let event = {
             let mut tasks = self.tasks.lock().map_err(|_| "task state unavailable")?;
             let task = tasks.get_mut(id).ok_or("task not found")?;
             let mut snapshot = task.snapshot.clone();
             snapshot.seq += 1;
-            if kind == "core_response" {
+            if kind == TaskEventKind::CoreResponse {
                 let response: serde_json::Value =
                     serde_json::from_str(&payload).map_err(|e| e.to_string())?;
                 snapshot.state = if response["status"] == 0 {
@@ -242,11 +262,11 @@ impl Engine {
                 snapshot.state = state;
             }
             if [
-                "completed",
-                "failed",
-                "unknown",
-                "awaiting_user",
-                "awaiting_approval",
+                TaskEventKind::Completed,
+                TaskEventKind::Failed,
+                TaskEventKind::Unknown,
+                TaskEventKind::AwaitingUser,
+                TaskEventKind::AwaitingApproval,
             ]
             .contains(&kind)
             {
@@ -256,7 +276,7 @@ impl Engine {
                 task_id: id.into(),
                 seq: snapshot.seq,
                 version: 1,
-                kind: kind.into(),
+                kind,
                 payload,
             };
             snapshot.events.push(event.clone());
@@ -309,7 +329,7 @@ impl Engine {
                     resume,
                 },
             );
-        if let Err(error) = self.event(&id, "queued", String::new()) {
+        if let Err(error) = self.event(&id, TaskEventKind::Queued, String::new()) {
             self.tasks.lock().unwrap().remove(&id);
             return Err(AppError::storage(error));
         }
@@ -330,15 +350,15 @@ impl Engine {
                 Ok((state, text)) => (state, text),
                 Err(error) => {
                     if error.starts_with("unknown:") {
-                        ("unknown".into(), error)
+                        (TaskEventKind::Unknown, error)
                     } else if *receiver.borrow() {
-                        ("cancelled".into(), String::new())
+                        (TaskEventKind::Cancelled, String::new())
                     } else {
-                        ("failed".into(), error)
+                        (TaskEventKind::Failed, error)
                     }
                 }
             };
-            if let Err(error) = engine.event(&task_id, &state, text) {
+            if let Err(error) = engine.event(&task_id, state, text) {
                 if let Some(task) = engine.tasks.lock().unwrap().get_mut(&task_id) {
                     task.snapshot.state = TaskState::Failed;
                     task.snapshot.result = format!("task result could not be saved: {error}");
@@ -389,7 +409,7 @@ impl Engine {
         .filter(|n| *n > 0 && *n <= 3600)
         .unwrap_or(if write { 300 } else { 60 });
         loop {
-            self.event(id, "waiting_device", String::new())?;
+            self.event(id, TaskEventKind::WaitingDevice, String::new())?;
             let waiting = self
                 .service
                 .device_locks
@@ -410,7 +430,7 @@ impl Engine {
                 }
                 Err(_) => {
                     self.lock_audit(key, "lock_wait_timeout", timeout * 1000)?;
-                    self.event(id,"awaiting_user",json!({"reason":"device_lock_timeout","device":key,"wait_seconds":timeout,"message":"機器のロック待ちが続いています。待機を続けるか中止してください。"}).to_string())?;
+                    self.event(id,TaskEventKind::AwaitingUser,json!({"reason":"device_lock_timeout","device":key,"wait_seconds":timeout,"message":"機器のロック待ちが続いています。待機を続けるか中止してください。"}).to_string())?;
                     if *cancel.borrow() {
                         return Err("cancelled".into());
                     }
@@ -450,9 +470,9 @@ impl Engine {
         id: &str,
         command: Command,
         mut cancel: watch::Receiver<bool>,
-    ) -> Result<(String, String), String> {
+    ) -> Result<(TaskEventKind, String), String> {
         let mut permit = Some(self.scheduler.acquire(&mut cancel).await?);
-        self.event(id, "running", String::new())?;
+        self.event(id, TaskEventKind::Running, String::new())?;
         match command {
             Command::Contract { fixture_json } => {
                 let fixture: Value =
@@ -467,18 +487,18 @@ impl Engine {
                         "awaiting_user" | "awaiting_approval" | "waiting_device"
                     ) {
                         permit.take();
-                        self.event(id, state, String::new())?;
+                        self.event(id, TaskEventKind::from_wire(state)?, String::new())?;
                     } else if state == "running" {
                         if permit.is_none() {
                             permit = Some(self.scheduler.acquire(&mut cancel).await?);
                         }
-                        self.event(id, state, String::new())?;
+                        self.event(id, TaskEventKind::from_wire(state)?, String::new())?;
                     } else {
                         return Err("invalid contract transition".into());
                     }
                 }
                 Ok((
-                    "completed".into(),
+                    TaskEventKind::Completed,
                     fixture["result"].as_str().unwrap_or("").into(),
                 ))
             }
@@ -489,7 +509,7 @@ impl Engine {
             } => {
                 let connection = crate::native_execution::connection(&target)?;
                 permit.take();
-                self.event(id, "waiting_device", String::new())?;
+                self.event(id, TaskEventKind::WaitingDevice, String::new())?;
                 let result = crate::native_execution::read_task(
                     id,
                     &connection,
@@ -500,15 +520,18 @@ impl Engine {
                 )
                 .await?;
                 if result.status == "completed" {
-                    Ok(("completed".into(), result.payload.to_string()))
+                    Ok((TaskEventKind::Completed, result.payload.to_string()))
                 } else {
-                    Ok((result.status, result.payload.to_string()))
+                    Ok((
+                        TaskEventKind::from_wire(&result.status)?,
+                        result.payload.to_string(),
+                    ))
                 }
             }
             Command::ExecuteApproved { plan_id, plan_hash } => {
                 // Lock waiting never occupies a scheduler slot.
                 permit.take();
-                self.event(id, "waiting_device", String::new())?;
+                self.event(id, TaskEventKind::WaitingDevice, String::new())?;
                 let task_cancel = cancel.clone();
                 let context = TaskContext::current().ok_or("task context missing")?;
                 let result = tokio::task::spawn_blocking(move || {
@@ -522,7 +545,7 @@ impl Engine {
                 })
                 .await
                 .map_err(|_| "operation worker failed")??;
-                Ok(("completed".into(), result))
+                Ok((TaskEventKind::Completed, result))
             }
             Command::Chat { request } => {
                 let agent = request.agent;
@@ -551,16 +574,16 @@ impl Engine {
                 });
                 let response = tokio::select! {response=&mut job=>response.map_err(|_|"chat worker failed")?,_=cancel.changed()=>{let _=job.await;return Err("cancelled".into());}}?;
                 let state = if response.contains("__ASK_HUMAN__") {
-                    "awaiting_user"
+                    TaskEventKind::AwaitingUser
                 } else if response.contains("__MIKOMAI_APPROVAL_PLAN__")
                     || response.contains("承認")
                 {
-                    "awaiting_approval"
+                    TaskEventKind::AwaitingApproval
                 } else {
-                    "completed"
+                    TaskEventKind::Completed
                 };
                 slot.lock().unwrap().take();
-                Ok((state.into(), response))
+                Ok((state, response))
             }
         }
     }
@@ -572,11 +595,11 @@ struct ChatSink {
 impl crate::owned_bridge::LegacyListener for ChatSink {
     fn event(&self, _kind: String, text: String, done: bool) {
         let kind = if text.starts_with("__MIKOMAI_DEBUG__") {
-            "debug"
+            TaskEventKind::Debug
         } else if text.starts_with("__MIKOMAI_APPROVAL_PLAN__") {
-            "operation_plan"
+            TaskEventKind::OperationPlan
         } else {
-            "stream"
+            TaskEventKind::Stream
         };
         if self
             .engine
@@ -674,17 +697,37 @@ mod tests {
         first
             .trace_event(
                 "one",
-                "core_response",
+                TaskEventKind::CoreResponse,
                 json!({"status":0,"text":"first"}).to_string(),
             )
             .unwrap();
         second
             .trace_event(
                 "two",
-                "core_response",
+                TaskEventKind::CoreResponse,
                 json!({"status":0,"text":"second"}).to_string(),
             )
             .unwrap();
+        let recovered = Engine::new(first.service.clone());
+        let persisted = recovered.query("one").unwrap();
+        assert_eq!(persisted.result, "first");
+        assert_eq!(persisted.events[0].kind, TaskEventKind::CoreResponse);
+        let mut document = first.service.load_document("tasks").unwrap().unwrap();
+        document["scheduled"]["one"]["events"][0]["kind"] = json!("future_event");
+        first.service.save_internal("tasks", &document).unwrap();
+        assert_eq!(
+            recovered.query("one").unwrap_err().code,
+            crate::error::ErrorCode::Storage
+        );
+        document["scheduled"]["one"]["events"][0]["kind"] = json!("core_response");
+        document["scheduled"]["one"]["events"][0]["version"] = json!(2);
+        first.service.save_internal("tasks", &document).unwrap();
+        assert_eq!(
+            recovered.query("one").unwrap_err().code,
+            crate::error::ErrorCode::Storage
+        );
+        document["scheduled"]["one"]["events"][0]["version"] = json!(1);
+        first.service.save_internal("tasks", &document).unwrap();
         assert_eq!(first.query("one").unwrap().result, "first");
         assert_eq!(
             second.query("one").unwrap_err().code,
@@ -859,6 +902,16 @@ mod tests {
         })
     }
     #[test]
+    fn stored_event_rejects_unknown_kind_and_version() {
+        let mut value = json!({"task_id":"test","seq":1,"version":1,"kind":"running","payload":""});
+        assert!(serde_json::from_value::<TaskEvent>(value.clone()).is_ok());
+        value["kind"] = json!("compeleted");
+        assert!(serde_json::from_value::<TaskEvent>(value.clone()).is_err());
+        value["kind"] = json!("running");
+        value["version"] = json!(2);
+        assert!(serde_json::from_value::<TaskEvent>(value).is_err());
+    }
+    #[test]
     fn journal_states_round_trip_and_reject_unknown_values() {
         let test_engine = crate::api::test_engine();
         test_engine.with_scope(|| {
@@ -876,10 +929,13 @@ mod tests {
                 let wire = serde_json::to_string(&state).unwrap();
                 assert_eq!(wire, format!("\"{}\"", state.as_str()));
                 assert_eq!(serde_json::from_str::<TaskState>(&wire).unwrap(), state);
-                assert_eq!(TaskState::from_event(state.as_str()), Some(state));
+                assert_eq!(
+                    TaskState::from_event(TaskEventKind::from_wire(state.as_str()).unwrap()),
+                    Some(state)
+                );
             }
             assert!(serde_json::from_str::<TaskState>("\"compeleted\"").is_err());
-            assert_eq!(TaskState::from_event("stream"), None);
+            assert_eq!(TaskState::from_event(TaskEventKind::Stream), None);
             assert!(!TaskState::AwaitingApproval.is_terminal());
             assert!(TaskState::Unknown.is_terminal());
         })
@@ -947,7 +1003,10 @@ mod tests {
                 engine.resume(&id).unwrap();
                 assert!(task.await.unwrap().is_ok());
                 let snapshot = engine.query(&id).unwrap();
-                assert!(snapshot.events.iter().any(|e| e.kind == "awaiting_user"));
+                assert!(snapshot
+                    .events
+                    .iter()
+                    .any(|e| e.kind == TaskEventKind::AwaitingUser));
                 assert!(snapshot.events.windows(2).all(|e| e[1].seq == e[0].seq + 1));
                 service
                     .save_document("settings", &previous.unwrap_or(json!({})))

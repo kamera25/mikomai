@@ -44,7 +44,13 @@ impl<W: Write> Trace<W> {
             if self.journal {
                 match mikomai_app::api::current_engine().trace_event(
                     &self.task_id,
-                    kind,
+                    match mikomai_app::api::TaskEventKind::from_wire(kind) {
+                        Ok(kind) => kind,
+                        Err(error) => {
+                            self.error = Some(std::io::Error::other(error));
+                            return;
+                        }
+                    },
                     payload.to_string(),
                 ) {
                     Ok(event) => self.seq = event.seq,

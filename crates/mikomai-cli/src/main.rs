@@ -392,7 +392,7 @@ fn chat(goal: String, json: bool, debug_jsonl: bool) -> Result<String, String> {
                     if let Some(text) = payload["text"].as_str() {
                         trace.stream(text, payload["done"].as_bool().unwrap_or(false));
                     } else {
-                        trace.emit(&event.kind, payload);
+                        trace.emit(event.kind.as_str(), payload);
                     }
                     seq = event.seq;
                 }

@@ -76,3 +76,5 @@ mod tests;
 mod vision_integration_tests;
 
 pub mod chat_input;
+
+pub mod event_kind;

@@ -11,7 +11,8 @@
     保存・CLIのsnake_case状態名は維持。不正な保存状態は復元時に拒否。
   - 公開APIのエラー型を導入（旧実行系のStringエラーは移行途中）。
   - Chat入力: version付きChatRequestと役割付き履歴・添付enum・機器Recordを導入。
-  - **未完了**: エラー型の全層適用、イベントkind/payloadの型付け。
+  - イベントkind: TaskEventKindをRust / UniFFI / Swift / C#へ導入。
+  - **未完了**: エラー型の全層適用、イベントpayloadのRecord化。
 - B1 / B2 / B3: TaskContextの境界伝播、推論・Service・Engineのインスタンス化を実施。
   アプリテストのDB領域を分離し、標準並列実行を確認。callback引数化、
   環境変数・共通fixtureの完全分離、CIの直列制限撤去は未完了。
@@ -175,6 +176,32 @@ Command::ChatはChatRequestを受け取り、履歴はHistoryEntry(role,text)、
 
 - **合格（最終Swift）**: ChatHistoryPolicy / VisionAttachment / TaskContractの9試験。
   画面側のJSON添付encoderを削除した最終コードでappもビルド。
+- **合格（必須JSONL・実モデル）**: F220質問の全453行を解析し、連番・
+  queued/running/completed・llm_request/llm_response・最終status=0を確認。
+  Access/Trunk templateと正しい2資料の出典を確認。内部指示・Cisco資料は出ない。
+
+### イベント種類の型付けとversion検証（A3）
+
+TaskEvent.kindはTaskEventKind enumを使い、ライフサイクル・stream・承認要求・
+内部診断の既存語彙を明示する。Engineの状態更新と完了イベントもenumで扱う。
+CLIは内部診断の種類を型へ変換してから正本に記録する。未定義の種類を任意の
+状態イベントとして保存しない。Swift / C#の契約exportのみで安定wire名に変換する。
+serialized kindのsnake_caseとversion=1は維持し、保存DTOのDeserialize時に
+未知の種類・未知versionを拒否する。
+
+- **合格**: workspace全targetのcheck、アプリ72試験の標準並列実行（6件ignored）。
+  全種類の一意wire名・serde往復、未知名/未知versionの拒否を確認。
+- **合格**: 正本DBからSnapshot/Eventを復元する実経路。
+  保存イベントの種類・versionを未定義に変えた場合、queryはStorage errorを返す。
+- **合格**: 再生成したSwift / C# / CLI契約。イベント列・連番・日本語結果・
+  callback/query復元は従来fixtureと一致。Swiftアプリもビルド。
+- **合格（形式・実行）**: モデル未設定CLI全7行をJSON解析し、入力・内部event・
+  連番・最終status=0を確認。既存Markdown回答品質の不合格は継続。
+- ログ: `/tmp/mikomai-event-kind-*`、契約fixtureは
+  `/tmp/mikomai-test-event-kind-contracts`。
+- **未完了**: TaskEvent.payloadのRecord化。stream/debug/operation_planの旧prefixと
+  JSON本文はまだ残る。A3の全体完了とはしない。
+
 - **合格（必須JSONL・実モデル）**: F220質問の全453行を解析し、連番・
   queued/running/completed・llm_request/llm_response・最終status=0を確認。
   Access/Trunk templateと正しい2資料の出典を確認。内部指示・Cisco資料は出ない。

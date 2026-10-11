@@ -140,7 +140,10 @@ fn real_image_reaches_core_through_typed_chat_request() {
                 snapshot.result
             );
             assert!(snapshot.result.contains("赤"), "{}", snapshot.result);
-            assert!(snapshot.events.iter().any(|e| e.kind == "stream"));
+            assert!(snapshot
+                .events
+                .iter()
+                .any(|e| e.kind == crate::api::TaskEventKind::Stream));
             break;
         }
         assert!(

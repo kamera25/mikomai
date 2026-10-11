@@ -49,7 +49,7 @@ static class Program {
         catch (AppException.Failure error) {
             if (error.code!=ErrorCode.NotFound || error.retryable) throw new Exception("service isolation contract mismatch");
         }
-        Console.WriteLine(JsonSerializer.Serialize(new {version=1,kinds=events.Select(e=>e.Kind).ToArray(),result=snapshot.Result}));
+        Console.WriteLine(JsonSerializer.Serialize(new {version=1,kinds=events.Select(e=>e.Kind.WireValue()).ToArray(),result=snapshot.Result}));
         if(serve) Console.ReadLine();
     }
 }
