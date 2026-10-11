@@ -10,7 +10,6 @@ assets/
 ├── fonts/               # 構成図レンダリング用の日本語フォント
 ├── network/             # Python 製ネットワーク支援スクリプト群
 │   ├── config_helper.py    # Cisco 設定の構文検証およびベンダー間変換
-│   ├── netmiko_wrapper.py  # SSH / Telnet / Serial 経由の機器操作ワーカー
 │   ├── nwdiag_wrapper.py   # nwdiag による SVG ネットワーク構成図生成
 │   └── netmiko_patches.py  # Telnet/暗号化等の互換性パッチ
 ├── templates/           # 設定変換用 Jinja2 テンプレート (Juniper, Arista 等)
@@ -62,9 +61,8 @@ python3 mikomai-core/assets/network/nwdiag_wrapper.py -T svg -o network.svg inpu
 
 ---
 
-### 3. `network/netmiko_wrapper.py` (機器接続ワーカー)
+### 3. 機器接続ワーカー
 
-Netmiko を利用して SSH、Telnet、シリアルポート経由で機器を操作するワーカーです。標準入出力を通じて Rust 側と 1 行ずつの JSON プロトコルで通信します。
+機器接続の入口は `workers/device-worker/worker.py` です。SSH、Telnet、シリアルポート経由の操作と、上記の共有ヘルパーを実行します。Rustとは標準入出力でバージョン付きのJSON要求・応答を交換します。
 
-- 資格情報は引数や環境変数ではなく、標準入力の要求本文からのみ受け取り、機密漏洩を防ぎます。
-- macOS 向けには `bin/netmiko_wrapper-macos-arm64` として PyInstaller 単一バイナリが同梱されており、ユーザー環境への Python 導入なしでも動作可能です。
+配布用バイナリは `scripts/build-device-worker.sh` と `workers/device-worker/worker.spec` で生成します。資格情報は要求本文で受け取り、引数や環境変数には渡しません。

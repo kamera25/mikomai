@@ -66,7 +66,7 @@ Rustテスト、ブラウザE2E、製品ビルド、実機接続、LLM推論、R
 | 機器操作・承認 | `operations.rs`、`validator/`、`mcp/executor/`、`mcp/fetch/` | 読み取りと変更操作の区別、承認内容との一致を維持する |
 | 推論・RAG | `llm/`、`mcp/rag/` | モデル寿命、キャンセル、検索・引用の検証を分離する |
 | 履歴・ネットワーク保存 | `history.rs`、`history_store.rs`、`graph.rs` | 保存先を変える前に責任範囲と互換性を明確化する |
-| 外部プロセス・配布物 | `mikomai-desktop/src-tauri/python/`、各 `binaries/`、`scripts/netmiko_wrapper.spec` | 再生成手順、配置、対象OS・CPUを明示する |
+| 外部プロセス・配布物 | `mikomai-desktop/src-tauri/python/`、各 `binaries/`、`workers/device-worker/worker.spec`、`scripts/build-device-worker.sh` | 再生成手順、配置、対象OS・CPUを明示する |
 | ナレッジ・評価 | `nw-docs/`、`eval/`、`scripts/*_eval.py` | 失敗事例を追加し、検索と回答の評価を区別する |
 | 運用手順 | `README.md`、`doc/`、`clean.sh`、`ingest.sh` | 実装・配布・復旧手順と同期する |
 

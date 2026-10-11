@@ -31,12 +31,12 @@ MCP server process群とUI自体は削除しましたが、上記tool response p
 ## Portable資産
 
 - `mikomai-core/assets/system_prompt.txt`
-- `mikomai-core/assets/network/netmiko_wrapper.py`
+- `workers/device-worker/worker.py`
 - `mikomai-core/assets/network/netmiko_patches.py`
 - `mikomai-core/assets/network/config_helper.py`
 - `mikomai-core/assets/network/nwdiag_wrapper.py`
 - `mikomai-core/assets/templates/arista.j2`
 - `mikomai-core/assets/templates/juniper.j2`
-- `mikomai-core/assets/bin/netmiko_wrapper-macos-arm64`
+- `scripts/build-device-worker.sh` と `workers/device-worker/worker.spec` で生成する機器接続ワーカー
 
 Tauri directoryやそのruntime pathをSwift build/runtimeから参照しません。接続・承認の安全ゲートはFFI境界とfake/loopback transportで検証し、実機SSH/serial/config changeの結果は実環境での操作を意味しません。
