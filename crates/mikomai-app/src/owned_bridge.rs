@@ -132,7 +132,7 @@ pub fn invoke(
             _ => return Err("unsupported bridge operation".into()),
         }
     };
-    crate::consume_result(raw)
+    crate::bridge::consume_result(raw)
 }
 extern "C" fn stream_callback(
     text: *const std::ffi::c_char,

@@ -1,6 +1,6 @@
 //! State owner for the application. The legacy bridge shares one instance until
 //! Command/Query/Event APIs and explicit service handles replace the C ABI.
-use crate::FfiWatchRuntime;
+use crate::watch::FfiWatchRuntime;
 use mikomai_core::{OperationPlan, TaskSnapshot};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -48,7 +48,7 @@ impl MikomaiService {
                 .database_path
                 .clone()
                 .map(Ok)
-                .unwrap_or_else(crate::resolve_portable_graph_path)?;
+                .unwrap_or_else(crate::runtime_support::resolve_portable_graph_path)?;
             *graph = Some(
                 self.run(mikomai_adapters::portable_graph::PortableGraph::initialize_at(&path))??,
             );
@@ -212,7 +212,7 @@ mod tests {
         assert!(std::ptr::eq(shared_service(), shared_service()));
         assert!(std::ptr::eq(
             shared_service().runtime().unwrap(),
-            crate::portable_runtime().unwrap()
+            crate::runtime_support::portable_runtime().unwrap()
         ));
     }
 }

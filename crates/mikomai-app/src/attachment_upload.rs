@@ -1,5 +1,7 @@
 //! Opaque FTP/TFTP attachments bypass vision, RAG, and model planning.
-use super::{debug_trace, portable_app_data_dir, MikomaiPlanCallback, SwiftPlanTransport};
+use crate::{debug_trace, MikomaiPlanCallback};
+use crate::runtime_support::portable_app_data_dir;
+use crate::callback_transport::SwiftPlanTransport;
 use mikomai_core::port::OperationProposalPort;
 use mikomai_core::OperationPlan;
 use sha2::{Digest, Sha256};

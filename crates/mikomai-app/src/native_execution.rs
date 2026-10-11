@@ -120,7 +120,7 @@ pub async fn device(
                     change,
                     transport == "serial",
                     false,
-                    crate::portable_app_data_dir()?.join("locks"),
+                    crate::runtime_support::portable_app_data_dir()?.join("locks"),
                     cancel,
                 )
                 .await?
@@ -132,7 +132,7 @@ pub async fn device(
                 change,
                 transport == "serial",
                 true,
-                crate::portable_app_data_dir()?.join("locks"),
+                crate::runtime_support::portable_app_data_dir()?.join("locks"),
                 cancel,
             )
             .await
@@ -523,7 +523,7 @@ pub fn execute_approved_with_cancel(
         return Err("cancelled".into());
     }
     let plan = {
-        crate::operation_plans()?
+        crate::operations::operation_plans()?
             .lock()
             .map_err(|_| "operation state unavailable")?
             .get(id)
@@ -583,7 +583,7 @@ pub fn execute_approved_with_cancel(
             true,
             serial,
             false,
-            crate::portable_app_data_dir()?.join("locks"),
+            crate::runtime_support::portable_app_data_dir()?.join("locks"),
             &mut cancel,
         ))??
     };
@@ -610,7 +610,7 @@ pub fn execute_approved_with_cancel(
     let connection = refreshed;
     if plan.tool_id == "network_config" {
         for command in plan.args["commands"].as_array().ok_or("commands missing")? {
-            crate::validate_native_config_command(command.as_str().ok_or("invalid command")?)?;
+            crate::operations::validate_native_config_command(command.as_str().ok_or("invalid command")?)?;
         }
     }
     // A failed preflight/read cannot claim or send a configuration change.
@@ -630,7 +630,7 @@ pub fn execute_approved_with_cancel(
         String::new()
     };
     {
-        let mut plans = crate::operation_plans()?
+        let mut plans = crate::operations::operation_plans()?
             .lock()
             .map_err(|_| "operation state unavailable")?;
         claim_operation(&mut plans, id, hash, |_| {
@@ -638,7 +638,7 @@ pub fn execute_approved_with_cancel(
                 .run(crate::shared_service().graph()?.claim_operation(id, hash))??;
             Ok(())
         })?;
-        crate::operation_audit_log()?.append(&mikomai_core::audit::record(
+        crate::audit::operation_audit_log()?.append(&mikomai_core::audit::record(
             plan.tool_id.clone(),
             plan.target.clone(),
             plan.operation_class,
@@ -648,7 +648,7 @@ pub fn execute_approved_with_cancel(
     }
     let mut outcome = if plan.tool_id == "network_config" {
         for command in plan.args["commands"].as_array().ok_or("commands missing")? {
-            crate::validate_native_config_command(command.as_str().ok_or("invalid command")?)?;
+            crate::operations::validate_native_config_command(command.as_str().ok_or("invalid command")?)?;
         }
         crate::shared_service().run(device_locked(
             &connection,
@@ -660,7 +660,7 @@ pub fn execute_approved_with_cancel(
     } else {
         let secrets = mikomai_adapters::secrets::load(connection["id"].as_str().unwrap())?;
         crate::shared_service()
-            .run(crate::execute_approved_operation(
+            .run(crate::operations::execute_approved_operation(
                 id.into(),
                 hash.into(),
                 secrets.to_string(),
@@ -706,11 +706,11 @@ pub fn execute_approved_with_cancel(
         _ => OperationStatus::Failed,
     };
     {
-        let mut plans = crate::operation_plans()?
+        let mut plans = crate::operations::operation_plans()?
             .lock()
             .map_err(|_| "operation state unavailable")?;
         plans.get_mut(id).ok_or("plan missing")?.status = status;
-        crate::persist_operation_plans(&plans)?;
+        crate::operations::persist_operation_plans(&plans)?;
     }
     let result = outcome.map_err(|error| {
         if status == OperationStatus::Unknown {
@@ -772,7 +772,7 @@ pub extern "C" fn plan_callback(
                 connection(CStr::from_ptr(target).to_str().map_err(|e| e.to_string())?)?;
             let snapshot =
                 CString::new(snapshot(&connection)?.to_string()).map_err(|e| e.to_string())?;
-            crate::consume_result(crate::mikomai_operation_plan_create_generic(
+            crate::bridge::consume_result(crate::mikomai_operation_plan_create_generic(
                 target,
                 tool,
                 snapshot.as_ptr(),
@@ -813,7 +813,7 @@ fn line_diff(before: &str, after: &str) -> Vec<String> {
 }
 /// Shared stored-state entry point used by CLI and native callers.
 pub fn execute_stored_state(tool:&str,args:&Value)->Result<Value,String> {
-    let graph=crate::portable_graph()?;
+    let graph=crate::runtime_support::portable_graph()?;
     crate::shared_service().run(mikomai_adapters::state::execute(&graph,tool,args))?
 }
 

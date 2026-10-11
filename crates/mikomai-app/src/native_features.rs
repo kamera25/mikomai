@@ -57,7 +57,7 @@ pub fn query(request: &Value) -> Result<Value, String> {
                 std::ffi::CString::new(json!(commands).to_string()).map_err(|e| e.to_string())?;
             let rationale = std::ffi::CString::new(text("rationale")).map_err(|e| e.to_string())?;
             serde_json::from_str(&unsafe {
-                crate::consume_result(crate::mikomai_operation_plan_create(
+                crate::bridge::consume_result(crate::mikomai_operation_plan_create(
                     target.as_ptr(),
                     snapshot.as_ptr(),
                     commands.as_ptr(),

@@ -271,7 +271,7 @@ impl Engine {
                     write,
                     serial,
                     false,
-                    crate::portable_app_data_dir()?.join("locks"),
+                    crate::runtime_support::portable_app_data_dir()?.join("locks"),
                     cancel,
                 );
             match tokio::time::timeout(std::time::Duration::from_secs(timeout), waiting).await {
@@ -477,7 +477,7 @@ pub(crate) fn current_task_id() -> Option<String> {
     TASK_ID.with(|value| value.borrow().clone())
 }
 pub(crate) fn lock_audit(key: &str, phase: &str, waited_ms: u64) -> Result<(), String> {
-    crate::operation_audit_log()?.append(&mikomai_core::audit::record(
+    crate::audit::operation_audit_log()?.append(&mikomai_core::audit::record(
         "device_lock",
         Some(key.into()),
         mikomai_core::domain::OperationClass::ReadOnly,
@@ -552,7 +552,7 @@ mod tests {
             },
         );
         let locks = service.device_locks.get_or_init(Default::default);
-        let root = crate::portable_app_data_dir().unwrap().join("locks");
+        let root = crate::runtime_support::portable_app_data_dir().unwrap().join("locks");
         let key = format!("device:{id}");
         let held = locks
             .acquire(&key, true, false, false, root, &mut cancel)

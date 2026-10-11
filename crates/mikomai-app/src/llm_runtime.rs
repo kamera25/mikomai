@@ -260,6 +260,8 @@ mod tests {
     #[ignore = "requires provisioned macOS 27 system model"]
     fn apple_selection_generates_via_swift_c_abi_with_large_history() {
         use crate::*;
+        use crate::bridge::consume_result;
+        use std::ffi::CString;
         let backend = CString::new("apple").unwrap();
         let selected =
             consume_result(unsafe { mikomai_model_select_backend(backend.as_ptr()) }).unwrap();
