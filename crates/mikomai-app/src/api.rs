@@ -13,6 +13,9 @@ use tokio::sync::watch;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Command {
+    SaveSettings {
+        settings: crate::settings::SettingsRecord,
+    },
     SaveSessions {
         state: crate::sessions::SessionStateRecord,
     },
@@ -233,6 +236,17 @@ impl Engine {
         query: crate::queries::Query,
     ) -> Result<crate::queries::QueryResponse, AppError> {
         match query {
+            crate::queries::Query::LoadSettings => {
+                let value = self
+                    .service
+                    .load_document("settings")
+                    .map_err(AppError::storage)?;
+                let settings = value
+                    .map(serde_json::from_value)
+                    .transpose()
+                    .map_err(|e| AppError::storage(format!("invalid settings: {e}")))?;
+                Ok(crate::queries::QueryResponse::Settings { settings })
+            }
             crate::queries::Query::LoadSessions => {
                 let value = self
                     .service
@@ -370,6 +384,9 @@ impl Engine {
         Ok(())
     }
     pub fn submit(self: &Arc<Self>, command: Command) -> Result<String, AppError> {
+        if let Command::SaveSettings { settings } = &command {
+            settings.validate()?;
+        }
         if let Command::SaveSessions { state } = &command {
             state.validate()?;
         }
@@ -545,6 +562,13 @@ impl Engine {
         let mut permit = Some(self.scheduler.acquire(&mut cancel).await?);
         self.event(id, TaskEventKind::Running, String::new())?;
         match command {
+            Command::SaveSettings { settings } => {
+                self.service.save_document(
+                    "settings",
+                    &serde_json::to_value(settings).map_err(|e| e.to_string())?,
+                )?;
+                Ok((TaskEventKind::Completed, String::new()))
+            }
             Command::SaveSessions { state } => {
                 self.service.save_document(
                     "sessions",

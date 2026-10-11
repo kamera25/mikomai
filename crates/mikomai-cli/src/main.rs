@@ -177,8 +177,7 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
         Some("rag-ingest") => { let path = args.get(1).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("nw-docs")); let store = knowledge_store(); let chunks = store.ingest(path)?; Ok(if json { serde_json::json!({"ok": true, "data": {"chunks": chunks}}).to_string() } else { format!("Ingested {chunks} knowledge documents.") }) }
         Some("rag-search") => { let query = args.get(1..).unwrap_or(&[]).join(" "); if query.trim().is_empty() { return Err("rag-search query is required".into()); } let hits = futures_lite::future::block_on(knowledge_store().search(&query, 8))?; Ok(if json { serde_json::json!({"ok": true, "data": hits}).to_string() } else { hits.into_iter().map(|hit| format!("## {}\n{}", hit.title, hit.content)).collect::<Vec<_>>().join("\n\n") }) }
         Some("devices") => {
-            let records=mikomai_app::native_features::query(&serde_json::json!({"op":"store_load","collection":"connections"}))?;
-            let devices=records.as_array().cloned().unwrap_or_default();
+            let mikomai_app::queries::QueryResponse::Connections {connections:devices}=mikomai_app::api::current_engine().query_request(mikomai_app::queries::Query::LoadConnections)? else {return Err("connection query contract mismatch".into());};
             Ok(if json {
                 serde_json::json!({"ok": true, "data": devices}).to_string()
             } else if devices.is_empty() {
@@ -189,9 +188,9 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
                     .map(|device| {
                         format!(
                             "{}\t{}\t{}",
-                            device["name"].as_str().unwrap_or(""),
-                            device["host"].as_str().unwrap_or(""),
-                            device["connectionType"].as_str().unwrap_or("")
+                            device.name,
+                            device.host,
+                            device.connection_type.as_deref().unwrap_or("")
                         )
                     })
                     .collect::<Vec<_>>()
@@ -478,13 +477,8 @@ fn configured_model_path() -> Result<Option<String>, String> {
     let configured = if let Some(path) = std::env::var_os("MIKOMAI_MODEL_PATH") {
         Some(PathBuf::from(path))
     } else {
-        let settings = mikomai_app::native_features::query(&serde_json::json!({
-            "op": "store_load", "collection": "settings"
-        }))?;
-        settings
-            .get("modelPath")
-            .and_then(serde_json::Value::as_str)
-            .map(PathBuf::from)
+        let mikomai_app::queries::QueryResponse::Settings {settings}=mikomai_app::api::current_engine().query_request(mikomai_app::queries::Query::LoadSettings)? else {return Err("settings query contract mismatch".into());};
+        settings.and_then(|settings|settings.model_path).map(PathBuf::from)
     };
     Ok(configured.and_then(|path| {
         let text = path.to_string_lossy();

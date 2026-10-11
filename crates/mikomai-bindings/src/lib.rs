@@ -443,7 +443,121 @@ impl From<SessionEdit> for mikomai_app::sessions::SessionEdit {
     }
 }
 #[derive(uniffi::Enum)]
+pub enum RuntimeLlmBackend {
+    Llamacpp,
+    Apple,
+}
+impl From<RuntimeLlmBackend> for mikomai_app::settings::RuntimeLlmBackend {
+    fn from(v: RuntimeLlmBackend) -> Self {
+        match v {
+            RuntimeLlmBackend::Llamacpp => Self::Llamacpp,
+            RuntimeLlmBackend::Apple => Self::Apple,
+        }
+    }
+}
+impl From<mikomai_app::settings::RuntimeLlmBackend> for RuntimeLlmBackend {
+    fn from(v: mikomai_app::settings::RuntimeLlmBackend) -> Self {
+        match v {
+            mikomai_app::settings::RuntimeLlmBackend::Llamacpp => Self::Llamacpp,
+            mikomai_app::settings::RuntimeLlmBackend::Apple => Self::Apple,
+        }
+    }
+}
+#[derive(uniffi::Record)]
+pub struct SettingsRecord {
+    pub history_limit: i64,
+    pub temperature: f64,
+    pub repetition_penalty: f64,
+    pub documents_directory: Option<String>,
+    pub knowledge_directory: Option<String>,
+    pub model_path: Option<String>,
+    pub llm_backend: RuntimeLlmBackend,
+    pub recent_ips: Vec<String>,
+    pub mcp_timeout: Option<i64>,
+    pub ip_version: Option<String>,
+    pub console_port: Option<String>,
+    pub console_baud_rate: Option<i64>,
+    pub preload_knowledge: bool,
+    pub preload_analysis: bool,
+    pub preload_rag: bool,
+    pub preload_plotter: bool,
+    pub preload_builder: bool,
+    pub preload_summarization: bool,
+    pub cache_expiry_minutes: Option<i64>,
+    pub n_ctx: i64,
+    pub max_gen: i64,
+    pub prompt_keep_tokens: i64,
+    pub vision_enabled: bool,
+    pub auto_dry_run: bool,
+    pub mmproj_path: Option<String>,
+}
+impl From<SettingsRecord> for mikomai_app::settings::SettingsRecord {
+    fn from(v: SettingsRecord) -> Self {
+        Self {
+            history_limit: v.history_limit,
+            temperature: v.temperature,
+            repetition_penalty: v.repetition_penalty,
+            documents_directory: v.documents_directory,
+            knowledge_directory: v.knowledge_directory,
+            model_path: v.model_path,
+            llm_backend: v.llm_backend.into(),
+            recent_ips: v.recent_ips,
+            mcp_timeout: v.mcp_timeout,
+            ip_version: v.ip_version,
+            console_port: v.console_port,
+            console_baud_rate: v.console_baud_rate,
+            preload_knowledge: v.preload_knowledge,
+            preload_analysis: v.preload_analysis,
+            preload_rag: v.preload_rag,
+            preload_plotter: v.preload_plotter,
+            preload_builder: v.preload_builder,
+            preload_summarization: v.preload_summarization,
+            cache_expiry_minutes: v.cache_expiry_minutes,
+            n_ctx: v.n_ctx,
+            max_gen: v.max_gen,
+            prompt_keep_tokens: v.prompt_keep_tokens,
+            vision_enabled: v.vision_enabled,
+            auto_dry_run: v.auto_dry_run,
+            mmproj_path: v.mmproj_path,
+        }
+    }
+}
+impl From<mikomai_app::settings::SettingsRecord> for SettingsRecord {
+    fn from(v: mikomai_app::settings::SettingsRecord) -> Self {
+        Self {
+            history_limit: v.history_limit,
+            temperature: v.temperature,
+            repetition_penalty: v.repetition_penalty,
+            documents_directory: v.documents_directory,
+            knowledge_directory: v.knowledge_directory,
+            model_path: v.model_path,
+            llm_backend: v.llm_backend.into(),
+            recent_ips: v.recent_ips,
+            mcp_timeout: v.mcp_timeout,
+            ip_version: v.ip_version,
+            console_port: v.console_port,
+            console_baud_rate: v.console_baud_rate,
+            preload_knowledge: v.preload_knowledge,
+            preload_analysis: v.preload_analysis,
+            preload_rag: v.preload_rag,
+            preload_plotter: v.preload_plotter,
+            preload_builder: v.preload_builder,
+            preload_summarization: v.preload_summarization,
+            cache_expiry_minutes: v.cache_expiry_minutes,
+            n_ctx: v.n_ctx,
+            max_gen: v.max_gen,
+            prompt_keep_tokens: v.prompt_keep_tokens,
+            vision_enabled: v.vision_enabled,
+            auto_dry_run: v.auto_dry_run,
+            mmproj_path: v.mmproj_path,
+        }
+    }
+}
+#[derive(uniffi::Enum)]
 pub enum Command {
+    SaveSettings {
+        settings: SettingsRecord,
+    },
     SaveSessions {
         state: SessionStateRecord,
     },
@@ -986,6 +1100,8 @@ impl From<HostResolution> for mikomai_app::queries::HostResolution {
 }
 #[derive(uniffi::Enum)]
 pub enum Query {
+    LoadSettings,
+    LegacyLocations,
     LoadSessions,
     EditSessions {
         state: SessionStateRecord,
@@ -1061,6 +1177,8 @@ impl From<Query> for mikomai_app::queries::Query {
     fn from(v: Query) -> Self {
         use Query as V;
         match v {
+            V::LoadSettings => Self::LoadSettings,
+            V::LegacyLocations => Self::LegacyLocations,
             V::LoadSessions => Self::LoadSessions,
             V::EditSessions { state, edit, now } => Self::EditSessions {
                 state: state.into(),
@@ -1136,6 +1254,8 @@ impl From<Query> for mikomai_app::queries::Query {
 }
 #[derive(uniffi::Enum)]
 pub enum QueryResponse {
+    Settings { settings: Option<SettingsRecord> },
+    LegacyLocations { paths: Vec<String> },
     Sessions { state: Option<SessionStateRecord> },
     Connections { connections: Vec<ConnectionRecord> },
     ConnectionPolicy { policy: ConnectionPolicy },
@@ -1159,6 +1279,10 @@ impl From<mikomai_app::queries::QueryResponse> for QueryResponse {
     fn from(v: mikomai_app::queries::QueryResponse) -> Self {
         use mikomai_app::queries::QueryResponse as V;
         match v {
+            V::Settings { settings } => Self::Settings {
+                settings: settings.map(Into::into),
+            },
+            V::LegacyLocations { paths } => Self::LegacyLocations { paths },
             V::Sessions { state } => Self::Sessions {
                 state: state.map(Into::into),
             },
@@ -1238,6 +1362,9 @@ impl MikomaiService {
     pub fn submit(&self, command: Command) -> Result<String, AppError> {
         use mikomai_app::api::Command as C;
         let command = match command {
+            Command::SaveSettings { settings } => C::SaveSettings {
+                settings: settings.into(),
+            },
             Command::SaveSessions { state } => C::SaveSessions {
                 state: state.into(),
             },

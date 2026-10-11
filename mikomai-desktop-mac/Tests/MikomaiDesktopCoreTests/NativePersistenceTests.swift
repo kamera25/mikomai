@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import MikomaiBindings
 @testable import MikomaiDesktopCore
 
 // Run against an explicitly isolated database, never the user's application DB.
@@ -25,18 +26,15 @@ struct NativePersistenceTests {
         #expect(restoredConnections == connections)
 
         let settings = DesktopSettings(temperature: 0.3, modelPath: "/models/test.gguf", documentsDirectory: "/資料", knowledgeDirectory: "/knowledge")
-        try NativePersistence.save(settings, collection: "settings")
-        let restoredSettings: DesktopSettings? = try NativePersistence.load("settings")
+        try NativeSettings.save(settings)
+        let restoredSettings: DesktopSettings? = try NativeSettings.load()
         #expect(restoredSettings == settings)
 
-        #expect(throws: NativeStoreError.self) {
-            try NativePersistence.save(["password": "must-not-persist"], collection: "settings")
-        }
-        let unchanged: DesktopSettings? = try NativePersistence.load("settings")
+        var invalid = settings
+        invalid.temperature = .infinity
+        #expect(throws: AppError.self) { try NativeSettings.save(invalid) }
+        let unchanged = try NativeSettings.load()
         #expect(unchanged == settings)
-        #expect(throws: NativeStoreError.self) {
-            let _: DesktopSettings? = try NativePersistence.load("settings; DELETE sessions")
-        }
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["MIKOMAI_TEST_STORAGE_REOPEN"] == "1"))
@@ -47,7 +45,7 @@ struct NativePersistenceTests {
         #expect(snapshot?.activeSessionID == snapshot?.sessions.first?.id)
         let connections = try NativeConnections.load()
         #expect(connections.first?.host == "192.0.2.1")
-        let settings: DesktopSettings? = try NativePersistence.load("settings")
+        let settings: DesktopSettings? = try NativeSettings.load()
         #expect(settings?.documentsDirectory == "/資料")
         #expect(settings?.temperature == 0.3)
     }

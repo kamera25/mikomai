@@ -325,3 +325,26 @@ UUID表記の大小文字を同一IDとして扱い、最後の会話削除時�
 - ログ: `/tmp/mikomai-session-*`。
 - **未完了**: settings/credentials/native_tool/operation_prepare/legacy_locationsの
   文字列RPC、旧C ABI、残りのD1・port/依存/Windows対応。
+
+### 設定・旧データ所在確認の型付きAPI、汎用保存RPC撤去（A2 / A3）
+
+SettingsRecordとRuntimeLlmBackend enumを導入。既定値はRustで定義し、
+LoadSettings / SaveSettingsでSwiftの正本設定保存・読込を移行。
+LegacyLocations queryで旧ディレクトリの所在を専用listとして返す。
+CLIのモデル設定とdevicesの読込もtyped Queryへ移行した。
+store_load/store_save/legacy_locationsのJSON RPC分岐、Swift NativePersistence、
+未使用RustPolicy.call/objectを撤去。正本のcollection名をUIから渡さない。
+NaN/Infinityは保存タスクの登録前にInvalidInputで拒否する。
+
+- **合格**: workspace全targets check、app78試験（6件ignored）とCLI6試験。
+  部分設定の既定値、backend enum、console port、secret field拒否、不正数値拒否。
+- **合格**: Swift app build、設定・接続編集・正本保存・TaskContractの12試験。
+  最終ヘルパー削除後もビルドし、別プロセスで会話/接続/設定を再読込する1試験。
+- **合格**: C#で全25設定fieldの保存・読込後の一致、不正数値のInvalidInput、
+  旧データ所在確認のresult型。C#が保存した接続をCLI devices --jsonで読込。
+- **合格（必須JSONL・形式/実行）**: 最終変更後の専用DB、モデル未設定の全7行を
+  JSON解析。入力・内部agent_event・連番・status=0・VLAN textを確認。
+  既存Markdown品質の不合格は継続、LLM/実機/Windowsの新しい成功は主張しない。
+- ログ: `/tmp/mikomai-settings-*`。
+- **未完了**: credentials/native_tool/operation_prepare等の実行RPC、
+  旧C ABI、PathsPort/HostNetworkPort、async内部Stringエラーと残りの全体計画。

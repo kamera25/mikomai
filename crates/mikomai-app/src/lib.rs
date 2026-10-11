@@ -85,3 +85,4 @@ pub mod queries;
 
 pub mod connections;
 pub mod sessions;
+pub mod settings;

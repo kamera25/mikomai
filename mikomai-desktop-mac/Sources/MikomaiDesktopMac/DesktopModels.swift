@@ -82,11 +82,11 @@ enum SettingsManager {
     }
 
     static func load() throws -> (settings: AppSettings, url: URL, source: String?) {
-        let decoded: AppSettings? = try NativePersistence.load("settings")
+        let decoded: AppSettings? = try NativeSettings.load()
         return (decoded ?? AppSettings(), settingsURL, decoded == nil ? nil : "native")
     }
     static func save(_ settings: AppSettings) throws {
-        try NativePersistence.save(settings, collection: "settings")
+        try NativeSettings.save(settings)
     }
 
 }

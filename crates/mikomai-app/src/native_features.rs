@@ -47,29 +47,7 @@ pub fn query(request: &Value) -> Result<Value, String> {
             })
             .map_err(|e| e.to_string())?
         }
-        "store_load" => crate::shared_service()
-            .load_document(text("collection"))?
-            .unwrap_or(Value::Null),
-        "store_save" => {
-            crate::shared_service().save_document(text("collection"), &request["value"])?;
-            Value::Null
-        }
-        "legacy_locations" => {
-            let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-            let paths = home
-                .into_iter()
-                .flat_map(|home| {
-                    [
-                        home.join("Library/Application Support/com.mikomai.agent"),
-                        home.join("Library/Application Support/mikomai"),
-                        home.join(".config/mikomai"),
-                    ]
-                })
-                .filter(|p| p.is_dir())
-                .map(|p| p.to_string_lossy().into_owned())
-                .collect::<Vec<_>>();
-            json!(paths)
-        }
+
         _ => return Err("unknown native policy query".into()),
     })
 }

@@ -41,6 +41,15 @@ static class Program {
         Snapshot sessionSaved;
         do { sessionSaved = service.TaskSnapshot(sessionSaveID); if (DateTime.UtcNow > sessionDeadline) throw new Exception("session save timeout"); Thread.Sleep(5); } while (sessionSaved.State != TaskState.Completed && sessionSaved.State != TaskState.Failed);
         if (sessionSaved.State != TaskState.Completed || service.Query(new Query.LoadSessions()) is not QueryResponse.Sessions { State: {} restored } || restored.ActiveSessionId != sessionId || restored.Sessions[0].Messages[0].AgentProgress![0].Phase != "確認" || restored.Sessions[0].Messages[0].ProbeResults![0].MessageId != messageId) throw new Exception("session save/load mismatch");
+        var settings = new SettingsRecord(7, 0.3, 1.2, "/資料", "/knowledge", "/models/example.gguf", RuntimeLlmBackend.Apple, new[] { "192.0.2.1" }, 45, "ipv6", "/dev/tty.usbserial", 115200, true, false, true, false, true, false, 15, 16384, 4096, 700, true, true, "/models/mmproj.gguf");
+        var settingsSaveID = service.Submit(new Command.SaveSettings(settings));
+        var settingsDeadline = DateTime.UtcNow.AddSeconds(10);
+        Snapshot settingsSaved;
+        do { settingsSaved = service.TaskSnapshot(settingsSaveID); if (DateTime.UtcNow > settingsDeadline) throw new Exception("settings save timeout"); Thread.Sleep(5); } while (settingsSaved.State != TaskState.Completed && settingsSaved.State != TaskState.Failed);
+        if (settingsSaved.State != TaskState.Completed || service.Query(new Query.LoadSettings()) is not QueryResponse.Settings { SettingsValue: {} restoredSettings } || JsonSerializer.Serialize(restoredSettings) != JsonSerializer.Serialize(settings)) throw new Exception("settings save/load mismatch");
+        try { service.Submit(new Command.SaveSettings(settings with { Temperature = double.PositiveInfinity })); throw new Exception("invalid settings accepted"); }
+        catch (AppException.Failure error) { if (error.code != ErrorCode.InvalidInput) throw new Exception("settings error mismatch"); }
+        if (service.Query(new Query.LegacyLocations()) is not QueryResponse.LegacyLocations) throw new Exception("legacy locations contract mismatch");
         try { service.Cancel("missing"); throw new Exception("Missing task cancellation must fail"); }
         catch (AppException.Failure error) {
             if (error.code!=ErrorCode.NotFound || error.retryable || String.IsNullOrEmpty(error.userMessage))

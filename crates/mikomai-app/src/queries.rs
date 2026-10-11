@@ -56,6 +56,8 @@ pub enum HostResolution {
 }
 #[derive(Clone)]
 pub enum Query {
+    LoadSettings,
+    LegacyLocations,
     LoadSessions,
     EditSessions {
         state: crate::sessions::SessionStateRecord,
@@ -127,6 +129,12 @@ pub enum Query {
     },
 }
 pub enum QueryResponse {
+    Settings {
+        settings: Option<crate::settings::SettingsRecord>,
+    },
+    LegacyLocations {
+        paths: Vec<String>,
+    },
     Sessions {
         state: Option<crate::sessions::SessionStateRecord>,
     },
@@ -189,6 +197,10 @@ pub(crate) fn evaluate(query: Query) -> Result<QueryResponse, AppError> {
     let package_error =
         |e: serde_json::Error| AppError::internal(format!("invalid packaged policy data: {e}"));
     Ok(match query {
+        Q::LoadSettings => return Err(AppError::internal("settings query requires its Engine")),
+        Q::LegacyLocations => R::LegacyLocations {
+            paths: crate::settings::legacy_locations(),
+        },
         Q::LoadSessions => return Err(AppError::internal("sessions query requires its Engine")),
         Q::EditSessions { state, edit, now } => {
             if !now.is_finite() {
