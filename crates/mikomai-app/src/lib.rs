@@ -84,3 +84,4 @@ pub mod event_payload;
 pub mod queries;
 
 pub mod connections;
+pub mod sessions;

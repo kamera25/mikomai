@@ -13,6 +13,9 @@ use tokio::sync::watch;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Command {
+    SaveSessions {
+        state: crate::sessions::SessionStateRecord,
+    },
     SaveConnections {
         connections: Vec<crate::connections::ConnectionRecord>,
     },
@@ -230,6 +233,17 @@ impl Engine {
         query: crate::queries::Query,
     ) -> Result<crate::queries::QueryResponse, AppError> {
         match query {
+            crate::queries::Query::LoadSessions => {
+                let value = self
+                    .service
+                    .load_document("sessions")
+                    .map_err(AppError::storage)?;
+                let state = value
+                    .map(serde_json::from_value)
+                    .transpose()
+                    .map_err(|e| AppError::storage(format!("invalid sessions: {e}")))?;
+                Ok(crate::queries::QueryResponse::Sessions { state })
+            }
             crate::queries::Query::LoadConnections => {
                 let value = self
                     .service
@@ -356,6 +370,9 @@ impl Engine {
         Ok(())
     }
     pub fn submit(self: &Arc<Self>, command: Command) -> Result<String, AppError> {
+        if let Command::SaveSessions { state } = &command {
+            state.validate()?;
+        }
         if let Command::SaveConnections { connections } = &command {
             crate::connections::validate_save(connections)?;
         }
@@ -528,6 +545,13 @@ impl Engine {
         let mut permit = Some(self.scheduler.acquire(&mut cancel).await?);
         self.event(id, TaskEventKind::Running, String::new())?;
         match command {
+            Command::SaveSessions { state } => {
+                self.service.save_document(
+                    "sessions",
+                    &serde_json::to_value(state).map_err(|e| e.to_string())?,
+                )?;
+                Ok((TaskEventKind::Completed, String::new()))
+            }
             Command::SaveConnections { connections } => {
                 self.service.save_document(
                     "connections",

@@ -6,10 +6,17 @@ import Testing
 @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["MIKOMAI_GRAPH_DB_PATH"]?.contains("mikomai-test-") == true))
 struct NativePersistenceTests {
     @Test func savesSessionsConnectionsAndSettingsThroughRust() throws {
-        let session = ChatSession(title: "日本語の会話\n引用符\"", messages: [ChatMessage(role: .user, text: "VLAN 設定\n\"確認\"")], updatedAt: Date(timeIntervalSinceReferenceDate: 1234))
+        var session = ChatSession(title: "日本語の会話\n引用符\"", messages: [ChatMessage(role: .user, text: "VLAN 設定\n\"確認\"")], updatedAt: Date(timeIntervalSinceReferenceDate: 1234))
+        var assistant = ChatMessage(role: .assistant, text: "観測完了", attachments: ["note.md"])
+        assistant.agentGoal = "日本語の目標"
+        assistant.agentProgress = [AgentProgressEntry(phase: "確認", nextAction: "保存", detail: "詳細")]
+        var result = AgentToolResult(tool: "self_ping", output: "measured output", succeeded: true, command: "ping 192.0.2.1", sessionID: session.id, messageID: assistant.id)
+        result.isHistorical = false
+        assistant.probeResults = [result]
+        session.messages.append(assistant)
         let snapshot = ChatSessionState(sessions: [session], activeSessionID: session.id)
-        try NativePersistence.save(snapshot, collection: "sessions")
-        let restored: ChatSessionState? = try NativePersistence.load("sessions")
+        try NativeSessions.save(snapshot)
+        let restored: ChatSessionState? = try NativeSessions.load()
         #expect(restored == snapshot)
 
         let connections = [SavedConnection(name: "router", host: "192.0.2.1")]
@@ -34,7 +41,7 @@ struct NativePersistenceTests {
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["MIKOMAI_TEST_STORAGE_REOPEN"] == "1"))
     func reopensDataSavedByAPreviousProcess() throws {
-        let snapshot: ChatSessionState? = try NativePersistence.load("sessions")
+        let snapshot: ChatSessionState? = try NativeSessions.load()
         #expect(snapshot?.sessions.first?.title == "日本語の会話\n引用符\"")
         #expect(snapshot?.sessions.first?.messages.first?.text == "VLAN 設定\n\"確認\"")
         #expect(snapshot?.activeSessionID == snapshot?.sessions.first?.id)

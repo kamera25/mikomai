@@ -56,6 +56,12 @@ pub enum HostResolution {
 }
 #[derive(Clone)]
 pub enum Query {
+    LoadSessions,
+    EditSessions {
+        state: crate::sessions::SessionStateRecord,
+        edit: crate::sessions::SessionEdit,
+        now: f64,
+    },
     LoadConnections,
     ConnectionPolicy {
         connection: crate::connections::ConnectionRecord,
@@ -121,6 +127,9 @@ pub enum Query {
     },
 }
 pub enum QueryResponse {
+    Sessions {
+        state: Option<crate::sessions::SessionStateRecord>,
+    },
     Connections {
         connections: Vec<crate::connections::ConnectionRecord>,
     },
@@ -180,7 +189,22 @@ pub(crate) fn evaluate(query: Query) -> Result<QueryResponse, AppError> {
     let package_error =
         |e: serde_json::Error| AppError::internal(format!("invalid packaged policy data: {e}"));
     Ok(match query {
-        Q::LoadConnections => return Err(AppError::internal("connections query requires its Engine")),
+        Q::LoadSessions => return Err(AppError::internal("sessions query requires its Engine")),
+        Q::EditSessions { state, edit, now } => {
+            if !now.is_finite() {
+                return Err(AppError::new(
+                    ErrorCode::InvalidInput,
+                    false,
+                    "invalid timestamp",
+                ));
+            }
+            R::Sessions {
+                state: Some(state.edit(edit, now)),
+            }
+        }
+        Q::LoadConnections => {
+            return Err(AppError::internal("connections query requires its Engine"))
+        }
         Q::ConnectionPolicy { connection, base } => R::ConnectionPolicy {
             policy: connection.policy(&base),
         },

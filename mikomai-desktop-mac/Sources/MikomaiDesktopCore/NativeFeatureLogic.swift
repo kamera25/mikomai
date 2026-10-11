@@ -91,22 +91,21 @@ public struct ChatSessionState: Equatable, Codable {
     public init(sessions: [ChatSession] = [], activeSessionID: UUID? = nil) {
         self.sessions = sessions
         self.activeSessionID = activeSessionID
-        apply("normalize")
+        apply(.normalize)
     }
-    private mutating func apply(_ action: String, id: UUID? = nil, title: String? = nil) {
-        var request: [String: Any] = ["op": "sessions", "action": action, "state": RustPolicy.object(self),
-            "now": Date().timeIntervalSinceReferenceDate]
-        if let id { request["id"] = id.uuidString }
-        if let title { request["title"] = title }
-        self = RustPolicy.call(request)
+    private mutating func apply(_ edit: SessionEdit) {
+        guard case let .sessions(record) = NativeQueries.request(.editSessions(state: nativeRecord, edit: edit, now: Date().timeIntervalSinceReferenceDate)), let record else { NativeQueries.unexpected() }
+        do { self = try Self(record: record) }
+        catch { preconditionFailure("Session policy changed ID: \(error)") }
     }
     @discardableResult public mutating func create(title: String = "新しい会話") -> ChatSession {
-        apply("create", title: title)
+        apply(.create(title: title))
         return sessions[0]
     }
-    public mutating func select(_ id: UUID) { apply("select", id: id) }
-    public mutating func delete(_ id: UUID) { apply("delete", id: id) }
-    public mutating func rename(_ id: UUID, to title: String) { apply("rename", id: id, title: title) }
+    public mutating func select(_ id: UUID) { apply(.select(id: id.uuidString)) }
+    public mutating func delete(_ id: UUID) { apply(.delete(id: id.uuidString)) }
+    public mutating func rename(_ id: UUID, to title: String) { apply(.rename(id: id.uuidString, title: title)) }
+
 }
 
 public struct PendingAttachment: Identifiable, Equatable {

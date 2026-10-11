@@ -31,6 +31,16 @@ static class Program {
         Snapshot saved;
         do { saved = service.TaskSnapshot(saveID); if (DateTime.UtcNow > saveDeadline) throw new Exception("connection save timeout"); Thread.Sleep(5); } while (saved.State != TaskState.Completed && saved.State != TaskState.Failed);
         if (saved.State != TaskState.Completed || service.Query(new Query.LoadConnections()) is not QueryResponse.Connections records || records.ConnectionsValue.Length != 1 || records.ConnectionsValue[0] != connection) throw new Exception("connection save/load mismatch");
+        var sessionId = Guid.NewGuid().ToString();
+        var messageId = Guid.NewGuid().ToString();
+        var history = new SessionStateRecord(new[] { new SessionRecord(sessionId, "日本語の会話", new[] {
+            new SessionMessageRecord(messageId, ChatRole.Assistant, "観測完了", "目標", new[] { new SessionProgressRecord(Guid.NewGuid().ToString(), "確認", "保存", "詳細") }, new[] { "note.md" }, new[] { new SessionToolRecord(Guid.NewGuid().ToString(), "self_ping", "measured output", true, "ping 192.0.2.1", sessionId, messageId, false) }) }, 1234.0) }, sessionId);
+        if (service.Query(new Query.EditSessions(history, new SessionEdit.Rename(sessionId.ToUpperInvariant(), "  名前変更  "), 1235.0)) is not QueryResponse.Sessions { State: {} renamed } || renamed.Sessions[0].Title != "名前変更" || renamed.Sessions[0].Messages[0].ProbeResults![0].Command != "ping 192.0.2.1") throw new Exception("session editing mismatch");
+        var sessionSaveID = service.Submit(new Command.SaveSessions(history));
+        var sessionDeadline = DateTime.UtcNow.AddSeconds(10);
+        Snapshot sessionSaved;
+        do { sessionSaved = service.TaskSnapshot(sessionSaveID); if (DateTime.UtcNow > sessionDeadline) throw new Exception("session save timeout"); Thread.Sleep(5); } while (sessionSaved.State != TaskState.Completed && sessionSaved.State != TaskState.Failed);
+        if (sessionSaved.State != TaskState.Completed || service.Query(new Query.LoadSessions()) is not QueryResponse.Sessions { State: {} restored } || restored.ActiveSessionId != sessionId || restored.Sessions[0].Messages[0].AgentProgress![0].Phase != "確認" || restored.Sessions[0].Messages[0].ProbeResults![0].MessageId != messageId) throw new Exception("session save/load mismatch");
         try { service.Cancel("missing"); throw new Exception("Missing task cancellation must fail"); }
         catch (AppException.Failure error) {
             if (error.code!=ErrorCode.NotFound || error.retryable || String.IsNullOrEmpty(error.userMessage))

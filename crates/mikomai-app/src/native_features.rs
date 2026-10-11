@@ -70,7 +70,6 @@ pub fn query(request: &Value) -> Result<Value, String> {
                 .collect::<Vec<_>>();
             json!(paths)
         }
-        "sessions" => update_sessions(request)?,
         _ => return Err("unknown native policy query".into()),
     })
 }
@@ -130,58 +129,6 @@ pub fn accepts_dry_run(process_succeeded: bool, output: &str) -> bool {
             .is_some_and(|rows| !rows.is_empty() && rows.iter().all(|r| r["ok"] == true))
 }
 
-fn update_sessions(request: &Value) -> Result<Value, String> {
-    let mut sessions = request["state"]["sessions"]
-        .as_array()
-        .ok_or("sessions must be an array")?
-        .clone();
-    let mut active = request["state"]["activeSessionID"].clone();
-    if !sessions.iter().any(|s| s["id"] == active) {
-        active = sessions
-            .first()
-            .map(|s| s["id"].clone())
-            .unwrap_or(Value::Null);
-    }
-    let id = &request["id"];
-    let create = |sessions: &mut Vec<Value>, active: &mut Value| {
-        let created = json!({"id":uuid::Uuid::new_v4().to_string().to_uppercase(),
-            "title":request["title"].as_str().unwrap_or("新しい会話"), "messages":[], "updatedAt":request["now"]});
-        *active = created["id"].clone();
-        sessions.insert(0, created);
-    };
-    match request["action"].as_str().unwrap_or("normalize") {
-        "normalize" => {}
-        "create" => create(&mut sessions, &mut active),
-        "select" => {
-            if sessions.iter().any(|s| s["id"] == *id) {
-                active = id.clone();
-            }
-        }
-        "delete" => {
-            sessions.retain(|s| s["id"] != *id);
-            if active == *id {
-                active = sessions
-                    .first()
-                    .map(|s| s["id"].clone())
-                    .unwrap_or(Value::Null);
-            }
-            if sessions.is_empty() {
-                create(&mut sessions, &mut active);
-            }
-        }
-        "rename" => {
-            let title = request["title"].as_str().unwrap_or("").trim();
-            if !title.is_empty() {
-                if let Some(session) = sessions.iter_mut().find(|s| s["id"] == *id) {
-                    session["title"] = json!(title);
-                }
-            }
-        }
-        _ => return Err("unknown session action".into()),
-    }
-    Ok(json!({"sessions":sessions,"activeSessionID":active}))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -219,28 +166,6 @@ mod tests {
         c["host"] = json!("localhost");
         c["port"] = json!("65536");
         assert!(validate_connection(&c).is_some());
-
-        })
-    }
-    #[test]
-    fn deleting_last_session_creates_replacement_and_preserves_other_fields() {
-        let test_engine = crate::api::test_engine();
-        test_engine.with_scope(|| {
-
-        let state = json!({"sessions":[{"id":"first","title":"old","messages":[{"role":"user","text":"hello"}]}],"activeSessionID":"first"});
-        let renamed = query(&json!({"op":"sessions","state":state,"action":"rename","id":"first","title":"  title  "})).unwrap();
-        assert_eq!(
-            renamed["sessions"][0]["messages"],
-            state["sessions"][0]["messages"]
-        );
-        assert_eq!(renamed["sessions"][0]["title"], "title");
-        let deleted = query(
-            &json!({"op":"sessions","state":renamed,"action":"delete","id":"first","now":123}),
-        )
-        .unwrap();
-        assert_eq!(deleted["sessions"].as_array().unwrap().len(), 1);
-        assert_ne!(deleted["activeSessionID"], "first");
-        assert_eq!(deleted["activeSessionID"], deleted["sessions"][0]["id"]);
 
         })
     }

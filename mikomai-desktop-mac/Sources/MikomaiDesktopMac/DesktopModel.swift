@@ -118,7 +118,7 @@ final class DesktopModel: ObservableObject {
         knowledgeDirectory = (rawKnowledge as NSString).expandingTildeInPath
 
         do {
-            if let state: ChatSessionState = try NativePersistence.load("sessions") {
+            if let state: ChatSessionState = try NativeSessions.load() {
                 sessions = state.sessions
                 activeSessionID = state.activeSessionID
             }
@@ -287,7 +287,7 @@ final class DesktopModel: ObservableObject {
     func persistSessions() {
         guard !isRestoringPersistence && persistenceAvailable else { return }
         do {
-            try NativePersistence.save(ChatSessionState(sessions: sessions, activeSessionID: activeSessionID), collection: "sessions")
+            try NativeSessions.save(ChatSessionState(sessions: sessions, activeSessionID: activeSessionID))
         } catch { persistenceError = "会話を保存できませんでした: \(error.localizedDescription)" }
     }
     func persistActiveSession() { persistSessions() }

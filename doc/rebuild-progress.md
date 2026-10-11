@@ -301,3 +301,27 @@ connection_save / connection_removeのJSON RPC分岐を削除。
 - ログ: `/tmp/mikomai-connection-*`。
 - **未完了**: sessions/settings/credentials/native_tool/operation_prepare等の
   文字列RPC、async task失敗の内部String表現、旧C ABI、OS/port/dependency整理。
+
+### 会話履歴の編集・正本保存の型付きAPI（A2 / A3）
+
+SessionStateRecord / SessionRecord / SessionMessageRecordと進捗・観測結果の専用
+Recordを導入。役割はChatRole enum、編集操作はSessionEdit enum。
+LoadSessions / EditSessions / SaveSessionsでSwiftの会話管理と正本保存を移行。
+旧sessions JSON RPCと文字列action分岐を削除した。
+会話・message・進捗・観測のIDと、選択中会話の参照・重複を保存前に検証する。
+UUID表記の大小文字を同一IDとして扱い、最後の会話削除時は新規会話を作る。
+日付は従来のreference-date秒数を専用f64 fieldで保持する。
+
+- **合格**: workspace全targets check、app76試験（6件ignored）の標準並列実行。
+  改名時の本文保持、UUID大小文字の同一性、最後の会話削除、不正保存の拒否。
+- **合格**: Swiftアプリビルド、会話管理・接続編集・正本保存・契約の16試験。
+  日本語/改行/引用符、進捗ID・観測結果・command・関連session/message ID・
+  historical flag・添付名・日付の保存/読込後の全フィールド一致を確認。
+- **合格**: C#で型付き改名と保存/読込、進捗・観測の入れ子を確認。
+  既存TaskContract結果も一致。
+- **合格（必須JSONL・形式/実行）**: モデル未設定・専用DBの全7行をJSON解析。
+  入力/内部agent_event/連番/最終status=0/非空VLAN textを確認。
+  既存Markdown回答品質は不合格のまま、LLM・実機の新しい成功は主張しない。
+- ログ: `/tmp/mikomai-session-*`。
+- **未完了**: settings/credentials/native_tool/operation_prepare/legacy_locationsの
+  文字列RPC、旧C ABI、残りのD1・port/依存/Windows対応。

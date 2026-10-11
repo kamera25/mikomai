@@ -1768,6 +1768,336 @@ public func FfiConverterTypeRegisteredDevice_lower(_ value: RegisteredDevice) ->
 }
 
 
+public struct SessionMessageRecord: Equatable, Hashable {
+    public var id: String
+    public var role: ChatRole
+    public var text: String
+    public var agentGoal: String?
+    public var agentProgress: [SessionProgressRecord]?
+    public var attachments: [String]
+    public var probeResults: [SessionToolRecord]?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, role: ChatRole, text: String, agentGoal: String?, agentProgress: [SessionProgressRecord]?, attachments: [String], probeResults: [SessionToolRecord]?) {
+        self.id = id
+        self.role = role
+        self.text = text
+        self.agentGoal = agentGoal
+        self.agentProgress = agentProgress
+        self.attachments = attachments
+        self.probeResults = probeResults
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SessionMessageRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSessionMessageRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SessionMessageRecord {
+        return
+            try SessionMessageRecord(
+                id: FfiConverterString.read(from: &buf),
+                role: FfiConverterTypeChatRole.read(from: &buf),
+                text: FfiConverterString.read(from: &buf),
+                agentGoal: FfiConverterOptionString.read(from: &buf),
+                agentProgress: FfiConverterOptionSequenceTypeSessionProgressRecord.read(from: &buf),
+                attachments: FfiConverterSequenceString.read(from: &buf),
+                probeResults: FfiConverterOptionSequenceTypeSessionToolRecord.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SessionMessageRecord, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterTypeChatRole.write(value.role, into: &buf)
+        FfiConverterString.write(value.text, into: &buf)
+        FfiConverterOptionString.write(value.agentGoal, into: &buf)
+        FfiConverterOptionSequenceTypeSessionProgressRecord.write(value.agentProgress, into: &buf)
+        FfiConverterSequenceString.write(value.attachments, into: &buf)
+        FfiConverterOptionSequenceTypeSessionToolRecord.write(value.probeResults, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSessionMessageRecord_lift(_ buf: RustBuffer) throws -> SessionMessageRecord {
+    return try FfiConverterTypeSessionMessageRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSessionMessageRecord_lower(_ value: SessionMessageRecord) -> RustBuffer {
+    return FfiConverterTypeSessionMessageRecord.lower(value)
+}
+
+
+public struct SessionProgressRecord: Equatable, Hashable {
+    public var id: String
+    public var phase: String
+    public var nextAction: String
+    public var detail: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, phase: String, nextAction: String, detail: String) {
+        self.id = id
+        self.phase = phase
+        self.nextAction = nextAction
+        self.detail = detail
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SessionProgressRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSessionProgressRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SessionProgressRecord {
+        return
+            try SessionProgressRecord(
+                id: FfiConverterString.read(from: &buf),
+                phase: FfiConverterString.read(from: &buf),
+                nextAction: FfiConverterString.read(from: &buf),
+                detail: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SessionProgressRecord, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.phase, into: &buf)
+        FfiConverterString.write(value.nextAction, into: &buf)
+        FfiConverterString.write(value.detail, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSessionProgressRecord_lift(_ buf: RustBuffer) throws -> SessionProgressRecord {
+    return try FfiConverterTypeSessionProgressRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSessionProgressRecord_lower(_ value: SessionProgressRecord) -> RustBuffer {
+    return FfiConverterTypeSessionProgressRecord.lower(value)
+}
+
+
+public struct SessionRecord: Equatable, Hashable {
+    public var id: String
+    public var title: String
+    public var messages: [SessionMessageRecord]
+    public var updatedAt: Double
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, title: String, messages: [SessionMessageRecord], updatedAt: Double) {
+        self.id = id
+        self.title = title
+        self.messages = messages
+        self.updatedAt = updatedAt
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SessionRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSessionRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SessionRecord {
+        return
+            try SessionRecord(
+                id: FfiConverterString.read(from: &buf),
+                title: FfiConverterString.read(from: &buf),
+                messages: FfiConverterSequenceTypeSessionMessageRecord.read(from: &buf),
+                updatedAt: FfiConverterDouble.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SessionRecord, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterSequenceTypeSessionMessageRecord.write(value.messages, into: &buf)
+        FfiConverterDouble.write(value.updatedAt, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSessionRecord_lift(_ buf: RustBuffer) throws -> SessionRecord {
+    return try FfiConverterTypeSessionRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSessionRecord_lower(_ value: SessionRecord) -> RustBuffer {
+    return FfiConverterTypeSessionRecord.lower(value)
+}
+
+
+public struct SessionStateRecord: Equatable, Hashable {
+    public var sessions: [SessionRecord]
+    public var activeSessionId: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(sessions: [SessionRecord], activeSessionId: String?) {
+        self.sessions = sessions
+        self.activeSessionId = activeSessionId
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SessionStateRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSessionStateRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SessionStateRecord {
+        return
+            try SessionStateRecord(
+                sessions: FfiConverterSequenceTypeSessionRecord.read(from: &buf),
+                activeSessionId: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SessionStateRecord, into buf: inout [UInt8]) {
+        FfiConverterSequenceTypeSessionRecord.write(value.sessions, into: &buf)
+        FfiConverterOptionString.write(value.activeSessionId, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSessionStateRecord_lift(_ buf: RustBuffer) throws -> SessionStateRecord {
+    return try FfiConverterTypeSessionStateRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSessionStateRecord_lower(_ value: SessionStateRecord) -> RustBuffer {
+    return FfiConverterTypeSessionStateRecord.lower(value)
+}
+
+
+public struct SessionToolRecord: Equatable, Hashable {
+    public var id: String
+    public var tool: String
+    public var output: String
+    public var succeeded: Bool
+    public var command: String
+    public var sessionId: String?
+    public var messageId: String?
+    public var isHistorical: Bool?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, tool: String, output: String, succeeded: Bool, command: String, sessionId: String?, messageId: String?, isHistorical: Bool?) {
+        self.id = id
+        self.tool = tool
+        self.output = output
+        self.succeeded = succeeded
+        self.command = command
+        self.sessionId = sessionId
+        self.messageId = messageId
+        self.isHistorical = isHistorical
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SessionToolRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSessionToolRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SessionToolRecord {
+        return
+            try SessionToolRecord(
+                id: FfiConverterString.read(from: &buf),
+                tool: FfiConverterString.read(from: &buf),
+                output: FfiConverterString.read(from: &buf),
+                succeeded: FfiConverterBool.read(from: &buf),
+                command: FfiConverterString.read(from: &buf),
+                sessionId: FfiConverterOptionString.read(from: &buf),
+                messageId: FfiConverterOptionString.read(from: &buf),
+                isHistorical: FfiConverterOptionBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SessionToolRecord, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.tool, into: &buf)
+        FfiConverterString.write(value.output, into: &buf)
+        FfiConverterBool.write(value.succeeded, into: &buf)
+        FfiConverterString.write(value.command, into: &buf)
+        FfiConverterOptionString.write(value.sessionId, into: &buf)
+        FfiConverterOptionString.write(value.messageId, into: &buf)
+        FfiConverterOptionBool.write(value.isHistorical, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSessionToolRecord_lift(_ buf: RustBuffer) throws -> SessionToolRecord {
+    return try FfiConverterTypeSessionToolRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSessionToolRecord_lower(_ value: SessionToolRecord) -> RustBuffer {
+    return FfiConverterTypeSessionToolRecord.lower(value)
+}
+
+
 public struct Snapshot: Equatable, Hashable {
     public var taskId: String
     public var state: TaskState
@@ -2183,6 +2513,8 @@ public func FfiConverterTypeChatRole_lower(_ value: ChatRole) -> RustBuffer {
 
 public enum Command: Equatable, Hashable {
 
+    case saveSessions(state: SessionStateRecord
+    )
     case saveConnections(connections: [ConnectionRecord]
     )
     case chat(request: ChatRequest
@@ -2214,19 +2546,22 @@ public struct FfiConverterTypeCommand: FfiConverterRustBuffer {
         let variant: Int32 = try readInt(&buf)
         switch variant {
 
-        case 1: return .saveConnections(connections: try FfiConverterSequenceTypeConnectionRecord.read(from: &buf)
+        case 1: return .saveSessions(state: try FfiConverterTypeSessionStateRecord.read(from: &buf)
         )
 
-        case 2: return .chat(request: try FfiConverterTypeChatRequest.read(from: &buf)
+        case 2: return .saveConnections(connections: try FfiConverterSequenceTypeConnectionRecord.read(from: &buf)
         )
 
-        case 3: return .readDevice(target: try FfiConverterString.read(from: &buf), commands: try FfiConverterSequenceString.read(from: &buf), timeoutSeconds: try FfiConverterUInt32.read(from: &buf)
+        case 3: return .chat(request: try FfiConverterTypeChatRequest.read(from: &buf)
         )
 
-        case 4: return .executeApproved(planId: try FfiConverterString.read(from: &buf), planHash: try FfiConverterString.read(from: &buf)
+        case 4: return .readDevice(target: try FfiConverterString.read(from: &buf), commands: try FfiConverterSequenceString.read(from: &buf), timeoutSeconds: try FfiConverterUInt32.read(from: &buf)
         )
 
-        case 5: return .contract(fixtureJson: try FfiConverterString.read(from: &buf)
+        case 5: return .executeApproved(planId: try FfiConverterString.read(from: &buf), planHash: try FfiConverterString.read(from: &buf)
+        )
+
+        case 6: return .contract(fixtureJson: try FfiConverterString.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -2237,31 +2572,36 @@ public struct FfiConverterTypeCommand: FfiConverterRustBuffer {
         switch value {
 
 
-        case let .saveConnections(connections):
+        case let .saveSessions(state):
             writeInt(&buf, Int32(1))
+            FfiConverterTypeSessionStateRecord.write(state, into: &buf)
+
+
+        case let .saveConnections(connections):
+            writeInt(&buf, Int32(2))
             FfiConverterSequenceTypeConnectionRecord.write(connections, into: &buf)
 
 
         case let .chat(request):
-            writeInt(&buf, Int32(2))
+            writeInt(&buf, Int32(3))
             FfiConverterTypeChatRequest.write(request, into: &buf)
 
 
         case let .readDevice(target,commands,timeoutSeconds):
-            writeInt(&buf, Int32(3))
+            writeInt(&buf, Int32(4))
             FfiConverterString.write(target, into: &buf)
             FfiConverterSequenceString.write(commands, into: &buf)
             FfiConverterUInt32.write(timeoutSeconds, into: &buf)
 
 
         case let .executeApproved(planId,planHash):
-            writeInt(&buf, Int32(4))
+            writeInt(&buf, Int32(5))
             FfiConverterString.write(planId, into: &buf)
             FfiConverterString.write(planHash, into: &buf)
 
 
         case let .contract(fixtureJson):
-            writeInt(&buf, Int32(5))
+            writeInt(&buf, Int32(6))
             FfiConverterString.write(fixtureJson, into: &buf)
 
         }
@@ -2665,6 +3005,9 @@ public func FfiConverterTypeHostResolution_lower(_ value: HostResolution) -> Rus
 
 public enum Query: Equatable, Hashable {
 
+    case loadSessions
+    case editSessions(state: SessionStateRecord, edit: SessionEdit, now: Double
+    )
     case loadConnections
     case connectionPolicy(connection: ConnectionRecord, base: String
     )
@@ -2723,61 +3066,66 @@ public struct FfiConverterTypeQuery: FfiConverterRustBuffer {
         let variant: Int32 = try readInt(&buf)
         switch variant {
 
-        case 1: return .loadConnections
+        case 1: return .loadSessions
 
-        case 2: return .connectionPolicy(connection: try FfiConverterTypeConnectionRecord.read(from: &buf), base: try FfiConverterString.read(from: &buf)
+        case 2: return .editSessions(state: try FfiConverterTypeSessionStateRecord.read(from: &buf), edit: try FfiConverterTypeSessionEdit.read(from: &buf), now: try FfiConverterDouble.read(from: &buf)
         )
 
-        case 3: return .selectConnectionType(connection: try FfiConverterTypeConnectionRecord.read(from: &buf), kind: try FfiConverterString.read(from: &buf)
+        case 3: return .loadConnections
+
+        case 4: return .connectionPolicy(connection: try FfiConverterTypeConnectionRecord.read(from: &buf), base: try FfiConverterString.read(from: &buf)
         )
 
-        case 4: return .applyCredentialFlags(connection: try FfiConverterTypeConnectionRecord.read(from: &buf), passwordPresent: try FfiConverterOptionBool.read(from: &buf), enablePresent: try FfiConverterOptionBool.read(from: &buf)
+        case 5: return .selectConnectionType(connection: try FfiConverterTypeConnectionRecord.read(from: &buf), kind: try FfiConverterString.read(from: &buf)
         )
 
-        case 5: return .saveConnectionInList(connection: try FfiConverterTypeConnectionRecord.read(from: &buf), connections: try FfiConverterSequenceTypeConnectionRecord.read(from: &buf)
+        case 6: return .applyCredentialFlags(connection: try FfiConverterTypeConnectionRecord.read(from: &buf), passwordPresent: try FfiConverterOptionBool.read(from: &buf), enablePresent: try FfiConverterOptionBool.read(from: &buf)
         )
 
-        case 6: return .removeConnectionFromList(id: try FfiConverterString.read(from: &buf), connections: try FfiConverterSequenceTypeConnectionRecord.read(from: &buf)
+        case 7: return .saveConnectionInList(connection: try FfiConverterTypeConnectionRecord.read(from: &buf), connections: try FfiConverterSequenceTypeConnectionRecord.read(from: &buf)
         )
 
-        case 7: return .task(taskId: try FfiConverterString.read(from: &buf)
+        case 8: return .removeConnectionFromList(id: try FfiConverterString.read(from: &buf), connections: try FfiConverterSequenceTypeConnectionRecord.read(from: &buf)
         )
 
-        case 8: return .modelPresets
-
-        case 9: return .deviceCatalog
-
-        case 10: return .canonicalDeviceId(value: try FfiConverterString.read(from: &buf)
+        case 9: return .task(taskId: try FfiConverterString.read(from: &buf)
         )
 
-        case 11: return .publicIp(value: try FfiConverterString.read(from: &buf)
+        case 10: return .modelPresets
+
+        case 11: return .deviceCatalog
+
+        case 12: return .canonicalDeviceId(value: try FfiConverterString.read(from: &buf)
         )
 
-        case 12: return .cpuCommand(deviceType: try FfiConverterString.read(from: &buf)
+        case 13: return .publicIp(value: try FfiConverterString.read(from: &buf)
         )
 
-        case 13: return .cpuUsage(output: try FfiConverterString.read(from: &buf)
+        case 14: return .cpuCommand(deviceType: try FfiConverterString.read(from: &buf)
         )
 
-        case 14: return .arpCommand(deviceType: try FfiConverterString.read(from: &buf)
+        case 15: return .cpuUsage(output: try FfiConverterString.read(from: &buf)
         )
 
-        case 15: return .interfaceCommand(deviceType: try FfiConverterString.read(from: &buf), interface: try FfiConverterOptionString.read(from: &buf)
+        case 16: return .arpCommand(deviceType: try FfiConverterString.read(from: &buf)
         )
 
-        case 16: return .pingParse(input: try FfiConverterString.read(from: &buf)
+        case 17: return .interfaceCommand(deviceType: try FfiConverterString.read(from: &buf), interface: try FfiConverterOptionString.read(from: &buf)
         )
 
-        case 17: return .pingArguments(command: try FfiConverterTypePingSpec.read(from: &buf)
+        case 18: return .pingParse(input: try FfiConverterString.read(from: &buf)
         )
 
-        case 18: return .networkError(output: try FfiConverterString.read(from: &buf)
+        case 19: return .pingArguments(command: try FfiConverterTypePingSpec.read(from: &buf)
         )
 
-        case 19: return .diagnosticHost(host: try FfiConverterString.read(from: &buf), connections: try FfiConverterSequenceTypeDeviceAddressRecord.read(from: &buf)
+        case 20: return .networkError(output: try FfiConverterString.read(from: &buf)
         )
 
-        case 20: return .dryRun(processSucceeded: try FfiConverterBool.read(from: &buf), output: try FfiConverterString.read(from: &buf)
+        case 21: return .diagnosticHost(host: try FfiConverterString.read(from: &buf), connections: try FfiConverterSequenceTypeDeviceAddressRecord.read(from: &buf)
+        )
+
+        case 22: return .dryRun(processSucceeded: try FfiConverterBool.read(from: &buf), output: try FfiConverterString.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -2788,108 +3136,119 @@ public struct FfiConverterTypeQuery: FfiConverterRustBuffer {
         switch value {
 
 
-        case .loadConnections:
+        case .loadSessions:
             writeInt(&buf, Int32(1))
 
 
-        case let .connectionPolicy(connection,base):
+        case let .editSessions(state,edit,now):
             writeInt(&buf, Int32(2))
+            FfiConverterTypeSessionStateRecord.write(state, into: &buf)
+            FfiConverterTypeSessionEdit.write(edit, into: &buf)
+            FfiConverterDouble.write(now, into: &buf)
+
+
+        case .loadConnections:
+            writeInt(&buf, Int32(3))
+
+
+        case let .connectionPolicy(connection,base):
+            writeInt(&buf, Int32(4))
             FfiConverterTypeConnectionRecord.write(connection, into: &buf)
             FfiConverterString.write(base, into: &buf)
 
 
         case let .selectConnectionType(connection,kind):
-            writeInt(&buf, Int32(3))
+            writeInt(&buf, Int32(5))
             FfiConverterTypeConnectionRecord.write(connection, into: &buf)
             FfiConverterString.write(kind, into: &buf)
 
 
         case let .applyCredentialFlags(connection,passwordPresent,enablePresent):
-            writeInt(&buf, Int32(4))
+            writeInt(&buf, Int32(6))
             FfiConverterTypeConnectionRecord.write(connection, into: &buf)
             FfiConverterOptionBool.write(passwordPresent, into: &buf)
             FfiConverterOptionBool.write(enablePresent, into: &buf)
 
 
         case let .saveConnectionInList(connection,connections):
-            writeInt(&buf, Int32(5))
+            writeInt(&buf, Int32(7))
             FfiConverterTypeConnectionRecord.write(connection, into: &buf)
             FfiConverterSequenceTypeConnectionRecord.write(connections, into: &buf)
 
 
         case let .removeConnectionFromList(id,connections):
-            writeInt(&buf, Int32(6))
+            writeInt(&buf, Int32(8))
             FfiConverterString.write(id, into: &buf)
             FfiConverterSequenceTypeConnectionRecord.write(connections, into: &buf)
 
 
         case let .task(taskId):
-            writeInt(&buf, Int32(7))
+            writeInt(&buf, Int32(9))
             FfiConverterString.write(taskId, into: &buf)
 
 
         case .modelPresets:
-            writeInt(&buf, Int32(8))
+            writeInt(&buf, Int32(10))
 
 
         case .deviceCatalog:
-            writeInt(&buf, Int32(9))
+            writeInt(&buf, Int32(11))
 
 
         case let .canonicalDeviceId(value):
-            writeInt(&buf, Int32(10))
+            writeInt(&buf, Int32(12))
             FfiConverterString.write(value, into: &buf)
 
 
         case let .publicIp(value):
-            writeInt(&buf, Int32(11))
+            writeInt(&buf, Int32(13))
             FfiConverterString.write(value, into: &buf)
 
 
         case let .cpuCommand(deviceType):
-            writeInt(&buf, Int32(12))
-            FfiConverterString.write(deviceType, into: &buf)
-
-
-        case let .cpuUsage(output):
-            writeInt(&buf, Int32(13))
-            FfiConverterString.write(output, into: &buf)
-
-
-        case let .arpCommand(deviceType):
             writeInt(&buf, Int32(14))
             FfiConverterString.write(deviceType, into: &buf)
 
 
-        case let .interfaceCommand(deviceType,interface):
+        case let .cpuUsage(output):
             writeInt(&buf, Int32(15))
+            FfiConverterString.write(output, into: &buf)
+
+
+        case let .arpCommand(deviceType):
+            writeInt(&buf, Int32(16))
+            FfiConverterString.write(deviceType, into: &buf)
+
+
+        case let .interfaceCommand(deviceType,interface):
+            writeInt(&buf, Int32(17))
             FfiConverterString.write(deviceType, into: &buf)
             FfiConverterOptionString.write(interface, into: &buf)
 
 
         case let .pingParse(input):
-            writeInt(&buf, Int32(16))
+            writeInt(&buf, Int32(18))
             FfiConverterString.write(input, into: &buf)
 
 
         case let .pingArguments(command):
-            writeInt(&buf, Int32(17))
+            writeInt(&buf, Int32(19))
             FfiConverterTypePingSpec.write(command, into: &buf)
 
 
         case let .networkError(output):
-            writeInt(&buf, Int32(18))
+            writeInt(&buf, Int32(20))
             FfiConverterString.write(output, into: &buf)
 
 
         case let .diagnosticHost(host,connections):
-            writeInt(&buf, Int32(19))
+            writeInt(&buf, Int32(21))
             FfiConverterString.write(host, into: &buf)
             FfiConverterSequenceTypeDeviceAddressRecord.write(connections, into: &buf)
 
 
         case let .dryRun(processSucceeded,output):
-            writeInt(&buf, Int32(20))
+            writeInt(&buf, Int32(22))
             FfiConverterBool.write(processSucceeded, into: &buf)
             FfiConverterString.write(output, into: &buf)
 
@@ -2918,6 +3277,8 @@ public func FfiConverterTypeQuery_lower(_ value: Query) -> RustBuffer {
 
 public enum QueryResponse: Equatable, Hashable {
 
+    case sessions(state: SessionStateRecord?
+    )
     case connections(connections: [ConnectionRecord]
     )
     case connectionPolicy(policy: ConnectionPolicy
@@ -2973,55 +3334,58 @@ public struct FfiConverterTypeQueryResponse: FfiConverterRustBuffer {
         let variant: Int32 = try readInt(&buf)
         switch variant {
 
-        case 1: return .connections(connections: try FfiConverterSequenceTypeConnectionRecord.read(from: &buf)
+        case 1: return .sessions(state: try FfiConverterOptionTypeSessionStateRecord.read(from: &buf)
         )
 
-        case 2: return .connectionPolicy(policy: try FfiConverterTypeConnectionPolicy.read(from: &buf)
+        case 2: return .connections(connections: try FfiConverterSequenceTypeConnectionRecord.read(from: &buf)
         )
 
-        case 3: return .connection(connection: try FfiConverterTypeConnectionRecord.read(from: &buf)
+        case 3: return .connectionPolicy(policy: try FfiConverterTypeConnectionPolicy.read(from: &buf)
         )
 
-        case 4: return .task(snapshot: try FfiConverterTypeSnapshot.read(from: &buf)
+        case 4: return .connection(connection: try FfiConverterTypeConnectionRecord.read(from: &buf)
         )
 
-        case 5: return .modelPresets(presets: try FfiConverterSequenceTypeModelPresetRecord.read(from: &buf)
+        case 5: return .task(snapshot: try FfiConverterTypeSnapshot.read(from: &buf)
         )
 
-        case 6: return .deviceCatalog(catalog: try FfiConverterTypeDeviceCatalogRecord.read(from: &buf)
+        case 6: return .modelPresets(presets: try FfiConverterSequenceTypeModelPresetRecord.read(from: &buf)
         )
 
-        case 7: return .canonicalDeviceId(value: try FfiConverterString.read(from: &buf)
+        case 7: return .deviceCatalog(catalog: try FfiConverterTypeDeviceCatalogRecord.read(from: &buf)
         )
 
-        case 8: return .publicIp(isGlobal: try FfiConverterBool.read(from: &buf)
+        case 8: return .canonicalDeviceId(value: try FfiConverterString.read(from: &buf)
         )
 
-        case 9: return .cpuCommand(command: try FfiConverterString.read(from: &buf)
+        case 9: return .publicIp(isGlobal: try FfiConverterBool.read(from: &buf)
         )
 
-        case 10: return .cpuUsage(value: try FfiConverterOptionDouble.read(from: &buf)
+        case 10: return .cpuCommand(command: try FfiConverterString.read(from: &buf)
         )
 
-        case 11: return .arpCommand(command: try FfiConverterString.read(from: &buf)
+        case 11: return .cpuUsage(value: try FfiConverterOptionDouble.read(from: &buf)
         )
 
-        case 12: return .interfaceCommand(command: try FfiConverterString.read(from: &buf)
+        case 12: return .arpCommand(command: try FfiConverterString.read(from: &buf)
         )
 
-        case 13: return .pingParse(command: try FfiConverterOptionTypePingSpec.read(from: &buf)
+        case 13: return .interfaceCommand(command: try FfiConverterString.read(from: &buf)
         )
 
-        case 14: return .pingArguments(arguments: try FfiConverterOptionSequenceString.read(from: &buf)
+        case 14: return .pingParse(command: try FfiConverterOptionTypePingSpec.read(from: &buf)
         )
 
-        case 15: return .networkError(error: try FfiConverterOptionTypeDeviceOutputError.read(from: &buf)
+        case 15: return .pingArguments(arguments: try FfiConverterOptionSequenceString.read(from: &buf)
         )
 
-        case 16: return .diagnosticHost(resolution: try FfiConverterTypeHostResolution.read(from: &buf)
+        case 16: return .networkError(error: try FfiConverterOptionTypeDeviceOutputError.read(from: &buf)
         )
 
-        case 17: return .dryRun(accepted: try FfiConverterBool.read(from: &buf)
+        case 17: return .diagnosticHost(resolution: try FfiConverterTypeHostResolution.read(from: &buf)
+        )
+
+        case 18: return .dryRun(accepted: try FfiConverterBool.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -3032,88 +3396,93 @@ public struct FfiConverterTypeQueryResponse: FfiConverterRustBuffer {
         switch value {
 
 
-        case let .connections(connections):
+        case let .sessions(state):
             writeInt(&buf, Int32(1))
+            FfiConverterOptionTypeSessionStateRecord.write(state, into: &buf)
+
+
+        case let .connections(connections):
+            writeInt(&buf, Int32(2))
             FfiConverterSequenceTypeConnectionRecord.write(connections, into: &buf)
 
 
         case let .connectionPolicy(policy):
-            writeInt(&buf, Int32(2))
+            writeInt(&buf, Int32(3))
             FfiConverterTypeConnectionPolicy.write(policy, into: &buf)
 
 
         case let .connection(connection):
-            writeInt(&buf, Int32(3))
+            writeInt(&buf, Int32(4))
             FfiConverterTypeConnectionRecord.write(connection, into: &buf)
 
 
         case let .task(snapshot):
-            writeInt(&buf, Int32(4))
+            writeInt(&buf, Int32(5))
             FfiConverterTypeSnapshot.write(snapshot, into: &buf)
 
 
         case let .modelPresets(presets):
-            writeInt(&buf, Int32(5))
+            writeInt(&buf, Int32(6))
             FfiConverterSequenceTypeModelPresetRecord.write(presets, into: &buf)
 
 
         case let .deviceCatalog(catalog):
-            writeInt(&buf, Int32(6))
+            writeInt(&buf, Int32(7))
             FfiConverterTypeDeviceCatalogRecord.write(catalog, into: &buf)
 
 
         case let .canonicalDeviceId(value):
-            writeInt(&buf, Int32(7))
+            writeInt(&buf, Int32(8))
             FfiConverterString.write(value, into: &buf)
 
 
         case let .publicIp(isGlobal):
-            writeInt(&buf, Int32(8))
+            writeInt(&buf, Int32(9))
             FfiConverterBool.write(isGlobal, into: &buf)
 
 
         case let .cpuCommand(command):
-            writeInt(&buf, Int32(9))
+            writeInt(&buf, Int32(10))
             FfiConverterString.write(command, into: &buf)
 
 
         case let .cpuUsage(value):
-            writeInt(&buf, Int32(10))
+            writeInt(&buf, Int32(11))
             FfiConverterOptionDouble.write(value, into: &buf)
 
 
         case let .arpCommand(command):
-            writeInt(&buf, Int32(11))
-            FfiConverterString.write(command, into: &buf)
-
-
-        case let .interfaceCommand(command):
             writeInt(&buf, Int32(12))
             FfiConverterString.write(command, into: &buf)
 
 
-        case let .pingParse(command):
+        case let .interfaceCommand(command):
             writeInt(&buf, Int32(13))
+            FfiConverterString.write(command, into: &buf)
+
+
+        case let .pingParse(command):
+            writeInt(&buf, Int32(14))
             FfiConverterOptionTypePingSpec.write(command, into: &buf)
 
 
         case let .pingArguments(arguments):
-            writeInt(&buf, Int32(14))
+            writeInt(&buf, Int32(15))
             FfiConverterOptionSequenceString.write(arguments, into: &buf)
 
 
         case let .networkError(error):
-            writeInt(&buf, Int32(15))
+            writeInt(&buf, Int32(16))
             FfiConverterOptionTypeDeviceOutputError.write(error, into: &buf)
 
 
         case let .diagnosticHost(resolution):
-            writeInt(&buf, Int32(16))
+            writeInt(&buf, Int32(17))
             FfiConverterTypeHostResolution.write(resolution, into: &buf)
 
 
         case let .dryRun(accepted):
-            writeInt(&buf, Int32(17))
+            writeInt(&buf, Int32(18))
             FfiConverterBool.write(accepted, into: &buf)
 
         }
@@ -3133,6 +3502,107 @@ public func FfiConverterTypeQueryResponse_lift(_ buf: RustBuffer) throws -> Quer
 #endif
 public func FfiConverterTypeQueryResponse_lower(_ value: QueryResponse) -> RustBuffer {
     return FfiConverterTypeQueryResponse.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
+public enum SessionEdit: Equatable, Hashable {
+
+    case normalize
+    case create(title: String
+    )
+    case select(id: String
+    )
+    case delete(id: String
+    )
+    case rename(id: String, title: String
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SessionEdit: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSessionEdit: FfiConverterRustBuffer {
+    typealias SwiftType = SessionEdit
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SessionEdit {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .normalize
+
+        case 2: return .create(title: try FfiConverterString.read(from: &buf)
+        )
+
+        case 3: return .select(id: try FfiConverterString.read(from: &buf)
+        )
+
+        case 4: return .delete(id: try FfiConverterString.read(from: &buf)
+        )
+
+        case 5: return .rename(id: try FfiConverterString.read(from: &buf), title: try FfiConverterString.read(from: &buf)
+        )
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SessionEdit, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .normalize:
+            writeInt(&buf, Int32(1))
+
+
+        case let .create(title):
+            writeInt(&buf, Int32(2))
+            FfiConverterString.write(title, into: &buf)
+
+
+        case let .select(id):
+            writeInt(&buf, Int32(3))
+            FfiConverterString.write(id, into: &buf)
+
+
+        case let .delete(id):
+            writeInt(&buf, Int32(4))
+            FfiConverterString.write(id, into: &buf)
+
+
+        case let .rename(id,title):
+            writeInt(&buf, Int32(5))
+            FfiConverterString.write(id, into: &buf)
+            FfiConverterString.write(title, into: &buf)
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSessionEdit_lift(_ buf: RustBuffer) throws -> SessionEdit {
+    return try FfiConverterTypeSessionEdit.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSessionEdit_lower(_ value: SessionEdit) -> RustBuffer {
+    return FfiConverterTypeSessionEdit.lower(value)
 }
 
 
@@ -4287,6 +4757,30 @@ fileprivate struct FfiConverterOptionTypePingSpec: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeSessionStateRecord: FfiConverterRustBuffer {
+    typealias SwiftType = SessionStateRecord?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeSessionStateRecord.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeSessionStateRecord.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeToolObservation: FfiConverterRustBuffer {
     typealias SwiftType = ToolObservation?
 
@@ -4351,6 +4845,54 @@ fileprivate struct FfiConverterOptionSequenceString: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterSequenceString.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionSequenceTypeSessionProgressRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [SessionProgressRecord]?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterSequenceTypeSessionProgressRecord.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterSequenceTypeSessionProgressRecord.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionSequenceTypeSessionToolRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [SessionToolRecord]?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterSequenceTypeSessionToolRecord.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterSequenceTypeSessionToolRecord.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -4501,6 +5043,106 @@ fileprivate struct FfiConverterSequenceTypeRegisteredDevice: FfiConverterRustBuf
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeRegisteredDevice.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeSessionMessageRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [SessionMessageRecord]
+
+    public static func write(_ value: [SessionMessageRecord], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeSessionMessageRecord.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [SessionMessageRecord] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [SessionMessageRecord]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeSessionMessageRecord.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeSessionProgressRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [SessionProgressRecord]
+
+    public static func write(_ value: [SessionProgressRecord], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeSessionProgressRecord.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [SessionProgressRecord] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [SessionProgressRecord]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeSessionProgressRecord.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeSessionRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [SessionRecord]
+
+    public static func write(_ value: [SessionRecord], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeSessionRecord.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [SessionRecord] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [SessionRecord]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeSessionRecord.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeSessionToolRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [SessionToolRecord]
+
+    public static func write(_ value: [SessionToolRecord], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeSessionToolRecord.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [SessionToolRecord] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [SessionToolRecord]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeSessionToolRecord.read(from: &buf))
         }
         return seq
     }
