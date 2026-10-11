@@ -608,8 +608,26 @@ impl From<mikomai_app::model::ModelStatusRecord> for ModelStatusRecord {
         }
     }
 }
+#[derive(uniffi::Record)]
+pub struct CredentialUpdate {
+    pub connection_id: String,
+    pub password: Option<String>,
+    pub enable_password: Option<String>,
+}
+impl From<CredentialUpdate> for mikomai_app::credentials::CredentialUpdate {
+    fn from(v: CredentialUpdate) -> Self {
+        Self {
+            connection_id: v.connection_id,
+            password: v.password,
+            enable_password: v.enable_password,
+        }
+    }
+}
 #[derive(uniffi::Enum)]
 pub enum Command {
+    UpdateCredentials {
+        update: CredentialUpdate,
+    },
     CreateOperationPlan {
         connection_id: String,
         proposal: String,
@@ -1838,6 +1856,9 @@ impl MikomaiService {
     pub fn submit(&self, command: Command) -> Result<String, AppError> {
         use mikomai_app::api::Command as C;
         let command = match command {
+            Command::UpdateCredentials { update } => C::UpdateCredentials {
+                update: update.into(),
+            },
             Command::CreateOperationPlan {
                 connection_id,
                 proposal,

@@ -10,6 +10,7 @@ mod agent_executor;
 mod agent_planner;
 mod agent_reporter;
 pub mod api;
+pub mod credentials;
 mod attachment_upload;
 mod audit;
 mod history;
@@ -23,7 +24,6 @@ mod llm_runtime;
 pub mod model;
 pub mod native_execution;
 pub mod native_features;
-mod native_query;
 mod operations;
 pub mod owned_bridge;
 mod runtime_support;
@@ -42,7 +42,6 @@ pub use chat::{
     mikomai_assistant_chat_streaming, mikomai_assistant_chat_with_attachments,
 };
 pub use device::test_tcp_connection_core;
-pub use native_query::mikomai_native_query;
 use service::shared_service;
 pub use service::MikomaiService;
 pub use watch::{

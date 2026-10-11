@@ -8,12 +8,6 @@ pub fn invoke(
     args: &[String],
     listener: Option<std::sync::Arc<dyn LegacyListener>>,
 ) -> Result<String, String> {
-    if op == "mikomai_operation_execute_approved" {
-        return crate::native_execution::execute_approved(
-            args.first().ok_or("id missing")?,
-            args.get(1).ok_or("hash missing")?,
-        );
-    }
     let strings: Vec<CString> = args
         .iter()
         .map(|s| CString::new(s.as_str()).map_err(|e| e.to_string()))
@@ -83,7 +77,6 @@ pub fn invoke(
                 Some(stream_callback),
                 context,
             ),
-            "mikomai_native_query" => crate::mikomai_native_query(p(0)),
             _ => return Err("unsupported bridge operation".into()),
         }
     };

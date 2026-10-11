@@ -79,13 +79,14 @@ struct ConnectionsWorkspace: View {
                             .help("編集").accessibilityLabel("機器を編集: \(connection.name)")
 
                             AccessibleButton("機器を削除: \(connection.name)", role: .destructive) {
-                                model.deleteConnection(connection.id)
+                                Task { await model.deleteConnection(connection.id) }
                             } label: {
                                 Image(systemName: "trash")
                             }
                             .help("削除").accessibilityLabel("機器を削除: \(connection.name)")
                         }
                         .accessibleButtonStyle(.plain)
+                        .disabled(model.updatingConnections.contains(connection.id))
                         .accessibilityElement(children: .contain)
                     }.width(115)
                 }

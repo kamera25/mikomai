@@ -695,3 +695,51 @@ plan_callback自体は現行チャットが使用しているため残し、null
 - ログ: `/tmp/mikomai-operation-create-*`。
 - **未完了**: 操作実行結果・監視/チャット・credential/native tool等の旧API、
   内部エラー型、port/合成ルート、Windows共有ストア/配布/UI等の再構築計画の残り。
+
+
+### 型付き認証更新と未使用JSON/C風入口撤去（A1 / A2 / D2、部分実装）
+
+Command::UpdateCredentialsとCredentialUpdate recordを追加し、SwiftとCLIの
+credentials-stdinを同じアプリ処理へ接続した。秘密情報はCommandの直列化から除外し、
+Rust入力recordはDrop時に文字列をzeroizeする。タスクの完了結果は空で、Queryや
+イベントへパスワードを返さない。不正な認証参照IDはタスク登録前にInvalidInputで拒否。
+未指定項目は保持し、明示的な空文字は削除するという既存の更新意味を維持する。
+
+Swiftは認証更新の終了後に接続メタデータを更新する。保存/削除を非同期にし、
+同じ機器の更新中は編集/削除を抑える。遅れて完了した保存が別の編集画面を閉じない。
+NativeCommandsとRustPolicy/NativeStoreErrorを撤去し、LegacyDataNoticeは別ファイルへ
+移した。利用がなくなったmikomai_native_query、native_query.rs、legacyInvoke振り分け、
+Swift互換wrapperとcredential_update文字列Queryを削除した。
+CLIのnative-queryは現行device_snapshot/native_tool経路が残るため、未使用扱いで
+削除しない。GUIはこのJSON経路を使わない。
+
+未使用のmikomai_operation_execute_approved文字列入口と、そのためだけの
+同期execute_approved helperも削除した。現行ExecuteApproved Commandはキャンセル付き
+共通実行処理を直接使う。利用中の監視/チャット旧入口は引き続き移行対象。
+
+- **合格**: workspace全targets check、Rust248試験
+  （core152 / app90 / CLI6、app ignored9）。追加の明示実行OS資格情報試験1件も合格。
+  Command直列化から秘密情報が除外され、不正入力が拒否される。
+  専用の使い捨てIDで実Keychainの保存・未指定項目の保持・空文字削除を確認し、
+  正本tasks文書にも秘密情報がないことを確認。試験終了時に認証エントリを削除した。
+- **合格**: Swiftアプリbuild、認証情報契約と既存TaskContractの2試験。
+  実Keychain更新によりRust由来のsnapshot指紋が変化し、未指定更新では保持、
+  削除後には元の指紋へ戻る。C#の型付き認証更新と既存契約も合格。
+- **合格**: CLI credentials-stdinで保存・未指定更新・削除を実行。
+  秘密をargvへ渡さず、stdout/stderrにも出ないことを確認。
+- **合格**: 既存の接続画面ハーネス4項目。全幅/36pt行、選択と編集の区別、
+  double-actionによる対象編集、編集/削除操作、password/Enableの4状態表示、
+  未変更保存の既存意味を確認。更新中状態の手動操作・目視は未実施。
+- **合格**: 最終変更後の必須F220実モデルJSONL453行を全行解析。
+  単一task ID・連続seq・llm_request/response・最終status0、Access/Trunkと
+  対応資料の出典、内部指示の露出なしを確認。
+  認証更新は質問CLIの経路では通らず、上記の変更別試験で確認する。
+- Rustの入力recordはzeroizeするが、Swift/C#の入力文字列やOS内部メモリの
+  全複製消去まで保証したものではない。現行OS更新の複数項目は一括transactionではない。
+  Windowsの資格情報providerとService-owned SecretsPortは未実装であり、
+  macOSでの検証をWindowsの合格と扱わない。
+- 削除した入口/Swift helperの製品・試験参照は0件。過去の段階3の設計記録には
+  当時の入口名が残る。Markdown fallbackの既存回答品質問題は未解決。
+- ログ: `/tmp/mikomai-credentials-*`。
+- **未完了**: CLIのnative query、操作実行結果・監視/チャットの旧API、
+  内部エラー型、port/合成ルート、Windows共有ストア/配布/UI等の再構築計画の残り。

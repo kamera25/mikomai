@@ -5,14 +5,6 @@ use serde_json::{json, Value};
 pub fn query(request: &Value) -> Result<Value, String> {
     let text = |key: &str| request[key].as_str().unwrap_or("");
     Ok(match text("op") {
-        "credential_update" => {
-            mikomai_adapters::secrets::update(
-                text("id"),
-                request["password"].as_str(),
-                request["enablePassword"].as_str(),
-            )?;
-            Value::Null
-        }
         "device_snapshot" => {
             crate::native_execution::snapshot(&crate::native_execution::connection(text("id"))?)?
         }

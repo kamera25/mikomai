@@ -161,13 +161,16 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
             wait_task(&engine,&id)
         }
         Some("credentials-stdin") => {
+            let credential_id=args.get(1).ok_or("credential reference required")?.clone();
             // Secrets are read only from stdin and never accepted in argv/env.
             let mut input=zeroize::Zeroizing::new(String::new());use std::io::Read;
             std::io::stdin().take(64*1024).read_to_string(&mut input).map_err(|_|"credential stdin unavailable")?;
             let mut value:serde_json::Value=serde_json::from_str(&input).map_err(|_|"invalid credential JSON")?;
-            let result = mikomai_adapters::secrets::update(args.get(1).ok_or("credential reference required")?,value["password"].as_str(),value["enablePassword"].as_str());
+            let update=mikomai_app::credentials::CredentialUpdate {connection_id:credential_id,password:value["password"].as_str().map(str::to_owned),enable_password:value["enablePassword"].as_str().map(str::to_owned)};
             mikomai_adapters::secrets::wipe(&mut value);
-            result?;
+            let engine=mikomai_app::api::current_engine();
+            let task=engine.submit(mikomai_app::api::Command::UpdateCredentials {update})?;
+            wait_task(&engine,&task)?;
             Ok("Credentials updated".into())
         }
         Some("native-query") => {

@@ -95,6 +95,24 @@ static class Program {
         Snapshot saved;
         do { saved = service.TaskSnapshot(saveID); if (DateTime.UtcNow > saveDeadline) throw new Exception("connection save timeout"); Thread.Sleep(5); } while (saved.State != TaskState.Completed && saved.State != TaskState.Failed);
         if (saved.State != TaskState.Completed || service.Query(new Query.LoadConnections()) is not QueryResponse.Connections records || records.ConnectionsValue.Length != 1 || records.ConnectionsValue[0] != connection) throw new Exception("connection save/load mismatch");
+        if (Environment.GetEnvironmentVariable("MIKOMAI_TEST_CREDENTIAL_CONTRACT") == "1") {
+            var credentialId = Guid.NewGuid().ToString();
+            void UpdateCredential(string? password, string? enable) {
+                var taskId = service.Submit(new Command.UpdateCredentials(new CredentialUpdate(credentialId, password, enable)));
+                var deadline = DateTime.UtcNow.AddSeconds(10);
+                while (true) {
+                    var snapshot = service.TaskSnapshot(taskId);
+                    if (snapshot.State == TaskState.Completed) { if (!string.IsNullOrEmpty(snapshot.Result)) throw new Exception("credential result must be empty"); return; }
+                    if (new[] { TaskState.Failed, TaskState.Cancelled, TaskState.Unknown }.Contains(snapshot.State)) throw new Exception(snapshot.Result);
+                    if (DateTime.UtcNow > deadline) throw new Exception("credential update timeout");
+                    Thread.Sleep(5);
+                }
+            }
+            try { UpdateCredential("fixture-password 日本語", "fixture-enable"); UpdateCredential(null, ""); UpdateCredential("", null); }
+            finally { UpdateCredential("", ""); }
+            try { service.Submit(new Command.UpdateCredentials(new CredentialUpdate("bad-id", "fixture-password", null))); throw new Exception("invalid credential ID accepted"); }
+            catch (AppException.Failure error) when (error.code == ErrorCode.InvalidInput && !error.retryable) { }
+        }
         var createPlanId = service.Submit(new Command.CreateOperationPlan(connection.Id, " hostname fixture \n\n interface GigaEthernet 1/4 ", "作業計画"));
         var createDeadline = DateTime.UtcNow.AddSeconds(10);
         Snapshot createdTask;

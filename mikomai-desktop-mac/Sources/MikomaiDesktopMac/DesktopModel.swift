@@ -20,6 +20,7 @@ final class DesktopModel: ObservableObject {
     @Published var chatResponse = ChatResponseLifecycle()
     var isWorking: Bool { chatResponse.isWorking }
     var isWorkingInActiveSession: Bool { chatResponse.showsProgress(in: activeSessionID) }
+    @Published var updatingConnections: Set<UUID> = []
     @Published var connections: [SavedConnection] = [] { didSet { persistConnections(); watchCallbackBox?.update(connections: connections) } }
     @Published var editingConnection: SavedConnection?
     @Published var operationProposal = ""

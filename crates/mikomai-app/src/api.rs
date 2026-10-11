@@ -13,6 +13,9 @@ use tokio::sync::watch;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Command {
+    UpdateCredentials {
+        update: crate::credentials::CredentialUpdate,
+    },
     CreateOperationPlan {
         connection_id: String,
         proposal: String,
@@ -438,6 +441,9 @@ impl Engine {
         Ok(())
     }
     pub fn submit(self: &Arc<Self>, command: Command) -> Result<String, AppError> {
+        if let Command::UpdateCredentials { update } = &command {
+            update.validate()?;
+        }
         if let Command::CreateOperationPlan {
             connection_id,
             proposal,
@@ -780,6 +786,12 @@ impl Engine {
                         result.payload.to_string(),
                     ))
                 }
+            }
+            Command::UpdateCredentials { update } => {
+                tokio::task::spawn_blocking(move || update.apply())
+                    .await
+                    .map_err(|_| "credential update worker failed")??;
+                Ok((TaskEventKind::Completed, String::new()))
             }
             Command::CreateOperationPlan {
                 connection_id,

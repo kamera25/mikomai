@@ -504,10 +504,6 @@ fn claim_operation(
     Ok(())
 }
 
-pub fn execute_approved(id: &str, hash: &str) -> Result<String, String> {
-    let (_sender, cancel) = watch::channel(false);
-    execute_approved_with_cancel(id, hash, cancel)
-}
 pub fn execute_approved_with_cancel(
     id: &str,
     hash: &str,

@@ -251,7 +251,7 @@ struct DesktopWindow: View {
         .toolbarBackground(.visible, for: .windowToolbar)
         .sheet(item: $model.editingConnection) { connection in
             ConnectionEditor(connection: connection) { saved, pwd, enPwd in
-                model.saveConnection(saved, password: pwd, enablePassword: enPwd)
+                Task { await model.saveConnection(saved, password: pwd, enablePassword: enPwd) }
             }
         }
         .onChange(of: model.operationPlan?.id) { _ in
