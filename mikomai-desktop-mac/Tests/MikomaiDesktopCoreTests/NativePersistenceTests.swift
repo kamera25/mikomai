@@ -13,8 +13,8 @@ struct NativePersistenceTests {
         #expect(restored == snapshot)
 
         let connections = [SavedConnection(name: "router", host: "192.0.2.1")]
-        try NativePersistence.save(connections, collection: "connections")
-        let restoredConnections: [SavedConnection]? = try NativePersistence.load("connections")
+        try NativeConnections.save(connections)
+        let restoredConnections = try NativeConnections.load()
         #expect(restoredConnections == connections)
 
         let settings = DesktopSettings(temperature: 0.3, modelPath: "/models/test.gguf", documentsDirectory: "/資料", knowledgeDirectory: "/knowledge")
@@ -38,8 +38,8 @@ struct NativePersistenceTests {
         #expect(snapshot?.sessions.first?.title == "日本語の会話\n引用符\"")
         #expect(snapshot?.sessions.first?.messages.first?.text == "VLAN 設定\n\"確認\"")
         #expect(snapshot?.activeSessionID == snapshot?.sessions.first?.id)
-        let connections: [SavedConnection]? = try NativePersistence.load("connections")
-        #expect(connections?.first?.host == "192.0.2.1")
+        let connections = try NativeConnections.load()
+        #expect(connections.first?.host == "192.0.2.1")
         let settings: DesktopSettings? = try NativePersistence.load("settings")
         #expect(settings?.documentsDirectory == "/資料")
         #expect(settings?.temperature == 0.3)

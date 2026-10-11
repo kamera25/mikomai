@@ -275,3 +275,29 @@ Rust内の既存ping/driver政策のJSON値変換は残るが、外国語ABIに�
 - **未完了**: 旧native_queryのstore/connection/sessions/credentials/native_tool/
   operation_prepare/legacy_locations、旧C ABIのmodel lifecycle等。
   HostNetworkPort、PathsPort、app→adapterの依存整理、Windows動作も未完了。
+
+### 接続metadataと編集・保存の型付きAPI（A2 / A3 / D1）
+
+ConnectionRecord / ConnectionPolicy / ConnectionIssueCodeを導入。LoadConnections、
+ConnectionPolicy、SelectConnectionType、ApplyCredentialFlags、SaveConnectionInList、
+RemoveConnectionFromListとSaveConnections commandでSwiftの接続編集・正本保存を
+型付きAPIへ移行。旧connection / connection_select_type / credential_flags /
+connection_save / connection_removeのJSON RPC分岐を削除。
+パスワード本体をmetadata recordに含めず、任意のpresence booleanだけを受け取る。
+保存前にUUID・重複ID・名前/宛先/port等を検証しInvalidInputで拒否する。
+
+- **合格**: workspace全targets check、app75試験（6件ignored）の標準並列実行。
+  独立サービスの実ストア往復、無効/重複入力の拒否と既存metadata保持、
+  password fieldのdeserialize拒否を確認。
+- **合格**: Swiftアプリビルドと接続編集・全driver・専用DB保存/読込・
+  TaskContractの12試験（別プロセス再開試験はdisabled）。
+- **合格**: C#でtelnet port/driver、任意presence flags、InvalidInput、
+  typed SaveConnections/LoadConnectionsの実DB往復、既存TaskContract一致。
+  C#のrecord項目名との衝突を避け、一覧取得はLoadConnectionsとした。
+- **合格（必須JSONL・形式/実行）**: 専用DB・モデル未設定の全7行を解析。
+  cli_request・内部agent_event・連番・最終status=0・VLAN textを確認。
+  既存Markdown回答の内部指示/Cisco資料混入は品質不合格のまま。
+  共有DBを使った最初のCLIはrunning後に待機が続いたため終了し、専用DBで再検証。
+- ログ: `/tmp/mikomai-connection-*`。
+- **未完了**: sessions/settings/credentials/native_tool/operation_prepare等の
+  文字列RPC、async task失敗の内部String表現、旧C ABI、OS/port/dependency整理。

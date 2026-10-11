@@ -54,58 +54,6 @@ pub fn query(request: &Value) -> Result<Value, String> {
             crate::shared_service().save_document(text("collection"), &request["value"])?;
             Value::Null
         }
-        "connection" => {
-            let connection = &request["connection"];
-            let kind = connection["connectionType"]
-                .as_str()
-                .unwrap_or("SSH")
-                .to_lowercase();
-            let default = if kind == "telnet" { "23" } else { "22" };
-            let port = connection["port"].as_str().unwrap_or("");
-            let base = text("base");
-            let driver = if kind == "telnet" && !base.ends_with("_telnet") {
-                format!("{}_telnet", base.strip_suffix("_ssh").unwrap_or(base))
-            } else {
-                base.to_owned()
-            };
-            json!({"error":validate_connection(connection), "defaultPort":default,
-                "effectivePort":if port.is_empty() { default } else { port }, "driver":driver})
-        }
-        "connection_select_type" => {
-            let mut connection = request["connection"].clone();
-            let old_default = if connection["connectionType"]
-                .as_str()
-                .unwrap_or("SSH")
-                .eq_ignore_ascii_case("telnet")
-            {
-                "23"
-            } else {
-                "22"
-            };
-            let port = connection["port"].as_str().unwrap_or("");
-            let uses_default = port.is_empty() || port == old_default;
-            connection["connectionType"] = json!(text("type"));
-            if uses_default {
-                connection["port"] = json!(if text("type").eq_ignore_ascii_case("telnet") {
-                    "23"
-                } else {
-                    "22"
-                });
-            }
-            connection
-        }
-        "credential_flags" => {
-            let mut connection = request["connection"].clone();
-            for (field, flag) in [
-                ("hasPassword", "passwordPresent"),
-                ("hasEnablePassword", "enablePresent"),
-            ] {
-                if let Some(value) = request[flag].as_bool() {
-                    connection[field] = json!(value);
-                }
-            }
-            connection
-        }
         "legacy_locations" => {
             let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
             let paths = home
@@ -121,26 +69,6 @@ pub fn query(request: &Value) -> Result<Value, String> {
                 .map(|p| p.to_string_lossy().into_owned())
                 .collect::<Vec<_>>();
             json!(paths)
-        }
-        "connection_save" | "connection_remove" => {
-            let mut connections = request["connections"]
-                .as_array()
-                .ok_or("connections must be an array")?
-                .clone();
-            if text("op") == "connection_remove" {
-                connections.retain(|c| c["id"] != request["id"]);
-            } else {
-                let connection = &request["connection"];
-                if let Some(error) = validate_connection(connection) {
-                    return Err(error);
-                }
-                if let Some(index) = connections.iter().position(|c| c["id"] == connection["id"]) {
-                    connections[index] = connection.clone();
-                } else {
-                    connections.push(connection.clone());
-                }
-            }
-            json!(connections)
         }
         "sessions" => update_sessions(request)?,
         _ => return Err("unknown native policy query".into()),
@@ -174,47 +102,21 @@ pub fn canonical_device_id(value: &str) -> String {
 }
 
 pub fn validate_connection(connection: &Value) -> Option<String> {
-    let field = |key: &str| connection[key].as_str().unwrap_or("");
-    let name = field("name");
-    let host = field("host");
-    let safe = |s: &str| {
-        !s.is_empty()
-            && s.chars().count() <= 255
-            && s.chars().all(|c| c.is_alphanumeric() || ".-_".contains(c))
-    };
-    if !safe(name) {
-        return Some("名前は文字・数字と . - _ で入力してください。".into());
+    let text = |key: &str| connection[key].as_str().unwrap_or("").to_string();
+    crate::connections::ConnectionRecord {
+        id: text("id"),
+        source_id: connection["sourceID"].as_str().map(str::to_owned),
+        name: text("name"),
+        host: text("host"),
+        port: text("port"),
+        connection_type: connection["connectionType"].as_str().map(str::to_owned),
+        username: text("username"),
+        device_type: text("deviceType"),
+        has_password: connection["hasPassword"].as_bool().unwrap_or(false),
+        has_enable_password: connection["hasEnablePassword"].as_bool().unwrap_or(false),
     }
-    let serial = matches!(
-        field("connectionType").to_ascii_lowercase().as_str(),
-        "console" | "serial"
-    );
-    let serial_path = serial
-        && host.starts_with("/dev/")
-        && host.len() <= 255
-        && !host.contains("..")
-        && host
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c));
-    if !serial_path
-        && !safe(host)
-        && !(host.len() <= 255 && host.parse::<std::net::Ipv6Addr>().is_ok())
-    {
-        return Some("ホストは IP アドレスまたは文字・数字と . - _ で入力してください。".into());
-    }
-    let port = field("port");
-    if !serial && !port.is_empty() && !port.parse::<u16>().is_ok_and(|p| p > 0) {
-        return Some("ポートは 1 から 65535 の数値で入力してください。".into());
-    }
-    let username = field("username");
-    if username.chars().count() > 128 || username.chars().any(char::is_control) {
-        return Some("ユーザー名が長すぎるか、使用できない文字を含んでいます。".into());
-    }
-    let driver = field("deviceType");
-    if driver.is_empty() || driver.chars().count() > 128 || driver.chars().any(char::is_control) {
-        return Some("機器タイプは 1 から 128 文字で入力してください。".into());
-    }
-    None
+    .issue()
+    .map(|issue| issue.message)
 }
 
 pub fn accepts_dry_run(process_succeeded: bool, output: &str) -> bool {
@@ -305,10 +207,10 @@ mod tests {
         let test_engine = crate::api::test_engine();
         test_engine.with_scope(|| {
 
-        let mut c = json!({"name":"edge","host":"2001:db8::1","port":"23","username":"admin","deviceType":"cisco_xr","connectionType":"Telnet"});
+        let mut c = json!({"id":"00000000-0000-0000-0000-000000000001","name":"edge","host":"2001:db8::1","port":"23","username":"admin","deviceType":"cisco_xr","connectionType":"Telnet"});
         assert!(validate_connection(&c).is_none());
         assert_eq!(
-            query(&json!({"op":"connection","connection":c,"base":"cisco_xr_ssh"})).unwrap()
+            serde_json::to_value(serde_json::from_value::<crate::connections::ConnectionRecord>(c.clone()).unwrap().policy("cisco_xr_ssh")).unwrap()
                 ["driver"],
             "cisco_xr_telnet"
         );

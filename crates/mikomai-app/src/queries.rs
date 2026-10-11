@@ -56,6 +56,28 @@ pub enum HostResolution {
 }
 #[derive(Clone)]
 pub enum Query {
+    LoadConnections,
+    ConnectionPolicy {
+        connection: crate::connections::ConnectionRecord,
+        base: String,
+    },
+    SelectConnectionType {
+        connection: crate::connections::ConnectionRecord,
+        kind: String,
+    },
+    ApplyCredentialFlags {
+        connection: crate::connections::ConnectionRecord,
+        password_present: Option<bool>,
+        enable_present: Option<bool>,
+    },
+    SaveConnectionInList {
+        connection: crate::connections::ConnectionRecord,
+        connections: Vec<crate::connections::ConnectionRecord>,
+    },
+    RemoveConnectionFromList {
+        id: String,
+        connections: Vec<crate::connections::ConnectionRecord>,
+    },
     Task {
         task_id: String,
     },
@@ -99,20 +121,57 @@ pub enum Query {
     },
 }
 pub enum QueryResponse {
-    Task { snapshot: crate::api::Snapshot },
-    ModelPresets { presets: Vec<ModelPresetRecord> },
-    DeviceCatalog { catalog: DeviceCatalogRecord },
-    CanonicalDeviceId { value: String },
-    PublicIp { is_global: bool },
-    CpuCommand { command: String },
-    CpuUsage { value: Option<f64> },
-    ArpCommand { command: String },
-    InterfaceCommand { command: String },
-    PingParse { command: Option<PingSpec> },
-    PingArguments { arguments: Option<Vec<String>> },
-    NetworkError { error: Option<DeviceOutputError> },
-    DiagnosticHost { resolution: HostResolution },
-    DryRun { accepted: bool },
+    Connections {
+        connections: Vec<crate::connections::ConnectionRecord>,
+    },
+    ConnectionPolicy {
+        policy: crate::connections::ConnectionPolicy,
+    },
+    Connection {
+        connection: crate::connections::ConnectionRecord,
+    },
+    Task {
+        snapshot: crate::api::Snapshot,
+    },
+    ModelPresets {
+        presets: Vec<ModelPresetRecord>,
+    },
+    DeviceCatalog {
+        catalog: DeviceCatalogRecord,
+    },
+    CanonicalDeviceId {
+        value: String,
+    },
+    PublicIp {
+        is_global: bool,
+    },
+    CpuCommand {
+        command: String,
+    },
+    CpuUsage {
+        value: Option<f64>,
+    },
+    ArpCommand {
+        command: String,
+    },
+    InterfaceCommand {
+        command: String,
+    },
+    PingParse {
+        command: Option<PingSpec>,
+    },
+    PingArguments {
+        arguments: Option<Vec<String>>,
+    },
+    NetworkError {
+        error: Option<DeviceOutputError>,
+    },
+    DiagnosticHost {
+        resolution: HostResolution,
+    },
+    DryRun {
+        accepted: bool,
+    },
 }
 pub(crate) fn evaluate(query: Query) -> Result<QueryResponse, AppError> {
     use crate::native_features as policy;
@@ -121,6 +180,50 @@ pub(crate) fn evaluate(query: Query) -> Result<QueryResponse, AppError> {
     let package_error =
         |e: serde_json::Error| AppError::internal(format!("invalid packaged policy data: {e}"));
     Ok(match query {
+        Q::LoadConnections => return Err(AppError::internal("connections query requires its Engine")),
+        Q::ConnectionPolicy { connection, base } => R::ConnectionPolicy {
+            policy: connection.policy(&base),
+        },
+        Q::SelectConnectionType { connection, kind } => R::Connection {
+            connection: connection.select_type(kind),
+        },
+        Q::ApplyCredentialFlags {
+            mut connection,
+            password_present,
+            enable_present,
+        } => {
+            if let Some(present) = password_present {
+                connection.has_password = present;
+            }
+            if let Some(present) = enable_present {
+                connection.has_enable_password = present;
+            }
+            R::Connection { connection }
+        }
+        Q::SaveConnectionInList {
+            connection,
+            mut connections,
+        } => {
+            if let Some(issue) = connection.issue() {
+                return Err(AppError::new(ErrorCode::InvalidInput, false, issue.message));
+            }
+            if let Some(index) = connections
+                .iter()
+                .position(|c| crate::connections::same_id(&c.id, &connection.id))
+            {
+                connections[index] = connection;
+            } else {
+                connections.push(connection);
+            }
+            R::Connections { connections }
+        }
+        Q::RemoveConnectionFromList {
+            id,
+            mut connections,
+        } => {
+            connections.retain(|c| !crate::connections::same_id(&c.id, &id));
+            R::Connections { connections }
+        }
         Q::Task { .. } => return Err(AppError::internal("task query requires its Engine")),
         Q::ModelPresets => R::ModelPresets {
             presets: serde_json::from_str(include_str!("model_presets.json"))

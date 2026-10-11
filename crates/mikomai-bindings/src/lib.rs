@@ -169,8 +169,107 @@ impl From<ChatRequest> for mikomai_app::chat_input::ChatRequest {
     }
 }
 
+#[derive(uniffi::Record)]
+pub struct ConnectionRecord {
+    pub id: String,
+    pub source_id: Option<String>,
+    pub name: String,
+    pub host: String,
+    pub port: String,
+    pub connection_type: Option<String>,
+    pub username: String,
+    pub device_type: String,
+    pub has_password: bool,
+    pub has_enable_password: bool,
+}
+impl From<ConnectionRecord> for mikomai_app::connections::ConnectionRecord {
+    fn from(v: ConnectionRecord) -> Self {
+        Self {
+            id: v.id,
+            source_id: v.source_id,
+            name: v.name,
+            host: v.host,
+            port: v.port,
+            connection_type: v.connection_type,
+            username: v.username,
+            device_type: v.device_type,
+            has_password: v.has_password,
+            has_enable_password: v.has_enable_password,
+        }
+    }
+}
+impl From<mikomai_app::connections::ConnectionRecord> for ConnectionRecord {
+    fn from(v: mikomai_app::connections::ConnectionRecord) -> Self {
+        Self {
+            id: v.id,
+            source_id: v.source_id,
+            name: v.name,
+            host: v.host,
+            port: v.port,
+            connection_type: v.connection_type,
+            username: v.username,
+            device_type: v.device_type,
+            has_password: v.has_password,
+            has_enable_password: v.has_enable_password,
+        }
+    }
+}
+#[derive(uniffi::Enum)]
+pub enum ConnectionIssueCode {
+    Name,
+    Host,
+    Port,
+    Username,
+    DeviceType,
+}
+impl From<mikomai_app::connections::ConnectionIssueCode> for ConnectionIssueCode {
+    fn from(v: mikomai_app::connections::ConnectionIssueCode) -> Self {
+        use mikomai_app::connections::ConnectionIssueCode as V;
+        match v {
+            V::Name => Self::Name,
+            V::Host => Self::Host,
+            V::Port => Self::Port,
+            V::Username => Self::Username,
+            V::DeviceType => Self::DeviceType,
+        }
+    }
+}
+#[derive(uniffi::Record)]
+pub struct ConnectionIssue {
+    pub code: ConnectionIssueCode,
+    pub message: String,
+}
+impl From<mikomai_app::connections::ConnectionIssue> for ConnectionIssue {
+    fn from(v: mikomai_app::connections::ConnectionIssue) -> Self {
+        Self {
+            code: v.code.into(),
+            message: v.message,
+        }
+    }
+}
+#[derive(uniffi::Record)]
+pub struct ConnectionPolicy {
+    pub issue: Option<ConnectionIssue>,
+    pub default_port: String,
+    pub effective_port: String,
+    pub driver: String,
+}
+impl From<mikomai_app::connections::ConnectionPolicy> for ConnectionPolicy {
+    fn from(v: mikomai_app::connections::ConnectionPolicy) -> Self {
+        Self {
+            issue: v.issue.map(Into::into),
+            default_port: v.default_port,
+            effective_port: v.effective_port,
+            driver: v.driver,
+        }
+    }
+}
+
 #[derive(uniffi::Enum)]
 pub enum Command {
+    SaveConnections {
+        connections: Vec<ConnectionRecord>,
+    },
     Chat {
         request: ChatRequest,
     },
@@ -707,6 +806,29 @@ impl From<HostResolution> for mikomai_app::queries::HostResolution {
 }
 #[derive(uniffi::Enum)]
 pub enum Query {
+    LoadConnections,
+    ConnectionPolicy {
+        connection: ConnectionRecord,
+        base: String,
+    },
+    SelectConnectionType {
+        connection: ConnectionRecord,
+        kind: String,
+    },
+    ApplyCredentialFlags {
+        connection: ConnectionRecord,
+        password_present: Option<bool>,
+        enable_present: Option<bool>,
+    },
+    SaveConnectionInList {
+        connection: ConnectionRecord,
+        connections: Vec<ConnectionRecord>,
+    },
+    RemoveConnectionFromList {
+        id: String,
+        connections: Vec<ConnectionRecord>,
+    },
+
     Task {
         task_id: String,
     },
@@ -753,6 +875,35 @@ impl From<Query> for mikomai_app::queries::Query {
     fn from(v: Query) -> Self {
         use Query as V;
         match v {
+            V::LoadConnections => Self::LoadConnections,
+            V::ConnectionPolicy { connection, base } => Self::ConnectionPolicy {
+                connection: connection.into(),
+                base,
+            },
+            V::SelectConnectionType { connection, kind } => Self::SelectConnectionType {
+                connection: connection.into(),
+                kind,
+            },
+            V::ApplyCredentialFlags {
+                connection,
+                password_present,
+                enable_present,
+            } => Self::ApplyCredentialFlags {
+                connection: connection.into(),
+                password_present,
+                enable_present,
+            },
+            V::SaveConnectionInList {
+                connection,
+                connections,
+            } => Self::SaveConnectionInList {
+                connection: connection.into(),
+                connections: connections.into_iter().map(Into::into).collect(),
+            },
+            V::RemoveConnectionFromList { id, connections } => Self::RemoveConnectionFromList {
+                id,
+                connections: connections.into_iter().map(Into::into).collect(),
+            },
             V::Task { task_id } => Self::Task { task_id: task_id },
             V::ModelPresets => Self::ModelPresets,
             V::DeviceCatalog => Self::DeviceCatalog,
@@ -793,6 +944,9 @@ impl From<Query> for mikomai_app::queries::Query {
 }
 #[derive(uniffi::Enum)]
 pub enum QueryResponse {
+    Connections { connections: Vec<ConnectionRecord> },
+    ConnectionPolicy { policy: ConnectionPolicy },
+    Connection { connection: ConnectionRecord },
     Task { snapshot: Snapshot },
     ModelPresets { presets: Vec<ModelPresetRecord> },
     DeviceCatalog { catalog: DeviceCatalogRecord },
@@ -812,6 +966,15 @@ impl From<mikomai_app::queries::QueryResponse> for QueryResponse {
     fn from(v: mikomai_app::queries::QueryResponse) -> Self {
         use mikomai_app::queries::QueryResponse as V;
         match v {
+            V::Connections { connections } => Self::Connections {
+                connections: connections.into_iter().map(Into::into).collect(),
+            },
+            V::ConnectionPolicy { policy } => Self::ConnectionPolicy {
+                policy: policy.into(),
+            },
+            V::Connection { connection } => Self::Connection {
+                connection: connection.into(),
+            },
             V::Task { snapshot } => Self::Task {
                 snapshot: snapshot.into(),
             },
@@ -879,6 +1042,9 @@ impl MikomaiService {
     pub fn submit(&self, command: Command) -> Result<String, AppError> {
         use mikomai_app::api::Command as C;
         let command = match command {
+            Command::SaveConnections { connections } => C::SaveConnections {
+                connections: connections.into_iter().map(Into::into).collect(),
+            },
             Command::Chat { request } => C::Chat {
                 request: request.into(),
             },

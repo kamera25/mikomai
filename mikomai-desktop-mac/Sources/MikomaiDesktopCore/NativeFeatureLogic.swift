@@ -248,20 +248,33 @@ public struct SavedConnection: Identifiable, Codable, Equatable, Sendable {
         self.hasEnablePassword = hasEnablePassword
     }
 
-    private struct Policy: Decodable {
-        let error: String?
-        let defaultPort: String
-        let effectivePort: String
-        let driver: String
+    var nativeRecord: ConnectionRecord {
+        ConnectionRecord(id: id.uuidString, sourceId: sourceID, name: name, host: host, port: port,
+            connectionType: connectionType, username: username, deviceType: deviceType,
+            hasPassword: hasPassword, hasEnablePassword: hasEnablePassword)
     }
-    private func policy(base: String = "") -> Policy {
-        RustPolicy.call(["op": "connection", "connection": RustPolicy.object(self), "base": base])
+    init(record: ConnectionRecord) throws {
+        guard let id = UUID(uuidString: record.id) else {
+            throw AppError.Failure(code: .storage, retryable: false, userMessage: "保存された接続のIDが不正です。")
+        }
+        self.init(id: id, sourceID: record.sourceId, name: record.name, host: record.host,
+            port: record.port, connectionType: record.connectionType, username: record.username,
+            deviceType: record.deviceType, hasPassword: record.hasPassword, hasEnablePassword: record.hasEnablePassword)
     }
-    public var validationError: String? { policy().error }
+    static func policyRecord(_ record: ConnectionRecord) -> SavedConnection {
+        do { return try SavedConnection(record: record) }
+        catch { preconditionFailure("Connection policy changed ID: \(error)") }
+    }
+    private func policy(base: String = "") -> ConnectionPolicy {
+        guard case let .connectionPolicy(policy) = NativeQueries.request(.connectionPolicy(connection: nativeRecord, base: base)) else { NativeQueries.unexpected() }
+        return policy
+    }
+    public var validationError: String? { policy().issue?.message }
     public var defaultPort: String { policy().defaultPort }
     public var effectivePort: String { policy().effectivePort }
     public mutating func selectConnectionType(_ type: String) {
-        self = RustPolicy.call(["op": "connection_select_type", "connection": RustPolicy.object(self), "type": type])
+        guard case let .connection(record) = NativeQueries.request(.selectConnectionType(connection: nativeRecord, kind: type)) else { NativeQueries.unexpected() }
+        self = Self.policyRecord(record)
     }
     public func transportDeviceType(_ base: String) -> String { policy(base: base).driver }
 
@@ -329,12 +342,13 @@ public enum HostSuggestionPolicy {
 public enum ConnectionInventoryPolicy {
     public static func saving(_ connection: SavedConnection, into connections: [SavedConnection]) -> [SavedConnection] {
         guard connection.validationError == nil else { return connections }
-        return RustPolicy.call(["op": "connection_save", "connection": RustPolicy.object(connection),
-            "connections": RustPolicy.object(connections)])
+        guard case let .connections(records) = NativeQueries.request(.saveConnectionInList(connection: connection.nativeRecord, connections: connections.map(\.nativeRecord))) else { NativeQueries.unexpected() }
+        return records.map(SavedConnection.policyRecord)
     }
 
     public static func removing(_ id: UUID, from connections: [SavedConnection]) -> [SavedConnection] {
-        RustPolicy.call(["op": "connection_remove", "id": id.uuidString, "connections": RustPolicy.object(connections)])
+        guard case let .connections(records) = NativeQueries.request(.removeConnectionFromList(id: id.uuidString, connections: connections.map(\.nativeRecord))) else { NativeQueries.unexpected() }
+        return records.map(SavedConnection.policyRecord)
     }
 }
 
@@ -344,10 +358,9 @@ public enum ConnectionCredentialPolicy {
         enablePassword: String?,
         to connection: SavedConnection
     ) -> SavedConnection {
-        var request: [String: Any] = ["op": "credential_flags", "connection": RustPolicy.object(connection)]
-        if let password { request["passwordPresent"] = !password.isEmpty }
-        if let enablePassword { request["enablePresent"] = !enablePassword.isEmpty }
-        return RustPolicy.call(request)
+        guard case let .connection(record) = NativeQueries.request(.applyCredentialFlags(connection: connection.nativeRecord,
+            passwordPresent: password.map { !$0.isEmpty }, enablePresent: enablePassword.map { !$0.isEmpty })) else { NativeQueries.unexpected() }
+        return SavedConnection.policyRecord(record)
     }
 }
 

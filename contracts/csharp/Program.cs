@@ -21,6 +21,16 @@ static class Program {
         if (service.Query(new Query.NetworkError("% Invalid input detected")) is not QueryResponse.NetworkError { Error.Kind: DeviceOutputErrorKind.InvalidInput }) throw new Exception("device error query mismatch");
         try { service.Query(new Query.InterfaceCommand("yamaha", null)); throw new Exception("Yamaha requires a LAN"); }
         catch (AppException.Failure error) { if (error.code != ErrorCode.InvalidInput || error.retryable) throw new Exception("interface error mismatch"); }
+        var connection = new ConnectionRecord(Guid.NewGuid().ToString(), "inventory-1", "router", "2001:db8::1", "23", "Telnet", "admin", "cisco_xr", true, false);
+        if (service.Query(new Query.ConnectionPolicy(connection, "cisco_xr_ssh")) is not QueryResponse.ConnectionPolicy { Policy.DefaultPort: "23", Policy.Driver: "cisco_xr_telnet", Policy.Issue: null }) throw new Exception("connection policy mismatch");
+        if (service.Query(new Query.ApplyCredentialFlags(connection, null, true)) is not QueryResponse.Connection { ConnectionValue.HasPassword: true, ConnectionValue.HasEnablePassword: true }) throw new Exception("credential flags mismatch");
+        try { service.Submit(new Command.SaveConnections(new[] { connection with { Host = "localhost;touch" } })); throw new Exception("invalid connection accepted"); }
+        catch (AppException.Failure error) { if (error.code != ErrorCode.InvalidInput) throw new Exception("connection error mismatch"); }
+        var saveID = service.Submit(new Command.SaveConnections(new[] { connection }));
+        var saveDeadline = DateTime.UtcNow.AddSeconds(10);
+        Snapshot saved;
+        do { saved = service.TaskSnapshot(saveID); if (DateTime.UtcNow > saveDeadline) throw new Exception("connection save timeout"); Thread.Sleep(5); } while (saved.State != TaskState.Completed && saved.State != TaskState.Failed);
+        if (saved.State != TaskState.Completed || service.Query(new Query.LoadConnections()) is not QueryResponse.Connections records || records.ConnectionsValue.Length != 1 || records.ConnectionsValue[0] != connection) throw new Exception("connection save/load mismatch");
         try { service.Cancel("missing"); throw new Exception("Missing task cancellation must fail"); }
         catch (AppException.Failure error) {
             if (error.code!=ErrorCode.NotFound || error.retryable || String.IsNullOrEmpty(error.userMessage))

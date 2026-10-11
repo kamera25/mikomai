@@ -122,7 +122,7 @@ final class DesktopModel: ObservableObject {
                 sessions = state.sessions
                 activeSessionID = state.activeSessionID
             }
-            if let saved: [SavedConnection] = try NativePersistence.load("connections") { connections = saved }
+            connections = try NativeConnections.load()
         } catch {
             persistenceAvailable = false
             persistenceError = "保存データを読み込めませんでした: \(error.localizedDescription)"
@@ -293,7 +293,7 @@ final class DesktopModel: ObservableObject {
     func persistActiveSession() { persistSessions() }
     func persistConnections() {
         guard !isRestoringPersistence && persistenceAvailable else { return }
-        do { try NativePersistence.save(connections, collection: "connections") }
+        do { try NativeConnections.save(connections) }
         catch { persistenceError = "接続情報を保存できませんでした: \(error.localizedDescription)" }
     }
 

@@ -13,6 +13,9 @@ use tokio::sync::watch;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Command {
+    SaveConnections {
+        connections: Vec<crate::connections::ConnectionRecord>,
+    },
     Chat {
         request: crate::chat_input::ChatRequest,
     },
@@ -227,6 +230,16 @@ impl Engine {
         query: crate::queries::Query,
     ) -> Result<crate::queries::QueryResponse, AppError> {
         match query {
+            crate::queries::Query::LoadConnections => {
+                let value = self
+                    .service
+                    .load_document("connections")
+                    .map_err(AppError::storage)?
+                    .unwrap_or(json!([]));
+                let connections = serde_json::from_value(value)
+                    .map_err(|e| AppError::storage(format!("invalid connection records: {e}")))?;
+                Ok(crate::queries::QueryResponse::Connections { connections })
+            }
             crate::queries::Query::Task { task_id } => Ok(crate::queries::QueryResponse::Task {
                 snapshot: self.query(&task_id)?,
             }),
@@ -343,6 +356,9 @@ impl Engine {
         Ok(())
     }
     pub fn submit(self: &Arc<Self>, command: Command) -> Result<String, AppError> {
+        if let Command::SaveConnections { connections } = &command {
+            crate::connections::validate_save(connections)?;
+        }
         if let Command::Chat { request } = &command {
             request.validate()?;
         }
@@ -512,6 +528,13 @@ impl Engine {
         let mut permit = Some(self.scheduler.acquire(&mut cancel).await?);
         self.event(id, TaskEventKind::Running, String::new())?;
         match command {
+            Command::SaveConnections { connections } => {
+                self.service.save_document(
+                    "connections",
+                    &serde_json::to_value(connections).map_err(|e| e.to_string())?,
+                )?;
+                Ok((TaskEventKind::Completed, String::new()))
+            }
             Command::Contract { fixture_json } => {
                 let fixture: Value =
                     serde_json::from_str(&fixture_json).map_err(|e| e.to_string())?;
