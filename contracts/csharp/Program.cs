@@ -50,6 +50,9 @@ static class Program {
         try { service.Submit(new Command.SaveSettings(settings with { Temperature = double.PositiveInfinity })); throw new Exception("invalid settings accepted"); }
         catch (AppException.Failure error) { if (error.code != ErrorCode.InvalidInput) throw new Exception("settings error mismatch"); }
         if (service.Query(new Query.LegacyLocations()) is not QueryResponse.LegacyLocations) throw new Exception("legacy locations contract mismatch");
+        if (service.Query(new Query.HostNetwork(new HostNetworkRequest.Routes(RouteScope.Table, null))) is not QueryResponse.HostNetwork { Observation.Succeeded: true, Observation.ExitCode: 0, Observation.Command: "/usr/sbin/netstat -rn" } routeTable || String.IsNullOrEmpty(routeTable.Observation.Stdout)) throw new Exception("host route observation mismatch");
+        try { service.Query(new Query.HostNetwork(new HostNetworkRequest.Routes(RouteScope.Destination, "192.0.2.1;touch"))); throw new Exception("unsafe destination accepted"); }
+        catch (AppException.Failure error) { if (error.code != ErrorCode.InvalidInput || error.retryable) throw new Exception("host query error mismatch"); }
         try { service.Cancel("missing"); throw new Exception("Missing task cancellation must fail"); }
         catch (AppException.Failure error) {
             if (error.code!=ErrorCode.NotFound || error.retryable || String.IsNullOrEmpty(error.userMessage))

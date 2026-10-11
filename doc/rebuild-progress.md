@@ -348,3 +348,32 @@ NaN/Infinityは保存タスクの登録前にInvalidInputで拒否する。
 - ログ: `/tmp/mikomai-settings-*`。
 - **未完了**: credentials/native_tool/operation_prepare等の実行RPC、
   旧C ABI、PathsPort/HostNetworkPort、async内部Stringエラーと残りの全体計画。
+
+### NDP・経路取得のHostNetworkPortへの集約（A5 / C3、部分実装）
+
+coreにHostNetworkPort / HostNetworkRequest / RouteScope / HostNetworkObservationと
+HostNetworkErrorを導入。Serviceがportを保持し、テストで差し替え可能にした。
+MacのNDP・default/destination/table経路取得はadapterの固定capabilityとして実装。
+Swiftはtyped HostNetwork queryを使い、OS command pathと文字列scopeを持たない。
+native tool実行も同じportを使う。exit code/stdout/stderr/command/succeededを
+個別に返し、process failureを成功として包み直さない。
+
+- **合格**: workspace全targets check、app79試験（6件ignored）、adapterの
+  固定command・IPv6・不正destination拒否1試験。差替えportの非0終了codeと
+  stdout/stderr保持、InvalidInput分類も確認。
+- **合格**: Swift app build、実Macの経路表・NDP、入力拒否、保存と契約の6試験。
+  NDP実行はこの環境で約25秒。timeout/cancellationは今後の実行port整理で扱う。
+- **合格**: C#で実Macの経路表とInvalidInputを確認、既存契約も一致。
+- **合格（必須JSONL・形式/実行）**: 基本F220全7行、定型経路全5行、
+  自然文next-hop全5行を解析。連番・status=0・内部処理を確認。
+  定型/自然文とも1回の観測であり、実測outputが回答に含まれる。
+  自然文next-hopはAgent mode、destination=8.8.8.8で実経路を取得。
+  基本質問の既存Markdown品質不合格は継続。
+- **合格（Swift実経路）**: LocalRoutingChecksを型付きsubmit/query/listenerへ更新。
+  旧tool callbackを呼ぶ前提は現在のCompatibility層に合わず、旧検証は失敗した。
+  現APIで4つの定型/自然文入力の1回の観測、callback/queryのseq一致、
+  streamと最終結果の一致、実測根拠と最終回答の一致を確認。
+  検証スクリプトの古いmodule-map参照と未検出test名も修正。
+- ログ: `/tmp/mikomai-host-*`。実経路は`route-integration-typed.log`。
+- **未完了**: WindowsのHostNetworkPort、Ping/Trace/TCP/interface/serialの集約、
+  platform crate・合成ルートへの移動、PathsPort。C3全体は未完了。

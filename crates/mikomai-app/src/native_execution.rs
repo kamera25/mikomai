@@ -424,6 +424,15 @@ fn host_tool(tool: &str, args: &Value) -> Result<String, String> {
     {
         return Err("invalid host".into());
     }
+    if matches!(tool,"self_network_route"|"self_network_ndp") {
+        use mikomai_core::host_network::{HostNetworkRequest,RouteScope};
+        let request=if tool=="self_network_ndp" {HostNetworkRequest::Neighbors} else {
+            let scope=match args["scope"].as_str().unwrap_or("default") {"default"=>RouteScope::Default,"destination"=>RouteScope::Destination,"table"=>RouteScope::Table,_=>return Err("invalid route scope".into())};
+            HostNetworkRequest::Routes {scope,destination:args["destination"].as_str().map(str::to_owned)}
+        };
+        let result=crate::shared_service().host_network().read(&request).map_err(|e|e.to_string())?;
+        return if result.succeeded {Ok(result.stdout)} else {Err(result.stderr)};
+    }
     let (path, arguments): (&str, Vec<String>) = match tool {
         "self_network_ping" => {
             let mut request = args.clone();
@@ -444,33 +453,6 @@ fn host_tool(tool: &str, args: &Value) -> Result<String, String> {
                 host.into(),
             ],
         ),
-        "self_network_route" => {
-            if let Some(destination) = args["destination"].as_str() {
-                if destination.starts_with('-')
-                    || !destination
-                        .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || ".:/%-".contains(c))
-                {
-                    return Err("invalid destination".into());
-                }
-                ("/sbin/route", {
-                    let mut arguments = vec!["-n".into(), "get".into()];
-                    if destination.contains(':') {
-                        arguments.push("-inet6".into());
-                    }
-                    arguments.push(destination.into());
-                    arguments
-                })
-            } else if args["scope"] == "table" {
-                ("/usr/sbin/netstat", vec!["-rn".into()])
-            } else {
-                (
-                    "/sbin/route",
-                    vec!["-n".into(), "get".into(), "default".into()],
-                )
-            }
-        }
-        "self_network_ndp" => ("/usr/sbin/ndp", vec!["-a".into()]),
         "network_get_ip_info" => ("/sbin/ifconfig", vec!["-a".into()]),
         "network_list_serial_ports" => return Ok(serialport_names()),
         "self_network_test_connection" | "self_network_test_net_connection" => {

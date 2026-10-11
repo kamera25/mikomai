@@ -8,6 +8,7 @@ use std::sync::{atomic::AtomicBool, Mutex, OnceLock};
 
 #[derive(Default)]
 pub struct MikomaiService {
+    host_network: OnceLock<std::sync::Arc<dyn mikomai_core::host_network::HostNetworkPort>>,
     pub(crate) operation_plans:
         OnceLock<Result<std::sync::Arc<Mutex<HashMap<String, OperationPlan>>>, String>>,
     pub(crate) generic_execution_claims:
@@ -33,6 +34,20 @@ pub struct MikomaiService {
 }
 
 impl MikomaiService {
+    pub fn with_host_network(
+        port: std::sync::Arc<dyn mikomai_core::host_network::HostNetworkPort>,
+    ) -> Self {
+        let service = Self::default();
+        let _ = service.host_network.set(port);
+        service
+    }
+    pub(crate) fn host_network(
+        &self,
+    ) -> std::sync::Arc<dyn mikomai_core::host_network::HostNetworkPort> {
+        self.host_network
+            .get_or_init(|| std::sync::Arc::new(mikomai_adapters::host_network::SystemHostNetwork))
+            .clone()
+    }
     pub fn new() -> Self {
         Self::default()
     }

@@ -236,6 +236,19 @@ impl Engine {
         query: crate::queries::Query,
     ) -> Result<crate::queries::QueryResponse, AppError> {
         match query {
+            crate::queries::Query::HostNetwork { request } => self
+                .service
+                .host_network()
+                .read(&request)
+                .map(|observation| crate::queries::QueryResponse::HostNetwork { observation })
+                .map_err(|error| {
+                    use mikomai_core::host_network::HostNetworkError as E;
+                    let code = match error {
+                        E::InvalidInput(_) => crate::error::ErrorCode::InvalidInput,
+                        E::Unavailable(_) | E::Unsupported => crate::error::ErrorCode::Internal,
+                    };
+                    AppError::new(code, false, error.to_string())
+                }),
             crate::queries::Query::LoadSettings => {
                 let value = self
                     .service

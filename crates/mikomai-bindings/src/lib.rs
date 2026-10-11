@@ -1099,7 +1099,63 @@ impl From<HostResolution> for mikomai_app::queries::HostResolution {
     }
 }
 #[derive(uniffi::Enum)]
+pub enum RouteScope {
+    Default,
+    Destination,
+    Table,
+}
+impl From<RouteScope> for mikomai_app::queries::RouteScope {
+    fn from(v: RouteScope) -> Self {
+        match v {
+            RouteScope::Default => Self::Default,
+            RouteScope::Destination => Self::Destination,
+            RouteScope::Table => Self::Table,
+        }
+    }
+}
+#[derive(uniffi::Enum)]
+pub enum HostNetworkRequest {
+    Neighbors,
+    Routes {
+        scope: RouteScope,
+        destination: Option<String>,
+    },
+}
+impl From<HostNetworkRequest> for mikomai_app::queries::HostNetworkRequest {
+    fn from(v: HostNetworkRequest) -> Self {
+        match v {
+            HostNetworkRequest::Neighbors => Self::Neighbors,
+            HostNetworkRequest::Routes { scope, destination } => Self::Routes {
+                scope: scope.into(),
+                destination,
+            },
+        }
+    }
+}
+#[derive(uniffi::Record)]
+pub struct HostNetworkObservation {
+    pub stdout: String,
+    pub stderr: String,
+    pub exit_code: Option<i32>,
+    pub command: String,
+    pub succeeded: bool,
+}
+impl From<mikomai_app::queries::HostNetworkObservation> for HostNetworkObservation {
+    fn from(v: mikomai_app::queries::HostNetworkObservation) -> Self {
+        Self {
+            stdout: v.stdout,
+            stderr: v.stderr,
+            exit_code: v.exit_code,
+            command: v.command,
+            succeeded: v.succeeded,
+        }
+    }
+}
+#[derive(uniffi::Enum)]
 pub enum Query {
+    HostNetwork {
+        request: HostNetworkRequest,
+    },
     LoadSettings,
     LegacyLocations,
     LoadSessions,
@@ -1177,6 +1233,9 @@ impl From<Query> for mikomai_app::queries::Query {
     fn from(v: Query) -> Self {
         use Query as V;
         match v {
+            V::HostNetwork { request } => Self::HostNetwork {
+                request: request.into(),
+            },
             V::LoadSettings => Self::LoadSettings,
             V::LegacyLocations => Self::LegacyLocations,
             V::LoadSessions => Self::LoadSessions,
@@ -1254,6 +1313,7 @@ impl From<Query> for mikomai_app::queries::Query {
 }
 #[derive(uniffi::Enum)]
 pub enum QueryResponse {
+    HostNetwork { observation: HostNetworkObservation },
     Settings { settings: Option<SettingsRecord> },
     LegacyLocations { paths: Vec<String> },
     Sessions { state: Option<SessionStateRecord> },
@@ -1279,6 +1339,9 @@ impl From<mikomai_app::queries::QueryResponse> for QueryResponse {
     fn from(v: mikomai_app::queries::QueryResponse) -> Self {
         use mikomai_app::queries::QueryResponse as V;
         match v {
+            V::HostNetwork { observation } => Self::HostNetwork {
+                observation: observation.into(),
+            },
             V::Settings { settings } => Self::Settings {
                 settings: settings.map(Into::into),
             },

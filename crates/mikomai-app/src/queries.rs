@@ -56,6 +56,9 @@ pub enum HostResolution {
 }
 #[derive(Clone)]
 pub enum Query {
+    HostNetwork {
+        request: mikomai_core::host_network::HostNetworkRequest,
+    },
     LoadSettings,
     LegacyLocations,
     LoadSessions,
@@ -129,6 +132,9 @@ pub enum Query {
     },
 }
 pub enum QueryResponse {
+    HostNetwork {
+        observation: mikomai_core::host_network::HostNetworkObservation,
+    },
     Settings {
         settings: Option<crate::settings::SettingsRecord>,
     },
@@ -197,6 +203,9 @@ pub(crate) fn evaluate(query: Query) -> Result<QueryResponse, AppError> {
     let package_error =
         |e: serde_json::Error| AppError::internal(format!("invalid packaged policy data: {e}"));
     Ok(match query {
+        Q::HostNetwork { .. } => {
+            return Err(AppError::internal("host network query requires its Engine"))
+        }
         Q::LoadSettings => return Err(AppError::internal("settings query requires its Engine")),
         Q::LegacyLocations => R::LegacyLocations {
             paths: crate::settings::legacy_locations(),
@@ -345,5 +354,68 @@ pub(crate) fn resolve_host(host: &str, connections: &[DeviceAddressRecord]) -> H
         HostResolution::Resolved {
             host: address.into(),
         }
+    }
+}
+
+pub use mikomai_core::host_network::{HostNetworkObservation, HostNetworkRequest, RouteScope};
+
+#[cfg(test)]
+mod host_network_tests {
+    use super::*;
+    struct FakeHost;
+    impl mikomai_core::host_network::HostNetworkPort for FakeHost {
+        fn read(
+            &self,
+            request: &HostNetworkRequest,
+        ) -> Result<HostNetworkObservation, mikomai_core::host_network::HostNetworkError> {
+            if matches!(
+                request,
+                HostNetworkRequest::Routes {
+                    destination: None,
+                    scope: RouteScope::Destination
+                }
+            ) {
+                return Err(mikomai_core::host_network::HostNetworkError::InvalidInput(
+                    "destination is required".into(),
+                ));
+            }
+            Ok(HostNetworkObservation {
+                stdout: "observed neighbors".into(),
+                stderr: "measured stderr".into(),
+                exit_code: Some(7),
+                command: "fake neighbors".into(),
+                succeeded: false,
+            })
+        }
+    }
+    #[test]
+    fn host_query_uses_injected_port_and_preserves_process_result() {
+        let engine = crate::api::Engine::new(std::sync::Arc::new(
+            crate::service::MikomaiService::with_host_network(std::sync::Arc::new(FakeHost)),
+        ));
+        let QueryResponse::HostNetwork { observation } = engine
+            .query_request(Query::HostNetwork {
+                request: HostNetworkRequest::Neighbors,
+            })
+            .unwrap()
+        else {
+            panic!("wrong result")
+        };
+        assert_eq!(observation.exit_code, Some(7));
+        assert!(!observation.succeeded);
+        assert_eq!(observation.stderr, "measured stderr");
+        assert_eq!(observation.stdout, "observed neighbors");
+        assert_eq!(
+            engine
+                .query_request(Query::HostNetwork {
+                    request: HostNetworkRequest::Routes {
+                        scope: RouteScope::Destination,
+                        destination: None
+                    }
+                })
+                .err().unwrap()
+                .code,
+            ErrorCode::InvalidInput
+        );
     }
 }
