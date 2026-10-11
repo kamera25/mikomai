@@ -3,34 +3,6 @@ mod watch_contract;
 use std::sync::Arc;
 pub use watch_contract::*;
 uniffi::setup_scaffolding!();
-#[derive(uniffi::Record)]
-pub struct LegacyResult {
-    pub status: i32,
-    pub text: String,
-}
-#[uniffi::export(callback_interface)]
-pub trait LegacyListener: Send + Sync {
-    fn event(&self, kind: String, text: String, done: bool);
-}
-struct LegacySink(Arc<dyn LegacyListener>);
-impl mikomai_app::owned_bridge::LegacyListener for LegacySink {
-    fn event(&self, kind: String, text: String, done: bool) {
-        self.0.event(kind, text, done);
-    }
-}
-fn legacy_invoke(
-    op: String,
-    args: Vec<String>,
-    listener: Option<Box<dyn LegacyListener>>,
-) -> LegacyResult {
-    let listener = listener.map(|l| {
-        Arc::new(LegacySink(Arc::from(l))) as Arc<dyn mikomai_app::owned_bridge::LegacyListener>
-    });
-    match mikomai_app::owned_bridge::invoke(&op, &args, listener) {
-        Ok(text) => LegacyResult { status: 0, text },
-        Err(text) => LegacyResult { status: 1, text },
-    }
-}
 #[derive(Debug, uniffi::Enum)]
 pub enum ErrorCode {
     InvalidInput,
@@ -627,6 +599,11 @@ impl From<CredentialUpdate> for mikomai_app::credentials::CredentialUpdate {
 }
 #[derive(uniffi::Enum)]
 pub enum Command {
+    StartWatch,
+    StopWatch,
+    RunWatch {
+        watch_id: String,
+    },
     MutateWatch {
         mutation: WatchMutation,
     },
@@ -690,6 +667,7 @@ pub enum TaskEventKind {
     OperationPlan,
     OperationExecution,
     WatchChanged,
+    WatchRun,
     CliRequest,
     CoreStream,
     CoreResponse,
@@ -737,6 +715,7 @@ impl From<mikomai_app::api::TaskEventKind> for TaskEventKind {
             K::Stream => Self::Stream,
             K::Debug => Self::Debug,
             K::OperationPlan => Self::OperationPlan,
+            K::WatchRun => Self::WatchRun,
             K::WatchChanged => Self::WatchChanged,
             K::OperationExecution => Self::OperationExecution,
             K::CliRequest => Self::CliRequest,
@@ -955,6 +934,7 @@ impl From<mikomai_app::operation_result::OperationExecutionRecord> for Operation
 }
 #[derive(uniffi::Enum, Clone)]
 pub enum TaskEventPayload {
+    WatchRun { result: WatchRunResult },
     WatchChange { change: WatchChangeRecord },
     Lifecycle { text: String },
     Stream { text: String, done: bool },
@@ -981,6 +961,9 @@ impl From<mikomai_app::event_payload::TaskEventPayload> for TaskEventPayload {
             },
             P::Approval { request } => Self::Approval {
                 request: request.into(),
+            },
+            P::WatchRun { result } => Self::WatchRun {
+                result: result.into(),
             },
             P::WatchChange { change } => Self::WatchChange {
                 change: change.into(),
@@ -1916,17 +1899,12 @@ impl MikomaiService {
             engine: Arc::new(mikomai_app::api::Engine::default()),
         })
     }
-    pub fn legacy_invoke(
-        &self,
-        op: String,
-        args: Vec<String>,
-        listener: Option<Box<dyn LegacyListener>>,
-    ) -> LegacyResult {
-        self.engine.with_scope(|| legacy_invoke(op, args, listener))
-    }
     pub fn submit(&self, command: Command) -> Result<String, AppError> {
         use mikomai_app::api::Command as C;
         let command = match command {
+            Command::StartWatch => C::StartWatch,
+            Command::StopWatch => C::StopWatch,
+            Command::RunWatch { watch_id } => C::RunWatch { watch_id },
             Command::MutateWatch { mutation } => C::MutateWatch {
                 mutation: mutation.into(),
             },

@@ -250,13 +250,6 @@ typedef void (*UniffiCallbackInterfaceEventListenerMethod0)(uint64_t, RustBuffer
     );
 
 #endif
-#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_LEGACY_LISTENER_METHOD0
-#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_LEGACY_LISTENER_METHOD0
-typedef void (*UniffiCallbackInterfaceLegacyListenerMethod0)(uint64_t, RustBuffer, RustBuffer, int8_t, void* _Nonnull,
-        RustCallStatus *_Nonnull uniffiCallStatus
-    );
-
-#endif
 #ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_EVENT_LISTENER
 #define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_EVENT_LISTENER
 typedef struct UniffiVTableCallbackInterfaceEventListener {
@@ -264,15 +257,6 @@ typedef struct UniffiVTableCallbackInterfaceEventListener {
     UniffiCallbackInterfaceClone _Nonnull uniffiClone;
     UniffiCallbackInterfaceEventListenerMethod0 _Nonnull onEvent;
 } UniffiVTableCallbackInterfaceEventListener;
-
-#endif
-#ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_LEGACY_LISTENER
-#define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_LEGACY_LISTENER
-typedef struct UniffiVTableCallbackInterfaceLegacyListener {
-    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
-    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
-    UniffiCallbackInterfaceLegacyListenerMethod0 _Nonnull event;
-} UniffiVTableCallbackInterfaceLegacyListener;
 
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MIKOMAI_BINDINGS_FN_CLONE_MIKOMAISERVICE
@@ -294,11 +278,6 @@ uint64_t uniffi_mikomai_bindings_fn_constructor_mikomaiservice_new(RustCallStatu
 #ifndef UNIFFI_FFIDEF_UNIFFI_MIKOMAI_BINDINGS_FN_METHOD_MIKOMAISERVICE_CANCEL
 #define UNIFFI_FFIDEF_UNIFFI_MIKOMAI_BINDINGS_FN_METHOD_MIKOMAISERVICE_CANCEL
 void uniffi_mikomai_bindings_fn_method_mikomaiservice_cancel(uint64_t ptr, RustBuffer task_id, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_MIKOMAI_BINDINGS_FN_METHOD_MIKOMAISERVICE_LEGACY_INVOKE
-#define UNIFFI_FFIDEF_UNIFFI_MIKOMAI_BINDINGS_FN_METHOD_MIKOMAISERVICE_LEGACY_INVOKE
-RustBuffer uniffi_mikomai_bindings_fn_method_mikomaiservice_legacy_invoke(uint64_t ptr, RustBuffer op, RustBuffer args, RustBuffer listener, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MIKOMAI_BINDINGS_FN_METHOD_MIKOMAISERVICE_QUERY
@@ -324,11 +303,6 @@ void uniffi_mikomai_bindings_fn_method_mikomaiservice_subscribe(uint64_t ptr, ui
 #ifndef UNIFFI_FFIDEF_UNIFFI_MIKOMAI_BINDINGS_FN_INIT_CALLBACK_VTABLE_EVENTLISTENER
 #define UNIFFI_FFIDEF_UNIFFI_MIKOMAI_BINDINGS_FN_INIT_CALLBACK_VTABLE_EVENTLISTENER
 void uniffi_mikomai_bindings_fn_init_callback_vtable_eventlistener(const UniffiVTableCallbackInterfaceEventListener* _Nonnull vtable
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_MIKOMAI_BINDINGS_FN_INIT_CALLBACK_VTABLE_LEGACYLISTENER
-#define UNIFFI_FFIDEF_UNIFFI_MIKOMAI_BINDINGS_FN_INIT_CALLBACK_VTABLE_LEGACYLISTENER
-void uniffi_mikomai_bindings_fn_init_callback_vtable_legacylistener(const UniffiVTableCallbackInterfaceLegacyListener* _Nonnull vtable
 );
 #endif
 #ifndef UNIFFI_FFIDEF_FFI_MIKOMAI_BINDINGS_RUSTBUFFER_ALLOC
@@ -597,12 +571,6 @@ uint16_t uniffi_mikomai_bindings_checksum_method_mikomaiservice_cancel(void
 
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_MIKOMAI_BINDINGS_CHECKSUM_METHOD_MIKOMAISERVICE_LEGACY_INVOKE
-#define UNIFFI_FFIDEF_UNIFFI_MIKOMAI_BINDINGS_CHECKSUM_METHOD_MIKOMAISERVICE_LEGACY_INVOKE
-uint16_t uniffi_mikomai_bindings_checksum_method_mikomaiservice_legacy_invoke(void
-
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MIKOMAI_BINDINGS_CHECKSUM_METHOD_MIKOMAISERVICE_QUERY
 #define UNIFFI_FFIDEF_UNIFFI_MIKOMAI_BINDINGS_CHECKSUM_METHOD_MIKOMAISERVICE_QUERY
 uint16_t uniffi_mikomai_bindings_checksum_method_mikomaiservice_query(void
@@ -636,12 +604,6 @@ uint16_t uniffi_mikomai_bindings_checksum_constructor_mikomaiservice_new(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_MIKOMAI_BINDINGS_CHECKSUM_METHOD_EVENTLISTENER_ON_EVENT
 #define UNIFFI_FFIDEF_UNIFFI_MIKOMAI_BINDINGS_CHECKSUM_METHOD_EVENTLISTENER_ON_EVENT
 uint16_t uniffi_mikomai_bindings_checksum_method_eventlistener_on_event(void
-
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_MIKOMAI_BINDINGS_CHECKSUM_METHOD_LEGACYLISTENER_EVENT
-#define UNIFFI_FFIDEF_UNIFFI_MIKOMAI_BINDINGS_CHECKSUM_METHOD_LEGACYLISTENER_EVENT
-uint16_t uniffi_mikomai_bindings_checksum_method_legacylistener_event(void
 
 );
 #endif

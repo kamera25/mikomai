@@ -1,9 +1,9 @@
 use std::ffi::CString;
 
-pub trait LegacyListener: Send + Sync {
+pub(crate) trait LegacyListener: Send + Sync {
     fn event(&self, kind: String, text: String, done: bool);
 }
-pub fn invoke(
+pub(crate) fn invoke(
     op: &str,
     args: &[String],
     listener: Option<std::sync::Arc<dyn LegacyListener>>,
@@ -18,28 +18,10 @@ pub fn invoke(
             .map(|s| s.as_ptr())
             .unwrap_or(std::ptr::null())
     };
-    let listener = if op == "mikomai_watch_start" {
-        let forward = crate::shared_service()
-            .watch_listener
-            .get_or_init(|| std::sync::Arc::new(WatchListener::default()))
-            .clone();
-        *forward.0.lock().map_err(|_| "watch listener unavailable")? = listener;
-        Some(forward.clone() as std::sync::Arc<dyn LegacyListener>)
-    } else {
-        listener
-    };
-    let context = if op == "mikomai_watch_start" {
-        crate::shared_service()
-            .watch_listener
-            .get()
-            .map(|l| std::sync::Arc::as_ptr(l) as *mut std::ffi::c_void)
-            .unwrap_or(std::ptr::null_mut())
-    } else {
-        listener
-            .as_ref()
-            .map(|l| l as *const std::sync::Arc<dyn LegacyListener> as *mut std::ffi::c_void)
-            .unwrap_or(std::ptr::null_mut())
-    };
+    let context = listener
+        .as_ref()
+        .map(|l| l as *const std::sync::Arc<dyn LegacyListener> as *mut std::ffi::c_void)
+        .unwrap_or(std::ptr::null_mut());
     let raw = unsafe {
         match op {
             "mikomai_agent_chat_streaming" => crate::mikomai_agent_chat_streaming(
@@ -54,13 +36,6 @@ pub fn invoke(
                 Some(crate::native_execution::plan_callback),
                 context,
             ),
-            "mikomai_watch_start" => crate::mikomai_watch_start(
-                Some(crate::native_execution::tool_callback),
-                Some(notification_callback),
-                context,
-            ),
-            "mikomai_watch_stop" => crate::mikomai_watch_stop(),
-            "mikomai_watch_run_now" => crate::mikomai_watch_run_now(p(0)),
             "mikomai_assistant_chat_streaming" => crate::mikomai_assistant_chat_streaming(
                 p(0),
                 p(1),
@@ -87,32 +62,6 @@ extern "C" fn stream_callback(
                 .to_string_lossy()
                 .into_owned();
             sink.event("stream".into(), text, done != 0);
-        }
-    }
-}
-extern "C" fn notification_callback(text: *const std::ffi::c_char, context: *mut std::ffi::c_void) {
-    unsafe {
-        if !context.is_null() {
-            let sink = &*(context as *const WatchListener);
-            sink.event(
-                "notification".into(),
-                std::ffi::CStr::from_ptr(text)
-                    .to_string_lossy()
-                    .into_owned(),
-                false,
-            );
-        }
-    }
-}
-#[derive(Default)]
-pub(crate) struct WatchListener(
-    pub(crate) std::sync::Mutex<Option<std::sync::Arc<dyn LegacyListener>>>,
-);
-impl LegacyListener for WatchListener {
-    fn event(&self, kind: String, text: String, done: bool) {
-        let listener = self.0.lock().ok().and_then(|v| v.clone());
-        if let Some(listener) = listener {
-            listener.event(kind, text, done);
         }
     }
 }

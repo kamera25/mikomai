@@ -693,10 +693,6 @@ static class _UniFFILib {
     public delegate void UniffiCallbackInterfaceEventListenerMethod0(
         ulong @uniffiHandle,RustBuffer @event,IntPtr @uniffiOutReturn,ref UniffiRustCallStatus _uniffi_out_err
     );
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    public delegate void UniffiCallbackInterfaceLegacyListenerMethod0(
-        ulong @uniffiHandle,RustBuffer @kind,RustBuffer @text,sbyte @done,IntPtr @uniffiOutReturn,ref UniffiRustCallStatus _uniffi_out_err
-    );
     [StructLayout(LayoutKind.Sequential)]
     public struct UniffiVTableCallbackInterfaceEventListener
     {
@@ -704,17 +700,6 @@ static class _UniFFILib {
         public IntPtr @uniffiClone;
         public IntPtr @onEvent;
     }
-    [StructLayout(LayoutKind.Sequential)]
-    public struct UniffiVTableCallbackInterfaceLegacyListener
-    {
-        public IntPtr @uniffiFree;
-        public IntPtr @uniffiClone;
-        public IntPtr @event;
-    }
-
-
-
-
 
 
 
@@ -790,7 +775,6 @@ static class _UniFFILib {
         _UniFFILib.uniffiCheckApiChecksums();
 
         UniffiCallbackInterfaceEventListener.Register();
-        UniffiCallbackInterfaceLegacyListener.Register();
         }
 
     #if NET8_0_OR_GREATER
@@ -835,17 +819,6 @@ static class _UniFFILib {
     public static extern
 #endif
      void uniffi_mikomai_bindings_fn_method_mikomaiservice_cancel(ulong @ptr,RustBuffer @taskId,ref UniffiRustCallStatus _uniffi_out_err
-    );
-
-    #if NET8_0_OR_GREATER
-    [LibraryImport("mikomai_bindings")]
-    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static partial
-#else
-    [DllImport("mikomai_bindings", CallingConvention = CallingConvention.Cdecl)]
-    public static extern
-#endif
-     RustBuffer uniffi_mikomai_bindings_fn_method_mikomaiservice_legacy_invoke(ulong @ptr,RustBuffer @op,RustBuffer @args,RustBuffer @listener,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     #if NET8_0_OR_GREATER
@@ -901,17 +874,6 @@ static class _UniFFILib {
     public static extern
 #endif
      void uniffi_mikomai_bindings_fn_init_callback_vtable_eventlistener(IntPtr /*_UniFFILib.UniffiVTableCallbackInterfaceEventListener*/ @vtable
-    );
-
-    #if NET8_0_OR_GREATER
-    [LibraryImport("mikomai_bindings")]
-    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static partial
-#else
-    [DllImport("mikomai_bindings", CallingConvention = CallingConvention.Cdecl)]
-    public static extern
-#endif
-     void uniffi_mikomai_bindings_fn_init_callback_vtable_legacylistener(IntPtr /*_UniFFILib.UniffiVTableCallbackInterfaceLegacyListener*/ @vtable
     );
 
     #if NET8_0_OR_GREATER
@@ -1505,17 +1467,6 @@ static class _UniFFILib {
     [DllImport("mikomai_bindings", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_mikomai_bindings_checksum_method_mikomaiservice_legacy_invoke(
-    );
-
-    #if NET8_0_OR_GREATER
-    [LibraryImport("mikomai_bindings")]
-    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static partial
-#else
-    [DllImport("mikomai_bindings", CallingConvention = CallingConvention.Cdecl)]
-    public static extern
-#endif
      ushort uniffi_mikomai_bindings_checksum_method_mikomaiservice_query(
     );
 
@@ -1582,17 +1533,6 @@ static class _UniFFILib {
     [DllImport("mikomai_bindings", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_mikomai_bindings_checksum_method_legacylistener_event(
-    );
-
-    #if NET8_0_OR_GREATER
-    [LibraryImport("mikomai_bindings")]
-    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static partial
-#else
-    [DllImport("mikomai_bindings", CallingConvention = CallingConvention.Cdecl)]
-    public static extern
-#endif
      uint ffi_mikomai_bindings_uniffi_contract_version(
     );
 
@@ -1609,12 +1549,6 @@ static class _UniFFILib {
             var checksum = _UniFFILib.uniffi_mikomai_bindings_checksum_method_mikomaiservice_cancel();
             if (checksum != 27694) {
                 throw new UniffiContractChecksumException($"Mikomai.Bindings: uniffi bindings expected function `uniffi_mikomai_bindings_checksum_method_mikomaiservice_cancel` checksum `27694`, library returned `{checksum}`");
-            }
-        }
-        {
-            var checksum = _UniFFILib.uniffi_mikomai_bindings_checksum_method_mikomaiservice_legacy_invoke();
-            if (checksum != 10977) {
-                throw new UniffiContractChecksumException($"Mikomai.Bindings: uniffi bindings expected function `uniffi_mikomai_bindings_checksum_method_mikomaiservice_legacy_invoke` checksum `10977`, library returned `{checksum}`");
             }
         }
         {
@@ -1651,12 +1585,6 @@ static class _UniFFILib {
             var checksum = _UniFFILib.uniffi_mikomai_bindings_checksum_method_eventlistener_on_event();
             if (checksum != 17869) {
                 throw new UniffiContractChecksumException($"Mikomai.Bindings: uniffi bindings expected function `uniffi_mikomai_bindings_checksum_method_eventlistener_on_event` checksum `17869`, library returned `{checksum}`");
-            }
-        }
-        {
-            var checksum = _UniFFILib.uniffi_mikomai_bindings_checksum_method_legacylistener_event();
-            if (checksum != 21525) {
-                throw new UniffiContractChecksumException($"Mikomai.Bindings: uniffi bindings expected function `uniffi_mikomai_bindings_checksum_method_legacylistener_event` checksum `21525`, library returned `{checksum}`");
             }
         }
     }
@@ -1948,7 +1876,6 @@ class FfiConverterByteArray: FfiConverterRustBuffer<byte[]> {
 internal interface IMikomaiService {
     /// <exception cref="AppException"></exception>
     void Cancel(string @taskId);
-    LegacyResult LegacyInvoke(string @op, string[] @args, LegacyListener? @listener);
     /// <exception cref="AppException"></exception>
     QueryResponse Query(Query @query);
     /// <exception cref="AppException"></exception>
@@ -2059,14 +1986,6 @@ internal class MikomaiService : IMikomaiService, IDisposable {
 ));
     }
 
-
-
-    public LegacyResult LegacyInvoke(string @op, string[] @args, LegacyListener? @listener) {
-        return CallWithPointer(thisPtr => FfiConverterTypeLegacyResult.INSTANCE.Lift(
-    _UniffiHelpers.RustCall( (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.uniffi_mikomai_bindings_fn_method_mikomaiservice_legacy_invoke(thisPtr, FfiConverterString.INSTANCE.Lower(@op), FfiConverterSequenceString.INSTANCE.Lower(@args), FfiConverterOptionalTypeLegacyListener.INSTANCE.Lower(@listener), ref _status)
-)));
-    }
 
 
     /// <exception cref="AppException"></exception>
@@ -2789,36 +2708,6 @@ class FfiConverterTypeHostNetworkObservation: FfiConverterRustBuffer<HostNetwork
             FfiConverterOptionalInt32.INSTANCE.Write(value.ExitCode, stream);
             FfiConverterString.INSTANCE.Write(value.Command, stream);
             FfiConverterBoolean.INSTANCE.Write(value.Succeeded, stream);
-    }
-}
-
-
-
-internal record LegacyResult (
-    int Status,
-    string Text
-) {
-}
-
-class FfiConverterTypeLegacyResult: FfiConverterRustBuffer<LegacyResult> {
-    public static FfiConverterTypeLegacyResult INSTANCE = new FfiConverterTypeLegacyResult();
-
-    public override LegacyResult Read(BigEndianStream stream) {
-        return new LegacyResult(
-            Status: FfiConverterInt32.INSTANCE.Read(stream),
-            Text: FfiConverterString.INSTANCE.Read(stream)
-        );
-    }
-
-    public override int AllocationSize(LegacyResult value) {
-        return 0
-            + FfiConverterInt32.INSTANCE.AllocationSize(value.Status)
-            + FfiConverterString.INSTANCE.AllocationSize(value.Text);
-    }
-
-    public override void Write(LegacyResult value, BigEndianStream stream) {
-            FfiConverterInt32.INSTANCE.Write(value.Status, stream);
-            FfiConverterString.INSTANCE.Write(value.Text, stream);
     }
 }
 
@@ -4020,6 +3909,40 @@ class FfiConverterTypeWatchRunRecord: FfiConverterRustBuffer<WatchRunRecord> {
 
 
 
+internal record WatchRunResult (
+    string WatchId,
+    WatchRunOutcome Outcome,
+    WatchRunRecord? Record
+) {
+}
+
+class FfiConverterTypeWatchRunResult: FfiConverterRustBuffer<WatchRunResult> {
+    public static FfiConverterTypeWatchRunResult INSTANCE = new FfiConverterTypeWatchRunResult();
+
+    public override WatchRunResult Read(BigEndianStream stream) {
+        return new WatchRunResult(
+            WatchId: FfiConverterString.INSTANCE.Read(stream),
+            Outcome: FfiConverterTypeWatchRunOutcome.INSTANCE.Read(stream),
+            Record: FfiConverterOptionalTypeWatchRunRecord.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(WatchRunResult value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.WatchId)
+            + FfiConverterTypeWatchRunOutcome.INSTANCE.AllocationSize(value.Outcome)
+            + FfiConverterOptionalTypeWatchRunRecord.INSTANCE.AllocationSize(value.Record);
+    }
+
+    public override void Write(WatchRunResult value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.WatchId, stream);
+            FfiConverterTypeWatchRunOutcome.INSTANCE.Write(value.Outcome, stream);
+            FfiConverterOptionalTypeWatchRunRecord.INSTANCE.Write(value.Record, stream);
+    }
+}
+
+
+
 internal record WatchSchedule (
     string Every
 ) {
@@ -4640,6 +4563,16 @@ class FfiConverterTypeChatRole: FfiConverterRustBuffer<ChatRole> {
 
 internal record Command {
 
+    public record StartWatch: Command {}
+
+
+    public record StopWatch: Command {}
+
+
+    public record RunWatch (
+        string WatchId
+    ) : Command {}
+
     public record MutateWatch (
         WatchMutation Mutation
     ) : Command {}
@@ -4712,63 +4645,73 @@ class FfiConverterTypeCommand : FfiConverterRustBuffer<Command>{
         var value = stream.ReadInt();
         switch (value) {
             case 1:
+                return new Command.StartWatch(
+                );
+            case 2:
+                return new Command.StopWatch(
+                );
+            case 3:
+                return new Command.RunWatch(
+                    FfiConverterString.INSTANCE.Read(stream)
+                );
+            case 4:
                 return new Command.MutateWatch(
                     FfiConverterTypeWatchMutation.INSTANCE.Read(stream)
                 );
-            case 2:
+            case 5:
                 return new Command.UpdateCredentials(
                     FfiConverterTypeCredentialUpdate.INSTANCE.Read(stream)
                 );
-            case 3:
+            case 6:
                 return new Command.CreateOperationPlan(
                     FfiConverterString.INSTANCE.Read(stream),
                     FfiConverterString.INSTANCE.Read(stream),
                     FfiConverterString.INSTANCE.Read(stream)
                 );
-            case 4:
+            case 7:
                 return new Command.ApproveOperation(
                     FfiConverterString.INSTANCE.Read(stream),
                     FfiConverterString.INSTANCE.Read(stream)
                 );
-            case 5:
+            case 8:
                 return new Command.DeleteAgentTask(
                     FfiConverterString.INSTANCE.Read(stream)
                 );
-            case 6:
+            case 9:
                 return new Command.DeleteAllAgentTasks(
                 );
-            case 7:
+            case 10:
                 return new Command.ConfigureModel(
                     FfiConverterTypeModelConfiguration.INSTANCE.Read(stream)
                 );
-            case 8:
+            case 11:
                 return new Command.SaveSettings(
                     FfiConverterTypeSettingsRecord.INSTANCE.Read(stream)
                 );
-            case 9:
+            case 12:
                 return new Command.SaveSessions(
                     FfiConverterTypeSessionStateRecord.INSTANCE.Read(stream)
                 );
-            case 10:
+            case 13:
                 return new Command.SaveConnections(
                     FfiConverterSequenceTypeConnectionRecord.INSTANCE.Read(stream)
                 );
-            case 11:
+            case 14:
                 return new Command.Chat(
                     FfiConverterTypeChatRequest.INSTANCE.Read(stream)
                 );
-            case 12:
+            case 15:
                 return new Command.ReadDevice(
                     FfiConverterString.INSTANCE.Read(stream),
                     FfiConverterSequenceString.INSTANCE.Read(stream),
                     FfiConverterUInt32.INSTANCE.Read(stream)
                 );
-            case 13:
+            case 16:
                 return new Command.ExecuteApproved(
                     FfiConverterString.INSTANCE.Read(stream),
                     FfiConverterString.INSTANCE.Read(stream)
                 );
-            case 14:
+            case 17:
                 return new Command.Contract(
                     FfiConverterString.INSTANCE.Read(stream)
                 );
@@ -4779,6 +4722,13 @@ class FfiConverterTypeCommand : FfiConverterRustBuffer<Command>{
 
     public override int AllocationSize(Command value) {
         switch (value) {
+            case Command.StartWatch variant_value:
+                return 4;
+            case Command.StopWatch variant_value:
+                return 4;
+            case Command.RunWatch variant_value:
+                return 4
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.WatchId);
             case Command.MutateWatch variant_value:
                 return 4
                     + FfiConverterTypeWatchMutation.INSTANCE.AllocationSize(variant_value.Mutation);
@@ -4833,65 +4783,75 @@ class FfiConverterTypeCommand : FfiConverterRustBuffer<Command>{
 
     public override void Write(Command value, BigEndianStream stream) {
         switch (value) {
-            case Command.MutateWatch variant_value:
+            case Command.StartWatch variant_value:
                 stream.WriteInt(1);
+                break;
+            case Command.StopWatch variant_value:
+                stream.WriteInt(2);
+                break;
+            case Command.RunWatch variant_value:
+                stream.WriteInt(3);
+                FfiConverterString.INSTANCE.Write(variant_value.WatchId, stream);
+                break;
+            case Command.MutateWatch variant_value:
+                stream.WriteInt(4);
                 FfiConverterTypeWatchMutation.INSTANCE.Write(variant_value.Mutation, stream);
                 break;
             case Command.UpdateCredentials variant_value:
-                stream.WriteInt(2);
+                stream.WriteInt(5);
                 FfiConverterTypeCredentialUpdate.INSTANCE.Write(variant_value.Update, stream);
                 break;
             case Command.CreateOperationPlan variant_value:
-                stream.WriteInt(3);
+                stream.WriteInt(6);
                 FfiConverterString.INSTANCE.Write(variant_value.ConnectionId, stream);
                 FfiConverterString.INSTANCE.Write(variant_value.Proposal, stream);
                 FfiConverterString.INSTANCE.Write(variant_value.Rationale, stream);
                 break;
             case Command.ApproveOperation variant_value:
-                stream.WriteInt(4);
+                stream.WriteInt(7);
                 FfiConverterString.INSTANCE.Write(variant_value.PlanId, stream);
                 FfiConverterString.INSTANCE.Write(variant_value.PlanHash, stream);
                 break;
             case Command.DeleteAgentTask variant_value:
-                stream.WriteInt(5);
+                stream.WriteInt(8);
                 FfiConverterString.INSTANCE.Write(variant_value.TaskId, stream);
                 break;
             case Command.DeleteAllAgentTasks variant_value:
-                stream.WriteInt(6);
+                stream.WriteInt(9);
                 break;
             case Command.ConfigureModel variant_value:
-                stream.WriteInt(7);
+                stream.WriteInt(10);
                 FfiConverterTypeModelConfiguration.INSTANCE.Write(variant_value.Configuration, stream);
                 break;
             case Command.SaveSettings variant_value:
-                stream.WriteInt(8);
+                stream.WriteInt(11);
                 FfiConverterTypeSettingsRecord.INSTANCE.Write(variant_value.Settings, stream);
                 break;
             case Command.SaveSessions variant_value:
-                stream.WriteInt(9);
+                stream.WriteInt(12);
                 FfiConverterTypeSessionStateRecord.INSTANCE.Write(variant_value.State, stream);
                 break;
             case Command.SaveConnections variant_value:
-                stream.WriteInt(10);
+                stream.WriteInt(13);
                 FfiConverterSequenceTypeConnectionRecord.INSTANCE.Write(variant_value.Connections, stream);
                 break;
             case Command.Chat variant_value:
-                stream.WriteInt(11);
+                stream.WriteInt(14);
                 FfiConverterTypeChatRequest.INSTANCE.Write(variant_value.Request, stream);
                 break;
             case Command.ReadDevice variant_value:
-                stream.WriteInt(12);
+                stream.WriteInt(15);
                 FfiConverterString.INSTANCE.Write(variant_value.Target, stream);
                 FfiConverterSequenceString.INSTANCE.Write(variant_value.Commands, stream);
                 FfiConverterUInt32.INSTANCE.Write(variant_value.TimeoutSeconds, stream);
                 break;
             case Command.ExecuteApproved variant_value:
-                stream.WriteInt(13);
+                stream.WriteInt(16);
                 FfiConverterString.INSTANCE.Write(variant_value.PlanId, stream);
                 FfiConverterString.INSTANCE.Write(variant_value.PlanHash, stream);
                 break;
             case Command.Contract variant_value:
-                stream.WriteInt(14);
+                stream.WriteInt(17);
                 FfiConverterString.INSTANCE.Write(variant_value.FixtureJson, stream);
                 break;
             default:
@@ -6797,6 +6757,7 @@ internal enum TaskEventKind: int {
     OperationPlan,
     OperationExecution,
     WatchChanged,
+    WatchRun,
     CliRequest,
     CoreStream,
     CoreResponse,
@@ -6849,36 +6810,37 @@ class FfiConverterTypeTaskEventKind: FfiConverterRustBuffer<TaskEventKind> {
             case 12: return TaskEventKind.OperationPlan;
             case 13: return TaskEventKind.OperationExecution;
             case 14: return TaskEventKind.WatchChanged;
-            case 15: return TaskEventKind.CliRequest;
-            case 16: return TaskEventKind.CoreStream;
-            case 17: return TaskEventKind.CoreResponse;
-            case 18: return TaskEventKind.AgentEvent;
-            case 19: return TaskEventKind.FastRoute;
-            case 20: return TaskEventKind.FastRouteResult;
-            case 21: return TaskEventKind.InvalidDebugRecord;
-            case 22: return TaskEventKind.DeterministicReply;
-            case 23: return TaskEventKind.ReferenceContext;
-            case 24: return TaskEventKind.ReferenceContextCompaction;
-            case 25: return TaskEventKind.WorkerFallback;
-            case 26: return TaskEventKind.ToolResponse;
-            case 27: return TaskEventKind.AgentQuery;
-            case 28: return TaskEventKind.LlmRequest;
-            case 29: return TaskEventKind.LlmResponse;
-            case 30: return TaskEventKind.RagTranslationRequest;
-            case 31: return TaskEventKind.RagTranslationResponse;
-            case 32: return TaskEventKind.LlmContextRequest;
-            case 33: return TaskEventKind.InterfaceStateRequest;
-            case 34: return TaskEventKind.InterfaceGraphState;
-            case 35: return TaskEventKind.RouterStateRequest;
-            case 36: return TaskEventKind.RouterGraphState;
-            case 37: return TaskEventKind.AttachmentRoute;
-            case 38: return TaskEventKind.AttachmentTransfer;
-            case 39: return TaskEventKind.RouterCanonicalizationRequest;
-            case 40: return TaskEventKind.RouterCanonicalizationResponse;
-            case 41: return TaskEventKind.InterfaceCanonicalizationRequest;
-            case 42: return TaskEventKind.InterfaceCanonicalizationResponse;
-            case 43: return TaskEventKind.ArpCanonicalizationRequest;
-            case 44: return TaskEventKind.ArpCanonicalizationResponse;
+            case 15: return TaskEventKind.WatchRun;
+            case 16: return TaskEventKind.CliRequest;
+            case 17: return TaskEventKind.CoreStream;
+            case 18: return TaskEventKind.CoreResponse;
+            case 19: return TaskEventKind.AgentEvent;
+            case 20: return TaskEventKind.FastRoute;
+            case 21: return TaskEventKind.FastRouteResult;
+            case 22: return TaskEventKind.InvalidDebugRecord;
+            case 23: return TaskEventKind.DeterministicReply;
+            case 24: return TaskEventKind.ReferenceContext;
+            case 25: return TaskEventKind.ReferenceContextCompaction;
+            case 26: return TaskEventKind.WorkerFallback;
+            case 27: return TaskEventKind.ToolResponse;
+            case 28: return TaskEventKind.AgentQuery;
+            case 29: return TaskEventKind.LlmRequest;
+            case 30: return TaskEventKind.LlmResponse;
+            case 31: return TaskEventKind.RagTranslationRequest;
+            case 32: return TaskEventKind.RagTranslationResponse;
+            case 33: return TaskEventKind.LlmContextRequest;
+            case 34: return TaskEventKind.InterfaceStateRequest;
+            case 35: return TaskEventKind.InterfaceGraphState;
+            case 36: return TaskEventKind.RouterStateRequest;
+            case 37: return TaskEventKind.RouterGraphState;
+            case 38: return TaskEventKind.AttachmentRoute;
+            case 39: return TaskEventKind.AttachmentTransfer;
+            case 40: return TaskEventKind.RouterCanonicalizationRequest;
+            case 41: return TaskEventKind.RouterCanonicalizationResponse;
+            case 42: return TaskEventKind.InterfaceCanonicalizationRequest;
+            case 43: return TaskEventKind.InterfaceCanonicalizationResponse;
+            case 44: return TaskEventKind.ArpCanonicalizationRequest;
+            case 45: return TaskEventKind.ArpCanonicalizationResponse;
             default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeTaskEventKind.Read()", value));
         }
     }
@@ -6903,36 +6865,37 @@ class FfiConverterTypeTaskEventKind: FfiConverterRustBuffer<TaskEventKind> {
             case TaskEventKind.OperationPlan: stream.WriteInt(12); break;
             case TaskEventKind.OperationExecution: stream.WriteInt(13); break;
             case TaskEventKind.WatchChanged: stream.WriteInt(14); break;
-            case TaskEventKind.CliRequest: stream.WriteInt(15); break;
-            case TaskEventKind.CoreStream: stream.WriteInt(16); break;
-            case TaskEventKind.CoreResponse: stream.WriteInt(17); break;
-            case TaskEventKind.AgentEvent: stream.WriteInt(18); break;
-            case TaskEventKind.FastRoute: stream.WriteInt(19); break;
-            case TaskEventKind.FastRouteResult: stream.WriteInt(20); break;
-            case TaskEventKind.InvalidDebugRecord: stream.WriteInt(21); break;
-            case TaskEventKind.DeterministicReply: stream.WriteInt(22); break;
-            case TaskEventKind.ReferenceContext: stream.WriteInt(23); break;
-            case TaskEventKind.ReferenceContextCompaction: stream.WriteInt(24); break;
-            case TaskEventKind.WorkerFallback: stream.WriteInt(25); break;
-            case TaskEventKind.ToolResponse: stream.WriteInt(26); break;
-            case TaskEventKind.AgentQuery: stream.WriteInt(27); break;
-            case TaskEventKind.LlmRequest: stream.WriteInt(28); break;
-            case TaskEventKind.LlmResponse: stream.WriteInt(29); break;
-            case TaskEventKind.RagTranslationRequest: stream.WriteInt(30); break;
-            case TaskEventKind.RagTranslationResponse: stream.WriteInt(31); break;
-            case TaskEventKind.LlmContextRequest: stream.WriteInt(32); break;
-            case TaskEventKind.InterfaceStateRequest: stream.WriteInt(33); break;
-            case TaskEventKind.InterfaceGraphState: stream.WriteInt(34); break;
-            case TaskEventKind.RouterStateRequest: stream.WriteInt(35); break;
-            case TaskEventKind.RouterGraphState: stream.WriteInt(36); break;
-            case TaskEventKind.AttachmentRoute: stream.WriteInt(37); break;
-            case TaskEventKind.AttachmentTransfer: stream.WriteInt(38); break;
-            case TaskEventKind.RouterCanonicalizationRequest: stream.WriteInt(39); break;
-            case TaskEventKind.RouterCanonicalizationResponse: stream.WriteInt(40); break;
-            case TaskEventKind.InterfaceCanonicalizationRequest: stream.WriteInt(41); break;
-            case TaskEventKind.InterfaceCanonicalizationResponse: stream.WriteInt(42); break;
-            case TaskEventKind.ArpCanonicalizationRequest: stream.WriteInt(43); break;
-            case TaskEventKind.ArpCanonicalizationResponse: stream.WriteInt(44); break;
+            case TaskEventKind.WatchRun: stream.WriteInt(15); break;
+            case TaskEventKind.CliRequest: stream.WriteInt(16); break;
+            case TaskEventKind.CoreStream: stream.WriteInt(17); break;
+            case TaskEventKind.CoreResponse: stream.WriteInt(18); break;
+            case TaskEventKind.AgentEvent: stream.WriteInt(19); break;
+            case TaskEventKind.FastRoute: stream.WriteInt(20); break;
+            case TaskEventKind.FastRouteResult: stream.WriteInt(21); break;
+            case TaskEventKind.InvalidDebugRecord: stream.WriteInt(22); break;
+            case TaskEventKind.DeterministicReply: stream.WriteInt(23); break;
+            case TaskEventKind.ReferenceContext: stream.WriteInt(24); break;
+            case TaskEventKind.ReferenceContextCompaction: stream.WriteInt(25); break;
+            case TaskEventKind.WorkerFallback: stream.WriteInt(26); break;
+            case TaskEventKind.ToolResponse: stream.WriteInt(27); break;
+            case TaskEventKind.AgentQuery: stream.WriteInt(28); break;
+            case TaskEventKind.LlmRequest: stream.WriteInt(29); break;
+            case TaskEventKind.LlmResponse: stream.WriteInt(30); break;
+            case TaskEventKind.RagTranslationRequest: stream.WriteInt(31); break;
+            case TaskEventKind.RagTranslationResponse: stream.WriteInt(32); break;
+            case TaskEventKind.LlmContextRequest: stream.WriteInt(33); break;
+            case TaskEventKind.InterfaceStateRequest: stream.WriteInt(34); break;
+            case TaskEventKind.InterfaceGraphState: stream.WriteInt(35); break;
+            case TaskEventKind.RouterStateRequest: stream.WriteInt(36); break;
+            case TaskEventKind.RouterGraphState: stream.WriteInt(37); break;
+            case TaskEventKind.AttachmentRoute: stream.WriteInt(38); break;
+            case TaskEventKind.AttachmentTransfer: stream.WriteInt(39); break;
+            case TaskEventKind.RouterCanonicalizationRequest: stream.WriteInt(40); break;
+            case TaskEventKind.RouterCanonicalizationResponse: stream.WriteInt(41); break;
+            case TaskEventKind.InterfaceCanonicalizationRequest: stream.WriteInt(42); break;
+            case TaskEventKind.InterfaceCanonicalizationResponse: stream.WriteInt(43); break;
+            case TaskEventKind.ArpCanonicalizationRequest: stream.WriteInt(44); break;
+            case TaskEventKind.ArpCanonicalizationResponse: stream.WriteInt(45); break;
             default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeTaskEventKind.Write()", value));
         }
     }
@@ -6945,6 +6908,10 @@ class FfiConverterTypeTaskEventKind: FfiConverterRustBuffer<TaskEventKind> {
 
 
 internal record TaskEventPayload {
+
+    public record WatchRun (
+        WatchRunResult Result
+    ) : TaskEventPayload {}
 
     public record WatchChange (
         WatchChangeRecord Change
@@ -6999,44 +6966,48 @@ class FfiConverterTypeTaskEventPayload : FfiConverterRustBuffer<TaskEventPayload
         var value = stream.ReadInt();
         switch (value) {
             case 1:
+                return new TaskEventPayload.WatchRun(
+                    FfiConverterTypeWatchRunResult.INSTANCE.Read(stream)
+                );
+            case 2:
                 return new TaskEventPayload.WatchChange(
                     FfiConverterTypeWatchChangeRecord.INSTANCE.Read(stream)
                 );
-            case 2:
+            case 3:
                 return new TaskEventPayload.Lifecycle(
                     FfiConverterString.INSTANCE.Read(stream)
                 );
-            case 3:
+            case 4:
                 return new TaskEventPayload.Stream(
                     FfiConverterString.INSTANCE.Read(stream),
                     FfiConverterBoolean.INSTANCE.Read(stream)
                 );
-            case 4:
+            case 5:
                 return new TaskEventPayload.LockWait(
                     FfiConverterTypeDeviceLockWait.INSTANCE.Read(stream)
                 );
-            case 5:
+            case 6:
                 return new TaskEventPayload.Progress(
                     FfiConverterTypeAgentProgress.INSTANCE.Read(stream)
                 );
-            case 6:
+            case 7:
                 return new TaskEventPayload.Diagnostic(
                     FfiConverterTypeDiagnosticRecord.INSTANCE.Read(stream)
                 );
-            case 7:
+            case 8:
                 return new TaskEventPayload.Approval(
                     FfiConverterTypeApprovalRequest.INSTANCE.Read(stream)
                 );
-            case 8:
+            case 9:
                 return new TaskEventPayload.OperationExecution(
                     FfiConverterTypeOperationExecutionRecord.INSTANCE.Read(stream)
                 );
-            case 9:
+            case 10:
                 return new TaskEventPayload.Response(
                     FfiConverterInt32.INSTANCE.Read(stream),
                     FfiConverterString.INSTANCE.Read(stream)
                 );
-            case 10:
+            case 11:
                 return new TaskEventPayload.Data(
                     FfiConverterTypeStructuredValue.INSTANCE.Read(stream)
                 );
@@ -7047,6 +7018,9 @@ class FfiConverterTypeTaskEventPayload : FfiConverterRustBuffer<TaskEventPayload
 
     public override int AllocationSize(TaskEventPayload value) {
         switch (value) {
+            case TaskEventPayload.WatchRun variant_value:
+                return 4
+                    + FfiConverterTypeWatchRunResult.INSTANCE.AllocationSize(variant_value.Result);
             case TaskEventPayload.WatchChange variant_value:
                 return 4
                     + FfiConverterTypeWatchChangeRecord.INSTANCE.AllocationSize(variant_value.Change);
@@ -7086,46 +7060,50 @@ class FfiConverterTypeTaskEventPayload : FfiConverterRustBuffer<TaskEventPayload
 
     public override void Write(TaskEventPayload value, BigEndianStream stream) {
         switch (value) {
-            case TaskEventPayload.WatchChange variant_value:
+            case TaskEventPayload.WatchRun variant_value:
                 stream.WriteInt(1);
+                FfiConverterTypeWatchRunResult.INSTANCE.Write(variant_value.Result, stream);
+                break;
+            case TaskEventPayload.WatchChange variant_value:
+                stream.WriteInt(2);
                 FfiConverterTypeWatchChangeRecord.INSTANCE.Write(variant_value.Change, stream);
                 break;
             case TaskEventPayload.Lifecycle variant_value:
-                stream.WriteInt(2);
+                stream.WriteInt(3);
                 FfiConverterString.INSTANCE.Write(variant_value.Text, stream);
                 break;
             case TaskEventPayload.Stream variant_value:
-                stream.WriteInt(3);
+                stream.WriteInt(4);
                 FfiConverterString.INSTANCE.Write(variant_value.Text, stream);
                 FfiConverterBoolean.INSTANCE.Write(variant_value.Done, stream);
                 break;
             case TaskEventPayload.LockWait variant_value:
-                stream.WriteInt(4);
+                stream.WriteInt(5);
                 FfiConverterTypeDeviceLockWait.INSTANCE.Write(variant_value.Wait, stream);
                 break;
             case TaskEventPayload.Progress variant_value:
-                stream.WriteInt(5);
+                stream.WriteInt(6);
                 FfiConverterTypeAgentProgress.INSTANCE.Write(variant_value.ProgressValue, stream);
                 break;
             case TaskEventPayload.Diagnostic variant_value:
-                stream.WriteInt(6);
+                stream.WriteInt(7);
                 FfiConverterTypeDiagnosticRecord.INSTANCE.Write(variant_value.Record, stream);
                 break;
             case TaskEventPayload.Approval variant_value:
-                stream.WriteInt(7);
+                stream.WriteInt(8);
                 FfiConverterTypeApprovalRequest.INSTANCE.Write(variant_value.Request, stream);
                 break;
             case TaskEventPayload.OperationExecution variant_value:
-                stream.WriteInt(8);
+                stream.WriteInt(9);
                 FfiConverterTypeOperationExecutionRecord.INSTANCE.Write(variant_value.Result, stream);
                 break;
             case TaskEventPayload.Response variant_value:
-                stream.WriteInt(9);
+                stream.WriteInt(10);
                 FfiConverterInt32.INSTANCE.Write(variant_value.Status, stream);
                 FfiConverterString.INSTANCE.Write(variant_value.Text, stream);
                 break;
             case TaskEventPayload.Data variant_value:
-                stream.WriteInt(10);
+                stream.WriteInt(11);
                 FfiConverterTypeStructuredValue.INSTANCE.Write(variant_value.Value, stream);
                 break;
             default:
@@ -7417,6 +7395,48 @@ class FfiConverterTypeWatchResource: FfiConverterRustBuffer<WatchResource> {
 
 
 
+internal enum WatchRunOutcome: int {
+    Completed,
+    Failed,
+    Cancelled,
+    Skipped
+}
+
+class FfiConverterTypeWatchRunOutcome: FfiConverterRustBuffer<WatchRunOutcome> {
+    public static FfiConverterTypeWatchRunOutcome INSTANCE = new FfiConverterTypeWatchRunOutcome();
+
+    public override WatchRunOutcome Read(BigEndianStream stream) {
+        var value = stream.ReadInt();
+        switch (value) {
+            case 1: return WatchRunOutcome.Completed;
+            case 2: return WatchRunOutcome.Failed;
+            case 3: return WatchRunOutcome.Cancelled;
+            case 4: return WatchRunOutcome.Skipped;
+            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeWatchRunOutcome.Read()", value));
+        }
+    }
+
+    public override int AllocationSize(WatchRunOutcome value) {
+        return 4;
+    }
+
+    public override void Write(WatchRunOutcome value, BigEndianStream stream) {
+        switch (value) {
+            case WatchRunOutcome.Completed: stream.WriteInt(1); break;
+            case WatchRunOutcome.Failed: stream.WriteInt(2); break;
+            case WatchRunOutcome.Cancelled: stream.WriteInt(3); break;
+            case WatchRunOutcome.Skipped: stream.WriteInt(4); break;
+            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeWatchRunOutcome.Write()", value));
+        }
+    }
+}
+
+
+
+
+
+
+
 internal enum WatchStatus: int {
     Enabled,
     Disabled
@@ -7653,105 +7673,6 @@ class FfiConverterTypeEventListener: FfiConverter<EventListener, ulong> {
     }
 
     public override void Write(EventListener value, BigEndianStream stream) {
-        stream.WriteULong(Lower(value));
-    }
-}
-
-
-
-internal interface LegacyListener {
-    void Event(string @kind, string @text, bool @done);
-}
-
-class UniffiCallbackInterfaceLegacyListener {
-    static void Event(ulong @uniffiHandle,RustBuffer @kind,RustBuffer @text,sbyte @done,IntPtr @uniffiOutReturn,ref UniffiRustCallStatus _uniffi_out_err) {
-        var handle = @uniffiHandle;
-        try {
-            if (!FfiConverterTypeLegacyListener.INSTANCE.handleMap.TryGet(handle, out var uniffiObject)) {
-                throw new InternalException($"No callback in handlemap '{handle}'");
-            }
-            uniffiObject.Event(
-                FfiConverterString.INSTANCE.Lift(@kind),
-                FfiConverterString.INSTANCE.Lift(@text),
-                FfiConverterBoolean.INSTANCE.Lift(@done));
-
-            _uniffi_out_err.code = UniffiCallbackResponseStatus.SUCCESS;
-        }
-        catch (System.Exception e){
-            _uniffi_out_err.code = UniffiCallbackResponseStatus.UNEXPECTED_ERROR;
-            try {
-                _uniffi_out_err.error_buf = FfiConverterString.INSTANCE.Lower(e.Message);
-            }
-            catch {
-            }
-        }
-    }
-
-    static void UniffiFree(ulong @handle) {
-        FfiConverterTypeLegacyListener.INSTANCE.handleMap.Remove(@handle);
-    }
-
-    static ulong UniffiClone(ulong @handle) {
-        try {
-            if (!FfiConverterTypeLegacyListener.INSTANCE.handleMap.TryGet(@handle, out var obj)) {
-                throw new InternalException($"No callback in handlemap '{@handle}'");
-            }
-            return FfiConverterTypeLegacyListener.INSTANCE.handleMap.Insert(obj);
-        } catch (System.Exception) {
-            return 0; // 0 is never a valid handle; ConcurrentHandleMap starts at 1
-        }
-    }
-    static _UniFFILib.UniffiCallbackInterfaceLegacyListenerMethod0 _m0 = new _UniFFILib.UniffiCallbackInterfaceLegacyListenerMethod0(Event);
-    static _UniFFILib.UniffiCallbackInterfaceFree _callback_interface_free = new _UniFFILib.UniffiCallbackInterfaceFree(UniffiFree);
-    static _UniFFILib.UniffiCallbackInterfaceClone _callback_interface_clone = new _UniFFILib.UniffiCallbackInterfaceClone(UniffiClone);
-
-    private static GCHandle? _vtablePin;
-
-    public static void Register() {
-        if (_vtablePin.HasValue) return;
-        _UniFFILib.UniffiVTableCallbackInterfaceLegacyListener _vtable = new _UniFFILib.UniffiVTableCallbackInterfaceLegacyListener {
-            @event = Marshal.GetFunctionPointerForDelegate(_m0),
-            @uniffiFree = Marshal.GetFunctionPointerForDelegate(_callback_interface_free),
-            @uniffiClone = Marshal.GetFunctionPointerForDelegate(_callback_interface_clone),
-        };
-
-        // Pin the vtable so the GC never moves it. The GCHandle is intentionally never freed —
-        // this pin must remain valid for the process lifetime.
-        _vtablePin = GCHandle.Alloc(_vtable, GCHandleType.Pinned);
-        _UniFFILib.uniffi_mikomai_bindings_fn_init_callback_vtable_legacylistener(_vtablePin.Value.AddrOfPinnedObject());
-    }
-}
-
-
-
-
-// The ffiConverter which transforms the Callbacks in to Handles to pass to Rust.
-class FfiConverterTypeLegacyListener: FfiConverter<LegacyListener, ulong> {
-    public static FfiConverterTypeLegacyListener INSTANCE = new FfiConverterTypeLegacyListener();
-
-    public ConcurrentHandleMap<LegacyListener> handleMap = new ConcurrentHandleMap<LegacyListener>();
-
-    public override ulong Lower(LegacyListener value) {
-        return handleMap.Insert(value);
-    }
-
-    public override LegacyListener Lift(ulong value) {
-        if (handleMap.TryGet(value, out var uniffiCallback)) {
-            return uniffiCallback;
-        } else {
-            throw new InternalException($"No callback in handlemap '{value}'");
-        }
-    }
-
-    public override LegacyListener Read(BigEndianStream stream) {
-        return Lift(stream.ReadULong());
-    }
-
-    public override int AllocationSize(LegacyListener value) {
-        return 8;
-    }
-
-    public override void Write(LegacyListener value, BigEndianStream stream) {
         stream.WriteULong(Lower(value));
     }
 }
@@ -8162,6 +8083,37 @@ class FfiConverterOptionalTypeWatchDefinition: FfiConverterRustBuffer<WatchDefin
 
 
 
+class FfiConverterOptionalTypeWatchRunRecord: FfiConverterRustBuffer<WatchRunRecord?> {
+    public static FfiConverterOptionalTypeWatchRunRecord INSTANCE = new FfiConverterOptionalTypeWatchRunRecord();
+
+    public override WatchRunRecord? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterTypeWatchRunRecord.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(WatchRunRecord? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterTypeWatchRunRecord.INSTANCE.AllocationSize((WatchRunRecord)value);
+        }
+    }
+
+    public override void Write(WatchRunRecord? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterTypeWatchRunRecord.INSTANCE.Write((WatchRunRecord)value, stream);
+        }
+    }
+}
+
+
+
+
 class FfiConverterOptionalTypeStructuredValue: FfiConverterRustBuffer<StructuredValue?> {
     public static FfiConverterOptionalTypeStructuredValue INSTANCE = new FfiConverterOptionalTypeStructuredValue();
 
@@ -8186,37 +8138,6 @@ class FfiConverterOptionalTypeStructuredValue: FfiConverterRustBuffer<Structured
         } else {
             stream.WriteByte(1);
             FfiConverterTypeStructuredValue.INSTANCE.Write((StructuredValue)value, stream);
-        }
-    }
-}
-
-
-
-
-class FfiConverterOptionalTypeLegacyListener: FfiConverterRustBuffer<LegacyListener?> {
-    public static FfiConverterOptionalTypeLegacyListener INSTANCE = new FfiConverterOptionalTypeLegacyListener();
-
-    public override LegacyListener? Read(BigEndianStream stream) {
-        if (stream.ReadByte() == 0) {
-            return null;
-        }
-        return FfiConverterTypeLegacyListener.INSTANCE.Read(stream);
-    }
-
-    public override int AllocationSize(LegacyListener? value) {
-        if (value == null) {
-            return 1;
-        } else {
-            return 1 + FfiConverterTypeLegacyListener.INSTANCE.AllocationSize((LegacyListener)value);
-        }
-    }
-
-    public override void Write(LegacyListener? value, BigEndianStream stream) {
-        if (value == null) {
-            stream.WriteByte(0);
-        } else {
-            stream.WriteByte(1);
-            FfiConverterTypeLegacyListener.INSTANCE.Write((LegacyListener)value, stream);
         }
     }
 }

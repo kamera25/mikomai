@@ -64,8 +64,8 @@ final class DesktopModel: ObservableObject {
     @Published var recentToolResults: [AgentToolResult] = []
     @Published var operationAuditText = ""
     @Published var selectedAgentTaskID: String?
-    var watchCallbackBox: WatchCallbackBox?
-    var watchCallbackContext: UnsafeMutableRawPointer?
+    var watchListener: WatchEventListener?
+    var watchRunning = false
     var pendingAgentTaskIDs: [UUID: String] = [:]
     var pendingSavedAgentTaskIDs: [UUID: String] = [:]
 
@@ -322,16 +322,5 @@ final class DesktopModel: ObservableObject {
             }
         } catch { return "エラー: \(error.localizedDescription)" }
     }
-
-    nonisolated static func callRust(_ call: () -> MikomaiResult) -> String { MikomaiFFIBridge.call(call).formattedOutput }
-
-    nonisolated static func consumeRust(_ response: MikomaiResult) -> String {
-        defer { mikomai_result_free(response) }
-        guard let message = response.message else { return "応答がありませんでした。" }
-        let text = String(cString: message)
-        return response.status == 0 ? text : "エラー: \(text)"
-    }
-
-
 
 }

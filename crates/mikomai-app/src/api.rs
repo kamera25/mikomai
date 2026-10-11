@@ -13,6 +13,11 @@ use tokio::sync::watch;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Command {
+    StartWatch,
+    StopWatch,
+    RunWatch {
+        watch_id: String,
+    },
     MutateWatch {
         mutation: crate::watch::WatchMutation,
     },
@@ -447,6 +452,11 @@ impl Engine {
         Ok(())
     }
     pub fn submit(self: &Arc<Self>, command: Command) -> Result<String, AppError> {
+        if let Command::RunWatch { watch_id } = &command {
+            uuid::Uuid::parse_str(watch_id).map_err(|_| {
+                AppError::new(crate::error::ErrorCode::InvalidInput, false, "invalid watch id")
+            })?;
+        }
         if let Command::MutateWatch { mutation } = &command {
             mutation.validate()?;
         }
@@ -531,12 +541,17 @@ impl Engine {
                     resume,
                 },
             );
+        // Reserve before callbacks: a queued listener may submit another control.
+        let model_reservation = matches!(&command, Command::ConfigureModel { .. })
+            .then(|| self.service.reserve_model_configuration());
+        let watch_reservation = matches!(
+            &command,
+            Command::StartWatch | Command::StopWatch | Command::MutateWatch { .. }
+        ).then(|| self.service.reserve_watch_control());
         if let Err(error) = self.event(&id, TaskEventKind::Queued, String::new()) {
             self.tasks.lock().unwrap().remove(&id);
             return Err(AppError::storage(error));
         }
-        let model_reservation = matches!(&command, Command::ConfigureModel { .. })
-            .then(|| self.service.reserve_model_configuration());
         let engine = self.clone();
         let task_id = id.clone();
         let context = TaskContext {
@@ -554,6 +569,13 @@ impl Engine {
                         Some(tokio::select! {
                             permit = reservation => permit.map_err(|_| "model configuration queue closed")?,
                             _ = model_cancel.changed() => return Err("cancelled".into()),
+                        })
+                    } else { None };
+                    let mut watch_cancel = receiver.clone();
+                    let _watch_permit = if let Some(reservation) = watch_reservation {
+                        Some(tokio::select! {
+                            permit = reservation => permit.map_err(|_| "watch control queue closed")?,
+                            _ = watch_cancel.changed() => return Err("cancelled".into()),
                         })
                     } else { None };
                     engine.run(&task_id, command, receiver.clone()).await
@@ -795,6 +817,30 @@ impl Engine {
                         result.payload.to_string(),
                     ))
                 }
+            }
+            Command::StartWatch => {
+                let context = TaskContext::current().ok_or("task context missing")?;
+                tokio::task::spawn_blocking(move || context.scope_sync(crate::watch::start))
+                    .await
+                    .map_err(|_| "watch start worker failed")??;
+                Ok((TaskEventKind::Completed, String::new()))
+            }
+            Command::StopWatch => {
+                permit.take();
+                crate::watch::stop(self).await?;
+                Ok((TaskEventKind::Completed, String::new()))
+            }
+            Command::RunWatch { watch_id } => {
+                permit.take();
+                let (result, _watch_guard) = crate::watch::run(watch_id, &cancel).await?;
+                let terminal = result.terminal_kind();
+                let text = result.display_text();
+                self.event_payload(
+                    id,
+                    TaskEventKind::WatchRun,
+                    TaskEventPayload::WatchRun { result },
+                )?;
+                Ok((terminal, text))
             }
             Command::MutateWatch { mutation } => {
                 let context = TaskContext::current().ok_or("task context missing")?;

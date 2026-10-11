@@ -8,8 +8,8 @@ struct WatchContractTests {
     @Test func typedProgramsMutationsAndCanonicalQueriesRoundTrip() async throws {
         let service = MikomaiService()
         let name = "監視契約-\(UUID().uuidString)"
-        #expect(service.legacyInvoke(op: "mikomai_watch_start", args: [], listener: nil).status == 0)
-        defer { _ = service.legacyInvoke(op: "mikomai_watch_stop", args: [], listener: nil) }
+        try await NativeWatches.start(service: service)
+        try await NativeWatches.start(service: service)
         var program = NativeWatches.cpuProgram(device: "router-a", interval: 60, threshold: 80, message: "CPU警告\n確認してください")
         if case var .condition(condition) = program.steps[1] {
             condition.thenActions.append(WatchNotificationAction(call: "notify", args: WatchNotificationArgs(message: "追加通知")))
@@ -24,6 +24,8 @@ struct WatchContractTests {
         #expect(try NativeWatches.load(service: service).first(where: { $0.id == id }) == created.definition)
         let disabled = try await NativeWatches.mutate(.setEnabled(id: id, enabled: false), service: service)
         #expect(disabled.definition?.status == .disabled)
+        let skipped = try await NativeWatches.run(id: id, service: service)
+        #expect(skipped.watchId == id && skipped.outcome == .skipped && skipped.record == nil)
         let updated = try await NativeWatches.mutate(.update(id: id, request: WatchUpdateRequest(name: name + "更新", ir: program)), service: service)
         #expect(updated.definition?.name == name + "更新")
         #expect(updated.definition?.status == .disabled)
@@ -36,10 +38,15 @@ struct WatchContractTests {
             _ = try service.submit(command: .mutateWatch(mutation: .delete(id: "invalid")))
             Issue.record("Invalid watch ID accepted")
         } catch let AppError.Failure(code, retryable, _) { #expect(code == .invalidInput && !retryable) }
+        do {
+            _ = try service.submit(command: .runWatch(watchId: "invalid"))
+            Issue.record("Invalid watch run ID accepted")
+        } catch let AppError.Failure(code, retryable, _) { #expect(code == .invalidInput && !retryable) }
         program.version = 2
         do {
             _ = try service.submit(command: .mutateWatch(mutation: .create(request: WatchCreateRequest(name: name, ir: program))))
             Issue.record("Invalid watch program accepted")
         } catch let AppError.Failure(code, retryable, _) { #expect(code == .invalidInput && !retryable) }
+        try await NativeWatches.stop(service: service)
     }
 }

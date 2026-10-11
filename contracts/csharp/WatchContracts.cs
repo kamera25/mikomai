@@ -5,7 +5,17 @@ using Mikomai.Bindings;
 
 static class WatchContracts {
     internal static void Run(MikomaiService service) {
-        if (service.LegacyInvoke("mikomai_watch_start", Array.Empty<string>(), null).Status != 0) throw new Exception("watch scheduler start failed");
+        Snapshot Complete(Command command) {
+            var id = service.Submit(command); var deadline = DateTime.UtcNow.AddSeconds(10);
+            while (true) {
+                var snapshot = service.TaskSnapshot(id);
+                if (snapshot.State == TaskState.Completed) return snapshot;
+                if (snapshot.State is TaskState.Failed or TaskState.Unknown or TaskState.Cancelled || DateTime.UtcNow > deadline) throw new Exception("watch control failed: " + snapshot.Result);
+                Thread.Sleep(5);
+            }
+        }
+        Complete(new Command.StartWatch());
+        Complete(new Command.StartWatch());
         try {
             var name = "監視契約-" + Guid.NewGuid();
             var program = new WatchProgram(1, new WatchSchedule("60s"), new WatchStep[] {
@@ -36,6 +46,8 @@ static class WatchContracts {
             var watch = Load().Single(w => w.Id == id);
             if (watch.Name != name || watch.Status != WatchStatus.Enabled || watch.History.Length != 0 || watch.Ir.Steps[1] is not WatchStep.Condition { Record.ThenActions.Length: 2 } || watch.Ir.Steps[0] is not WatchStep.Probe { Record.Args.Resource: WatchResource.Cpu }) throw new Exception("watch program roundtrip mismatch");
             if (Mutate(new WatchMutation.SetEnabled(id, false)).Definition?.Status != WatchStatus.Disabled) throw new Exception("watch disable mismatch");
+            var skipped = Complete(new Command.RunWatch(id)).Events.Select(e => e.Payload).OfType<TaskEventPayload.WatchRun>().Single().Result;
+            if (skipped.WatchId != id || skipped.Outcome != WatchRunOutcome.Skipped || skipped.Record != null) throw new Exception("disabled watch run mismatch");
             if (Mutate(new WatchMutation.Update(id, new WatchUpdateRequest(name + "更新", program))).Definition is not { Name: var updatedName, Status: WatchStatus.Disabled } || updatedName != name + "更新") throw new Exception("watch update mismatch");
             if (Mutate(new WatchMutation.SetEnabled(id, true)).Definition?.Status != WatchStatus.Enabled) throw new Exception("watch enable mismatch");
             var deleted = Mutate(new WatchMutation.Delete(id));
@@ -45,7 +57,7 @@ static class WatchContracts {
             try { service.Submit(new Command.MutateWatch(new WatchMutation.Create(new WatchCreateRequest(name, program with { Version = 2 })))); throw new Exception("invalid watch program accepted"); }
             catch (AppException.Failure e) when (e.code == ErrorCode.InvalidInput && !e.retryable) { }
         } finally {
-            if (service.LegacyInvoke("mikomai_watch_stop", Array.Empty<string>(), null).Status != 0) throw new Exception("watch scheduler stop failed");
+            Complete(new Command.StopWatch());
         }
     }
 }

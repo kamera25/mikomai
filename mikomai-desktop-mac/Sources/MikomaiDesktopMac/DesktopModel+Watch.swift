@@ -6,43 +6,42 @@ import MikomaiDesktopCore
 extension DesktopModel {
     // MARK: - Monitoring & Watch Lifecycle
 
-    func startWatchService() {
-        guard watchCallbackContext == nil else { refreshWatches(); return }
-        let box = WatchCallbackBox() { [weak self] data in
+    private func subscribeToWatches() {
+        guard watchListener == nil else { return }
+        let listener = WatchEventListener { [weak self] result in
             Task { @MainActor [weak self] in
-                guard let self, let value = try? JSONDecoder().decode(LegacyWatchNotice.self, from: data) else { return }
-                self.watchStatus = value.message
-                self.watchAlert = WatchAlert(message: value.message)
-                NSSound.beep()
+                guard let self else { return }
+                if let record = result.record {
+                    if !record.notifications.isEmpty {
+                        let message = record.notifications.map(\.message).joined(separator: "\n")
+                        self.watchStatus = message
+                        self.watchAlert = WatchAlert(message: message)
+                        NSSound.beep()
+                    } else if let error = record.error { self.watchStatus = error }
+                }
                 self.refreshWatches()
+                self.refreshAgentTasks()
             }
         }
-        let context = Unmanaged.passRetained(box).toOpaque()
-        let response = mikomai_watch_start(watchNotificationBridge, context)
-        defer { mikomai_result_free(response) }
-        if response.status == 0 {
-            watchCallbackBox = box
-            watchCallbackContext = context
-            if watchStatus == "監視サービス未起動" { watchStatus = "定期監視を実行中" }
-            refreshWatches()
-        } else {
-            Unmanaged<WatchCallbackBox>.fromOpaque(context).release()
-            watchStatus = response.message.map { String(cString: $0) } ?? "監視サービスを開始できませんでした"
-        }
-        refreshAgentTasks()
+        desktopService.subscribe(listener: listener)
+        watchListener = listener
     }
-
+    func startWatchService() {
+        guard !updatingWatches else { return }
+        subscribeToWatches()
+        updatingWatches = true
+        Task { @MainActor in
+            defer { updatingWatches = false }
+            do { try await NativeWatches.start(); watchRunning = true; watchStatus = "定期監視を実行中" }
+            catch { watchStatus = error.localizedDescription }
+            refreshWatches()
+        }
+    }
     func stopWatchService() {
-        guard let context = watchCallbackContext else { return }
-        let response = mikomai_watch_stop()
-        let succeeded = response.status == 0
-        let message = response.message.map { String(cString: $0) }
-        mikomai_result_free(response)
-        guard succeeded else { watchStatus = message ?? "監視サービスの停止に失敗しました"; return }
-        watchCallbackContext = nil
-        watchCallbackBox = nil
-        Unmanaged<WatchCallbackBox>.fromOpaque(context).release()
-        watchStatus = message ?? "監視サービスを停止しました"
+        Task { @MainActor in
+            do { try await NativeWatches.stop(); watchRunning = false; watchStatus = "監視サービスを停止しました" }
+            catch { watchStatus = error.localizedDescription }
+        }
     }
 
     func refreshWatches() {
@@ -52,10 +51,6 @@ extension DesktopModel {
 
     func createCPUWatch() {
         guard !updatingWatches else { return }
-        if watchCallbackContext == nil {
-            startWatchService()
-            guard watchCallbackContext != nil else { return }
-        }
         guard !watchDevice.isEmpty, let interval = Int(watchInterval), interval > 0,
               let threshold = Double(watchThreshold), (0...100).contains(threshold) else {
             watchStatus = "機器、正の監視間隔、0〜100のしきい値を指定してください"; return
@@ -75,6 +70,11 @@ extension DesktopModel {
         Task { @MainActor in
             defer { updatingWatches = false }
             do {
+                if !watchRunning {
+                    subscribeToWatches()
+                    try await NativeWatches.start()
+                    watchRunning = true
+                }
                 try await NativeWatches.mutate(mutation)
                 watchStatus = message
                 onSuccess()
@@ -102,9 +102,16 @@ extension DesktopModel {
     }
 
     func runWatch(_ watch: NativeWatch) {
-        let response = watch.id.withCString { mikomai_watch_run_now($0) }
-        watchStatus = Self.consumeRust(response)
-        refreshWatches()
+        guard !updatingWatches else { return }
+        updatingWatches = true
+        Task { @MainActor in
+            defer { updatingWatches = false }
+            do {
+                let result = try await NativeWatches.run(id: watch.id)
+                watchStatus = result.record?.error ?? (result.outcome == .skipped ? "監視を見送りました" : "監視を実行しました")
+            } catch { watchStatus = error.localizedDescription }
+            refreshWatches()
+        }
     }
 
     func deleteWatch(_ watch: NativeWatch) {

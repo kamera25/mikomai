@@ -43,6 +43,5 @@ struct AgentHistoryContractTests {
         #expect(try NativeAgentTasks.list(service: reader).isEmpty)
         #expect(try reader.taskSnapshot(taskId: deletion).state == .completed)
         #expect(try reader.taskSnapshot(taskId: all).state == .completed)
-        #expect(service.legacyInvoke(op: "mikomai_agent_task_list", args: [], listener: nil).status != 0)
     }
 }

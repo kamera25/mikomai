@@ -1,4 +1,4 @@
-//! Portable background scheduling and CPU watch evaluation.
+//! Watch schedule calculation and CPU evaluation.
 //!
 //! The host owns the Tokio runtime and supplies the device probe and
 //! notification adapters. This module persists watch definitions and run
@@ -11,13 +11,10 @@ use std::{
     future::Future,
     pin::Pin,
     sync::{Arc, Mutex},
-    time::Duration,
 };
-use tokio::{sync::watch, task::JoinHandle};
 use uuid::Uuid;
 
 const MAX_RUN_HISTORY: usize = 256;
-const DEFAULT_TICK: Duration = Duration::from_secs(1);
 
 pub type WatchFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -25,10 +22,6 @@ pub use mikomai_core::watch::*;
 
 pub trait WatchPrimitiveExecutor: Send + Sync {
     fn execute<'a>(&'a self, call: &'a CallStep) -> WatchFuture<'a, Result<Value, String>>;
-}
-
-pub trait WatchNotificationSink: Send + Sync {
-    fn notify(&self, notification: &WatchNotification) -> Result<(), String>;
 }
 
 #[derive(Default)]
@@ -142,19 +135,12 @@ impl PortableWatchService {
         &self,
         id: Uuid,
         executor: &dyn WatchPrimitiveExecutor,
-        sink: &dyn WatchNotificationSink,
     ) -> Result<Option<WatchRunRecord>, String> {
-        self.run_one(id, executor, sink).await
+        self.run_one(id, executor).await
     }
 
-    /// Evaluate due watches at an injected time. Calling once at an initial
-    /// fake time arms each schedule; advancing the time makes it due.
-    pub async fn run_due_at(
-        &self,
-        now: DateTime<Utc>,
-        executor: &dyn WatchPrimitiveExecutor,
-        sink: &dyn WatchNotificationSink,
-    ) -> Result<Vec<WatchRunRecord>, String> {
+    /// Arm and advance due times; the application submits each run as a task.
+    pub fn due_at(&self, now: DateTime<Utc>) -> Result<Vec<Uuid>, String> {
         let due = {
             let mut store = self.lock()?;
             let enabled = store
@@ -182,48 +168,7 @@ impl PortableWatchService {
             due
         };
 
-        let mut records = Vec::with_capacity(due.len());
-        for id in due {
-            if let Some(record) = self.run_one(id, executor, sink).await? {
-                records.push(record);
-            }
-        }
-        Ok(records)
-    }
-
-    /// Start periodic due checks on the host's current Tokio runtime.
-    pub fn start(
-        self: Arc<Self>,
-        executor: Arc<dyn WatchPrimitiveExecutor>,
-        sink: Arc<dyn WatchNotificationSink>,
-        poll_interval: Duration,
-    ) -> Result<WatchSchedulerHandle, String> {
-        if tokio::runtime::Handle::try_current().is_err() {
-            return Err("Watch scheduler must be started on the shared Tokio runtime".into());
-        }
-        if poll_interval.is_zero() {
-            return Err("Watch scheduler poll interval must be positive".into());
-        }
-        let (stop_tx, mut stop_rx) = watch::channel(false);
-        let join = tokio::spawn(async move {
-            let mut interval = tokio::time::interval(poll_interval.max(DEFAULT_TICK));
-            loop {
-                tokio::select! {
-                    _ = interval.tick() => {
-                        let _ = self.run_due_at(Utc::now(), executor.as_ref(), sink.as_ref()).await;
-                    }
-                    changed = stop_rx.changed() => {
-                        if changed.is_err() || *stop_rx.borrow() {
-                            break;
-                        }
-                    }
-                }
-            }
-        });
-        Ok(WatchSchedulerHandle {
-            stop: stop_tx,
-            join: Some(join),
-        })
+        Ok(due)
     }
 
     fn set_status(&self, id: Uuid, status: WatchStatus) -> Result<WatchDefinition, String> {
@@ -242,7 +187,6 @@ impl PortableWatchService {
         &self,
         id: Uuid,
         executor: &dyn WatchPrimitiveExecutor,
-        sink: &dyn WatchNotificationSink,
     ) -> Result<Option<WatchRunRecord>, String> {
         let watch = {
             let mut store = self.lock()?;
@@ -257,7 +201,7 @@ impl PortableWatchService {
 
         let started_at = Utc::now();
         let mut notifications = Vec::new();
-        let error = execute_watch(&watch, executor, sink, &mut notifications)
+        let error = execute_watch(&watch, executor, &mut notifications)
             .await
             .err();
         let completed_at = Utc::now();
@@ -304,28 +248,6 @@ impl PortableWatchService {
     }
 }
 
-pub struct WatchSchedulerHandle {
-    stop: watch::Sender<bool>,
-    join: Option<JoinHandle<()>>,
-}
-
-impl WatchSchedulerHandle {
-    pub async fn stop(mut self) -> Result<(), String> {
-        self.stop.send_replace(true);
-        if let Some(join) = self.join.take() {
-            join.await
-                .map_err(|error| format!("Watch scheduler failed to stop cleanly: {error}"))?;
-        }
-        Ok(())
-    }
-}
-
-impl Drop for WatchSchedulerHandle {
-    fn drop(&mut self) {
-        self.stop.send_replace(true);
-    }
-}
-
 fn next_boundary_after(now: DateTime<Utc>, seconds: u64) -> DateTime<Utc> {
     let interval = i64::try_from(seconds).unwrap_or(i64::MAX);
     let timestamp = now.timestamp();
@@ -341,7 +263,6 @@ fn next_boundary_after(now: DateTime<Utc>, seconds: u64) -> DateTime<Utc> {
 async fn execute_watch(
     watch: &WatchDefinition,
     executor: &dyn WatchPrimitiveExecutor,
-    sink: &dyn WatchNotificationSink,
     notifications: &mut Vec<WatchNotification>,
 ) -> Result<(), String> {
     let mut values = HashMap::new();
@@ -370,7 +291,6 @@ async fn execute_watch(
                             message: action.args.message.clone(),
                             emitted_at: Utc::now(),
                         };
-                        sink.notify(&notification)?;
                         notifications.push(notification);
                     }
                 }
@@ -438,17 +358,18 @@ mod tests {
         }
     }
 
-    #[derive(Default)]
-    struct FakeSink(Mutex<Vec<WatchNotification>>);
-
-    impl WatchNotificationSink for FakeSink {
-        fn notify(&self, notification: &WatchNotification) -> Result<(), String> {
-            self.0
-                .lock()
-                .map_err(|_| "fake sink lock poisoned".to_owned())?
-                .push(notification.clone());
-            Ok(())
+    async fn run_due(
+        service: &PortableWatchService,
+        now: DateTime<Utc>,
+        probe: &dyn WatchPrimitiveExecutor,
+    ) -> Vec<WatchRunRecord> {
+        let mut records = vec![];
+        for id in service.due_at(now).unwrap() {
+            if let Some(record) = service.run_now(id, probe).await.unwrap() {
+                records.push(record);
+            }
         }
+        records
     }
 
     #[derive(Clone, Default)]
@@ -508,30 +429,18 @@ mod tests {
         let service = store.service();
         let watch = service.create(request()).unwrap();
         let probe = FakeProbe(AtomicU64::new(90));
-        let sink = FakeSink::default();
         let start = Utc.with_ymd_and_hms(2026, 9, 30, 0, 0, 1).unwrap();
 
-        assert!(service
-            .run_due_at(start, &probe, &sink)
-            .await
-            .unwrap()
-            .is_empty());
-        let first = service
-            .run_due_at(start + chrono::Duration::seconds(60), &probe, &sink)
-            .await
-            .unwrap();
+        assert!(run_due(&service, start, &probe).await.is_empty());
+        let first = run_due(&service, start + chrono::Duration::seconds(60), &probe).await;
         assert_eq!(first.len(), 1);
         assert_eq!(first[0].notifications.len(), 1);
         assert_eq!(first[0].notifications[0].message, "CPU high");
 
         probe.0.store(50, Ordering::SeqCst);
-        let second = service
-            .run_due_at(start + chrono::Duration::seconds(120), &probe, &sink)
-            .await
-            .unwrap();
+        let second = run_due(&service, start + chrono::Duration::seconds(120), &probe).await;
         assert_eq!(second.len(), 1);
         assert!(second[0].notifications.is_empty());
-        assert_eq!(sink.0.lock().unwrap().len(), 1);
 
         let restored = store.service();
         let saved = restored.get(watch.id).unwrap();
@@ -556,9 +465,8 @@ mod tests {
         let store = TestStore::default();
         let service = store.service();
         let watch = service.create(request()).unwrap();
-        let sink = FakeSink::default();
         let failed = service
-            .run_now(watch.id, &FailingProbe, &sink)
+            .run_now(watch.id, &FailingProbe)
             .await
             .unwrap()
             .unwrap();
@@ -570,7 +478,7 @@ mod tests {
 
         service.disable(watch.id).unwrap();
         assert!(service
-            .run_now(watch.id, &FailingProbe, &sink)
+            .run_now(watch.id, &FailingProbe)
             .await
             .unwrap()
             .is_none());
@@ -594,7 +502,7 @@ mod tests {
             let service = store.service();
             let watch = service.create(request()).unwrap();
             let record = service
-                .run_now(watch.id, &InvalidProbe(value), &FakeSink::default())
+                .run_now(watch.id, &InvalidProbe(value))
                 .await
                 .unwrap()
                 .unwrap();
@@ -603,41 +511,6 @@ mod tests {
                 .as_deref()
                 .is_some_and(|error| error.contains("0..=100")));
         }
-    }
-
-    #[tokio::test]
-    async fn shared_runtime_scheduler_stops_without_later_polls() {
-        use std::sync::atomic::AtomicUsize;
-        struct CountingProbe(AtomicUsize);
-        impl WatchPrimitiveExecutor for CountingProbe {
-            fn execute<'a>(
-                &'a self,
-                _call: &'a CallStep,
-            ) -> WatchFuture<'a, Result<Value, String>> {
-                Box::pin(async move {
-                    self.0.fetch_add(1, Ordering::SeqCst);
-                    Ok(json!({"usage": 5.0}))
-                })
-            }
-        }
-
-        let store = TestStore::default();
-        let service = Arc::new(store.service());
-        let mut request = request();
-        request.ir.schedule.every = "1s".into();
-        service.create(request).unwrap();
-        let probe = Arc::new(CountingProbe(AtomicUsize::new(0)));
-        let sink = Arc::new(FakeSink::default());
-        let scheduler = service
-            .clone()
-            .start(probe.clone(), sink, Duration::from_millis(20))
-            .unwrap();
-        tokio::time::sleep(Duration::from_millis(2_200)).await;
-        assert!(probe.0.load(Ordering::SeqCst) > 0);
-        scheduler.stop().await.unwrap();
-        let stopped_count = probe.0.load(Ordering::SeqCst);
-        tokio::time::sleep(Duration::from_millis(1_100)).await;
-        assert_eq!(probe.0.load(Ordering::SeqCst), stopped_count);
     }
 
     #[test]
@@ -678,20 +551,15 @@ mod tests {
         assert_eq!(service.disable(watch.id).unwrap_err(), "store unavailable");
         assert_eq!(service.get(watch.id).unwrap().status, WatchStatus::Enabled);
         let probe = FakeProbe(AtomicU64::new(50));
-        let sink = FakeSink::default();
         assert_eq!(
-            service.run_now(watch.id, &probe, &sink).await.unwrap_err(),
+            service.run_now(watch.id, &probe).await.unwrap_err(),
             "store unavailable"
         );
         assert!(service.get(watch.id).unwrap().history.is_empty());
         assert!(saved.service().get(watch.id).unwrap().history.is_empty());
         failed.store(false, Ordering::SeqCst);
         // The failed save must release the run reservation so retry can poll.
-        assert!(service
-            .run_now(watch.id, &probe, &sink)
-            .await
-            .unwrap()
-            .is_some());
+        assert!(service.run_now(watch.id, &probe).await.unwrap().is_some());
         assert_eq!(saved.service().get(watch.id).unwrap().history.len(), 1);
         service.disable(watch.id).unwrap();
         assert_eq!(

@@ -1,9 +1,6 @@
 //! Legacy callback contracts and result ownership.
 use std::ffi::{c_char, CStr, CString};
 
-pub type MikomaiWatchNotificationCallback =
-    unsafe extern "C" fn(notification_json: *const c_char, context: *mut std::ffi::c_void);
-
 pub type MikomaiStreamCallback =
     unsafe extern "C" fn(chunk: *const c_char, is_done: i32, context: *mut std::ffi::c_void);
 pub type MikomaiToolCallback = unsafe extern "C" fn(

@@ -435,3 +435,37 @@ impl From<mikomai_app::watch::WatchChangeRecord> for WatchChangeRecord {
         }
     }
 }
+
+#[derive(uniffi::Enum, Clone)]
+pub enum WatchRunOutcome {
+    Completed,
+    Failed,
+    Cancelled,
+    Skipped,
+}
+impl From<mikomai_app::watch::WatchRunOutcome> for WatchRunOutcome {
+    fn from(v: mikomai_app::watch::WatchRunOutcome) -> Self {
+        use mikomai_app::watch::WatchRunOutcome as V;
+        match v {
+            V::Completed => Self::Completed,
+            V::Failed => Self::Failed,
+            V::Cancelled => Self::Cancelled,
+            V::Skipped => Self::Skipped,
+        }
+    }
+}
+#[derive(uniffi::Record, Clone)]
+pub struct WatchRunResult {
+    pub watch_id: String,
+    pub outcome: WatchRunOutcome,
+    pub record: Option<WatchRunRecord>,
+}
+impl From<mikomai_app::watch::WatchRunResult> for WatchRunResult {
+    fn from(v: mikomai_app::watch::WatchRunResult) -> Self {
+        Self {
+            watch_id: v.watch_id,
+            outcome: v.outcome.into(),
+            record: v.record.map(Into::into),
+        }
+    }
+}

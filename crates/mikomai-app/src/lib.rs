@@ -26,7 +26,7 @@ pub mod native_execution;
 pub mod native_features;
 mod operations;
 pub mod operation_result;
-pub mod owned_bridge;
+mod owned_bridge;
 mod runtime_support;
 pub mod scheduling;
 mod service;
@@ -36,7 +36,7 @@ pub use agent_chat::mikomai_agent_chat_streaming;
 pub use agent_executor::local_arp_state;
 pub use bridge::{
     mikomai_result_free, MikomaiPlanCallback, MikomaiResult, MikomaiStreamCallback,
-    MikomaiToolCallback, MikomaiWatchNotificationCallback,
+    MikomaiToolCallback,
 };
 pub use chat::{
     load_local_model, local_model_chat, local_model_chat_with_callback, mikomai_assistant_chat,
@@ -45,7 +45,6 @@ pub use chat::{
 pub use device::test_tcp_connection_core;
 use service::shared_service;
 pub use service::MikomaiService;
-pub use watch::{mikomai_watch_run_now, mikomai_watch_start, mikomai_watch_stop};
 
 #[cfg(test)]
 mod approval_boundary;

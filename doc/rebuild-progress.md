@@ -861,3 +861,68 @@ recordを利用する。手書きのNativeWatch Codable/IR decoderと設定作�
 - ログ: `/tmp/mikomai-watch-typed-*`。
 - **未完了**: 監視開始/停止/即時実行/通知の旧API、チャット旧API、CLI native query、
   内部エラー型、port/合成ルート、Windows共有ストア/配布/UI等。
+
+### 監視runtimeのタスク化・単独所有・外国語旧RPCの撤去（A1 / A3 / B1 / B2 / B3、部分実装）
+
+StartWatch / StopWatch / RunWatch Commandを追加した。アプリ層のdriverは時刻判定で
+得た監視IDごとにRunWatchをsubmitし、即時実行と同じTaskContext/キャンセル/保存/通知の
+経路を使う。WatchRunOutcome（完了・失敗・中止・見送り）とWatchRunResultを型付き
+TaskEventとして保存し、履歴と通知recordを外国語境界へ渡す。無効/同時実行中の監視は
+record=Noneで見送る。Snapshot.resultは表示テキストであり、実行結果JSONではない。
+
+監視probeはタスクcontextをspawn_blockingへ明示的に渡し、Rustのread-only get_stateを
+直接呼ぶ。CString・固定16KB buffer・C tool callbackの往復を削除した。
+アダプターはdue_atによる時刻判定と実行/履歴保存を担当し、旧schedulerと通知sinkを
+削除した。通知は正本とTaskEventへ保存された実行recordから表示し、保存前に外国語の
+callbackを呼ばない。driverのEngine/runtime参照と保存closureのService参照はWeakとする。
+
+正本DBごとのファイルleaseで、別Service/別プロセスの重複起動を拒否する。
+正本を初期化してからleaseを取得し、その後に定義を読むことで引き継ぎ時の古いcacheを
+避ける。停止は新規実行を止め、driverを終了し、進行中の監視をcancelしてその終了を待つ。
+実行guardは結果のjournal/callbackまで保持し、停止はterminal journalも確認してから
+所有権を解放する。probe終了後のterminal確認は5秒でエラーにし、保存障害で無期限に
+待たない。保存障害全般のD1対応を完了したものではない。
+
+開始・停止・定義変更はsubmit時にFIFO位置を予約する。Queued通知の再入で、先の開始
+より後の停止が先に走るケースを修正前に再現した。予約を通知より前に移し、共通の
+モデル設定laneにも適用した。修正後の再入試験では開始の後に停止が適用され、停止後の
+変更が拒否される。既存のモデル設定順序/キャンセル試験も合格した。
+
+Swiftは非同期の型付き開始/停止/即時実行を使い、1つのEventListenerがWatchRun record
+から通知と一覧/履歴更新を行う。生ポインタ通知、Unmanaged callback box、JSON decoder、
+Compatibility.swift、MikomaiFFIBridge.swift、未使用callRust/consumeRustを削除した。
+デスクトップの持続Rust handleはDesktopService.swiftへ移し、表示用型/observerを
+WatchPresentation.swiftへ整理した。停止/起動後のUI状態の手動操作と終了通知時の
+非同期処理完了は今回の検証対象外。
+
+監視の最後の3種の旧Rust入口とowned_bridgeケースを削除した。外国語のlegacy_invokeは
+監視以外の製品呼出が0件となったため、UniFFIのLegacyResult / LegacyListener / LegacySink /
+MikomaiService.legacy_invokeも削除した。旧履歴入口の拒否を確認していた負のSwift試験は、
+公開入口自体をなくしたので削除した。生成Swift/C#/headerを更新した。
+チャットで使用中のowned_bridgeは内部moduleとして残し、今後直接Rust APIへ移す。
+
+- **合格**: workspace全targets check。Rust251試験
+  （core152 / app93 / CLI6、app ignored9）。最終の再入修正後に全体を確認した。
+- **合格**: 本番のCommandと実ワーカープロセス境界を使う模擬機器試験。
+  CPU観測/通知成功、数値なしの失敗、中止、停止が中止結果/terminal保存を待つこと、
+  別Serviceで同一snapshotを読めること、定期実行が独立したjournal/通知を持つこと、
+  停止後に実行/通知が増えないこと、引き継ぎ後の正本履歴、無効監視の見送りを確認。
+  ワーカー要求がshowだけであることも確認。旧C callbackの監視試験はこの実経路へ置換。
+- **合格**: 監視アダプター6試験とlease試験1件。別ハンドル/子プロセスの取得拒否と
+  解放後の取得を確認。ignoredの子プロセスhelperは親試験から2回明示実行した。
+- **合格**: 最新ライブラリのSwiftアプリbuild、WatchContract/TaskContractの2試験。
+  C#監視実サービス契約と既存契約も合格。型付き開始/再開始/停止、無効監視の即時実行、
+  不正ID、共通fixtureの4種類のoutcomeと通知・日本語・nullable recordを確認。
+- 実Netmiko/実機CPU観測や画面の目視/クリックを実施したものではない。
+  leaseの実プロセス検証はmacOSであり、Windows共有DB/配布/CIの合格ではない。
+- 他Serviceは正本を読めるが、稼働中の所有Serviceへの設定変更の転送は未実装。
+  所有していないServiceでの起動/変更は拒否し、古い独立cacheによる上書きを避ける。
+  内部Stringエラーやdevice busy理由の全経路、task journal保存障害、port/合成ルートは
+  引き続き再構築対象。
+- **合格**: 最終の処理順修正後の必須F220実モデルJSONL453行を全行解析。
+  単一task ID・連続seq・llm_request/response・最終status0、Access/Trunkと
+  対応資料の出典、内部指示の露出なしを確認。監視経路は質問CLIでは通らず、
+  上記の変更別試験で確認した。Markdown fallbackの既存回答品質問題は未解決。
+- ログ: `/tmp/mikomai-watch-runtime-*`。
+- **未完了**: チャット内部の旧C/文字列呼出、CLI native query、内部エラー型、
+  port/合成ルート、Windows共有ストア/配布/UI、計画のその他の未完了項目。

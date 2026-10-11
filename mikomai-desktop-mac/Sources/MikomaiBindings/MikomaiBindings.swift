@@ -624,8 +624,6 @@ public protocol MikomaiServiceProtocol: AnyObject, Sendable {
 
     func cancel(taskId: String) throws
 
-    func legacyInvoke(op: String, args: [String], listener: LegacyListener?)  -> LegacyResult
-
     func query(query: Query) throws  -> QueryResponse
 
     func resume(taskId: String) throws
@@ -701,17 +699,6 @@ open func cancel(taskId: String)throws   {try rustCallWithError(FfiConverterType
         FfiConverterString.lower(taskId),$0
     )
 }
-}
-
-open func legacyInvoke(op: String, args: [String], listener: LegacyListener?) -> LegacyResult  {
-    return try!  FfiConverterTypeLegacyResult_lift(try! rustCall() {
-    uniffi_mikomai_bindings_fn_method_mikomaiservice_legacy_invoke(
-            self.uniffiCloneHandle(),
-        FfiConverterString.lower(op),
-        FfiConverterSequenceString.lower(args),
-        FfiConverterOptionCallbackInterfaceLegacyListener.lower(listener),$0
-    )
-})
 }
 
 open func query(query: Query)throws  -> QueryResponse  {
@@ -1859,60 +1846,6 @@ public func FfiConverterTypeHostNetworkObservation_lift(_ buf: RustBuffer) throw
 #endif
 public func FfiConverterTypeHostNetworkObservation_lower(_ value: HostNetworkObservation) -> RustBuffer {
     return FfiConverterTypeHostNetworkObservation.lower(value)
-}
-
-
-public struct LegacyResult: Equatable, Hashable {
-    public var status: Int32
-    public var text: String
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(status: Int32, text: String) {
-        self.status = status
-        self.text = text
-    }
-
-
-
-
-}
-
-#if compiler(>=6)
-extension LegacyResult: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeLegacyResult: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LegacyResult {
-        return
-            try LegacyResult(
-                status: FfiConverterInt32.read(from: &buf),
-                text: FfiConverterString.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: LegacyResult, into buf: inout [UInt8]) {
-        FfiConverterInt32.write(value.status, into: &buf)
-        FfiConverterString.write(value.text, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeLegacyResult_lift(_ buf: RustBuffer) throws -> LegacyResult {
-    return try FfiConverterTypeLegacyResult.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeLegacyResult_lower(_ value: LegacyResult) -> RustBuffer {
-    return FfiConverterTypeLegacyResult.lower(value)
 }
 
 
@@ -3784,6 +3717,64 @@ public func FfiConverterTypeWatchRunRecord_lower(_ value: WatchRunRecord) -> Rus
 }
 
 
+public struct WatchRunResult: Equatable, Hashable {
+    public var watchId: String
+    public var outcome: WatchRunOutcome
+    public var record: WatchRunRecord?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(watchId: String, outcome: WatchRunOutcome, record: WatchRunRecord?) {
+        self.watchId = watchId
+        self.outcome = outcome
+        self.record = record
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension WatchRunResult: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeWatchRunResult: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WatchRunResult {
+        return
+            try WatchRunResult(
+                watchId: FfiConverterString.read(from: &buf),
+                outcome: FfiConverterTypeWatchRunOutcome.read(from: &buf),
+                record: FfiConverterOptionTypeWatchRunRecord.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: WatchRunResult, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.watchId, into: &buf)
+        FfiConverterTypeWatchRunOutcome.write(value.outcome, into: &buf)
+        FfiConverterOptionTypeWatchRunRecord.write(value.record, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWatchRunResult_lift(_ buf: RustBuffer) throws -> WatchRunResult {
+    return try FfiConverterTypeWatchRunResult.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWatchRunResult_lower(_ value: WatchRunResult) -> RustBuffer {
+    return FfiConverterTypeWatchRunResult.lower(value)
+}
+
+
 public struct WatchSchedule: Equatable, Hashable {
     public var every: String
 
@@ -4492,6 +4483,10 @@ public func FfiConverterTypeChatRole_lower(_ value: ChatRole) -> RustBuffer {
 
 public enum Command: Equatable, Hashable {
 
+    case startWatch
+    case stopWatch
+    case runWatch(watchId: String
+    )
     case mutateWatch(mutation: WatchMutation
     )
     case updateCredentials(update: CredentialUpdate
@@ -4540,45 +4535,52 @@ public struct FfiConverterTypeCommand: FfiConverterRustBuffer {
         let variant: Int32 = try readInt(&buf)
         switch variant {
 
-        case 1: return .mutateWatch(mutation: try FfiConverterTypeWatchMutation.read(from: &buf)
+        case 1: return .startWatch
+
+        case 2: return .stopWatch
+
+        case 3: return .runWatch(watchId: try FfiConverterString.read(from: &buf)
         )
 
-        case 2: return .updateCredentials(update: try FfiConverterTypeCredentialUpdate.read(from: &buf)
+        case 4: return .mutateWatch(mutation: try FfiConverterTypeWatchMutation.read(from: &buf)
         )
 
-        case 3: return .createOperationPlan(connectionId: try FfiConverterString.read(from: &buf), proposal: try FfiConverterString.read(from: &buf), rationale: try FfiConverterString.read(from: &buf)
+        case 5: return .updateCredentials(update: try FfiConverterTypeCredentialUpdate.read(from: &buf)
         )
 
-        case 4: return .approveOperation(planId: try FfiConverterString.read(from: &buf), planHash: try FfiConverterString.read(from: &buf)
+        case 6: return .createOperationPlan(connectionId: try FfiConverterString.read(from: &buf), proposal: try FfiConverterString.read(from: &buf), rationale: try FfiConverterString.read(from: &buf)
         )
 
-        case 5: return .deleteAgentTask(taskId: try FfiConverterString.read(from: &buf)
+        case 7: return .approveOperation(planId: try FfiConverterString.read(from: &buf), planHash: try FfiConverterString.read(from: &buf)
         )
 
-        case 6: return .deleteAllAgentTasks
-
-        case 7: return .configureModel(configuration: try FfiConverterTypeModelConfiguration.read(from: &buf)
+        case 8: return .deleteAgentTask(taskId: try FfiConverterString.read(from: &buf)
         )
 
-        case 8: return .saveSettings(settings: try FfiConverterTypeSettingsRecord.read(from: &buf)
+        case 9: return .deleteAllAgentTasks
+
+        case 10: return .configureModel(configuration: try FfiConverterTypeModelConfiguration.read(from: &buf)
         )
 
-        case 9: return .saveSessions(state: try FfiConverterTypeSessionStateRecord.read(from: &buf)
+        case 11: return .saveSettings(settings: try FfiConverterTypeSettingsRecord.read(from: &buf)
         )
 
-        case 10: return .saveConnections(connections: try FfiConverterSequenceTypeConnectionRecord.read(from: &buf)
+        case 12: return .saveSessions(state: try FfiConverterTypeSessionStateRecord.read(from: &buf)
         )
 
-        case 11: return .chat(request: try FfiConverterTypeChatRequest.read(from: &buf)
+        case 13: return .saveConnections(connections: try FfiConverterSequenceTypeConnectionRecord.read(from: &buf)
         )
 
-        case 12: return .readDevice(target: try FfiConverterString.read(from: &buf), commands: try FfiConverterSequenceString.read(from: &buf), timeoutSeconds: try FfiConverterUInt32.read(from: &buf)
+        case 14: return .chat(request: try FfiConverterTypeChatRequest.read(from: &buf)
         )
 
-        case 13: return .executeApproved(planId: try FfiConverterString.read(from: &buf), planHash: try FfiConverterString.read(from: &buf)
+        case 15: return .readDevice(target: try FfiConverterString.read(from: &buf), commands: try FfiConverterSequenceString.read(from: &buf), timeoutSeconds: try FfiConverterUInt32.read(from: &buf)
         )
 
-        case 14: return .contract(fixtureJson: try FfiConverterString.read(from: &buf)
+        case 16: return .executeApproved(planId: try FfiConverterString.read(from: &buf), planHash: try FfiConverterString.read(from: &buf)
+        )
+
+        case 17: return .contract(fixtureJson: try FfiConverterString.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -4589,78 +4591,91 @@ public struct FfiConverterTypeCommand: FfiConverterRustBuffer {
         switch value {
 
 
-        case let .mutateWatch(mutation):
+        case .startWatch:
             writeInt(&buf, Int32(1))
+
+
+        case .stopWatch:
+            writeInt(&buf, Int32(2))
+
+
+        case let .runWatch(watchId):
+            writeInt(&buf, Int32(3))
+            FfiConverterString.write(watchId, into: &buf)
+
+
+        case let .mutateWatch(mutation):
+            writeInt(&buf, Int32(4))
             FfiConverterTypeWatchMutation.write(mutation, into: &buf)
 
 
         case let .updateCredentials(update):
-            writeInt(&buf, Int32(2))
+            writeInt(&buf, Int32(5))
             FfiConverterTypeCredentialUpdate.write(update, into: &buf)
 
 
         case let .createOperationPlan(connectionId,proposal,rationale):
-            writeInt(&buf, Int32(3))
+            writeInt(&buf, Int32(6))
             FfiConverterString.write(connectionId, into: &buf)
             FfiConverterString.write(proposal, into: &buf)
             FfiConverterString.write(rationale, into: &buf)
 
 
         case let .approveOperation(planId,planHash):
-            writeInt(&buf, Int32(4))
+            writeInt(&buf, Int32(7))
             FfiConverterString.write(planId, into: &buf)
             FfiConverterString.write(planHash, into: &buf)
 
 
         case let .deleteAgentTask(taskId):
-            writeInt(&buf, Int32(5))
+            writeInt(&buf, Int32(8))
             FfiConverterString.write(taskId, into: &buf)
 
 
         case .deleteAllAgentTasks:
-            writeInt(&buf, Int32(6))
+            writeInt(&buf, Int32(9))
 
 
         case let .configureModel(configuration):
-            writeInt(&buf, Int32(7))
+            writeInt(&buf, Int32(10))
             FfiConverterTypeModelConfiguration.write(configuration, into: &buf)
 
 
         case let .saveSettings(settings):
-            writeInt(&buf, Int32(8))
+            writeInt(&buf, Int32(11))
             FfiConverterTypeSettingsRecord.write(settings, into: &buf)
 
 
         case let .saveSessions(state):
-            writeInt(&buf, Int32(9))
+            writeInt(&buf, Int32(12))
             FfiConverterTypeSessionStateRecord.write(state, into: &buf)
 
 
         case let .saveConnections(connections):
-            writeInt(&buf, Int32(10))
+            writeInt(&buf, Int32(13))
             FfiConverterSequenceTypeConnectionRecord.write(connections, into: &buf)
 
 
         case let .chat(request):
-            writeInt(&buf, Int32(11))
+            writeInt(&buf, Int32(14))
             FfiConverterTypeChatRequest.write(request, into: &buf)
 
 
         case let .readDevice(target,commands,timeoutSeconds):
-            writeInt(&buf, Int32(12))
+            writeInt(&buf, Int32(15))
             FfiConverterString.write(target, into: &buf)
             FfiConverterSequenceString.write(commands, into: &buf)
             FfiConverterUInt32.write(timeoutSeconds, into: &buf)
 
 
         case let .executeApproved(planId,planHash):
-            writeInt(&buf, Int32(13))
+            writeInt(&buf, Int32(16))
             FfiConverterString.write(planId, into: &buf)
             FfiConverterString.write(planHash, into: &buf)
 
 
         case let .contract(fixtureJson):
-            writeInt(&buf, Int32(14))
+            writeInt(&buf, Int32(17))
             FfiConverterString.write(fixtureJson, into: &buf)
 
         }
@@ -6688,6 +6703,7 @@ public enum TaskEventKind: Equatable, Hashable {
     case operationPlan
     case operationExecution
     case watchChanged
+    case watchRun
     case cliRequest
     case coreStream
     case coreResponse
@@ -6767,65 +6783,67 @@ public struct FfiConverterTypeTaskEventKind: FfiConverterRustBuffer {
 
         case 14: return .watchChanged
 
-        case 15: return .cliRequest
+        case 15: return .watchRun
 
-        case 16: return .coreStream
+        case 16: return .cliRequest
 
-        case 17: return .coreResponse
+        case 17: return .coreStream
 
-        case 18: return .agentEvent
+        case 18: return .coreResponse
 
-        case 19: return .fastRoute
+        case 19: return .agentEvent
 
-        case 20: return .fastRouteResult
+        case 20: return .fastRoute
 
-        case 21: return .invalidDebugRecord
+        case 21: return .fastRouteResult
 
-        case 22: return .deterministicReply
+        case 22: return .invalidDebugRecord
 
-        case 23: return .referenceContext
+        case 23: return .deterministicReply
 
-        case 24: return .referenceContextCompaction
+        case 24: return .referenceContext
 
-        case 25: return .workerFallback
+        case 25: return .referenceContextCompaction
 
-        case 26: return .toolResponse
+        case 26: return .workerFallback
 
-        case 27: return .agentQuery
+        case 27: return .toolResponse
 
-        case 28: return .llmRequest
+        case 28: return .agentQuery
 
-        case 29: return .llmResponse
+        case 29: return .llmRequest
 
-        case 30: return .ragTranslationRequest
+        case 30: return .llmResponse
 
-        case 31: return .ragTranslationResponse
+        case 31: return .ragTranslationRequest
 
-        case 32: return .llmContextRequest
+        case 32: return .ragTranslationResponse
 
-        case 33: return .interfaceStateRequest
+        case 33: return .llmContextRequest
 
-        case 34: return .interfaceGraphState
+        case 34: return .interfaceStateRequest
 
-        case 35: return .routerStateRequest
+        case 35: return .interfaceGraphState
 
-        case 36: return .routerGraphState
+        case 36: return .routerStateRequest
 
-        case 37: return .attachmentRoute
+        case 37: return .routerGraphState
 
-        case 38: return .attachmentTransfer
+        case 38: return .attachmentRoute
 
-        case 39: return .routerCanonicalizationRequest
+        case 39: return .attachmentTransfer
 
-        case 40: return .routerCanonicalizationResponse
+        case 40: return .routerCanonicalizationRequest
 
-        case 41: return .interfaceCanonicalizationRequest
+        case 41: return .routerCanonicalizationResponse
 
-        case 42: return .interfaceCanonicalizationResponse
+        case 42: return .interfaceCanonicalizationRequest
 
-        case 43: return .arpCanonicalizationRequest
+        case 43: return .interfaceCanonicalizationResponse
 
-        case 44: return .arpCanonicalizationResponse
+        case 44: return .arpCanonicalizationRequest
+
+        case 45: return .arpCanonicalizationResponse
 
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -6891,124 +6909,128 @@ public struct FfiConverterTypeTaskEventKind: FfiConverterRustBuffer {
             writeInt(&buf, Int32(14))
 
 
-        case .cliRequest:
+        case .watchRun:
             writeInt(&buf, Int32(15))
 
 
-        case .coreStream:
+        case .cliRequest:
             writeInt(&buf, Int32(16))
 
 
-        case .coreResponse:
+        case .coreStream:
             writeInt(&buf, Int32(17))
 
 
-        case .agentEvent:
+        case .coreResponse:
             writeInt(&buf, Int32(18))
 
 
-        case .fastRoute:
+        case .agentEvent:
             writeInt(&buf, Int32(19))
 
 
-        case .fastRouteResult:
+        case .fastRoute:
             writeInt(&buf, Int32(20))
 
 
-        case .invalidDebugRecord:
+        case .fastRouteResult:
             writeInt(&buf, Int32(21))
 
 
-        case .deterministicReply:
+        case .invalidDebugRecord:
             writeInt(&buf, Int32(22))
 
 
-        case .referenceContext:
+        case .deterministicReply:
             writeInt(&buf, Int32(23))
 
 
-        case .referenceContextCompaction:
+        case .referenceContext:
             writeInt(&buf, Int32(24))
 
 
-        case .workerFallback:
+        case .referenceContextCompaction:
             writeInt(&buf, Int32(25))
 
 
-        case .toolResponse:
+        case .workerFallback:
             writeInt(&buf, Int32(26))
 
 
-        case .agentQuery:
+        case .toolResponse:
             writeInt(&buf, Int32(27))
 
 
-        case .llmRequest:
+        case .agentQuery:
             writeInt(&buf, Int32(28))
 
 
-        case .llmResponse:
+        case .llmRequest:
             writeInt(&buf, Int32(29))
 
 
-        case .ragTranslationRequest:
+        case .llmResponse:
             writeInt(&buf, Int32(30))
 
 
-        case .ragTranslationResponse:
+        case .ragTranslationRequest:
             writeInt(&buf, Int32(31))
 
 
-        case .llmContextRequest:
+        case .ragTranslationResponse:
             writeInt(&buf, Int32(32))
 
 
-        case .interfaceStateRequest:
+        case .llmContextRequest:
             writeInt(&buf, Int32(33))
 
 
-        case .interfaceGraphState:
+        case .interfaceStateRequest:
             writeInt(&buf, Int32(34))
 
 
-        case .routerStateRequest:
+        case .interfaceGraphState:
             writeInt(&buf, Int32(35))
 
 
-        case .routerGraphState:
+        case .routerStateRequest:
             writeInt(&buf, Int32(36))
 
 
-        case .attachmentRoute:
+        case .routerGraphState:
             writeInt(&buf, Int32(37))
 
 
-        case .attachmentTransfer:
+        case .attachmentRoute:
             writeInt(&buf, Int32(38))
 
 
-        case .routerCanonicalizationRequest:
+        case .attachmentTransfer:
             writeInt(&buf, Int32(39))
 
 
-        case .routerCanonicalizationResponse:
+        case .routerCanonicalizationRequest:
             writeInt(&buf, Int32(40))
 
 
-        case .interfaceCanonicalizationRequest:
+        case .routerCanonicalizationResponse:
             writeInt(&buf, Int32(41))
 
 
-        case .interfaceCanonicalizationResponse:
+        case .interfaceCanonicalizationRequest:
             writeInt(&buf, Int32(42))
 
 
-        case .arpCanonicalizationRequest:
+        case .interfaceCanonicalizationResponse:
             writeInt(&buf, Int32(43))
 
 
-        case .arpCanonicalizationResponse:
+        case .arpCanonicalizationRequest:
             writeInt(&buf, Int32(44))
+
+
+        case .arpCanonicalizationResponse:
+            writeInt(&buf, Int32(45))
 
         }
     }
@@ -7035,6 +7057,8 @@ public func FfiConverterTypeTaskEventKind_lower(_ value: TaskEventKind) -> RustB
 
 public enum TaskEventPayload: Equatable, Hashable {
 
+    case watchRun(result: WatchRunResult
+    )
     case watchChange(change: WatchChangeRecord
     )
     case lifecycle(text: String
@@ -7076,34 +7100,37 @@ public struct FfiConverterTypeTaskEventPayload: FfiConverterRustBuffer {
         let variant: Int32 = try readInt(&buf)
         switch variant {
 
-        case 1: return .watchChange(change: try FfiConverterTypeWatchChangeRecord.read(from: &buf)
+        case 1: return .watchRun(result: try FfiConverterTypeWatchRunResult.read(from: &buf)
         )
 
-        case 2: return .lifecycle(text: try FfiConverterString.read(from: &buf)
+        case 2: return .watchChange(change: try FfiConverterTypeWatchChangeRecord.read(from: &buf)
         )
 
-        case 3: return .stream(text: try FfiConverterString.read(from: &buf), done: try FfiConverterBool.read(from: &buf)
+        case 3: return .lifecycle(text: try FfiConverterString.read(from: &buf)
         )
 
-        case 4: return .lockWait(wait: try FfiConverterTypeDeviceLockWait.read(from: &buf)
+        case 4: return .stream(text: try FfiConverterString.read(from: &buf), done: try FfiConverterBool.read(from: &buf)
         )
 
-        case 5: return .progress(progress: try FfiConverterTypeAgentProgress.read(from: &buf)
+        case 5: return .lockWait(wait: try FfiConverterTypeDeviceLockWait.read(from: &buf)
         )
 
-        case 6: return .diagnostic(record: try FfiConverterTypeDiagnosticRecord.read(from: &buf)
+        case 6: return .progress(progress: try FfiConverterTypeAgentProgress.read(from: &buf)
         )
 
-        case 7: return .approval(request: try FfiConverterTypeApprovalRequest.read(from: &buf)
+        case 7: return .diagnostic(record: try FfiConverterTypeDiagnosticRecord.read(from: &buf)
         )
 
-        case 8: return .operationExecution(result: try FfiConverterTypeOperationExecutionRecord.read(from: &buf)
+        case 8: return .approval(request: try FfiConverterTypeApprovalRequest.read(from: &buf)
         )
 
-        case 9: return .response(status: try FfiConverterInt32.read(from: &buf), text: try FfiConverterString.read(from: &buf)
+        case 9: return .operationExecution(result: try FfiConverterTypeOperationExecutionRecord.read(from: &buf)
         )
 
-        case 10: return .data(value: try FfiConverterTypeStructuredValue.read(from: &buf)
+        case 10: return .response(status: try FfiConverterInt32.read(from: &buf), text: try FfiConverterString.read(from: &buf)
+        )
+
+        case 11: return .data(value: try FfiConverterTypeStructuredValue.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -7114,55 +7141,60 @@ public struct FfiConverterTypeTaskEventPayload: FfiConverterRustBuffer {
         switch value {
 
 
-        case let .watchChange(change):
+        case let .watchRun(result):
             writeInt(&buf, Int32(1))
+            FfiConverterTypeWatchRunResult.write(result, into: &buf)
+
+
+        case let .watchChange(change):
+            writeInt(&buf, Int32(2))
             FfiConverterTypeWatchChangeRecord.write(change, into: &buf)
 
 
         case let .lifecycle(text):
-            writeInt(&buf, Int32(2))
+            writeInt(&buf, Int32(3))
             FfiConverterString.write(text, into: &buf)
 
 
         case let .stream(text,done):
-            writeInt(&buf, Int32(3))
+            writeInt(&buf, Int32(4))
             FfiConverterString.write(text, into: &buf)
             FfiConverterBool.write(done, into: &buf)
 
 
         case let .lockWait(wait):
-            writeInt(&buf, Int32(4))
+            writeInt(&buf, Int32(5))
             FfiConverterTypeDeviceLockWait.write(wait, into: &buf)
 
 
         case let .progress(progress):
-            writeInt(&buf, Int32(5))
+            writeInt(&buf, Int32(6))
             FfiConverterTypeAgentProgress.write(progress, into: &buf)
 
 
         case let .diagnostic(record):
-            writeInt(&buf, Int32(6))
+            writeInt(&buf, Int32(7))
             FfiConverterTypeDiagnosticRecord.write(record, into: &buf)
 
 
         case let .approval(request):
-            writeInt(&buf, Int32(7))
+            writeInt(&buf, Int32(8))
             FfiConverterTypeApprovalRequest.write(request, into: &buf)
 
 
         case let .operationExecution(result):
-            writeInt(&buf, Int32(8))
+            writeInt(&buf, Int32(9))
             FfiConverterTypeOperationExecutionRecord.write(result, into: &buf)
 
 
         case let .response(status,text):
-            writeInt(&buf, Int32(9))
+            writeInt(&buf, Int32(10))
             FfiConverterInt32.write(status, into: &buf)
             FfiConverterString.write(text, into: &buf)
 
 
         case let .data(value):
-            writeInt(&buf, Int32(10))
+            writeInt(&buf, Int32(11))
             FfiConverterTypeStructuredValue.write(value, into: &buf)
 
         }
@@ -7614,6 +7646,87 @@ public func FfiConverterTypeWatchResource_lower(_ value: WatchResource) -> RustB
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 
+public enum WatchRunOutcome: Equatable, Hashable {
+
+    case completed
+    case failed
+    case cancelled
+    case skipped
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension WatchRunOutcome: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeWatchRunOutcome: FfiConverterRustBuffer {
+    typealias SwiftType = WatchRunOutcome
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WatchRunOutcome {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .completed
+
+        case 2: return .failed
+
+        case 3: return .cancelled
+
+        case 4: return .skipped
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: WatchRunOutcome, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .completed:
+            writeInt(&buf, Int32(1))
+
+
+        case .failed:
+            writeInt(&buf, Int32(2))
+
+
+        case .cancelled:
+            writeInt(&buf, Int32(3))
+
+
+        case .skipped:
+            writeInt(&buf, Int32(4))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWatchRunOutcome_lift(_ buf: RustBuffer) throws -> WatchRunOutcome {
+    return try FfiConverterTypeWatchRunOutcome.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWatchRunOutcome_lower(_ value: WatchRunOutcome) -> RustBuffer {
+    return FfiConverterTypeWatchRunOutcome.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 public enum WatchStatus: Equatable, Hashable {
 
     case enabled
@@ -7873,134 +7986,6 @@ public func FfiConverterCallbackInterfaceEventListener_lift(_ handle: UInt64) th
 #endif
 public func FfiConverterCallbackInterfaceEventListener_lower(_ v: EventListener) -> UInt64 {
     return FfiConverterCallbackInterfaceEventListener.lower(v)
-}
-
-
-
-
-public protocol LegacyListener: AnyObject, Sendable {
-
-    func event(kind: String, text: String, done: Bool)
-
-}
-
-
-// Put the implementation in a struct so we don't pollute the top-level namespace
-fileprivate struct UniffiCallbackInterfaceLegacyListener {
-
-    // Create the VTable using a series of closures.
-    // Swift automatically converts these into C callback functions.
-    //
-    // This creates 1-element array, since this seems to be the only way to construct a const
-    // pointer that we can pass to the Rust code.
-    static let vtable: [UniffiVTableCallbackInterfaceLegacyListener] = [UniffiVTableCallbackInterfaceLegacyListener(
-        uniffiFree: { (uniffiHandle: UInt64) -> () in
-            do {
-                try FfiConverterCallbackInterfaceLegacyListener.handleMap.remove(handle: uniffiHandle)
-            } catch {
-                print("Uniffi callback interface LegacyListener: handle missing in uniffiFree")
-            }
-        },
-        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
-            do {
-                return try FfiConverterCallbackInterfaceLegacyListener.handleMap.clone(handle: uniffiHandle)
-            } catch {
-                fatalError("Uniffi callback interface LegacyListener: handle missing in uniffiClone")
-            }
-        },
-        event: { (
-            uniffiHandle: UInt64,
-            kind: RustBuffer,
-            text: RustBuffer,
-            done: Int8,
-            uniffiOutReturn: UnsafeMutableRawPointer,
-            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
-        ) in
-            let makeCall = {
-                () throws -> () in
-                guard let uniffiObj = try? FfiConverterCallbackInterfaceLegacyListener.handleMap.get(handle: uniffiHandle) else {
-                    throw UniffiInternalError.unexpectedStaleHandle
-                }
-                return uniffiObj.event(
-                     kind: try FfiConverterString.lift(kind),
-                     text: try FfiConverterString.lift(text),
-                     done: try FfiConverterBool.lift(done)
-                )
-            }
-
-
-            let writeReturn = { () }
-            uniffiTraitInterfaceCall(
-                callStatus: uniffiCallStatus,
-                makeCall: makeCall,
-                writeReturn: writeReturn
-            )
-        }
-    )]
-}
-
-private func uniffiCallbackInitLegacyListener() {
-    uniffi_mikomai_bindings_fn_init_callback_vtable_legacylistener(UniffiCallbackInterfaceLegacyListener.vtable)
-}
-
-// FfiConverter protocol for callback interfaces
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-fileprivate struct FfiConverterCallbackInterfaceLegacyListener {
-    fileprivate static let handleMap = UniffiHandleMap<LegacyListener>()
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-extension FfiConverterCallbackInterfaceLegacyListener : FfiConverter {
-    typealias SwiftType = LegacyListener
-    typealias FfiType = UInt64
-
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public static func lift(_ handle: UInt64) throws -> SwiftType {
-        try handleMap.get(handle: handle)
-    }
-
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
-        let handle: UInt64 = try readInt(&buf)
-        return try lift(handle)
-    }
-
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public static func lower(_ v: SwiftType) -> UInt64 {
-        return handleMap.insert(obj: v)
-    }
-
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public static func write(_ v: SwiftType, into buf: inout [UInt8]) {
-        writeInt(&buf, lower(v))
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterCallbackInterfaceLegacyListener_lift(_ handle: UInt64) throws -> LegacyListener {
-    return try FfiConverterCallbackInterfaceLegacyListener.lift(handle)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterCallbackInterfaceLegacyListener_lower(_ v: LegacyListener) -> UInt64 {
-    return FfiConverterCallbackInterfaceLegacyListener.lower(v)
 }
 
 #if swift(>=5.8)
@@ -8318,6 +8303,30 @@ fileprivate struct FfiConverterOptionTypeWatchDefinition: FfiConverterRustBuffer
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeWatchRunRecord: FfiConverterRustBuffer {
+    typealias SwiftType = WatchRunRecord?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeWatchRunRecord.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeWatchRunRecord.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeStructuredValue: FfiConverterRustBuffer {
     typealias SwiftType = StructuredValue?
 
@@ -8334,30 +8343,6 @@ fileprivate struct FfiConverterOptionTypeStructuredValue: FfiConverterRustBuffer
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeStructuredValue.read(from: &buf)
-        default: throw UniffiInternalError.unexpectedOptionalTag
-        }
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-fileprivate struct FfiConverterOptionCallbackInterfaceLegacyListener: FfiConverterRustBuffer {
-    typealias SwiftType = LegacyListener?
-
-    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
-        guard let value = value else {
-            writeInt(&buf, Int8(0))
-            return
-        }
-        writeInt(&buf, Int8(1))
-        FfiConverterCallbackInterfaceLegacyListener.write(value, into: &buf)
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
-        switch try readInt(&buf) as Int8 {
-        case 0: return nil
-        case 1: return try FfiConverterCallbackInterfaceLegacyListener.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -9030,9 +9015,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_mikomai_bindings_checksum_method_mikomaiservice_cancel() != 27694) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_mikomai_bindings_checksum_method_mikomaiservice_legacy_invoke() != 10977) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_mikomai_bindings_checksum_method_mikomaiservice_query() != 64363) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -9051,12 +9033,8 @@ private let initializationResult: InitializationResult = {
     if (uniffi_mikomai_bindings_checksum_method_eventlistener_on_event() != 17869) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_mikomai_bindings_checksum_method_legacylistener_event() != 21525) {
-        return InitializationResult.apiChecksumMismatch
-    }
 
     uniffiCallbackInitEventListener()
-    uniffiCallbackInitLegacyListener()
     return InitializationResult.ok
 }()
 

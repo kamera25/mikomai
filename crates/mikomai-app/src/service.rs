@@ -1,6 +1,6 @@
 //! Application state owned by an explicit Engine/service handle.
 //! Legacy callbacks access this owner through a scoped compatibility context.
-use crate::watch::FfiWatchRuntime;
+use crate::watch::WatchController;
 use mikomai_core::{OperationPlan, TaskSnapshot};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -8,6 +8,7 @@ use std::sync::{atomic::AtomicBool, Mutex, OnceLock};
 
 #[derive(Default)]
 pub struct MikomaiService {
+    watch_control_lane: OnceLock<std::sync::Arc<tokio::sync::Semaphore>>,
     model_configuration_lane: OnceLock<std::sync::Arc<tokio::sync::Semaphore>>,
     host_network: OnceLock<std::sync::Arc<dyn mikomai_core::host_network::HostNetworkPort>>,
     pub(crate) operation_plans:
@@ -23,8 +24,7 @@ pub struct MikomaiService {
         OnceLock<Result<std::sync::Arc<mikomai_adapters::device_worker::WorkerPool>, String>>,
     pub(crate) device_locks: OnceLock<std::sync::Arc<crate::scheduling::DeviceLockManager>>,
     pub(crate) inference_queue: std::sync::Arc<crate::scheduling::InferenceQueue>,
-    pub(crate) watch_listener: OnceLock<std::sync::Arc<crate::owned_bridge::WatchListener>>,
-    pub(crate) watch_runtime: OnceLock<std::sync::Arc<Mutex<Option<FfiWatchRuntime>>>>,
+    pub(crate) watch_runtime: OnceLock<std::sync::Arc<Mutex<Option<WatchController>>>>,
     pub(crate) apple_selected: AtomicBool,
     pub(crate) llama: mikomai_adapters::local_llama::LocalInference,
     #[cfg(target_os = "macos")]
@@ -36,6 +36,27 @@ pub struct MikomaiService {
 
 impl MikomaiService {
     /// Reserve the FIFO position at submission, before the runtime can reorder jobs.
+    fn reserve_lane(
+        &self,
+        lane: &OnceLock<std::sync::Arc<tokio::sync::Semaphore>>,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<
+                    Output = Result<tokio::sync::OwnedSemaphorePermit, tokio::sync::AcquireError>,
+                > + Send,
+        >,
+    > {
+        use std::future::Future;
+        let lane = lane
+            .get_or_init(|| std::sync::Arc::new(tokio::sync::Semaphore::new(1)))
+            .clone();
+        let mut reservation = Box::pin(lane.acquire_owned());
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        match reservation.as_mut().poll(&mut context) {
+            std::task::Poll::Ready(result) => Box::pin(std::future::ready(result)),
+            std::task::Poll::Pending => reservation,
+        }
+    }
     pub(crate) fn reserve_model_configuration(
         &self,
     ) -> std::pin::Pin<
@@ -45,17 +66,24 @@ impl MikomaiService {
                 > + Send,
         >,
     > {
-        use std::future::Future;
-        let lane = self
-            .model_configuration_lane
-            .get_or_init(|| std::sync::Arc::new(tokio::sync::Semaphore::new(1)))
-            .clone();
-        let mut reservation = Box::pin(lane.acquire_owned());
-        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
-        match reservation.as_mut().poll(&mut context) {
-            std::task::Poll::Ready(result) => Box::pin(std::future::ready(result)),
-            std::task::Poll::Pending => reservation,
-        }
+        self.reserve_lane(&self.model_configuration_lane)
+    }
+    pub(crate) fn reserve_watch_control(
+        &self,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<
+                    Output = Result<tokio::sync::OwnedSemaphorePermit, tokio::sync::AcquireError>,
+                > + Send,
+        >,
+    > {
+        self.reserve_lane(&self.watch_control_lane)
+    }
+    pub(crate) fn database_path(&self) -> Result<PathBuf, String> {
+        self.database_path
+            .clone()
+            .map(Ok)
+            .unwrap_or_else(crate::runtime_support::resolve_portable_graph_path)
     }
     pub fn with_host_network(
         port: std::sync::Arc<dyn mikomai_core::host_network::HostNetworkPort>,

@@ -120,6 +120,9 @@ pub struct ApprovalRequest {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum TaskEventPayload {
+    WatchRun {
+        result: crate::watch::WatchRunResult,
+    },
     WatchChange {
         change: crate::watch::WatchChangeRecord,
     },
@@ -166,6 +169,12 @@ impl TaskEventPayload {
                 .map(str::to_owned)
                 .ok_or_else(|| format!("event {key} missing"))
         };
+        if kind == K::WatchRun {
+            return Ok(Self::WatchRun {
+                result: serde_json::from_str(&payload)
+                    .map_err(|e| format!("invalid watch run: {e}"))?,
+            });
+        }
         if kind == K::WatchChanged {
             return Ok(Self::WatchChange {
                 change: serde_json::from_str(&payload)
@@ -285,6 +294,7 @@ impl TaskEventPayload {
             Self::LockWait { .. } => kind == K::AwaitingUser,
             Self::Diagnostic { .. } => kind == K::Debug,
             Self::Approval { .. } => kind == K::OperationPlan,
+            Self::WatchRun { .. } => kind == K::WatchRun,
             Self::WatchChange { .. } => kind == K::WatchChanged,
             Self::OperationExecution { .. } => kind == K::OperationExecution,
             Self::Response { .. } => kind == K::CoreResponse,
@@ -295,6 +305,7 @@ impl TaskEventPayload {
                         K::Stream
                             | K::Debug
                             | K::OperationPlan
+                            | K::WatchRun
                             | K::WatchChanged
                             | K::OperationExecution
                             | K::CoreResponse
@@ -322,6 +333,7 @@ impl TaskEventPayload {
             Self::Approval { request } => {
                 json!({"id":request.id,"planHash":request.plan_hash,"toolId":request.tool_id,"target":request.target,"rationale":request.rationale,"status":request.status,"args":serde_json::Value::from(request.args.clone()),"message":request.message})
             }
+            Self::WatchRun { result } => serde_json::to_value(result).expect("typed watch run"),
             Self::WatchChange { change } => {
                 serde_json::to_value(change).expect("typed watch change")
             }

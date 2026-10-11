@@ -1,252 +1,287 @@
-//! Watch lifecycle, scheduler and native notification adapters.
-use crate::bridge::{
-    error_result, result, MikomaiResult, MikomaiToolCallback, MikomaiWatchNotificationCallback,
+//! Service-owned watch scheduling and journaled native probes.
+use crate::{
+    api::{Command, Engine, TaskContext},
+    service::shared_service,
 };
-use crate::runtime_support::portable_runtime;
-use crate::service::shared_service;
 pub use mikomai_core::watch as domain;
-use std::ffi::{c_char, CStr, CString};
-use std::sync::{Arc, Mutex};
+use std::collections::HashMap;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
+use tokio::{
+    sync::{watch, Notify},
+    task::JoinHandle,
+};
 
-pub(crate) struct FfiWatchRuntime {
-    service: Arc<mikomai_adapters::portable_watch::PortableWatchService>,
-    scheduler: Option<mikomai_adapters::portable_watch::WatchSchedulerHandle>,
-    executor: Arc<FfiWatchPrimitiveExecutor>,
-    sink: Arc<FfiWatchNotificationSink>,
+pub(crate) struct WatchController {
+    runtime: Arc<WatchRuntime>,
+    stop: watch::Sender<bool>,
+    driver: Option<JoinHandle<()>>,
 }
-
-pub(super) fn watch_runtime() -> Arc<Mutex<Option<FfiWatchRuntime>>> {
+struct WatchRuntime {
+    service: Arc<mikomai_adapters::portable_watch::PortableWatchService>,
+    active: AtomicBool,
+    jobs: Mutex<HashMap<String, String>>,
+    idle: Notify,
+    _owner: mikomai_adapters::watch_owner::WatchOwnerLease,
+}
+impl Drop for WatchController {
+    fn drop(&mut self) {
+        self.runtime.active.store(false, Ordering::SeqCst);
+        self.stop.send_replace(true);
+    }
+}
+pub(crate) struct RunGuard {
+    runtime: Arc<WatchRuntime>,
+    task_id: String,
+}
+impl Drop for RunGuard {
+    fn drop(&mut self) {
+        if let Ok(mut jobs) = self.runtime.jobs.lock() {
+            jobs.remove(&self.task_id);
+        }
+        self.runtime.idle.notify_waiters();
+    }
+}
+fn state() -> Arc<Mutex<Option<WatchController>>> {
     shared_service()
         .watch_runtime
         .get_or_init(|| Arc::new(Mutex::new(None)))
         .clone()
 }
-
-struct FfiWatchPrimitiveExecutor {
-    engine: std::sync::Weak<crate::api::Engine>,
-    callback: MikomaiToolCallback,
-    context: usize,
+fn active_runtime() -> Result<Arc<WatchRuntime>, String> {
+    let owner = state();
+    let state = owner
+        .lock()
+        .map_err(|_| "Watch runtime state is unavailable")?;
+    state
+        .as_ref()
+        .filter(|s| s.runtime.active.load(Ordering::SeqCst))
+        .map(|s| s.runtime.clone())
+        .ok_or_else(|| "Watch scheduler has not been started".into())
 }
-
-impl mikomai_adapters::portable_watch::WatchPrimitiveExecutor for FfiWatchPrimitiveExecutor {
+fn active_watch_service(
+) -> Result<Arc<mikomai_adapters::portable_watch::PortableWatchService>, String> {
+    Ok(active_runtime()?.service.clone())
+}
+pub(crate) fn start() -> Result<(), String> {
+    let owner = state();
+    let mut state = owner
+        .lock()
+        .map_err(|_| "Watch runtime state is unavailable")?;
+    if state.is_some() {
+        return Ok(());
+    }
+    let engine = crate::api::current_engine();
+    let service = shared_service();
+    // Initialize the store, then acquire ownership before reading definitions.
+    // A previous owner may still persist its final run during handover.
+    service.graph()?;
+    let lease =
+        mikomai_adapters::watch_owner::WatchOwnerLease::try_acquire(&service.database_path()?)?;
+    let watches = load_definitions(&service).map_err(String::from)?;
+    let weak_owner = Arc::downgrade(&service);
+    let store = Arc::new(
+        mikomai_adapters::portable_watch::PortableWatchService::with_store(
+            watches,
+            Arc::new(move |watches| {
+                weak_owner
+                    .upgrade()
+                    .ok_or("Watch service has been released")?
+                    .save_internal(
+                        "watches",
+                        &serde_json::to_value(watches).map_err(|e| e.to_string())?,
+                    )
+            }),
+        )?,
+    );
+    let runtime = Arc::new(WatchRuntime {
+        service: store,
+        active: AtomicBool::new(true),
+        jobs: Mutex::new(HashMap::new()),
+        idle: Notify::new(),
+        _owner: lease,
+    });
+    let (stop, mut stopped) = watch::channel(false);
+    let weak_runtime = Arc::downgrade(&runtime);
+    let weak_engine = Arc::downgrade(&engine);
+    let driver = service.runtime()?.spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
+        loop {
+            tokio::select! {
+                _ = tick.tick() => {
+                    let (Some(runtime), Some(engine)) = (weak_runtime.upgrade(), weak_engine.upgrade()) else { break; };
+                    if !runtime.active.load(Ordering::SeqCst) { break; }
+                    if let Ok(ids) = runtime.service.due_at(chrono::Utc::now()) {
+                        for id in ids {
+                            if runtime.jobs.lock().map(|jobs| jobs.values().any(|running| running == &id.to_string())).unwrap_or(true) { continue; }
+                            let _ = engine.submit(Command::RunWatch { watch_id: id.to_string() });
+                        }
+                    }
+                }
+                changed = stopped.changed() => { if changed.is_err() || *stopped.borrow() { break; } }
+            }
+        }
+    });
+    *state = Some(WatchController {
+        runtime,
+        stop,
+        driver: Some(driver),
+    });
+    Ok(())
+}
+pub(crate) async fn stop(engine: &Arc<Engine>) -> Result<(), String> {
+    let owner = state();
+    let controller = owner
+        .lock()
+        .map_err(|_| "Watch runtime state is unavailable")?
+        .take();
+    if let Some(mut controller) = controller {
+        controller.runtime.active.store(false, Ordering::SeqCst);
+        controller.stop.send_replace(true);
+        if let Some(driver) = controller.driver.take() {
+            driver.await.map_err(|_| "Watch scheduler failed to stop")?;
+        }
+        let tasks: Vec<_> = controller
+            .runtime
+            .jobs
+            .lock()
+            .map_err(|_| "Watch jobs unavailable")?
+            .keys()
+            .cloned()
+            .collect();
+        for id in &tasks {
+            let _ = engine.cancel(id);
+        }
+        loop {
+            let idle = controller.runtime.idle.notified();
+            if controller
+                .runtime
+                .jobs
+                .lock()
+                .map_err(|_| "Watch jobs unavailable")?
+                .is_empty()
+            {
+                break;
+            }
+            idle.await;
+        }
+        // Wait for each run's terminal journal/callback as well as its probe.
+        // The ownership lease stays held until notifications have finished.
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while tasks.iter().any(|id| {
+                engine
+                    .query(id)
+                    .map(|snapshot| !snapshot.state.is_terminal())
+                    .unwrap_or(false)
+            }) {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .map_err(|_| "Watch run terminal journal was not confirmed")?;
+    }
+    Ok(())
+}
+struct NativeProbe;
+impl mikomai_adapters::portable_watch::WatchPrimitiveExecutor for NativeProbe {
     fn execute<'a>(
         &'a self,
-        call: &'a mikomai_adapters::portable_watch::CallStep,
+        call: &'a domain::CallStep,
     ) -> mikomai_adapters::portable_watch::WatchFuture<'a, Result<serde_json::Value, String>> {
+        let device = call.args.device.clone();
         Box::pin(async move {
-            let tool_id = CString::new("get_state").unwrap();
-            let target = serde_json::json!({"hostname": call.args.device});
-            let target = CString::new(target.to_string()).map_err(|error| error.to_string())?;
-            let args =
-                CString::new(serde_json::json!({"resource":"cpu","watch_run":true}).to_string())
-                    .map_err(|error| error.to_string())?;
-            let mut output = vec![0_i8; 16 * 1024];
-            let engine = self
-                .engine
-                .upgrade()
-                .ok_or("Watch service has been released")?;
-            let status = engine.with_scope(|| unsafe {
-                (self.callback)(
-                    tool_id.as_ptr(),
-                    target.as_ptr(),
-                    args.as_ptr(),
-                    output.as_mut_ptr(),
-                    output.len(),
-                    self.context as *mut std::ffi::c_void,
-                )
-            });
-            let response = unsafe { CStr::from_ptr(output.as_ptr()) }
-                .to_string_lossy()
-                .into_owned();
-            if status != 0 {
-                return Err(if response.trim().is_empty() {
-                    "CPU watch probe failed in the Swift transport".into()
-                } else {
-                    response
-                });
-            }
-            let response: serde_json::Value = serde_json::from_str(&response)
-                .map_err(|error| format!("CPU watch callback returned invalid JSON: {error}"))?;
-            if response.get("success").and_then(serde_json::Value::as_bool) != Some(true) {
-                return Err(response
-                    .get("output")
-                    .and_then(serde_json::Value::as_str)
-                    .filter(|output| !output.trim().is_empty())
-                    .unwrap_or("CPU watch probe failed")
-                    .to_string());
-            }
-            let output = response
-                .get("output")
-                .and_then(serde_json::Value::as_str)
-                .filter(|output| !output.trim().is_empty())
-                .ok_or_else(|| "CPU watch probe returned an empty output".to_string())?;
-            let output: serde_json::Value = serde_json::from_str(output)
-                .map_err(|error| format!("CPU watch probe returned invalid usage JSON: {error}"))?;
-            let usage = output
-                .get("usage")
-                .and_then(serde_json::Value::as_f64)
-                .filter(|usage| usage.is_finite() && (0.0..=100.0).contains(usage))
-                .ok_or_else(|| {
-                    "CPU watch probe did not return numeric usage in 0..=100".to_string()
-                })?;
-            Ok(serde_json::json!({"usage":usage}))
+            let context = TaskContext::current().ok_or("watch task context missing")?;
+            let output = tokio::task::spawn_blocking(move || {
+                context.scope_sync(|| {
+                    crate::native_execution::execute_tool(
+                        "get_state",
+                        &serde_json::json!({"hostname":device}),
+                        &serde_json::json!({"resource":"cpu", "watch_run":true}),
+                    )
+                })
+            })
+            .await
+            .map_err(|_| "watch probe worker failed")??;
+            serde_json::from_str(&output).map_err(|e| format!("invalid CPU probe output: {e}"))
         })
     }
 }
-
-struct FfiWatchNotificationSink {
-    _listener: Option<Arc<crate::owned_bridge::WatchListener>>,
-    callback: MikomaiWatchNotificationCallback,
-    context: usize,
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WatchRunOutcome {
+    Completed,
+    Failed,
+    Cancelled,
+    Skipped,
 }
-
-impl mikomai_adapters::portable_watch::WatchNotificationSink for FfiWatchNotificationSink {
-    fn notify(
-        &self,
-        notification: &mikomai_adapters::portable_watch::WatchNotification,
-    ) -> Result<(), String> {
-        let payload =
-            CString::new(serde_json::to_string(notification).map_err(|error| error.to_string())?)
-                .map_err(|error| error.to_string())?;
-        unsafe {
-            (self.callback)(payload.as_ptr(), self.context as *mut std::ffi::c_void);
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct WatchRunResult {
+    pub watch_id: String,
+    pub outcome: WatchRunOutcome,
+    pub record: Option<domain::WatchRunRecord>,
+}
+impl WatchRunResult {
+    pub(crate) fn display_text(&self) -> String {
+        if let Some(error) = self.record.as_ref().and_then(|r| r.error.clone()) {
+            return error;
         }
-        Ok(())
-    }
-}
-
-fn active_watch_service(
-) -> Result<Arc<mikomai_adapters::portable_watch::PortableWatchService>, String> {
-    watch_runtime()
-        .lock()
-        .map_err(|_| "Watch runtime state is unavailable".to_string())?
-        .as_ref()
-        .map(|runtime| runtime.service.clone())
-        .ok_or_else(|| "Watch scheduler has not been started".to_string())
-}
-
-pub unsafe fn mikomai_watch_start(
-    tool_callback: Option<MikomaiToolCallback>,
-    notification_callback: Option<MikomaiWatchNotificationCallback>,
-    context: *mut std::ffi::c_void,
-) -> MikomaiResult {
-    if tool_callback.is_none() || notification_callback.is_none() {
-        return error_result("Both native Watch callbacks are required".into());
-    }
-    let caught = std::panic::catch_unwind(|| {
-        let state_owner = watch_runtime();
-        let mut state = state_owner
-            .lock()
-            .map_err(|_| "Watch runtime state is unavailable".to_string())?;
-        if state.is_some() {
-            return Err("Watch scheduler is already started".into());
+        match self.outcome {
+            WatchRunOutcome::Skipped => "監視を見送りました".into(),
+            WatchRunOutcome::Cancelled => "監視を中止しました".into(),
+            _ => "監視を実行しました".into(),
         }
-        let watches = serde_json::from_value(
-            shared_service()
-                .load_document("watches")?
-                .unwrap_or(serde_json::json!([])),
-        )
-        .map_err(|e| e.to_string())?;
-        let owner = Arc::downgrade(&shared_service());
-        let service = Arc::new(
-            mikomai_adapters::portable_watch::PortableWatchService::with_store(
-                watches,
-                Arc::new(move |watches| {
-                    owner
-                        .upgrade()
-                        .ok_or("Watch service has been released")?
-                        .save_internal(
-                            "watches",
-                            &serde_json::to_value(watches).map_err(|e| e.to_string())?,
-                        )
-                }),
-            )?,
-        );
-        let executor = Arc::new(FfiWatchPrimitiveExecutor {
-            engine: Arc::downgrade(&crate::api::current_engine()),
-            callback: tool_callback.unwrap(),
-            context: context as usize,
-        });
-        let sink = Arc::new(FfiWatchNotificationSink {
-            _listener: shared_service().watch_listener.get().cloned(),
-            callback: notification_callback.unwrap(),
-            context: context as usize,
-        });
-        let scheduler = portable_runtime()?.block_on(async {
-            service.clone().start(
-                executor.clone(),
-                sink.clone(),
-                std::time::Duration::from_secs(1),
-            )
-        })?;
-        *state = Some(FfiWatchRuntime {
-            service,
-            scheduler: Some(scheduler),
-            executor,
-            sink,
-        });
-        Ok("Watch scheduler started".to_string())
-    });
-    match caught {
-        Ok(Ok(message)) => result(0, message),
-        Ok(Err(error)) => error_result(error),
-        Err(_) => error_result("Watch scheduler start failed unexpectedly".into()),
     }
-}
-
-pub fn mikomai_watch_stop() -> MikomaiResult {
-    let caught = std::panic::catch_unwind(|| {
-        let state_owner = watch_runtime();
-        let state = state_owner
-            .lock()
-            .map_err(|_| "Watch runtime state is unavailable".to_string())?
-            .take();
-        if let Some(mut state) = state {
-            if let Some(scheduler) = state.scheduler.take() {
-                portable_runtime()?.block_on(scheduler.stop())?;
+    pub(crate) fn terminal_kind(&self) -> crate::event_kind::TaskEventKind {
+        match self.outcome {
+            WatchRunOutcome::Completed | WatchRunOutcome::Skipped => {
+                crate::event_kind::TaskEventKind::Completed
             }
+            WatchRunOutcome::Failed => crate::event_kind::TaskEventKind::Failed,
+            WatchRunOutcome::Cancelled => crate::event_kind::TaskEventKind::Cancelled,
         }
-        Ok("Watch scheduler stopped".to_string())
-    });
-    match caught {
-        Ok(Ok(message)) => result(0, message),
-        Ok(Err(error)) => error_result(error),
-        Err(_) => error_result("Watch scheduler stop failed unexpectedly".into()),
     }
 }
-
-pub unsafe fn mikomai_watch_run_now(id: *const c_char) -> MikomaiResult {
-    if id.is_null() {
-        return error_result("Watch id must not be null".into());
+pub(crate) async fn run(
+    watch_id: String,
+    cancel: &watch::Receiver<bool>,
+) -> Result<(WatchRunResult, RunGuard), String> {
+    let runtime = active_runtime()?;
+    let task_id = TaskContext::current()
+        .ok_or("watch task context missing")?
+        .id;
+    runtime
+        .jobs
+        .lock()
+        .map_err(|_| "Watch jobs unavailable")?
+        .insert(task_id.clone(), watch_id.clone());
+    let guard = RunGuard {
+        runtime: runtime.clone(),
+        task_id,
+    };
+    if !runtime.active.load(Ordering::SeqCst) || *cancel.borrow() {
+        return Err("cancelled".into());
     }
-    let caught = std::panic::catch_unwind(|| {
-        let id = CStr::from_ptr(id)
-            .to_str()
-            .map_err(|error| error.to_string())?;
-        let id = uuid::Uuid::parse_str(id).map_err(|error| error.to_string())?;
-        let (service, executor, sink) = {
-            let state_owner = watch_runtime();
-            let state = state_owner
-                .lock()
-                .map_err(|_| "Watch runtime state is unavailable".to_string())?;
-            let state = state
-                .as_ref()
-                .ok_or_else(|| "Watch scheduler has not been started".to_string())?;
-            (
-                state.service.clone(),
-                state.executor.clone(),
-                state.sink.clone(),
-            )
-        };
-        let record =
-            portable_runtime()?.block_on(service.run_now(id, executor.as_ref(), sink.as_ref()))?;
-        serde_json::to_string(&record).map_err(|error| error.to_string())
-    });
-    match caught {
-        Ok(Ok(value)) => result(0, value),
-        Ok(Err(error)) => error_result(error),
-        Err(_) => error_result("Watch execution failed unexpectedly".into()),
-    }
+    let id = uuid::Uuid::parse_str(&watch_id).map_err(|e| e.to_string())?;
+    let record = runtime.service.run_now(id, &NativeProbe).await?;
+    let outcome = if *cancel.borrow() {
+        WatchRunOutcome::Cancelled
+    } else if record.is_none() {
+        WatchRunOutcome::Skipped
+    } else if record.as_ref().is_some_and(|r| r.error.is_some()) {
+        WatchRunOutcome::Failed
+    } else {
+        WatchRunOutcome::Completed
+    };
+    Ok((
+        WatchRunResult {
+            watch_id: id.to_string(),
+            outcome,
+            record,
+        },
+        guard,
+    ))
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -348,18 +383,6 @@ mod typed_tests {
     use crate::queries::{Query, QueryResponse};
     use domain::*;
 
-    unsafe extern "C" fn unused_probe(
-        _: *const c_char,
-        _: *const c_char,
-        _: *const c_char,
-        _: *mut c_char,
-        _: usize,
-        _: *mut std::ffi::c_void,
-    ) -> i32 {
-        1
-    }
-    unsafe extern "C" fn unused_notice(_: *const c_char, _: *mut std::ffi::c_void) {}
-
     fn request() -> CreateWatchRequest {
         CreateWatchRequest {
             name: "監視の契約".into(),
@@ -450,6 +473,55 @@ mod typed_tests {
             _ => panic!("wrong query response"),
         }
     }
+    struct ReentrantStop {
+        engine: std::sync::Weak<Engine>,
+        armed: AtomicBool,
+        task: std::sync::OnceLock<String>,
+    }
+    impl crate::api::EventListener for ReentrantStop {
+        fn on_event(&self, event: crate::api::TaskEvent) {
+            if event.kind == crate::event_kind::TaskEventKind::Queued
+                && self.armed.swap(false, Ordering::SeqCst)
+            {
+                self.task
+                    .set(
+                        self.engine
+                            .upgrade()
+                            .unwrap()
+                            .submit(Command::StopWatch)
+                            .unwrap(),
+                    )
+                    .unwrap();
+            }
+        }
+    }
+    #[test]
+    fn queued_listener_reentry_preserves_watch_control_submission_order() {
+        let engine = crate::api::test_engine();
+        let listener = Arc::new(ReentrantStop {
+            engine: Arc::downgrade(&engine),
+            armed: AtomicBool::new(true),
+            task: std::sync::OnceLock::new(),
+        });
+        engine.subscribe(listener.clone());
+        let start = engine.submit(Command::StartWatch).unwrap();
+        assert_eq!(wait(&engine, &start).state, TaskState::Completed);
+        assert_eq!(
+            wait(&engine, listener.task.get().unwrap()).state,
+            TaskState::Completed
+        );
+        let create = engine
+            .submit(Command::MutateWatch {
+                mutation: WatchMutation::Create { request: request() },
+            })
+            .unwrap();
+        assert_eq!(
+            wait(&engine, &create).state,
+            TaskState::Failed,
+            "reentrant stop must execute after the earlier start"
+        );
+        assert!(list(&engine).is_empty());
+    }
     #[test]
     fn typed_watch_mutations_validate_journal_and_reload_canonical_definitions() {
         let path =
@@ -491,16 +563,13 @@ mod typed_tests {
             .unwrap();
         assert_eq!(wait(&engine, &inactive).state, TaskState::Failed);
         assert!(list(&engine).is_empty());
-        engine.with_scope(|| {
-            assert!(crate::bridge::consume_result(unsafe {
-                mikomai_watch_start(
-                    Some(unused_probe),
-                    Some(unused_notice),
-                    std::ptr::null_mut(),
-                )
-            })
-            .is_ok());
-        });
+        assert_eq!(
+            wait(&engine, &engine.submit(Command::StartWatch).unwrap()).state,
+            TaskState::Completed
+        );
+        let rejected_owner = wait(&reader, &reader.submit(Command::StartWatch).unwrap());
+        assert_eq!(rejected_owner.state, TaskState::Failed);
+        assert!(rejected_owner.result.contains("owned by another service"));
         let (task, created) = change(&engine, WatchMutation::Create { request: request() });
         let definition = created.definition.unwrap();
         assert_eq!(definition.ir, request().ir);
@@ -563,14 +632,299 @@ mod typed_tests {
             assert!(deleted.definition.is_none());
         }
         assert!(list(&reader).is_empty());
-        engine.with_scope(|| {
-            assert!(crate::bridge::consume_result(mikomai_watch_stop()).is_ok());
-        });
+        assert_eq!(
+            wait(&engine, &engine.submit(Command::StopWatch).unwrap()).state,
+            TaskState::Completed
+        );
+        assert_eq!(
+            wait(&reader, &reader.submit(Command::StartWatch).unwrap()).state,
+            TaskState::Completed
+        );
+        assert_eq!(
+            wait(&reader, &reader.submit(Command::StopWatch).unwrap()).state,
+            TaskState::Completed
+        );
         owner
             .save_internal("watches", &serde_json::json!({"invalid":true}))
             .unwrap();
         assert!(
             matches!(reader.query_request(Query::LoadWatches), Err(e) if e.code == crate::error::ErrorCode::Storage)
         );
+    }
+}
+
+#[cfg(all(test, unix))]
+mod worker_tests {
+    use super::*;
+    use crate::api::{EventListener, Snapshot, TaskEvent, TaskState};
+    use domain::*;
+    use std::os::unix::fs::PermissionsExt;
+    #[derive(Default)]
+    struct Events(Mutex<Vec<TaskEvent>>);
+    impl EventListener for Events {
+        fn on_event(&self, event: TaskEvent) {
+            self.0.lock().unwrap().push(event);
+        }
+    }
+    fn wait(engine: &Engine, task: &str) -> Snapshot {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        loop {
+            let snapshot = engine.query(task).unwrap();
+            if snapshot.state.is_terminal() {
+                return snapshot;
+            }
+            assert!(std::time::Instant::now() < deadline, "watch task timed out");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+    fn control(engine: &Arc<Engine>, command: Command) -> Snapshot {
+        let snapshot = wait(engine, &engine.submit(command).unwrap());
+        assert_eq!(snapshot.state, TaskState::Completed, "{}", snapshot.result);
+        snapshot
+    }
+    fn result(snapshot: &Snapshot) -> WatchRunResult {
+        snapshot
+            .events
+            .iter()
+            .find_map(|e| match &e.payload {
+                crate::event_payload::TaskEventPayload::WatchRun { result } => Some(result.clone()),
+                _ => None,
+            })
+            .expect("missing typed watch run")
+    }
+    #[test]
+    fn native_watch_runs_are_journaled_cancelled_drained_and_handed_over() {
+        let root = std::env::temp_dir().join(format!(
+            "mikomai-test-watch-worker-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let worker = root.join("worker.py");
+        let script = r#"#!/usr/bin/env python3
+import sys,json,pathlib
+root=pathlib.Path(__ROOT__)
+for line in sys.stdin:
+    req=json.loads(line)
+    with (root/'calls').open('a') as f: f.write(req['op']+'\n')
+    mode=(root/'mode').read_text()
+    payload={'output':'CPU utilization for five seconds: 90%/0%'}
+    status='completed'
+    if mode=='invalid': payload={'output':'usage unavailable'}
+    if mode=='block':
+        (root/'started').write_text(req['id'])
+        cancel=json.loads(sys.stdin.readline())
+        assert cancel['op']=='cancel'
+        status='cancelled'
+        payload={'error':'監視を中止しました'}
+    print(json.dumps({'version':1,'id':req['id'],'status':status,'payload':payload},ensure_ascii=False),flush=True)
+"#.replace("__ROOT__", &serde_json::to_string(&root.to_string_lossy()).unwrap());
+        std::fs::write(&worker, script).unwrap();
+        std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::write(root.join("mode"), "good").unwrap();
+        let owner = Arc::new(crate::MikomaiService::at(root.join("db")));
+        owner
+            .device_workers
+            .set(Ok(Arc::new(
+                mikomai_adapters::device_worker::WorkerPool::new(&worker),
+            )))
+            .ok()
+            .unwrap();
+        let client = Arc::new(crate::MikomaiService::at(root.join("db")));
+        client
+            .device_workers
+            .set(Ok(Arc::new(
+                mikomai_adapters::device_worker::WorkerPool::new(&worker),
+            )))
+            .ok()
+            .unwrap();
+        let engine = Arc::new(Engine::new(owner.clone()));
+        let reader = Arc::new(Engine::new(client));
+        let events = Arc::new(Events::default());
+        engine.subscribe(events.clone());
+        let connection = uuid::Uuid::new_v4().to_string();
+        owner.save_document("connections", &serde_json::json!([{"id":connection,"name":"fixture","host":"192.0.2.10","username":"admin","deviceType":"cisco_ios","connectionType":"SSH","port":"22"}])).unwrap();
+        control(&engine, Command::StartWatch);
+        control(&engine, Command::StartWatch);
+        let request = CreateWatchRequest {
+            name: "CPU監視".into(),
+            ir: ExecutionIr {
+                version: 1,
+                schedule: EverySchedule {
+                    every: "60s".into(),
+                },
+                steps: vec![
+                    ExecutionStep::Call(CallStep {
+                        id: "cpu".into(),
+                        call: PrimitiveName::GetState,
+                        args: GetStateArgs {
+                            device: "fixture".into(),
+                            resource: WatchResource::Cpu,
+                        },
+                    }),
+                    ExecutionStep::When(WhenStep {
+                        when: Comparison {
+                            left: Reference {
+                                path: "cpu.usage".into(),
+                            },
+                            operator: ComparisonOperator::Gt,
+                            right: 80.0,
+                        },
+                        then_actions: vec![NotificationAction {
+                            call: "notify".into(),
+                            args: NotificationArgs {
+                                message: "CPU警告\n確認してください".into(),
+                            },
+                        }],
+                    }),
+                ],
+            },
+        };
+        let created = control(
+            &engine,
+            Command::MutateWatch {
+                mutation: WatchMutation::Create {
+                    request: request.clone(),
+                },
+            },
+        );
+        let id = created
+            .events
+            .iter()
+            .find_map(|e| match &e.payload {
+                crate::event_payload::TaskEventPayload::WatchChange { change } => {
+                    Some(change.id.clone())
+                }
+                _ => None,
+            })
+            .unwrap();
+        let success = control(
+            &engine,
+            Command::RunWatch {
+                watch_id: id.clone(),
+            },
+        );
+        let completed = result(&success);
+        assert_eq!(completed.outcome, WatchRunOutcome::Completed);
+        assert_eq!(
+            completed.record.as_ref().unwrap().notifications[0].message,
+            "CPU警告\n確認してください"
+        );
+        assert_eq!(
+            serde_json::to_value(reader.query(&success.task_id).unwrap()).unwrap(),
+            serde_json::to_value(&success).unwrap()
+        );
+        assert!(events.0.lock().unwrap().iter().any(|e| e.task_id == success.task_id && matches!(&e.payload, crate::event_payload::TaskEventPayload::WatchRun { result } if result.outcome == WatchRunOutcome::Completed)));
+        std::fs::write(root.join("mode"), "invalid").unwrap();
+        let failed = wait(
+            &engine,
+            &engine
+                .submit(Command::RunWatch {
+                    watch_id: id.clone(),
+                })
+                .unwrap(),
+        );
+        assert_eq!(failed.state, TaskState::Failed);
+        assert_eq!(result(&failed).outcome, WatchRunOutcome::Failed);
+        assert!(result(&failed).record.unwrap().error.is_some());
+        std::fs::write(root.join("mode"), "block").unwrap();
+        let blocked_id = engine
+            .submit(Command::RunWatch {
+                watch_id: id.clone(),
+            })
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !root.join("started").exists() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let denied = wait(&reader, &reader.submit(Command::StartWatch).unwrap());
+        assert_eq!(denied.state, TaskState::Failed);
+        control(&engine, Command::StopWatch);
+        let cancelled = engine.query(&blocked_id).unwrap();
+        assert_eq!(cancelled.state, TaskState::Cancelled);
+        assert_eq!(result(&cancelled).outcome, WatchRunOutcome::Cancelled);
+        assert_eq!(
+            serde_json::to_value(reader.query(&blocked_id).unwrap()).unwrap(),
+            serde_json::to_value(&cancelled).unwrap()
+        );
+        let notification_count = || {
+            events
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|event| event.kind == crate::event_kind::TaskEventKind::WatchRun)
+                .count()
+        };
+        let notifications = notification_count();
+        std::thread::sleep(std::time::Duration::from_millis(1_100));
+        assert_eq!(
+            notification_count(),
+            notifications,
+            "events continued after stop"
+        );
+        std::fs::write(root.join("mode"), "good").unwrap();
+        let background = Arc::new(Events::default());
+        reader.subscribe(background.clone());
+        control(&reader, Command::StartWatch);
+        let mut request = request;
+        request.ir.schedule.every = "1s".into();
+        control(
+            &reader,
+            Command::MutateWatch {
+                mutation: WatchMutation::Update {
+                    id: id.clone(),
+                    request: UpdateWatchRequest {
+                        name: request.name,
+                        ir: request.ir,
+                    },
+                },
+            },
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            if background.0.lock().unwrap().iter().any(|e| matches!(&e.payload, crate::event_payload::TaskEventPayload::WatchRun { result } if result.outcome == WatchRunOutcome::Completed)) { break; }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "background watch did not execute"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        control(&reader, Command::StopWatch);
+        let calls = std::fs::read_to_string(root.join("calls")).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1_100));
+        assert_eq!(std::fs::read_to_string(root.join("calls")).unwrap(), calls);
+        assert!(calls.lines().all(|op| op == "show"));
+        let snapshots: Vec<_> = background
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e.payload,
+                    crate::event_payload::TaskEventPayload::WatchRun { .. }
+                )
+            })
+            .map(|e| reader.query(&e.task_id).unwrap())
+            .collect();
+        assert!(!snapshots.is_empty());
+        assert!(snapshots.iter().all(|s| s.state.is_terminal()));
+        let definitions = load_definitions(&owner).unwrap();
+        assert!(definitions[0].history.len() >= 4);
+        control(&engine, Command::StartWatch);
+        control(
+            &engine,
+            Command::MutateWatch {
+                mutation: WatchMutation::SetEnabled {
+                    id: id.clone(),
+                    enabled: false,
+                },
+            },
+        );
+        let skipped = control(&engine, Command::RunWatch { watch_id: id });
+        assert_eq!(result(&skipped).outcome, WatchRunOutcome::Skipped);
+        assert!(result(&skipped).record.is_none());
+        control(&engine, Command::StopWatch);
     }
 }

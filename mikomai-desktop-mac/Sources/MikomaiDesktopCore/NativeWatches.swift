@@ -16,25 +16,42 @@ public enum NativeWatches {
         ])
     }
 
+    public static func start(service: MikomaiService = desktopService) async throws {
+        try requireSuccess(await wait(service.submit(command: .startWatch), service: service))
+    }
+    public static func stop(service: MikomaiService = desktopService) async throws {
+        try requireSuccess(await wait(service.submit(command: .stopWatch), service: service))
+    }
+    public static func run(id: String, service: MikomaiService = desktopService) async throws -> WatchRunResult {
+        let snapshot = try await wait(service.submit(command: .runWatch(watchId: id)), service: service)
+        if let result = snapshot.events.compactMap({ event -> WatchRunResult? in
+            if case let .watchRun(result) = event.payload { return result }; return nil
+        }).last { return result }
+        try requireSuccess(snapshot)
+        throw AppError.Failure(code: .internal, retryable: false, userMessage: "監視の実行結果がありません。")
+    }
     @discardableResult
     public static func mutate(_ mutation: WatchMutation, service: MikomaiService = desktopService) async throws -> WatchChangeRecord {
-        let id = try service.submit(command: .mutateWatch(mutation: mutation))
+        let snapshot = try await wait(service.submit(command: .mutateWatch(mutation: mutation)), service: service)
+        try requireSuccess(snapshot)
+        guard let change = snapshot.events.compactMap({ event -> WatchChangeRecord? in
+            if case let .watchChange(change) = event.payload { return change }; return nil
+        }).last else { throw AppError.Failure(code: .internal, retryable: false, userMessage: "監視設定の更新結果がありません。") }
+        return change
+    }
+    private static func wait(_ id: String, service: MikomaiService) async throws -> Snapshot {
         while true {
             let snapshot = try service.taskSnapshot(taskId: id)
-            switch snapshot.state {
-            case .completed:
-                guard let change = snapshot.events.compactMap({ event -> WatchChangeRecord? in
-                    if case let .watchChange(change) = event.payload { return change }
-                    return nil
-                }).last else {
-                    throw AppError.Failure(code: .internal, retryable: false, userMessage: "監視設定の更新結果がありません。")
-                }
-                return change
-            case .failed: throw AppError.Failure(code: .internal, retryable: false, userMessage: snapshot.result)
-            case .cancelled: throw AppError.Failure(code: .cancelled, retryable: false, userMessage: "監視設定の更新が中止されました。")
-            case .unknown: throw AppError.Failure(code: .unknown, retryable: false, userMessage: "監視設定の更新結果を確認できませんでした。")
-            default: try await Task.sleep(nanoseconds: 5_000_000)
-            }
+            if [.completed, .failed, .cancelled, .unknown].contains(snapshot.state) { return snapshot }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+    }
+    private static func requireSuccess(_ snapshot: Snapshot) throws {
+        switch snapshot.state {
+        case .completed: return
+        case .cancelled: throw AppError.Failure(code: .cancelled, retryable: false, userMessage: "監視処理が中止されました。")
+        case .unknown: throw AppError.Failure(code: .unknown, retryable: false, userMessage: "監視処理の結果を確認できませんでした。")
+        default: throw AppError.Failure(code: .internal, retryable: false, userMessage: snapshot.result)
         }
     }
 }
