@@ -7,8 +7,6 @@ use crate::service::shared_service;
 use mikomai_core::domain::{ChangePlanner, OperationGate, OperationPlan};
 use std::collections::HashMap;
 use std::ffi::{c_char, CStr};
-#[cfg(test)]
-use std::path::Path;
 use std::sync::Mutex;
 
 pub(super) fn operation_plans(
@@ -45,14 +43,6 @@ pub(super) fn generic_execution_claims(
         .map_err(Clone::clone)
 }
 
-#[cfg(test)]
-pub(super) fn load_generic_execution_claims(path: &Path) -> std::collections::HashSet<String> {
-    std::fs::read(path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
-}
-
 fn persist_generic_execution_claims(
     claims: &std::collections::HashSet<String>,
 ) -> Result<(), String> {
@@ -60,25 +50,6 @@ fn persist_generic_execution_claims(
         "claims",
         &serde_json::to_value(claims).map_err(|e| e.to_string())?,
     )
-}
-
-#[cfg(test)]
-pub(super) fn persist_generic_execution_claims_at(
-    path: &Path,
-    claims: &std::collections::HashSet<String>,
-) -> Result<(), String> {
-    let directory = path
-        .parent()
-        .ok_or_else(|| "operation claim path is invalid".to_string())?;
-    std::fs::create_dir_all(directory)
-        .map_err(|error| format!("cannot create operation claim storage: {error}"))?;
-    let temporary = path.with_extension("tmp");
-    let bytes = serde_json::to_vec(claims)
-        .map_err(|error| format!("cannot serialize operation claims: {error}"))?;
-    std::fs::write(&temporary, bytes)
-        .map_err(|error| format!("cannot persist operation claims: {error}"))?;
-    std::fs::rename(&temporary, &path)
-        .map_err(|error| format!("cannot replace operation claim storage: {error}"))
 }
 
 pub(super) fn persist_operation_plans(
@@ -355,105 +326,6 @@ pub unsafe fn mikomai_operation_plan_get(id: *const c_char) -> MikomaiResult {
         Ok(Ok(v)) => result(0, v),
         Ok(Err(e)) => error_result(e),
         Err(_) => error_result("operation plan lookup failed unexpectedly".into()),
-    }
-}
-
-/// Claims an approved plan once before the native runner begins dry-run.
-pub unsafe fn mikomai_operation_plan_begin(
-    id: *const c_char,
-    hash: *const c_char,
-) -> MikomaiResult {
-    if id.is_null() || hash.is_null() {
-        return error_result("operation plan id and hash must not be null".into());
-    }
-    let caught = std::panic::catch_unwind(|| {
-        let id = CStr::from_ptr(id)
-            .to_str()
-            .map_err(|e| e.to_string())?
-            .to_owned();
-        let hash = CStr::from_ptr(hash)
-            .to_str()
-            .map_err(|e| e.to_string())?
-            .to_owned();
-        let plans_owner = operation_plans()?;
-        let mut plans = plans_owner
-            .lock()
-            .map_err(|_| "operation plan state is unavailable".to_string())?;
-        let previous = plans
-            .get(&id)
-            .cloned()
-            .ok_or_else(|| "operation plan was not found".to_string())?;
-        let (output, audit_plan) = {
-            let plan = plans
-                .get_mut(&id)
-                .ok_or_else(|| "operation plan was not found".to_string())?;
-            OperationGate::begin_execution(plan, &hash)?;
-            (
-                serde_json::to_string(plan).map_err(|e| e.to_string())?,
-                plan.clone(),
-            )
-        };
-        if let Err(error) = persist_operation_plans(&plans) {
-            plans.insert(id, previous);
-            return Err(error);
-        }
-        audit_operation(
-            &audit_plan,
-            "started",
-            &serde_json::json!({"plan_hash":audit_plan.plan_hash}),
-        );
-        Ok(output)
-    });
-    match caught {
-        Ok(Ok(v)) => result(0, v),
-        Ok(Err(e)) => error_result(e),
-        Err(_) => error_result("operation execution claim failed unexpectedly".into()),
-    }
-}
-
-/// Records completion only for a plan previously claimed for execution.
-pub unsafe fn mikomai_operation_plan_finish(id: *const c_char, succeeded: i32) -> MikomaiResult {
-    if id.is_null() {
-        return error_result("operation plan id must not be null".into());
-    }
-    let caught = std::panic::catch_unwind(|| {
-        let id = CStr::from_ptr(id)
-            .to_str()
-            .map_err(|e| e.to_string())?
-            .to_owned();
-        let plans_owner = operation_plans()?;
-        let mut plans = plans_owner
-            .lock()
-            .map_err(|_| "operation plan state is unavailable".to_string())?;
-        let previous = plans
-            .get(&id)
-            .cloned()
-            .ok_or_else(|| "operation plan was not found".to_string())?;
-        let (output, audit_plan) = {
-            let plan = plans
-                .get_mut(&id)
-                .ok_or_else(|| "operation plan was not found".to_string())?;
-            OperationGate::finish_execution(plan, succeeded != 0)?;
-            (
-                serde_json::to_string(plan).map_err(|e| e.to_string())?,
-                plan.clone(),
-            )
-        };
-        if let Err(error) = persist_operation_plans(&plans) {
-            plans.insert(id, previous);
-            return Err(error);
-        }
-        audit_operation(
-            &audit_plan,
-            if succeeded != 0 { "success" } else { "failed" },
-            &serde_json::json!({"plan_hash":audit_plan.plan_hash}),
-        );
-        Ok(output)
-    });
-    match caught {
-        Ok(Ok(v)) => result(0, v),
-        Ok(Err(e)) => error_result(e),
-        Err(_) => error_result("operation completion update failed unexpectedly".into()),
     }
 }
 

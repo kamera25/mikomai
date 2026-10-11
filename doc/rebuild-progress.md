@@ -587,3 +587,30 @@ Rust旧history/audit_list入口、bridge分岐、Swift互換関数を撤去。
 - ログ: `/tmp/mikomai-history-detail-*`。
 - **未完了**: 監視・操作計画・チャット等の旧API、内部エラー型、port/合成ルート、
   Windows共有ストア/配布/UIなど再構築計画の残り。
+
+
+### 未使用の旧操作開始・終了APIと旧保存fixture撤去（A1 / E2、部分実装）
+
+製品コードから呼ばれないmikomai_operation_plan_begin / finishの旧C風入口と
+Rust再公開を削除。使用先は試験だけで、現行native_executionは正本DBのclaimと
+共通実行処理を利用している。低レベル転送の試験も同じ正本DBのclaimを通し、
+未承認・重複claimの拒否を確認する。終了条件はcoreのOperationGate試験と
+現行転送/実行試験で検証し、不要なC wrapperを試験のために残さない。
+
+旧JSON実行権ファイルの読込/書込helper（cfg(test)専用）も撤去し、
+「Runtime再初期化後の記録」試験を正本DBへ変更した。最初のService終了後に
+別Service/Engineで同じDBを開き、generic_execution_claimsの記録を読み直す。
+
+- **合格**: workspace全targets check、Rust243試験
+  （core152 / app85 / CLI6、ignored7）。共通Gate、正本の二重claim拒否、
+  実FTP/TFTP転送・二重実行拒否、Service終了後の実行権の再読込を確認。
+- **合格**: Swift app build / TaskContract、C#現行契約。
+- **合格**: 最終変更後の必須F220実モデルJSONL453行を全行解析。
+  単一task ID・連続seq・内部llm_request/response・status0、Access/Trunkと
+  対応資料の出典、内部指示の露出なしを確認。CLI質問で実行権の経路は通らず、
+  その検証は上記の変更別試験で行う。Markdown fallbackの既存品質問題は未解決。
+- 実機変更・画面操作は今回再実行していない。
+- 削除した入口/helperの製品・試験コード参照は0件。
+- ログ: `/tmp/mikomai-operation-unused-*`。
+- **未完了**: 利用中の操作計画作成・取得・承認の型付きAPI移行、
+  監視/チャットの残存旧API、内部エラー型・port/合成ルート・Windows対応等。

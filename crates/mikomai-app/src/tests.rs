@@ -286,22 +286,15 @@ fn agent_task_deletion_removes_single_and_all_audits() {
 
 #[test]
 fn approved_write_claim_survives_runtime_reinitialization() {
-    let test_engine = crate::api::test_engine();
-    test_engine.with_scope(|| {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path = std::env::temp_dir()
-            .join(format!("mikomai-claims-{nonce}.json"))
-            .with_extension("executed.json");
-        let claims = std::collections::HashSet::from([format!("consumed-{nonce}")]);
-        crate::operations::persist_generic_execution_claims_at(&path, &claims).unwrap();
-        let restored = crate::operations::load_generic_execution_claims(&path);
-        assert!(restored.contains(&format!("consumed-{nonce}")));
-        let _ = std::fs::remove_file(path.with_extension("tmp"));
-        let _ = std::fs::remove_file(path);
-    })
+    let root = std::env::temp_dir().join(format!("mikomai-claims-{}", uuid::Uuid::new_v4()));
+    let claim = uuid::Uuid::new_v4().to_string();
+    let first = crate::MikomaiService::at(&root);
+    first.save_internal("claims", &serde_json::json!([claim])).unwrap();
+    drop(first);
+    let next = std::sync::Arc::new(crate::api::Engine::new(std::sync::Arc::new(crate::MikomaiService::at(&root))));
+    next.with_scope(|| {
+        assert!(crate::operations::generic_execution_claims().unwrap().lock().unwrap().contains(&claim));
+    });
 }
 
 #[test]
@@ -1912,14 +1905,24 @@ fn test_set_inference_params() {
     })
 }
 
+// Prepare the low-level transfer fixture through the canonical claim used by
+// native execution, without maintaining a second public begin/finish API.
+fn claim_operation_fixture(id: &str, hash: &str) -> Result<(), String> {
+    let service = crate::shared_service();
+    let graph = service.graph()?;
+    let claimed = service.run(graph.claim_operation(id, hash))??;
+    let plan = serde_json::from_value(claimed).map_err(|e| e.to_string())?;
+    crate::operations::operation_plans()?.lock().map_err(|_| "fixture operation state unavailable")?.insert(id.to_owned(), plan);
+    Ok(())
+}
+
 #[test]
 fn ffi_operation_plan_binds_hash_approval_and_single_execution_claim() {
     let test_engine = crate::api::test_engine();
     test_engine.with_scope(|| {
         use super::{
-            mikomai_operation_plan_approve, mikomai_operation_plan_begin,
-            mikomai_operation_plan_create, mikomai_operation_plan_create_generic,
-            mikomai_operation_plan_finish, mikomai_operation_plan_get,
+            mikomai_operation_plan_approve, mikomai_operation_plan_create,
+            mikomai_operation_plan_create_generic, mikomai_operation_plan_get,
         };
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1953,10 +1956,7 @@ fn ffi_operation_plan_binds_hash_approval_and_single_execution_claim() {
         let wrong_hash = CString::new("wrong-hash").unwrap();
         let correct_hash = CString::new(hash_text).unwrap();
 
-        let unapproved_claim =
-            unsafe { mikomai_operation_plan_begin(id.as_ptr(), correct_hash.as_ptr()) };
-        assert_eq!(unapproved_claim.status, 1);
-        unsafe { crate::bridge::mikomai_result_free(unapproved_claim) };
+        assert!(claim_operation_fixture(id.to_str().unwrap(), hash_text).is_err());
         let wrong_approval =
             unsafe { mikomai_operation_plan_approve(id.as_ptr(), wrong_hash.as_ptr()) };
         assert_eq!(wrong_approval.status, 1);
@@ -1968,25 +1968,8 @@ fn ffi_operation_plan_binds_hash_approval_and_single_execution_claim() {
             unsafe { mikomai_operation_plan_approve(id.as_ptr(), correct_hash.as_ptr()) };
         assert_eq!(approved.status, 0);
         unsafe { crate::bridge::mikomai_result_free(approved) };
-        let first_claim =
-            unsafe { mikomai_operation_plan_begin(id.as_ptr(), correct_hash.as_ptr()) };
-        assert_eq!(first_claim.status, 0);
-        unsafe { crate::bridge::mikomai_result_free(first_claim) };
-        let duplicate_claim =
-            unsafe { mikomai_operation_plan_begin(id.as_ptr(), correct_hash.as_ptr()) };
-        assert_eq!(duplicate_claim.status, 1);
-        unsafe { crate::bridge::mikomai_result_free(duplicate_claim) };
-        let before_execution = CString::new(format!("missing-{nonce}")).unwrap();
-        let finish_before_execution =
-            unsafe { mikomai_operation_plan_finish(before_execution.as_ptr(), 1) };
-        assert_eq!(finish_before_execution.status, 1);
-        unsafe { crate::bridge::mikomai_result_free(finish_before_execution) };
-        let completed = unsafe { mikomai_operation_plan_finish(id.as_ptr(), 1) };
-        assert_eq!(completed.status, 0);
-        unsafe { crate::bridge::mikomai_result_free(completed) };
-        let duplicate_finish = unsafe { mikomai_operation_plan_finish(id.as_ptr(), 1) };
-        assert_eq!(duplicate_finish.status, 1);
-        unsafe { crate::bridge::mikomai_result_free(duplicate_finish) };
+        claim_operation_fixture(id.to_str().unwrap(), hash_text).unwrap();
+        assert!(claim_operation_fixture(id.to_str().unwrap(), hash_text).is_err());
 
         let generic_tool = CString::new("network_config").unwrap();
         let generic_args = CString::new(r#"{"commands":["hostname edge-01"]}"#).unwrap();
@@ -2037,8 +2020,7 @@ fn async_approved_ftp_operation_transfers_on_worker_without_blocking_and_rejects
 
 fn async_upload_worker(ftp: bool) {
     use super::{
-        mikomai_operation_plan_approve, mikomai_operation_plan_begin,
-        mikomai_operation_plan_create_generic,
+        mikomai_operation_plan_approve, mikomai_operation_plan_create_generic,
     };
     use std::sync::{
         atomic::{AtomicUsize, Ordering},
@@ -2196,15 +2178,10 @@ fn async_upload_worker(ftp: bool) {
     assert_eq!(status, 1);
     assert!(text.contains("not been claimed"));
     assert_eq!(unapproved.calls.load(Ordering::SeqCst), 1);
-    for res in unsafe {
-        [
-            mikomai_operation_plan_approve(id.as_ptr(), hash.as_ptr()),
-            mikomai_operation_plan_begin(id.as_ptr(), hash.as_ptr()),
-        ]
-    } {
-        assert_eq!(res.status, 0);
-        unsafe { mikomai_result_free(res) };
-    }
+    let approved = unsafe { mikomai_operation_plan_approve(id.as_ptr(), hash.as_ptr()) };
+    assert_eq!(approved.status, 0);
+    unsafe { mikomai_result_free(approved) };
+    claim_operation_fixture(id.to_str().unwrap(), hash.to_str().unwrap()).unwrap();
     let (wrong_hash, rx) = submit(&id, &CString::new("wrong").unwrap());
     assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap().0, 1);
     assert_eq!(wrong_hash.calls.load(Ordering::SeqCst), 1);
