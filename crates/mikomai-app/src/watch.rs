@@ -15,13 +15,15 @@ pub(crate) struct FfiWatchRuntime {
     sink: Arc<FfiWatchNotificationSink>,
 }
 
-pub(super) fn watch_runtime() -> &'static Mutex<Option<FfiWatchRuntime>> {
+pub(super) fn watch_runtime() -> Arc<Mutex<Option<FfiWatchRuntime>>> {
     shared_service()
         .watch_runtime
-        .get_or_init(|| Mutex::new(None))
+        .get_or_init(|| Arc::new(Mutex::new(None)))
+        .clone()
 }
 
 struct FfiWatchPrimitiveExecutor {
+    engine: std::sync::Weak<crate::api::Engine>,
     callback: MikomaiToolCallback,
     context: usize,
 }
@@ -39,7 +41,11 @@ impl mikomai_adapters::portable_watch::WatchPrimitiveExecutor for FfiWatchPrimit
                 CString::new(serde_json::json!({"resource":"cpu","watch_run":true}).to_string())
                     .map_err(|error| error.to_string())?;
             let mut output = vec![0_i8; 16 * 1024];
-            let status = unsafe {
+            let engine = self
+                .engine
+                .upgrade()
+                .ok_or("Watch service has been released")?;
+            let status = engine.with_scope(|| unsafe {
                 (self.callback)(
                     tool_id.as_ptr(),
                     target.as_ptr(),
@@ -48,7 +54,7 @@ impl mikomai_adapters::portable_watch::WatchPrimitiveExecutor for FfiWatchPrimit
                     output.len(),
                     self.context as *mut std::ffi::c_void,
                 )
-            };
+            });
             let response = unsafe { CStr::from_ptr(output.as_ptr()) }
                 .to_string_lossy()
                 .into_owned();
@@ -89,6 +95,7 @@ impl mikomai_adapters::portable_watch::WatchPrimitiveExecutor for FfiWatchPrimit
 }
 
 struct FfiWatchNotificationSink {
+    _listener: Option<Arc<crate::owned_bridge::WatchListener>>,
     callback: MikomaiWatchNotificationCallback,
     context: usize,
 }
@@ -133,7 +140,8 @@ pub unsafe fn mikomai_watch_start(
                 .to_str()
                 .map_err(|error| error.to_string())?,
         );
-        let mut state = watch_runtime()
+        let state_owner = watch_runtime();
+        let mut state = state_owner
             .lock()
             .map_err(|_| "Watch runtime state is unavailable".to_string())?;
         if state.is_some() {
@@ -146,22 +154,28 @@ pub unsafe fn mikomai_watch_start(
                 .unwrap_or(serde_json::json!([])),
         )
         .map_err(|e| e.to_string())?;
+        let owner = Arc::downgrade(&shared_service());
         let service = Arc::new(
             mikomai_adapters::portable_watch::PortableWatchService::with_store(
                 watches,
-                Arc::new(|watches| {
-                    shared_service().save_internal(
-                        "watches",
-                        &serde_json::to_value(watches).map_err(|e| e.to_string())?,
-                    )
+                Arc::new(move |watches| {
+                    owner
+                        .upgrade()
+                        .ok_or("Watch service has been released")?
+                        .save_internal(
+                            "watches",
+                            &serde_json::to_value(watches).map_err(|e| e.to_string())?,
+                        )
                 }),
             )?,
         );
         let executor = Arc::new(FfiWatchPrimitiveExecutor {
+            engine: Arc::downgrade(&crate::api::current_engine()),
             callback: tool_callback.unwrap(),
             context: context as usize,
         });
         let sink = Arc::new(FfiWatchNotificationSink {
+            _listener: shared_service().watch_listener.get().cloned(),
             callback: notification_callback.unwrap(),
             context: context as usize,
         });
@@ -189,7 +203,8 @@ pub unsafe fn mikomai_watch_start(
 
 pub fn mikomai_watch_stop() -> MikomaiResult {
     let caught = std::panic::catch_unwind(|| {
-        let state = watch_runtime()
+        let state_owner = watch_runtime();
+        let state = state_owner
             .lock()
             .map_err(|_| "Watch runtime state is unavailable".to_string())?
             .take();
@@ -326,7 +341,8 @@ pub unsafe fn mikomai_watch_run_now(id: *const c_char) -> MikomaiResult {
             .map_err(|error| error.to_string())?;
         let id = uuid::Uuid::parse_str(id).map_err(|error| error.to_string())?;
         let (service, executor, sink) = {
-            let state = watch_runtime()
+            let state_owner = watch_runtime();
+            let state = state_owner
                 .lock()
                 .map_err(|_| "Watch runtime state is unavailable".to_string())?;
             let state = state

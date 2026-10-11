@@ -16,8 +16,7 @@ impl mikomai_app::owned_bridge::LegacyListener for LegacySink {
         self.0.event(kind, text, done);
     }
 }
-#[uniffi::export]
-pub fn legacy_invoke(
+fn legacy_invoke(
     op: String,
     args: Vec<String>,
     listener: Option<Box<dyn LegacyListener>>,
@@ -179,8 +178,16 @@ impl MikomaiService {
     #[uniffi::constructor]
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
-            engine: mikomai_app::api::engine().clone(),
+            engine: Arc::new(mikomai_app::api::Engine::default()),
         })
+    }
+    pub fn legacy_invoke(
+        &self,
+        op: String,
+        args: Vec<String>,
+        listener: Option<Box<dyn LegacyListener>>,
+    ) -> LegacyResult {
+        self.engine.with_scope(|| legacy_invoke(op, args, listener))
     }
     pub fn submit(&self, command: Command) -> Result<String, AppError> {
         use mikomai_app::api::Command as C;
@@ -237,5 +244,11 @@ impl MikomaiService {
     }
     pub fn subscribe(&self, listener: Box<dyn EventListener>) {
         self.engine.subscribe(Arc::new(Sink(Arc::from(listener))));
+    }
+}
+
+impl Drop for MikomaiService {
+    fn drop(&mut self) {
+        self.engine.shutdown();
     }
 }

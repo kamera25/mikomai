@@ -542,6 +542,8 @@ public protocol MikomaiServiceProtocol: AnyObject, Sendable {
 
     func cancel(taskId: String) throws
 
+    func legacyInvoke(op: String, args: [String], listener: LegacyListener?)  -> LegacyResult
+
     func query(query: Query) throws  -> Snapshot
 
     func resume(taskId: String) throws
@@ -617,6 +619,17 @@ open func cancel(taskId: String)throws   {try rustCallWithError(FfiConverterType
         FfiConverterString.lower(taskId),$0
     )
 }
+}
+
+open func legacyInvoke(op: String, args: [String], listener: LegacyListener?) -> LegacyResult  {
+    return try!  FfiConverterTypeLegacyResult_lift(try! rustCall() {
+    uniffi_mikomai_bindings_fn_method_mikomaiservice_legacy_invoke(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(op),
+        FfiConverterSequenceString.lower(args),
+        FfiConverterOptionCallbackInterfaceLegacyListener.lower(listener),$0
+    )
+})
 }
 
 open func query(query: Query)throws  -> Snapshot  {
@@ -1679,15 +1692,6 @@ fileprivate struct FfiConverterSequenceTypeTaskEvent: FfiConverterRustBuffer {
         return seq
     }
 }
-public func legacyInvoke(op: String, args: [String], listener: LegacyListener?) -> LegacyResult  {
-    return try!  FfiConverterTypeLegacyResult_lift(try! rustCall() {
-    uniffi_mikomai_bindings_fn_func_legacy_invoke(
-        FfiConverterString.lower(op),
-        FfiConverterSequenceString.lower(args),
-        FfiConverterOptionCallbackInterfaceLegacyListener.lower(listener),$0
-    )
-})
-}
 
 private enum InitializationResult {
     case ok
@@ -1704,10 +1708,10 @@ private let initializationResult: InitializationResult = {
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
-    if (uniffi_mikomai_bindings_checksum_func_legacy_invoke() != 41987) {
+    if (uniffi_mikomai_bindings_checksum_method_mikomaiservice_cancel() != 27694) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_mikomai_bindings_checksum_method_mikomaiservice_cancel() != 27694) {
+    if (uniffi_mikomai_bindings_checksum_method_mikomaiservice_legacy_invoke() != 10977) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_mikomai_bindings_checksum_method_mikomaiservice_query() != 19033) {

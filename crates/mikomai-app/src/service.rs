@@ -1,5 +1,5 @@
-//! State owner for the application. The legacy bridge shares one instance until
-//! Command/Query/Event APIs and explicit service handles replace the C ABI.
+//! Application state owned by an explicit Engine/service handle.
+//! Legacy callbacks access this owner through a scoped compatibility context.
 use crate::watch::FfiWatchRuntime;
 use mikomai_core::{OperationPlan, TaskSnapshot};
 use std::collections::{HashMap, HashSet};
@@ -8,18 +8,21 @@ use std::sync::{atomic::AtomicBool, Mutex, OnceLock};
 
 #[derive(Default)]
 pub struct MikomaiService {
-    pub(crate) operation_plans: OnceLock<Result<Mutex<HashMap<String, OperationPlan>>, String>>,
-    pub(crate) generic_execution_claims: OnceLock<Result<Mutex<HashSet<String>>, String>>,
-    pub(crate) pending_agent_tasks: OnceLock<Mutex<HashMap<uuid::Uuid, TaskSnapshot>>>,
-    pub(crate) rag_ingested_paths: OnceLock<Mutex<HashSet<PathBuf>>>,
+    pub(crate) operation_plans:
+        OnceLock<Result<std::sync::Arc<Mutex<HashMap<String, OperationPlan>>>, String>>,
+    pub(crate) generic_execution_claims:
+        OnceLock<Result<std::sync::Arc<Mutex<HashSet<String>>>, String>>,
+    pub(crate) pending_agent_tasks:
+        OnceLock<std::sync::Arc<Mutex<HashMap<uuid::Uuid, TaskSnapshot>>>>,
+    pub(crate) rag_ingested_paths: OnceLock<std::sync::Arc<Mutex<HashSet<PathBuf>>>>,
     pub(crate) portable_graph:
         OnceLock<Mutex<Option<mikomai_adapters::portable_graph::PortableGraph>>>,
     pub(crate) device_workers:
-        OnceLock<Result<mikomai_adapters::device_worker::WorkerPool, String>>,
-    pub(crate) device_locks: OnceLock<crate::scheduling::DeviceLockManager>,
+        OnceLock<Result<std::sync::Arc<mikomai_adapters::device_worker::WorkerPool>, String>>,
+    pub(crate) device_locks: OnceLock<std::sync::Arc<crate::scheduling::DeviceLockManager>>,
     pub(crate) inference_queue: std::sync::Arc<crate::scheduling::InferenceQueue>,
     pub(crate) watch_listener: OnceLock<std::sync::Arc<crate::owned_bridge::WatchListener>>,
-    pub(crate) watch_runtime: OnceLock<Mutex<Option<FfiWatchRuntime>>>,
+    pub(crate) watch_runtime: OnceLock<std::sync::Arc<Mutex<Option<FfiWatchRuntime>>>>,
     pub(crate) apple_selected: AtomicBool,
     pub(crate) llama: mikomai_adapters::local_llama::LocalInference,
     #[cfg(target_os = "macos")]
@@ -35,10 +38,9 @@ impl MikomaiService {
     }
 
     pub fn at(path: impl Into<PathBuf>) -> Self {
-        Self {
-            database_path: Some(path.into()),
-            ..Self::default()
-        }
+        let mut service = Self::default();
+        service.database_path = Some(path.into());
+        service
     }
 
     pub(crate) fn graph(&self) -> Result<mikomai_adapters::portable_graph::PortableGraph, String> {
@@ -64,7 +66,6 @@ impl MikomaiService {
     }
 
     pub fn load_document(&self, collection: &str) -> Result<Option<serde_json::Value>, String> {
-        // The legacy facade shares one service until explicit handles replace it.
         let graph = self.graph()?;
         self.run(graph.load_app_document(collection))?
     }
@@ -151,9 +152,23 @@ impl MikomaiService {
     }
 }
 
-pub(crate) fn shared_service() -> &'static MikomaiService {
-    static SERVICE: OnceLock<MikomaiService> = OnceLock::new();
-    SERVICE.get_or_init(MikomaiService::new)
+/// Compatibility access for legacy callback signatures. No process singleton:
+/// each caller must enter the context of the service it owns.
+pub(crate) fn shared_service() -> std::sync::Arc<MikomaiService> {
+    crate::api::current_engine().service.clone()
+}
+impl Drop for MikomaiService {
+    fn drop(&mut self) {
+        if let Some(state) = self.watch_runtime.take() {
+            if let Ok(mut state) = state.lock() {
+                state.take();
+            }
+        }
+        if let Some(Ok(runtime)) = self.runtime.take() {
+            // The final owner can disappear on its own async runtime worker.
+            runtime.shutdown_background();
+        }
+    }
 }
 
 #[cfg(test)]
@@ -163,69 +178,89 @@ mod tests {
 
     #[test]
     fn stores_are_isolated_and_credentials_cannot_replace_metadata() {
-        let root =
-            std::env::temp_dir().join(format!("mikomai-service-store-{}", uuid::Uuid::new_v4()));
-        let first = MikomaiService::at(root.join("first"));
-        let second = MikomaiService::at(root.join("second"));
-        let original = serde_json::json!({"modelPath":"model.gguf", "temperature":0.2});
-        first.save_document("settings", &original).unwrap();
-        assert_eq!(
-            first.load_document("settings").unwrap(),
-            Some(original.clone())
-        );
-        assert_eq!(second.load_document("settings").unwrap(), None);
-        assert!(first
-            .save_document("settings", &serde_json::json!({"password":"do-not-store"}))
-            .is_err());
-        assert_eq!(first.load_document("settings").unwrap(), Some(original));
-        assert!(first
-            .save_document(
-                "connections",
-                &serde_json::json!([{"id":"bad","host":"host;touch"}])
-            )
-            .is_err());
+        let test_engine = crate::api::test_engine();
+        test_engine.with_scope(|| {
+            let root = std::env::temp_dir()
+                .join(format!("mikomai-service-store-{}", uuid::Uuid::new_v4()));
+            let first = MikomaiService::at(root.join("first"));
+            let second = MikomaiService::at(root.join("second"));
+            let original = serde_json::json!({"modelPath":"model.gguf", "temperature":0.2});
+            first.save_document("settings", &original).unwrap();
+            assert_eq!(
+                first.load_document("settings").unwrap(),
+                Some(original.clone())
+            );
+            assert_eq!(second.load_document("settings").unwrap(), None);
+            assert!(first
+                .save_document("settings", &serde_json::json!({"password":"do-not-store"}))
+                .is_err());
+            assert_eq!(first.load_document("settings").unwrap(), Some(original));
+            assert!(first
+                .save_document(
+                    "connections",
+                    &serde_json::json!([{"id":"bad","host":"host;touch"}])
+                )
+                .is_err());
+        })
     }
 
     #[test]
     fn storage_initialization_failure_is_returned_to_the_caller() {
-        let path =
-            std::env::temp_dir().join(format!("mikomai-store-file-{}", uuid::Uuid::new_v4()));
-        std::fs::write(&path, "not a directory").unwrap();
-        let service = MikomaiService::at(&path);
-        assert!(service.load_document("settings").is_err());
-        assert!(service
-            .save_document("settings", &serde_json::json!({}))
-            .is_err());
-        std::fs::remove_file(path).unwrap();
+        let test_engine = crate::api::test_engine();
+        test_engine.with_scope(|| {
+            let path =
+                std::env::temp_dir().join(format!("mikomai-store-file-{}", uuid::Uuid::new_v4()));
+            std::fs::write(&path, "not a directory").unwrap();
+            let service = MikomaiService::at(&path);
+            assert!(service.load_document("settings").is_err());
+            assert!(service
+                .save_document("settings", &serde_json::json!({}))
+                .is_err());
+            std::fs::remove_file(path).unwrap();
+        })
     }
 
     #[test]
     fn instances_do_not_share_application_state() {
-        let first = MikomaiService::new();
-        let second = MikomaiService::new();
-        first.apple_selected.store(true, Ordering::Relaxed);
-        first
-            .pending_agent_tasks
-            .get_or_init(|| Mutex::new(HashMap::new()))
-            .lock()
-            .unwrap()
-            .insert(uuid::Uuid::new_v4(), TaskSnapshot::new("first"));
-        assert!(!second.apple_selected.load(Ordering::Relaxed));
-        assert!(second
-            .pending_agent_tasks
-            .get_or_init(|| Mutex::new(HashMap::new()))
-            .lock()
-            .unwrap()
-            .is_empty());
+        let test_engine = crate::api::test_engine();
+        test_engine.with_scope(|| {
+            let first = MikomaiService::new();
+            let second = MikomaiService::new();
+            first.apple_selected.store(true, Ordering::Relaxed);
+            first
+                .pending_agent_tasks
+                .get_or_init(|| std::sync::Arc::new(Mutex::new(HashMap::new())))
+                .lock()
+                .unwrap()
+                .insert(uuid::Uuid::new_v4(), TaskSnapshot::new("first"));
+            assert!(!second.apple_selected.load(Ordering::Relaxed));
+            assert!(second
+                .pending_agent_tasks
+                .get_or_init(|| std::sync::Arc::new(Mutex::new(HashMap::new())))
+                .lock()
+                .unwrap()
+                .is_empty());
+        })
     }
 
     #[test]
-    fn legacy_callers_share_the_same_service_and_runtime() {
-        assert!(std::ptr::eq(shared_service(), shared_service()));
-        assert!(std::ptr::eq(
-            shared_service().runtime().unwrap(),
-            crate::runtime_support::portable_runtime().unwrap()
-        ));
+    fn nested_legacy_contexts_use_the_owned_service_and_restore_the_caller() {
+        let test_engine = crate::api::test_engine();
+        test_engine.with_scope(|| {
+            let first = std::sync::Arc::new(crate::api::Engine::default());
+            let second = std::sync::Arc::new(crate::api::Engine::default());
+            first.with_scope(|| {
+                assert!(std::sync::Arc::ptr_eq(&shared_service(), &first.service));
+                second.with_scope(|| {
+                    assert!(std::sync::Arc::ptr_eq(&shared_service(), &second.service));
+                });
+                assert!(std::sync::Arc::ptr_eq(&shared_service(), &first.service));
+                assert_eq!(
+                    shared_service().runtime().unwrap().handle().id(),
+                    crate::runtime_support::portable_runtime().unwrap().id()
+                );
+            });
+        })
     }
 }
 

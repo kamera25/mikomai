@@ -845,6 +845,17 @@ static class _UniFFILib {
     [DllImport("mikomai_bindings", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     RustBuffer uniffi_mikomai_bindings_fn_method_mikomaiservice_legacy_invoke(ulong @ptr,RustBuffer @op,RustBuffer @args,RustBuffer @listener,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("mikomai_bindings")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("mikomai_bindings", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      RustBuffer uniffi_mikomai_bindings_fn_method_mikomaiservice_query(ulong @ptr,RustBuffer @query,ref UniffiRustCallStatus _uniffi_out_err
     );
 
@@ -901,17 +912,6 @@ static class _UniFFILib {
     public static extern
 #endif
      void uniffi_mikomai_bindings_fn_init_callback_vtable_legacylistener(IntPtr /*_UniFFILib.UniffiVTableCallbackInterfaceLegacyListener*/ @vtable
-    );
-
-    #if NET8_0_OR_GREATER
-    [LibraryImport("mikomai_bindings")]
-    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static partial
-#else
-    [DllImport("mikomai_bindings", CallingConvention = CallingConvention.Cdecl)]
-    public static extern
-#endif
-     RustBuffer uniffi_mikomai_bindings_fn_func_legacy_invoke(RustBuffer @op,RustBuffer @args,RustBuffer @listener,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     #if NET8_0_OR_GREATER
@@ -1494,7 +1494,7 @@ static class _UniFFILib {
     [DllImport("mikomai_bindings", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_mikomai_bindings_checksum_func_legacy_invoke(
+     ushort uniffi_mikomai_bindings_checksum_method_mikomaiservice_cancel(
     );
 
     #if NET8_0_OR_GREATER
@@ -1505,7 +1505,7 @@ static class _UniFFILib {
     [DllImport("mikomai_bindings", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_mikomai_bindings_checksum_method_mikomaiservice_cancel(
+     ushort uniffi_mikomai_bindings_checksum_method_mikomaiservice_legacy_invoke(
     );
 
     #if NET8_0_OR_GREATER
@@ -1606,15 +1606,15 @@ static class _UniFFILib {
     }
     static void uniffiCheckApiChecksums() {
         {
-            var checksum = _UniFFILib.uniffi_mikomai_bindings_checksum_func_legacy_invoke();
-            if (checksum != 41987) {
-                throw new UniffiContractChecksumException($"Mikomai.Bindings: uniffi bindings expected function `uniffi_mikomai_bindings_checksum_func_legacy_invoke` checksum `41987`, library returned `{checksum}`");
-            }
-        }
-        {
             var checksum = _UniFFILib.uniffi_mikomai_bindings_checksum_method_mikomaiservice_cancel();
             if (checksum != 27694) {
                 throw new UniffiContractChecksumException($"Mikomai.Bindings: uniffi bindings expected function `uniffi_mikomai_bindings_checksum_method_mikomaiservice_cancel` checksum `27694`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_mikomai_bindings_checksum_method_mikomaiservice_legacy_invoke();
+            if (checksum != 10977) {
+                throw new UniffiContractChecksumException($"Mikomai.Bindings: uniffi bindings expected function `uniffi_mikomai_bindings_checksum_method_mikomaiservice_legacy_invoke` checksum `10977`, library returned `{checksum}`");
             }
         }
         {
@@ -1823,6 +1823,7 @@ class FfiConverterString: FfiConverter<string, RustBuffer> {
 internal interface IMikomaiService {
     /// <exception cref="AppException"></exception>
     void Cancel(string @taskId);
+    LegacyResult LegacyInvoke(string @op, string[] @args, LegacyListener? @listener);
     /// <exception cref="AppException"></exception>
     Snapshot Query(Query @query);
     /// <exception cref="AppException"></exception>
@@ -1933,6 +1934,14 @@ internal class MikomaiService : IMikomaiService, IDisposable {
 ));
     }
 
+
+
+    public LegacyResult LegacyInvoke(string @op, string[] @args, LegacyListener? @listener) {
+        return CallWithPointer(thisPtr => FfiConverterTypeLegacyResult.INSTANCE.Lift(
+    _UniffiHelpers.RustCall( (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_mikomai_bindings_fn_method_mikomaiservice_legacy_invoke(thisPtr, FfiConverterString.INSTANCE.Lower(@op), FfiConverterSequenceString.INSTANCE.Lower(@args), FfiConverterOptionalTypeLegacyListener.INSTANCE.Lower(@listener), ref _status)
+)));
+    }
 
 
     /// <exception cref="AppException"></exception>
@@ -2856,13 +2865,5 @@ class FfiConverterSequenceTypeTaskEvent: FfiConverterRustBuffer<TaskEvent[]> {
 }
 #pragma warning restore 8625
 internal static class MikomaiBindingsMethods {
-    public static LegacyResult LegacyInvoke(string @op, string[] @args, LegacyListener? @listener) {
-        return FfiConverterTypeLegacyResult.INSTANCE.Lift(
-    _UniffiHelpers.RustCall( (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.uniffi_mikomai_bindings_fn_func_legacy_invoke(FfiConverterString.INSTANCE.Lower(@op), FfiConverterSequenceString.INSTANCE.Lower(@args), FfiConverterOptionalTypeLegacyListener.INSTANCE.Lower(@listener), ref _status)
-));
-    }
-
-
 }
 

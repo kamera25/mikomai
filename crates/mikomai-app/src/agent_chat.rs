@@ -21,17 +21,19 @@ use std::ffi::{c_char, CStr, CString};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-pub(super) fn pending_agent_tasks() -> &'static Mutex<HashMap<uuid::Uuid, TaskSnapshot>> {
+pub(super) fn pending_agent_tasks() -> Arc<Mutex<HashMap<uuid::Uuid, TaskSnapshot>>> {
     shared_service()
         .pending_agent_tasks
-        .get_or_init(|| Mutex::new(HashMap::new()))
+        .get_or_init(|| Arc::new(Mutex::new(HashMap::new())))
+        .clone()
 }
 
 pub(super) fn resume_pending_agent_task(
     id: uuid::Uuid,
     selection: String,
 ) -> Result<TaskSnapshot, String> {
-    let mut task = pending_agent_tasks()
+    let task_owner = pending_agent_tasks();
+    let mut task = task_owner
         .lock()
         .map_err(|_| "pending agent task state is unavailable".to_string())?
         .remove(&id)
@@ -462,7 +464,8 @@ pub unsafe fn mikomai_agent_chat_streaming(
                 serde_json::json!({"event_type":"state_updated","task_id":task_id,"status":snapshot.status,"timestamp":chrono::Utc::now()}),
             );
             if snapshot.status == mikomai_core::domain::TaskStatus::AwaitingInput {
-                let mut pending = pending_agent_tasks()
+                let pending_owner = pending_agent_tasks();
+                let mut pending = pending_owner
                     .lock()
                     .map_err(|_| "pending agent task state is unavailable".to_string())?;
                 if pending.len() >= 128 {

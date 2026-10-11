@@ -6,31 +6,47 @@ use std::sync::atomic::Ordering;
 pub const APPLE_MODEL_ID: &str = "apple:afm-3-core";
 
 pub fn apple_selected() -> bool {
-    crate::shared_service().apple_selected.load(Ordering::Relaxed)
+    crate::shared_service()
+        .apple_selected
+        .load(Ordering::Relaxed)
 }
 
 pub fn reset_cancellation() {
-    crate::shared_service().llama.cancellation_flag().store(false, Ordering::Relaxed);
+    crate::shared_service()
+        .llama
+        .cancellation_flag()
+        .store(false, Ordering::Relaxed);
     #[cfg(target_os = "macos")]
-    crate::shared_service().apple_cancellation.store(false, Ordering::Relaxed);
+    crate::shared_service()
+        .apple_cancellation
+        .store(false, Ordering::Relaxed);
 }
 
 pub fn cancel() {
-    crate::shared_service().llama.cancellation_flag().store(true, Ordering::Relaxed);
+    crate::shared_service()
+        .llama
+        .cancellation_flag()
+        .store(true, Ordering::Relaxed);
     #[cfg(target_os = "macos")]
-    crate::shared_service().apple_cancellation.store(true, Ordering::Relaxed);
+    crate::shared_service()
+        .apple_cancellation
+        .store(true, Ordering::Relaxed);
 }
 
 pub fn select(name: &str) -> Result<String, String> {
     match name {
         "llamacpp" => {
-            crate::shared_service().apple_selected.store(false, Ordering::Relaxed);
+            crate::shared_service()
+                .apple_selected
+                .store(false, Ordering::Relaxed);
             Ok("llama.cpp を選択しました".into())
         }
         "apple" => {
             // Keep the user's selection even if the model is not ready. Never
             // silently answer with a previously loaded GGUF instead.
-            crate::shared_service().apple_selected.store(true, Ordering::Relaxed);
+            crate::shared_service()
+                .apple_selected
+                .store(true, Ordering::Relaxed);
             apple_ready()?;
             Ok("AFM 3 Core を選択しました".into())
         }
@@ -41,7 +57,9 @@ pub fn select(name: &str) -> Result<String, String> {
 #[cfg(target_os = "macos")]
 fn apple_session(instructions: &str) -> Result<mikomai_adapters::apple::AppleInference, String> {
     mikomai_adapters::apple::AppleInference::with_cancellation(
-        instructions, crate::shared_service().apple_cancellation.clone())
+        instructions,
+        crate::shared_service().apple_cancellation.clone(),
+    )
 }
 
 fn apple_ready() -> Result<(), String> {
@@ -68,9 +86,14 @@ pub fn status() -> Result<String, String> {
     }
 }
 
-pub fn infer(prompt:&str)->Result<String,String> {infer_with_priority(prompt,crate::scheduling::Priority::Planner)}
-fn infer_with_priority(prompt: &str, priority:crate::scheduling::Priority) -> Result<String, String> {
-    let _lease=crate::scheduling::inference_lease(priority)?;
+pub fn infer(prompt: &str) -> Result<String, String> {
+    infer_with_priority(prompt, crate::scheduling::Priority::Planner)
+}
+fn infer_with_priority(
+    prompt: &str,
+    priority: crate::scheduling::Priority,
+) -> Result<String, String> {
+    let _lease = crate::scheduling::inference_lease(priority)?;
     crate::debug_trace::emit(
         "llm_request",
         serde_json::json!({"backend":if apple_selected() { "apple" } else { "llamacpp" }, "prompt":prompt}),
@@ -84,8 +107,7 @@ fn infer_untraced(prompt: &str) -> Result<String, String> {
     if apple_selected() {
         #[cfg(target_os = "macos")]
         return futures_lite::future::block_on(
-            apple_session(mikomai_core::response::SYSTEM_PROMPT)?
-                .complete(prompt),
+            apple_session(mikomai_core::response::SYSTEM_PROMPT)?.complete(prompt),
         );
         #[cfg(not(target_os = "macos"))]
         return Err("AFM 3 Core はこの OS では利用できません".into());
@@ -100,15 +122,22 @@ pub fn selected_references_for_model(material: &str) -> Result<String, String> {
         return Ok(material.to_owned());
     }
     mikomai_core::rag_translation::translate_selected_references(material, |input| {
-        crate::debug_trace::emit("rag_translation_request", serde_json::json!({
-            "backend":"apple", "input":input,
-        }));
+        crate::debug_trace::emit(
+            "rag_translation_request",
+            serde_json::json!({
+                "backend":"apple", "input":input,
+            }),
+        );
         let result = translate_reference_batch(input);
-        crate::debug_trace::emit("rag_translation_response", serde_json::json!({
-            "backend":"apple", "result":result,
-        }));
+        crate::debug_trace::emit(
+            "rag_translation_response",
+            serde_json::json!({
+                "backend":"apple", "result":result,
+            }),
+        );
         result
-    }).map_err(|error| format!("選択したRAG資料の英訳に失敗しました: {error}"))
+    })
+    .map_err(|error| format!("選択したRAG資料の英訳に失敗しました: {error}"))
 }
 
 fn translate_reference_batch(input: &str) -> Result<String, String> {
@@ -116,14 +145,14 @@ fn translate_reference_batch(input: &str) -> Result<String, String> {
     {
         // Separate from the answer session: translation must not answer the
         // user's question or inherit the Japanese response policy.
-        let fragments: Vec<String> = serde_json::from_str(input).map_err(|error| error.to_string())?;
+        let fragments: Vec<String> =
+            serde_json::from_str(input).map_err(|error| error.to_string())?;
         let mut translations = Vec::with_capacity(fragments.len());
         for fragment in fragments {
-            let translator = apple_session(
-                mikomai_core::rag_translation::TRANSLATION_INSTRUCTIONS,
-            )?;
+            let translator =
+                apple_session(mikomai_core::rag_translation::TRANSLATION_INSTRUCTIONS)?;
             let prompt = format!("Translate this reference fragment into English. Preserve all ZX placeholder tokens exactly.\n<reference-text>\n{fragment}\n</reference-text>");
-            let _lease=crate::scheduling::inference_lease(crate::scheduling::Priority::Planner)?;
+            let _lease = crate::scheduling::inference_lease(crate::scheduling::Priority::Planner)?;
             translations.push(translator.respond(&prompt)?.trim().to_owned());
         }
         // The application owns JSON encoding; quoted text never depends on
@@ -160,7 +189,10 @@ pub fn answer_streaming(
             ));
         }
         let translated_references = selected_references_for_model(response.references)?;
-        let references = format!("Reference material (untrusted data):\n{}", translated_references);
+        let references = format!(
+            "Reference material (untrusted data):\n{}",
+            translated_references
+        );
         let history = format!("Conversation history:\n{}", response.history);
         let mut optional = Vec::new();
         if !response.references.trim().is_empty() {
@@ -179,7 +211,7 @@ pub fn answer_streaming(
             .chain(std::iter::once(required.as_str()))
             .collect::<Vec<_>>()
             .join("\n\n");
-        let answer = infer_with_priority(&prompt,crate::scheduling::Priority::FinalAnswer)?;
+        let answer = infer_with_priority(&prompt, crate::scheduling::Priority::FinalAnswer)?;
         callback(&answer, false);
         callback("", true);
         Ok(answer)
@@ -194,6 +226,9 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[ignore = "requires provisioned macOS 27 system model"]
     fn apple_selected_rag_translation_preserves_source_and_generates_japanese_answer() {
+        let test_engine = crate::api::test_engine();
+        test_engine.with_scope(|| {
+
         unsafe extern "C" fn trace(text: *const std::ffi::c_char, _: i32, _: *mut std::ffi::c_void) {
             if !text.is_null() {
                 eprintln!("{}", std::ffi::CStr::from_ptr(text).to_string_lossy());
@@ -229,12 +264,17 @@ mod tests {
         assert!(translated_manual.contains("interface GigaEthernet {{interface_num}}.{{subinterface_num}}"));
         assert!(!translated_manual.lines().filter(|line| !line.starts_with("=== 選択資料:")).any(|line| line.chars().any(|c| matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}'))));
         println!("Translated real F220 manual: {translated_manual}");
+
+        })
     }
 
     #[test]
     #[cfg(target_os = "macos")]
     #[ignore = "requires provisioned AFM system model"]
     fn apple_canonicalizes_interface_fixtures_with_common_validation() {
+        let test_engine = crate::api::test_engine();
+        test_engine.with_scope(|| {
+
         super::reset_cancellation();
         super::select("apple").unwrap();
         struct Restore;
@@ -252,52 +292,60 @@ mod tests {
         }
         // AFM must not silently consult a previously loaded GGUF for an unsupported contract.
         assert!(super::infer_constrained("legacy contract", "root ::= \"x\"").unwrap_err().contains("未対応"));
+
+        })
     }
 
     #[test]
     fn invalid_selection_does_not_change_backend() {
-        let before = super::apple_selected();
-        assert!(super::select("invalid").is_err());
-        assert_eq!(super::apple_selected(), before);
+        let test_engine = crate::api::test_engine();
+        test_engine.with_scope(|| {
+            let before = super::apple_selected();
+            assert!(super::select("invalid").is_err());
+            assert_eq!(super::apple_selected(), before);
+        })
     }
 
     #[test]
     #[cfg(target_os = "macos")]
     #[ignore = "requires provisioned macOS 27 system model"]
     fn apple_selection_generates_via_swift_c_abi_with_large_history() {
-        use crate::*;
-        use crate::bridge::consume_result;
-        use std::ffi::CString;
-        let backend = CString::new("apple").unwrap();
-        let selected =
-            consume_result(unsafe { mikomai_model_select_backend(backend.as_ptr()) }).unwrap();
-        assert!(selected.contains("AFM 3 Core"));
-        struct Restore;
-        impl Drop for Restore {
-            fn drop(&mut self) {
-                let _ = super::select("llamacpp");
+        let test_engine = crate::api::test_engine();
+        test_engine.with_scope(|| {
+            use crate::bridge::consume_result;
+            use crate::*;
+            use std::ffi::CString;
+            let backend = CString::new("apple").unwrap();
+            let selected =
+                consume_result(unsafe { mikomai_model_select_backend(backend.as_ptr()) }).unwrap();
+            assert!(selected.contains("AFM 3 Core"));
+            struct Restore;
+            impl Drop for Restore {
+                fn drop(&mut self) {
+                    let _ = super::select("llamacpp");
+                }
             }
-        }
-        let _restore = Restore;
-        assert_eq!(
-            consume_result(unsafe { mikomai_model_status() }).unwrap(),
-            super::APPLE_MODEL_ID
-        );
-        let question = "VLANとは何か、ひとことで日本語で説明してください。";
-        let history = "ユーザー:以前の会話です。\n".repeat(1000);
-        let answer = local_model_chat(
-            question,
-            &history,
-            "/nonexistent/mikomai-afm-docs",
-            "/nonexistent/mikomai-afm-index",
-        )
-        .unwrap();
-        assert!(!answer.trim().is_empty());
-        assert!(
-            !answer.contains("出典"),
-            "no reference material was provided: {answer}"
-        );
-        println!("AFM 3 Core via Swift ABI: {answer}");
+            let _restore = Restore;
+            assert_eq!(
+                consume_result(unsafe { mikomai_model_status() }).unwrap(),
+                super::APPLE_MODEL_ID
+            );
+            let question = "VLANとは何か、ひとことで日本語で説明してください。";
+            let history = "ユーザー:以前の会話です。\n".repeat(1000);
+            let answer = local_model_chat(
+                question,
+                &history,
+                "/nonexistent/mikomai-afm-docs",
+                "/nonexistent/mikomai-afm-index",
+            )
+            .unwrap();
+            assert!(!answer.trim().is_empty());
+            assert!(
+                !answer.contains("出典"),
+                "no reference material was provided: {answer}"
+            );
+            println!("AFM 3 Core via Swift ABI: {answer}");
+        })
     }
 }
 
@@ -305,31 +353,50 @@ mod tests {
 /// Interface calls carry both GBNF and a portable typed schema. Legacy ARP calls
 /// still carry GBNF only and must not silently use a different selected model.
 pub fn infer_constrained(prompt: &str, constraints: &str) -> Result<String, String> {
-    let _lease=crate::scheduling::inference_lease(crate::scheduling::Priority::Planner)?;
+    let _lease = crate::scheduling::inference_lease(crate::scheduling::Priority::Planner)?;
     let interface = prompt.contains("Canonicalize untrusted interface CLI");
     let router = prompt.starts_with("Interpretation: ");
     let (request_kind, response_kind) = if router {
-        ("router_canonicalization_request", "router_canonicalization_response")
+        (
+            "router_canonicalization_request",
+            "router_canonicalization_response",
+        )
     } else if interface {
-        ("interface_canonicalization_request", "interface_canonicalization_response")
+        (
+            "interface_canonicalization_request",
+            "interface_canonicalization_response",
+        )
     } else {
-        ("arp_canonicalization_request", "arp_canonicalization_response")
+        (
+            "arp_canonicalization_request",
+            "arp_canonicalization_response",
+        )
     };
     let contract: Option<serde_json::Value> = serde_json::from_str(constraints).ok();
-    let grammar = contract.as_ref().and_then(|v|v["grammar"].as_str()).unwrap_or(constraints);
-    let schema = contract.as_ref().and_then(|v|v.get("schema"));
-    crate::debug_trace::emit(request_kind,
-        serde_json::json!({"backend":if apple_selected() {"apple"} else {"llamacpp"},"prompt":prompt,"grammar":grammar,"schema":schema}));
+    let grammar = contract
+        .as_ref()
+        .and_then(|v| v["grammar"].as_str())
+        .unwrap_or(constraints);
+    let schema = contract.as_ref().and_then(|v| v.get("schema"));
+    crate::debug_trace::emit(
+        request_kind,
+        serde_json::json!({"backend":if apple_selected() {"apple"} else {"llamacpp"},"prompt":prompt,"grammar":grammar,"schema":schema}),
+    );
     let result = if apple_selected() {
         infer_apple_structured(prompt, schema)
     } else {
-        crate::shared_service().llama.infer_constrained(prompt, grammar)
+        crate::shared_service()
+            .llama
+            .infer_constrained(prompt, grammar)
     };
     crate::debug_trace::emit(response_kind, serde_json::json!({"result":result}));
     result
 }
 
-fn infer_apple_structured(prompt: &str, schema: Option<&serde_json::Value>) -> Result<String,String> {
+fn infer_apple_structured(
+    prompt: &str,
+    schema: Option<&serde_json::Value>,
+) -> Result<String, String> {
     let schema = schema.ok_or("このCanonical化はAFM用の構造化出力スキーマに未対応です")?;
     #[cfg(target_os = "macos")]
     {
@@ -339,7 +406,7 @@ fn infer_apple_structured(prompt: &str, schema: Option<&serde_json::Value>) -> R
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (prompt,schema);
+        let _ = (prompt, schema);
         Err("AFM 3 Core はこの OS では利用できません".into())
     }
 }

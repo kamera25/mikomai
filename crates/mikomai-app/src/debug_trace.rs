@@ -34,7 +34,7 @@ impl mikomai_core::port::StreamingInferencePort for StreamingInference {
         prompt: &str,
         callback: &mut dyn FnMut(&str, bool),
     ) -> Result<String, String> {
-        let _lease=crate::scheduling::inference_lease(crate::scheduling::Priority::FinalAnswer)?;
+        let _lease = crate::scheduling::inference_lease(crate::scheduling::Priority::FinalAnswer)?;
         emit(
             "llm_request",
             serde_json::json!({"backend":"llamacpp", "prompt":prompt}),
@@ -66,40 +66,46 @@ mod tests {
 
     #[test]
     fn records_are_valid_json_preserve_prompt_and_restore_nested_scope() {
-        let mut outer = Vec::<String>::new();
-        let mut inner = Vec::<String>::new();
-        let payload =
-            serde_json::json!({"prompt":"日本語\n\"quoted\"\u{0000}text", "query":"VLAN"});
-        {
-            let _scope = Scope::enter(Some(capture), &mut outer as *mut _ as *mut _);
-            emit("llm_request", payload.clone());
+        let test_engine = crate::api::test_engine();
+        test_engine.with_scope(|| {
+            let mut outer = Vec::<String>::new();
+            let mut inner = Vec::<String>::new();
+            let payload =
+                serde_json::json!({"prompt":"日本語\n\"quoted\"\u{0000}text", "query":"VLAN"});
             {
-                let _nested = Scope::enter(Some(capture), &mut inner as *mut _ as *mut _);
-                emit("agent_query", payload.clone());
+                let _scope = Scope::enter(Some(capture), &mut outer as *mut _ as *mut _);
+                emit("llm_request", payload.clone());
+                {
+                    let _nested = Scope::enter(Some(capture), &mut inner as *mut _ as *mut _);
+                    emit("agent_query", payload.clone());
+                }
+                emit("llm_response", serde_json::json!({"answer":"ok"}));
             }
-            emit("llm_response", serde_json::json!({"answer":"ok"}));
-        }
-        emit("after_request", payload.clone());
-        assert_eq!(outer.len(), 2);
-        assert_eq!(inner.len(), 1);
-        let record: serde_json::Value =
-            serde_json::from_str(outer[0].strip_prefix("__MIKOMAI_DEBUG__").unwrap()).unwrap();
-        assert_eq!(record["payload"], payload);
-        assert_eq!(record["kind"], "llm_request");
-        assert!(record["timestamp"].is_string());
+            emit("after_request", payload.clone());
+            assert_eq!(outer.len(), 2);
+            assert_eq!(inner.len(), 1);
+            let record: serde_json::Value =
+                serde_json::from_str(outer[0].strip_prefix("__MIKOMAI_DEBUG__").unwrap()).unwrap();
+            assert_eq!(record["payload"], payload);
+            assert_eq!(record["kind"], "llm_request");
+            assert!(record["timestamp"].is_string());
+        })
     }
 
     #[test]
     fn scope_cannot_leak_to_other_threads_or_after_return() {
-        let mut records = Vec::<String>::new();
-        {
-            let _scope = Scope::enter(Some(capture), &mut records as *mut _ as *mut _);
-            std::thread::spawn(|| emit("other_request", serde_json::json!({})))
-                .join()
-                .unwrap();
-            emit("this_request", serde_json::json!({}));
-        }
-        emit("after_return", serde_json::json!({}));
-        assert_eq!(records.len(), 1);
+        let test_engine = crate::api::test_engine();
+        test_engine.with_scope(|| {
+            let mut records = Vec::<String>::new();
+            {
+                let _scope = Scope::enter(Some(capture), &mut records as *mut _ as *mut _);
+                std::thread::spawn(|| emit("other_request", serde_json::json!({})))
+                    .join()
+                    .unwrap();
+                emit("this_request", serde_json::json!({}));
+            }
+            emit("after_return", serde_json::json!({}));
+            assert_eq!(records.len(), 1);
+        })
     }
 }

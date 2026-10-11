@@ -5,10 +5,15 @@ use mikomai_core::domain::OperationPlan;
 use mikomai_core::TaskSnapshot;
 use std::ffi::{c_char, CStr};
 
-pub(super) struct CanonicalAudit;
+pub(super) struct CanonicalAudit {
+    service: std::sync::Arc<crate::MikomaiService>,
+}
 impl CanonicalAudit {
+    pub(crate) fn for_service(service: std::sync::Arc<crate::MikomaiService>) -> Self {
+        Self { service }
+    }
     pub(super) fn append(&self, record: &mikomai_core::audit::AuditRecord) -> Result<(), String> {
-        shared_service().update_internal("audit", |value| {
+        self.service.update_internal("audit", |value| {
             if !value.is_array() {
                 if value == &serde_json::json!({}) {
                     *value = serde_json::json!([]);
@@ -27,7 +32,8 @@ impl CanonicalAudit {
         &self,
         limit: usize,
     ) -> Result<Vec<mikomai_core::audit::AuditRecord>, String> {
-        let value = shared_service()
+        let value = self
+            .service
             .load_document("audit")?
             .unwrap_or(serde_json::json!([]));
         let records: Vec<mikomai_core::audit::AuditRecord> =
@@ -39,7 +45,7 @@ impl CanonicalAudit {
     }
 }
 pub(super) fn operation_audit_log() -> Result<CanonicalAudit, String> {
-    Ok(CanonicalAudit)
+    Ok(CanonicalAudit::for_service(shared_service()))
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

@@ -11,8 +11,9 @@
     保存・CLIのsnake_case状態名は維持。不正な保存状態は復元時に拒否。
   - 公開APIのエラー型を導入（旧実行系のStringエラーは移行途中）。
   - **未完了**: エラー型の全層適用、イベントkind/payload、Chat入力のRecord化。
-- B1 / B2 / B3: TaskContextの境界伝播・推論状態のインスタンス化を実施。
-  Service / Engineの互換singleton撤去、callback引数化、全テストの環境分離は未完了。
+- B1 / B2 / B3: TaskContextの境界伝播、推論・Service・Engineのインスタンス化を実施。
+  アプリテストのDB領域を分離し、標準並列実行を確認。callback引数化、
+  環境変数・共通fixtureの完全分離、CIの直列制限撤去は未完了。
 - A1 / A2 / A4 / A5: 旧ABI・文字列RPCの撤去、Paths/HostNetwork、エラーコード分岐。未着手。
 - C1–C4: ポートと合成ルート、依存整理。未着手。
 - E1 / E2 / G1: OS別ブローカー、SurrealDB正本化、Windows CI。未着手。
@@ -115,3 +116,36 @@ llama.cppのライブラリ自体はプロセス内で一度しか初期化で�
   この経路の既存回答品質問題は未解決。
 - **未完了**: Service / Engine共有互換経路の撤去と各呼出元への明示的ハンドル化。
   Windows実行、Apple実モデル回答、GUI画面操作、実機は未検証。
+
+### サービスとEngineの所有権（B1 / B2 / B3）
+
+RustのSERVICE / ENGINE singletonを撤去。UniFFIのMikomaiServiceとCLIが
+独立したEngineを作り、EngineがService・runtime・タスク・listenerを保持する。
+legacyInvokeはサービスのメソッドへ移動し、所有者のscope内で実行する。
+macOSはアプリが保持する同じサービスへsubmit/cancel/resume/互換操作を送る。
+監視の保存・実行callbackには弱い所有者を渡し、通知listenerは実行中保持する。
+Serviceの最終解放は背景runtime上でも安全に行い、UniFFIの解放はtaskをcancelし
+listenerと監視schedulerを解除する。
+
+旧callbackの所有者アクセスはTaskContext経由の互換関数として残る。
+operationと推論キャンセル監視のspawnにもContextを伝播し、root互換scopeの
+キャンセルchannelは仕事の完了まで保持する。C ABI / 文字列RPC撤去は未完了。
+
+- **合格**: workspace全targetのcheck。
+- **合格**: アプリ67試験、5件ignored。直列・標準並列の両方で通過。
+  各試験が専用DBのServiceを保持。背景処理の終了待ちがあってもDBを取り合わない。
+  2つのEngineのjournal/listener/推論設定/キャンセル分離、入れ子scope復元、
+  asyncスレッド上の最終解放、spawnへのchannel保持を検証。
+- **合格**: 再生成したSwift / C# / CLI契約。独立サービスから別所有者のtaskを
+  cancelするとNotFoundになる。イベント列・日本語結果・callback/query復元も一致。
+- **合格**: 実モデルVisionの2試験。画像のnative ABI経由処理と大型画像decodeを確認。
+- **合格（形式・実行）**: モデル未設定CLIのJSONL全7行、連番、内部event、最終status=0。
+  既存のMarkdown回答品質の不合格は継続（この改修の合格には含めない）。
+- **合格（実モデル）**: F220 CLIのJSONL全453行を解析。queued/running/completed、
+  llm_request/llm_response、連番、最終status=0を確認。Access/Trunkの設定templateと
+  正しい2資料の出典を確認。内部抽出指示・無関係なCisco資料は表示されない。
+- ログ: `/tmp/mikomai-owned-service-*`、契約fixtureは
+  `/tmp/mikomai-test-owned-service-contracts-final`。
+- **未完了**: callback引数化、環境変数を使う旧試験のlock撤去、appの具体adapter依存、
+  OS別broker、Windows実行、実機・GUI操作。独立serviceが同じcanonical DBを使う
+  場合の排他は既存brokerに依存し、E1/E2の検討事項として残る。

@@ -31,13 +31,15 @@ pub fn snapshot(connection: &Value) -> Result<Value, String> {
     value["port"] = json!(connection["port"].as_str().unwrap_or(""));
     Ok(value)
 }
-fn pool() -> Result<&'static WorkerPool, String> {
+fn pool() -> Result<std::sync::Arc<WorkerPool>, String> {
     crate::shared_service()
         .device_workers
         .get_or_init(|| {
-            mikomai_adapters::device_worker::bundled_path().map(|p| WorkerPool::new(&p))
+            mikomai_adapters::device_worker::bundled_path()
+                .map(|p| std::sync::Arc::new(WorkerPool::new(&p)))
         })
         .as_ref()
+        .cloned()
         .map_err(Clone::clone)
 }
 pub async fn read_task(
@@ -105,7 +107,8 @@ pub async fn device(
     let change = matches!(op, "config" | "console");
     let locks = crate::shared_service()
         .device_locks
-        .get_or_init(Default::default);
+        .get_or_init(Default::default)
+        .clone();
     let slot = crate::api::current_task_slot();
     crate::api::release_task_slot();
     let _lease = if !watch_run {
@@ -147,7 +150,12 @@ pub async fn device(
     let standalone = slot.is_none();
     crate::api::reclaim_task_slot(slot, cancel).await?;
     let _permit = if standalone {
-        Some(crate::api::current_engine().scheduler.acquire(cancel).await?)
+        Some(
+            crate::api::current_engine()
+                .scheduler
+                .acquire(cancel)
+                .await?,
+        )
     } else {
         None
     };
@@ -218,8 +226,8 @@ pub fn execute_tool(tool: &str, target: &Value, args: &Value) -> Result<String, 
         }
         return Ok(result.payload.to_string());
     }
-    if matches!(tool,"query_state"|"diff_state") {
-        return execute_stored_state(tool,args).map(|value|value.to_string());
+    if matches!(tool, "query_state" | "diff_state") {
+        return execute_stored_state(tool, args).map(|value| value.to_string());
     }
     if tool.starts_with("self_network_")
         || matches!(tool, "network_get_ip_info" | "network_list_serial_ports")
@@ -445,10 +453,14 @@ fn host_tool(tool: &str, args: &Value) -> Result<String, String> {
                 {
                     return Err("invalid destination".into());
                 }
-                (
-                    "/sbin/route",
-                    { let mut arguments=vec!["-n".into(), "get".into()]; if destination.contains(':') {arguments.push("-inet6".into());} arguments.push(destination.into()); arguments },
-                )
+                ("/sbin/route", {
+                    let mut arguments = vec!["-n".into(), "get".into()];
+                    if destination.contains(':') {
+                        arguments.push("-inet6".into());
+                    }
+                    arguments.push(destination.into());
+                    arguments
+                })
             } else if args["scope"] == "table" {
                 ("/usr/sbin/netstat", vec!["-rn".into()])
             } else {
@@ -568,7 +580,8 @@ pub fn execute_approved_with_cancel(
     };
     let locks = crate::shared_service()
         .device_locks
-        .get_or_init(Default::default);
+        .get_or_init(Default::default)
+        .clone();
     let _lease = if let Some(task_id) = crate::api::current_task_id() {
         crate::shared_service().run(crate::api::current_engine().wait_device(
             &task_id,
@@ -587,8 +600,8 @@ pub fn execute_approved_with_cancel(
             &mut cancel,
         ))??
     };
-    let _permit =
-        crate::shared_service().run(crate::api::current_engine().scheduler.acquire(&mut cancel))??;
+    let _permit = crate::shared_service()
+        .run(crate::api::current_engine().scheduler.acquire(&mut cancel))??;
     let refreshed = crate::native_execution::connection(approved["id"].as_str().unwrap())?;
     let refreshed_snapshot = snapshot(&refreshed)?;
     for key in [
@@ -610,7 +623,9 @@ pub fn execute_approved_with_cancel(
     let connection = refreshed;
     if plan.tool_id == "network_config" {
         for command in plan.args["commands"].as_array().ok_or("commands missing")? {
-            crate::operations::validate_native_config_command(command.as_str().ok_or("invalid command")?)?;
+            crate::operations::validate_native_config_command(
+                command.as_str().ok_or("invalid command")?,
+            )?;
         }
     }
     // A failed preflight/read cannot claim or send a configuration change.
@@ -630,7 +645,8 @@ pub fn execute_approved_with_cancel(
         String::new()
     };
     {
-        let mut plans = crate::operations::operation_plans()?
+        let plans_owner = crate::operations::operation_plans()?;
+        let mut plans = plans_owner
             .lock()
             .map_err(|_| "operation state unavailable")?;
         claim_operation(&mut plans, id, hash, |_| {
@@ -648,7 +664,9 @@ pub fn execute_approved_with_cancel(
     }
     let mut outcome = if plan.tool_id == "network_config" {
         for command in plan.args["commands"].as_array().ok_or("commands missing")? {
-            crate::operations::validate_native_config_command(command.as_str().ok_or("invalid command")?)?;
+            crate::operations::validate_native_config_command(
+                command.as_str().ok_or("invalid command")?,
+            )?;
         }
         crate::shared_service().run(device_locked(
             &connection,
@@ -706,7 +724,8 @@ pub fn execute_approved_with_cancel(
         _ => OperationStatus::Failed,
     };
     {
-        let mut plans = crate::operations::operation_plans()?
+        let plans_owner = crate::operations::operation_plans()?;
+        let mut plans = plans_owner
             .lock()
             .map_err(|_| "operation state unavailable")?;
         plans.get_mut(id).ok_or("plan missing")?.status = status;
@@ -812,9 +831,9 @@ fn line_diff(before: &str, after: &str) -> Vec<String> {
         .collect()
 }
 /// Shared stored-state entry point used by CLI and native callers.
-pub fn execute_stored_state(tool:&str,args:&Value)->Result<Value,String> {
-    let graph=crate::runtime_support::portable_graph()?;
-    crate::shared_service().run(mikomai_adapters::state::execute(&graph,tool,args))?
+pub fn execute_stored_state(tool: &str, args: &Value) -> Result<Value, String> {
+    let graph = crate::runtime_support::portable_graph()?;
+    crate::shared_service().run(mikomai_adapters::state::execute(&graph, tool, args))?
 }
 
 #[cfg(test)]
@@ -822,45 +841,51 @@ mod tests {
     use super::*;
     #[test]
     fn canonical_save_failure_does_not_publish_claim_or_send() {
-        let path =
-            std::env::temp_dir().join(format!("mikomai-gate-failed-{}", uuid::Uuid::new_v4()));
-        std::fs::write(&path, "not a database directory").unwrap();
-        let service = crate::service::MikomaiService::at(&path);
-        let mut plan = mikomai_core::OperationPlan::new(
-            "network_config",
-            Some("fixture".into()),
-            json!({"commands":["hostname fixture"]}),
-            "test",
-        )
-        .unwrap();
-        let hash = plan.plan_hash.clone();
-        OperationGate::approve(&mut plan, &hash).unwrap();
-        let id = plan.id.to_string();
-        let mut plans = std::collections::HashMap::from([(id.clone(), plan)]);
-        let mut sends = 0;
-        if claim_operation(&mut plans, &id, &hash, |candidate| {
-            service.save_internal("operations", &serde_json::to_value(candidate).unwrap())
+        let test_engine = crate::api::test_engine();
+        test_engine.with_scope(|| {
+            let path =
+                std::env::temp_dir().join(format!("mikomai-gate-failed-{}", uuid::Uuid::new_v4()));
+            std::fs::write(&path, "not a database directory").unwrap();
+            let service = crate::service::MikomaiService::at(&path);
+            let mut plan = mikomai_core::OperationPlan::new(
+                "network_config",
+                Some("fixture".into()),
+                json!({"commands":["hostname fixture"]}),
+                "test",
+            )
+            .unwrap();
+            let hash = plan.plan_hash.clone();
+            OperationGate::approve(&mut plan, &hash).unwrap();
+            let id = plan.id.to_string();
+            let mut plans = std::collections::HashMap::from([(id.clone(), plan)]);
+            let mut sends = 0;
+            if claim_operation(&mut plans, &id, &hash, |candidate| {
+                service.save_internal("operations", &serde_json::to_value(candidate).unwrap())
+            })
+            .is_ok()
+            {
+                sends += 1;
+            }
+            assert_eq!(sends, 0);
+            assert_eq!(plans[&id].status, OperationStatus::Approved);
+            assert!(claim_operation(&mut plans, &id, "wrong", |_| Ok(())).is_err());
+            std::fs::remove_file(path).unwrap();
         })
-        .is_ok()
-        {
-            sends += 1;
-        }
-        assert_eq!(sends, 0);
-        assert_eq!(plans[&id].status, OperationStatus::Approved);
-        assert!(claim_operation(&mut plans, &id, "wrong", |_| Ok(())).is_err());
-        std::fs::remove_file(path).unwrap();
     }
     #[test]
     fn read_only_commands_reject_redirection_controls_and_writes() {
-        for command in [
-            "show running-config | redirect flash:bad",
-            "show version;reload",
-            "show version\nconfigure terminal",
-            "show version > bad",
-            "configure terminal",
-        ] {
-            assert!(validate_show(&json!([command])).is_err(), "{command}");
-        }
-        assert!(validate_show(&json!(["show running-config | section interface"])).is_ok());
+        let test_engine = crate::api::test_engine();
+        test_engine.with_scope(|| {
+            for command in [
+                "show running-config | redirect flash:bad",
+                "show version;reload",
+                "show version\nconfigure terminal",
+                "show version > bad",
+                "configure terminal",
+            ] {
+                assert!(validate_show(&json!([command])).is_err(), "{command}");
+            }
+            assert!(validate_show(&json!(["show running-config | section interface"])).is_ok());
+        })
     }
 }

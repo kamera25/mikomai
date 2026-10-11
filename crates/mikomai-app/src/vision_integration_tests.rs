@@ -5,6 +5,9 @@ use std::ffi::CString;
 #[test]
 #[ignore = "requires MIKOMAI_TEST_VISION_MODEL and MIKOMAI_TEST_VISION_PROJECTOR"]
 fn real_image_reaches_core_through_native_chat_abi() {
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+
     let model = std::env::var("MIKOMAI_TEST_VISION_MODEL").expect("vision model path");
     let projector =
         CString::new(std::env::var("MIKOMAI_TEST_VISION_PROJECTOR").expect("projector path"))
@@ -47,10 +50,15 @@ fn real_image_reaches_core_through_native_chat_abi() {
         );
         println!("Vision answer (expected {expected}): {answer}");
     }
+
+        })
 }
 #[test]
 #[ignore = "requires MIKOMAI_TEST_VISION_MODEL and MIKOMAI_TEST_VISION_PROJECTOR"]
 fn real_large_image_with_tftp_prompt_does_not_abort_native_decode() {
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+
     load_local_model(&std::env::var("MIKOMAI_TEST_VISION_MODEL").expect("vision model path"))
         .unwrap();
     let projector =
@@ -81,4 +89,6 @@ fn real_large_image_with_tftp_prompt_does_not_abort_native_decode() {
     let answer = consume_result(result).unwrap();
     assert!(!answer.trim().is_empty());
     println!("Large-image TFTP prompt answer: {answer}");
+
+        })
 }

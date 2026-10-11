@@ -1,17 +1,20 @@
-use mikomai_app::api::TaskState;
 use mikomai_adapters::headless::{EchoToolExecutor, JsonTaskRepository, StdoutReporter};
 use mikomai_adapters::knowledge::{KnowledgePlanner, KnowledgeStore};
+use mikomai_app::api::TaskState;
 use mikomai_core::application::ChatService;
 use mikomai_core::port::SearchPort;
 use mikomai_core::TaskManager;
 use std::path::PathBuf;
 
-mod logging;
 mod debug_trace;
+mod logging;
 
 fn main() {
     // GUI and CLI use the same canonical path; an explicit override still wins.
-    if let Some(path) = cli_graph_path(std::env::var_os("MIKOMAI_GRAPH_DB_PATH"), std::env::var_os("HOME")) {
+    if let Some(path) = cli_graph_path(
+        std::env::var_os("MIKOMAI_GRAPH_DB_PATH"),
+        std::env::var_os("HOME"),
+    ) {
         std::env::set_var("MIKOMAI_GRAPH_DB_PATH", path);
     }
     let args = std::env::args().skip(1).collect::<Vec<_>>();
@@ -29,10 +32,15 @@ fn main() {
     }
 }
 
-fn cli_graph_path(explicit: Option<std::ffi::OsString>, home: Option<std::ffi::OsString>) -> Option<PathBuf> {
-    explicit.map(PathBuf::from).or_else(|| home.map(|home| {
-        PathBuf::from(home).join("Library/Application Support/MikomaiDesktopMac/surrealdb")
-    }))
+fn cli_graph_path(
+    explicit: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    explicit.map(PathBuf::from).or_else(|| {
+        home.map(|home| {
+            PathBuf::from(home).join("Library/Application Support/MikomaiDesktopMac/surrealdb")
+        })
+    })
 }
 
 #[cfg(test)]
@@ -43,35 +51,72 @@ mod graph_path_tests {
     fn cli_uses_the_canonical_database() {
         let home = PathBuf::from("/tmp/mikomai-path-test");
         let cli = cli_graph_path(None, Some(home.clone().into_os_string())).unwrap();
-        assert_ne!(cli, home.join("Library/Application Support/com.mikomai.agent/surrealdb"));
-        assert_eq!(cli, home.join("Library/Application Support/MikomaiDesktopMac/surrealdb"));
+        assert_ne!(
+            cli,
+            home.join("Library/Application Support/com.mikomai.agent/surrealdb")
+        );
+        assert_eq!(
+            cli,
+            home.join("Library/Application Support/MikomaiDesktopMac/surrealdb")
+        );
     }
 
     #[test]
     fn explicit_database_override_is_preserved_without_home() {
         let path = PathBuf::from("/tmp/explicit-graph");
-        assert_eq!(cli_graph_path(Some(path.clone().into_os_string()), None), Some(path));
+        assert_eq!(
+            cli_graph_path(Some(path.clone().into_os_string()), None),
+            Some(path)
+        );
         assert_eq!(cli_graph_path(None, None), None);
     }
 
     #[tokio::test]
     async fn cli_shares_the_canonical_store_while_desktop_owns_it() {
         use mikomai_adapters::portable_graph::PortableGraph;
-        let home=std::env::temp_dir().join(format!("mikomai-cli-lock-test-{}",uuid::Uuid::new_v4()));
-        let path=cli_graph_path(None,Some(home.into_os_string())).unwrap();
-        let desktop=PortableGraph::initialize_at(&path).await.unwrap();
-        desktop.save_app_document("settings",&serde_json::json!({"marker":"desktop"})).await.unwrap();
-        let cli=PortableGraph::initialize_at(&path).await.unwrap();
-        assert_eq!(cli.load_app_document("settings").await.unwrap().unwrap()["marker"],"desktop");
-        cli.save_app_document("settings",&serde_json::json!({"marker":"cli"})).await.unwrap();
-        assert_eq!(desktop.load_app_document("settings").await.unwrap().unwrap()["marker"],"cli");
+        let home =
+            std::env::temp_dir().join(format!("mikomai-cli-lock-test-{}", uuid::Uuid::new_v4()));
+        let path = cli_graph_path(None, Some(home.into_os_string())).unwrap();
+        let desktop = PortableGraph::initialize_at(&path).await.unwrap();
+        desktop
+            .save_app_document("settings", &serde_json::json!({"marker":"desktop"}))
+            .await
+            .unwrap();
+        let cli = PortableGraph::initialize_at(&path).await.unwrap();
+        assert_eq!(
+            cli.load_app_document("settings").await.unwrap().unwrap()["marker"],
+            "desktop"
+        );
+        cli.save_app_document("settings", &serde_json::json!({"marker":"cli"}))
+            .await
+            .unwrap();
+        assert_eq!(
+            desktop
+                .load_app_document("settings")
+                .await
+                .unwrap()
+                .unwrap()["marker"],
+            "cli"
+        );
     }
 }
 
-pub fn run(mut args: Vec<String>, json: bool) -> Result<String, String> {
-    logging::configure(args.iter().any(|arg| matches!(arg.as_str(), "--debug" | "-d")));
+pub fn run(args: Vec<String>, json: bool) -> Result<String, String> {
+    let engine = std::sync::Arc::new(mikomai_app::api::Engine::default());
+    engine.with_scope(|| run_scoped(args, json))
+}
+fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
+    logging::configure(
+        args.iter()
+            .any(|arg| matches!(arg.as_str(), "--debug" | "-d")),
+    );
     let debug_jsonl = args.iter().any(|arg| arg == "--debug-jsonl");
-    args.retain(|arg| !matches!(arg.as_str(), "--json" | "-j" | "--debug" | "-d" | "--debug-jsonl"));
+    args.retain(|arg| {
+        !matches!(
+            arg.as_str(),
+            "--json" | "-j" | "--debug" | "-d" | "--debug-jsonl"
+        )
+    });
     if debug_jsonl && json {
         return Err("--debug-jsonl cannot be combined with --json/-j".into());
     }
@@ -81,7 +126,7 @@ pub fn run(mut args: Vec<String>, json: bool) -> Result<String, String> {
     match args.first().map(String::as_str) {
         Some("contract") => {
             let fixture=std::fs::read_to_string(args.get(1).ok_or("contract fixture required")?).map_err(|e|e.to_string())?;
-            let engine=mikomai_app::api::engine();let id=engine.submit(mikomai_app::api::Command::Contract{fixture_json:fixture})?;
+            let engine=mikomai_app::api::current_engine();let id=engine.submit(mikomai_app::api::Command::Contract{fixture_json:fixture})?;
             let start=std::time::Instant::now();
             loop {
                 let snapshot=engine.query(&id)?;
@@ -92,7 +137,7 @@ pub fn run(mut args: Vec<String>, json: bool) -> Result<String, String> {
             }
         }
         Some("task-query") => {
-            let snapshot = mikomai_app::api::engine().query(args.get(1).ok_or("task ID required")?)?;
+            let snapshot = mikomai_app::api::current_engine().query(args.get(1).ok_or("task ID required")?)?;
             serde_json::to_string(&snapshot).map_err(|e| e.to_string())
         }
         Some("device-register") => {
@@ -104,13 +149,13 @@ pub fn run(mut args: Vec<String>, json: bool) -> Result<String, String> {
             mikomai_app::owned_bridge::invoke("mikomai_operation_plan_approve",&[args.get(1).ok_or("plan ID required")?.clone(),args.get(2).ok_or("plan hash required")?.clone()],None)
         }
         Some("operation-execute") => {
-            let engine=mikomai_app::api::engine();let id=engine.submit(mikomai_app::api::Command::ExecuteApproved{plan_id:args.get(1).ok_or("plan ID required")?.clone(),plan_hash:args.get(2).ok_or("plan hash required")?.clone()})?;
-            wait_task(engine,&id)
+            let engine=mikomai_app::api::current_engine();let id=engine.submit(mikomai_app::api::Command::ExecuteApproved{plan_id:args.get(1).ok_or("plan ID required")?.clone(),plan_hash:args.get(2).ok_or("plan hash required")?.clone()})?;
+            wait_task(&engine,&id)
         }
         Some("device-show") => {
             let target=args.get(1).ok_or("registered target required")?.clone();let commands=vec![args.get(2).ok_or("show command required")?.clone()];
-            let engine=mikomai_app::api::engine();let id=engine.submit(mikomai_app::api::Command::ReadDevice{target,commands,timeout_seconds:60})?;
-            wait_task(engine,&id)
+            let engine=mikomai_app::api::current_engine();let id=engine.submit(mikomai_app::api::Command::ReadDevice{target,commands,timeout_seconds:60})?;
+            wait_task(&engine,&id)
         }
         Some("credentials-stdin") => {
             // Secrets are read only from stdin and never accepted in argv/env.
@@ -170,16 +215,30 @@ pub fn run(mut args: Vec<String>, json: bool) -> Result<String, String> {
     }
 }
 
-fn wait_task(engine:&mikomai_app::api::Engine,id:&str)->Result<String,String> {
+fn wait_task(engine: &mikomai_app::api::Engine, id: &str) -> Result<String, String> {
     loop {
-        let snapshot=engine.query(id)?;
+        let snapshot = engine.query(id)?;
         match snapshot.state {
-            TaskState::Completed=>return Ok(snapshot.result),TaskState::Failed|TaskState::Cancelled|TaskState::Unknown=>return Err(snapshot.result),
-            TaskState::AwaitingUser=>{
-                eprintln!("{}\n待機を続ける場合は continue、中止する場合は cancel を入力してください。",snapshot.result);
-                let mut answer=String::new();std::io::stdin().read_line(&mut answer).map_err(|e|e.to_string())?;
-                if answer.trim()=="continue" {engine.resume(id)?;} else {engine.cancel(id)?;}
-            },_=>{}
+            TaskState::Completed => return Ok(snapshot.result),
+            TaskState::Failed | TaskState::Cancelled | TaskState::Unknown => {
+                return Err(snapshot.result)
+            }
+            TaskState::AwaitingUser => {
+                eprintln!(
+                    "{}\n待機を続ける場合は continue、中止する場合は cancel を入力してください。",
+                    snapshot.result
+                );
+                let mut answer = String::new();
+                std::io::stdin()
+                    .read_line(&mut answer)
+                    .map_err(|e| e.to_string())?;
+                if answer.trim() == "continue" {
+                    engine.resume(id)?;
+                } else {
+                    engine.cancel(id)?;
+                }
+            }
+            _ => {}
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
@@ -195,13 +254,18 @@ fn chat(goal: String, json: bool, debug_jsonl: bool) -> Result<String, String> {
     let port_check = mikomai_core::dispatch::fast_route(&goal)
         .filter(|route| route.tool.as_deref() == Some("self_network_test_connection"));
     let next_hop = mikomai_core::dispatch::local_next_hop_shortcut(&goal);
-    let local_route = next_hop.clone().or_else(|| mikomai_core::dispatch::local_route_shortcut(&goal));
+    let local_route = next_hop
+        .clone()
+        .or_else(|| mikomai_core::dispatch::local_route_shortcut(&goal));
     let local_ndp = mikomai_core::network::ndp::is_local_request(&goal);
     let local_mac = mikomai_core::dispatch::local_arp_mac_target(&goal);
     let interface_check = mikomai_core::network::interface_check::request(&goal);
     let greeting_reply = mikomai_core::dispatch::legacy_shortcut(&goal).and_then(|s| s.reply);
     let model_configuration = configured_model_path();
-    let model_path = model_configuration.as_ref().ok().and_then(|value| value.clone());
+    let model_path = model_configuration
+        .as_ref()
+        .ok()
+        .and_then(|value| value.clone());
     let knowledge = std::env::var_os("MIKOMAI_KNOWLEDGE_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| std::env::temp_dir().join("mikomai-knowledge"));
@@ -218,28 +282,45 @@ fn chat(goal: String, json: bool, debug_jsonl: bool) -> Result<String, String> {
         trace.check()?;
         model_configuration?;
         let answer = if let Some(reply) = greeting_reply {
-            trace.emit("deterministic_reply", serde_json::json!({"reason":"greeting", "rag":false}));
+            trace.emit(
+                "deterministic_reply",
+                serde_json::json!({"reason":"greeting", "rag":false}),
+            );
             trace.stream(&reply, true);
             reply
         } else if local_ndp {
             let args = serde_json::json!({"device":"localhost","resource":"ndp"});
             trace.emit("agent_event", serde_json::json!({"event_type":"tool_call", "tool":"get_state", "target":"localhost", "args":args, "command":"/usr/sbin/ndp -a"}));
-            let raw = mikomai_app::native_execution::execute_tool("self_network_ndp", &serde_json::Value::Null, &args)?;
+            let raw = mikomai_app::native_execution::execute_tool(
+                "self_network_ndp",
+                &serde_json::Value::Null,
+                &args,
+            )?;
             trace.emit("agent_event", serde_json::json!({"event_type":"observation","tool":"get_state","target":"localhost","args":args,"success":true,"output":raw}));
             let answer = mikomai_core::network::ndp::local_answer(&raw)?;
             trace.stream(&answer, true);
             answer
         } else if let Some((device, interface)) = interface_check {
-            let args = serde_json::json!({"resource":"interfaces","interface":interface,"refresh":true});
+            let args =
+                serde_json::json!({"resource":"interfaces","interface":interface,"refresh":true});
             trace.emit("agent_event", serde_json::json!({"event_type":"tool_call","tool":"get_state","target":device,"args":args}));
-            let output = mikomai_app::native_execution::execute_tool("get_state", &serde_json::json!({"hostname":device}), &args)?;
+            let output = mikomai_app::native_execution::execute_tool(
+                "get_state",
+                &serde_json::json!({"hostname":device}),
+                &args,
+            )?;
             trace.emit("agent_event", serde_json::json!({"event_type":"observation","tool":"get_state","target":device,"success":true,"output":output}));
-            let answer = mikomai_core::network::interface_check::answer(&device, &interface, &output);
+            let answer =
+                mikomai_core::network::interface_check::answer(&device, &interface, &output);
             trace.stream(&answer, true);
             answer
         } else if let Some(check) = port_check {
             trace.emit("fast_route", serde_json::json!({"event_type":"tool_call","tool":check.tool,"target":"localhost","args":check.args}));
-            let result = mikomai_app::test_tcp_connection_core(check.args["host"].as_str().unwrap(), check.args["port"].as_u64().unwrap() as u16, 3000);
+            let result = mikomai_app::test_tcp_connection_core(
+                check.args["host"].as_str().unwrap(),
+                check.args["port"].as_u64().unwrap() as u16,
+                3000,
+            );
             let success = result.is_ok();
             let answer = result.unwrap_or_else(|error| format!("TCP接続を確認できませんでした。{error}\n接続失敗だけではポート閉鎖と経路・フィルタによる遮断を区別できません。"));
             trace.emit("fast_route_result", serde_json::json!({"event_type":"observation","tool":check.tool,"target":"localhost","success":success,"output":answer}));
@@ -247,46 +328,92 @@ fn chat(goal: String, json: bool, debug_jsonl: bool) -> Result<String, String> {
             answer
         } else if let Some(route) = local_route {
             trace.emit(if next_hop.is_some() { "agent_event" } else { "fast_route" }, serde_json::json!({"event_type":"tool_call", "tool":route.tool, "target":"localhost", "args":route.args}));
-            let raw = mikomai_app::native_execution::execute_tool("self_network_route", &serde_json::Value::Null, &route.args)?.trim().to_owned();
+            let raw = mikomai_app::native_execution::execute_tool(
+                "self_network_route",
+                &serde_json::Value::Null,
+                &route.args,
+            )?
+            .trim()
+            .to_owned();
             trace.emit(if next_hop.is_some() { "agent_event" } else { "fast_route_result" }, serde_json::json!({"event_type":"observation","target":"localhost","tool":route.tool,"success":true,"output":raw}));
             if raw.is_empty() {
                 return Err("自機の経路の取得結果が空です。".into());
             }
             let answer = mikomai_core::network::route::local_route_answer(
-                route.args["destination"].as_str().or_else(|| route.args["scope"].as_str()).unwrap_or("default"), &raw,
+                route.args["destination"]
+                    .as_str()
+                    .or_else(|| route.args["scope"].as_str())
+                    .unwrap_or("default"),
+                &raw,
             );
             trace.stream(&answer, true);
             answer
         } else if let Some(mac) = local_mac {
             let args = serde_json::json!({"device":"localhost", "resource":"arp", "mac":mac});
             trace.emit("agent_event", serde_json::json!({"event_type":"tool_call", "tool":"get_state", "target":"localhost", "args":args}));
-            if let Some(path) = model_path.as_deref() { mikomai_app::load_local_model(path)?; }
+            if let Some(path) = model_path.as_deref() {
+                mikomai_app::load_local_model(path)?;
+            }
             let table = mikomai_app::local_arp_state()?;
             trace.emit("agent_event", serde_json::json!({"event_type":"observation", "tool":"get_state", "target":"localhost", "success":true, "output":table}));
-            let answer = mikomai_core::network::arp::mac_lookup_answer("localhost", &mac, &table.to_string());
+            let answer = mikomai_core::network::arp::mac_lookup_answer(
+                "localhost",
+                &mac,
+                &table.to_string(),
+            );
             trace.stream(&answer, true);
             answer
         } else if let Some(path) = model_path {
             mikomai_app::load_local_model(&path)?;
-            let engine=mikomai_app::api::engine();
-            let id=engine.submit(mikomai_app::api::Command::Chat{message:goal.clone(),history:String::new(),documents_dir:docs.to_string_lossy().into(),knowledge_dir:knowledge.to_string_lossy().into(),attachments:String::new(),devices_json:"[]".into(),agent:mikomai_core::dispatch::is_stored_state_request(&goal)})?;
-            let mut seq=0;
+            let engine = mikomai_app::api::current_engine();
+            let id = engine.submit(mikomai_app::api::Command::Chat {
+                message: goal.clone(),
+                history: String::new(),
+                documents_dir: docs.to_string_lossy().into(),
+                knowledge_dir: knowledge.to_string_lossy().into(),
+                attachments: String::new(),
+                devices_json: "[]".into(),
+                agent: mikomai_core::dispatch::is_stored_state_request(&goal),
+            })?;
+            let mut seq = 0;
             loop {
-                let snapshot=engine.query(&id)?;
-                for event in snapshot.events.iter().filter(|event|event.seq>seq).collect::<Vec<_>>() {
-                    let payload:serde_json::Value=serde_json::from_str(&event.payload).unwrap_or(serde_json::Value::Null);
-                    if let Some(text)=payload["text"].as_str(){trace.stream(text,payload["done"].as_bool().unwrap_or(false));}
-                    else {trace.emit(&event.kind,payload);}
-                    seq=event.seq;
+                let snapshot = engine.query(&id)?;
+                for event in snapshot
+                    .events
+                    .iter()
+                    .filter(|event| event.seq > seq)
+                    .collect::<Vec<_>>()
+                {
+                    let payload: serde_json::Value =
+                        serde_json::from_str(&event.payload).unwrap_or(serde_json::Value::Null);
+                    if let Some(text) = payload["text"].as_str() {
+                        trace.stream(text, payload["done"].as_bool().unwrap_or(false));
+                    } else {
+                        trace.emit(&event.kind, payload);
+                    }
+                    seq = event.seq;
                 }
-                if snapshot.state.is_terminal() || matches!(snapshot.state,TaskState::AwaitingUser|TaskState::AwaitingApproval) {
-                    if matches!(snapshot.state,TaskState::Failed|TaskState::Cancelled|TaskState::Unknown){return Err(snapshot.result);}
+                if snapshot.state.is_terminal()
+                    || matches!(
+                        snapshot.state,
+                        TaskState::AwaitingUser | TaskState::AwaitingApproval
+                    )
+                {
+                    if matches!(
+                        snapshot.state,
+                        TaskState::Failed | TaskState::Cancelled | TaskState::Unknown
+                    ) {
+                        return Err(snapshot.result);
+                    }
                     break snapshot.result;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
         } else if !mikomai_core::reference_context::needs_selected_references(&goal) {
-            trace.emit("reference_context", serde_json::json!({"prefetch":false,"characters":0,"policy":"without_references"}));
+            trace.emit(
+                "reference_context",
+                serde_json::json!({"prefetch":false,"characters":0,"policy":"without_references"}),
+            );
             let answer = "会話を続けるには、設定画面で言語モデルを選択してください。".to_string();
             trace.stream(&answer, true);
             answer
@@ -347,14 +474,21 @@ fn configured_model_path() -> Result<Option<String>, String> {
         let settings = mikomai_app::native_features::query(&serde_json::json!({
             "op": "store_load", "collection": "settings"
         }))?;
-        settings.get("modelPath").and_then(serde_json::Value::as_str).map(PathBuf::from)
+        settings
+            .get("modelPath")
+            .and_then(serde_json::Value::as_str)
+            .map(PathBuf::from)
     };
     Ok(configured.and_then(|path| {
         let text = path.to_string_lossy();
         let expanded = if let Some(relative) = text.strip_prefix("~/") {
             PathBuf::from(std::env::var_os("HOME")?).join(relative)
-        } else { path };
-        expanded.is_file().then(|| expanded.to_string_lossy().into_owned())
+        } else {
+            path
+        };
+        expanded
+            .is_file()
+            .then(|| expanded.to_string_lossy().into_owned())
     }))
 }
 

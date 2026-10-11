@@ -48,7 +48,7 @@ public enum LegacyDataNotice {
 
 public enum NativeCommands {
     public static func request(_ json: String) throws -> String {
-        let result = legacyInvoke(op: "mikomai_native_query", args: [json], listener: nil)
+        let result = desktopService.legacyInvoke(op: "mikomai_native_query", args: [json], listener: nil)
         guard result.status == 0 else { throw NativeStoreError.failure(result.text) }
         return result.text
     }

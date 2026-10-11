@@ -131,7 +131,7 @@ extension DesktopModel {
                 onTaskID: { taskID in
                     DispatchQueue.main.async {
                         self.activeRustTaskID = taskID
-                        if self.chatResponse.isCancelling { try? MikomaiService().cancel(taskId:taskID) }
+                        if self.chatResponse.isCancelling { try? desktopService.cancel(taskId:taskID) }
                     }
                 },
                 onOperationPlan: { data in
@@ -346,6 +346,6 @@ extension DesktopModel {
     func stop() {
         guard isWorking, !isCancelling else { return }
         chatResponse.cancel()
-        if let taskID = activeRustTaskID { try? MikomaiService().cancel(taskId:taskID) }
+        if let taskID = activeRustTaskID { try? desktopService.cancel(taskId:taskID) }
     }
 }

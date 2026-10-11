@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, Mutex},
 };
 use tokio::sync::watch;
 #[derive(Clone, Serialize, Deserialize)]
@@ -107,24 +107,67 @@ struct Task {
     resume: watch::Sender<u64>,
 }
 pub struct Engine {
+    pub(crate) service: Arc<crate::MikomaiService>,
     tasks: Mutex<HashMap<String, Task>>,
     listeners: Mutex<Vec<Arc<dyn EventListener>>>,
     pub(crate) scheduler: TaskScheduler,
 }
 impl Default for Engine {
     fn default() -> Self {
+        Self::new(Arc::new(crate::MikomaiService::new()))
+    }
+}
+impl Engine {
+    pub fn new(service: Arc<crate::MikomaiService>) -> Self {
         Self {
+            service,
             tasks: Mutex::new(HashMap::new()),
             listeners: Mutex::new(Vec::new()),
             scheduler: TaskScheduler::default(),
         }
     }
-}
-pub fn engine() -> &'static Arc<Engine> {
-    static ENGINE: OnceLock<Arc<Engine>> = OnceLock::new();
-    ENGINE.get_or_init(|| Arc::new(Engine::default()))
-}
-impl Engine {
+    /// Enter a service-owned context while compatibility callbacks are migrated.
+    pub fn with_scope<T>(self: &Arc<Self>, job: impl FnOnce() -> T) -> T {
+        let (keep, cancel) = watch::channel(false);
+        TaskContext {
+            id: String::new(),
+            cancel,
+            engine: self.clone(),
+            slot: None,
+            _cancel_owner: Some(Arc::new(keep)),
+        }
+        .scope_sync(job)
+    }
+    pub async fn with_async_scope<F: std::future::Future>(
+        self: &Arc<Self>,
+        future: F,
+    ) -> F::Output {
+        let (keep, cancel) = watch::channel(false);
+        TaskContext {
+            id: String::new(),
+            cancel,
+            engine: self.clone(),
+            slot: None,
+            _cancel_owner: Some(Arc::new(keep)),
+        }
+        .scope(future)
+        .await
+    }
+    pub fn shutdown(&self) {
+        if let Ok(tasks) = self.tasks.lock() {
+            for task in tasks.values() {
+                task.cancel.send_replace(true);
+            }
+        }
+        if let Ok(mut listeners) = self.listeners.lock() {
+            listeners.clear();
+        }
+        if let Some(state) = self.service.watch_runtime.get() {
+            if let Ok(mut state) = state.lock() {
+                state.take();
+            }
+        }
+    }
     /// Journal a CLI controller's events through the same durable TaskEvent store.
     pub fn trace_event(&self, id: &str, kind: &str, payload: String) -> Result<TaskEvent, String> {
         if !self
@@ -173,7 +216,8 @@ impl Engine {
         {
             return Ok(task.snapshot.clone());
         }
-        let document = crate::shared_service()
+        let document = self
+            .service
             .load_document("tasks")
             .map_err(AppError::storage)?
             .ok_or_else(|| AppError::not_found("task not found"))?;
@@ -222,7 +266,7 @@ impl Engine {
                 payload,
             };
             snapshot.events.push(event.clone());
-            crate::shared_service().update_internal("tasks", |value| {
+            self.service.update_internal("tasks", |value| {
                 if value.get("scheduled").is_none() {
                     value["scheduled"] = json!({});
                 }
@@ -247,9 +291,7 @@ impl Engine {
         Ok(())
     }
     pub fn submit(self: &Arc<Self>, command: Command) -> Result<String, AppError> {
-        let runtime = crate::shared_service()
-            .runtime()
-            .map_err(AppError::internal)?;
+        let runtime = self.service.runtime().map_err(AppError::internal)?;
         let id = uuid::Uuid::new_v4().to_string();
         let (sender, receiver) = watch::channel(false);
         let (resume, _) = watch::channel(0);
@@ -281,6 +323,7 @@ impl Engine {
             cancel: receiver.clone(),
             engine: engine.clone(),
             slot: None,
+            _cancel_owner: None,
         };
         runtime.spawn(async move {
             let result = context
@@ -339,9 +382,7 @@ impl Engine {
             .ok_or("task not found")?
             .resume
             .subscribe();
-        let settings = crate::shared_service()
-            .load_document("settings")?
-            .unwrap_or(json!({}));
+        let settings = self.service.load_document("settings")?.unwrap_or(json!({}));
         let timeout = settings[if write {
             "deviceWriteLockWaitSeconds"
         } else {
@@ -352,7 +393,8 @@ impl Engine {
         .unwrap_or(if write { 300 } else { 60 });
         loop {
             self.event(id, "waiting_device", String::new())?;
-            let waiting = crate::shared_service()
+            let waiting = self
+                .service
                 .device_locks
                 .get_or_init(Default::default)
                 .acquire(
@@ -366,11 +408,11 @@ impl Engine {
             match tokio::time::timeout(std::time::Duration::from_secs(timeout), waiting).await {
                 Ok(result) => {
                     let lease = result?;
-                    lock_audit(key, "lock_acquired", lease.waited.as_millis() as u64)?;
+                    self.lock_audit(key, "lock_acquired", lease.waited.as_millis() as u64)?;
                     return Ok(lease);
                 }
                 Err(_) => {
-                    lock_audit(key, "lock_wait_timeout", timeout * 1000)?;
+                    self.lock_audit(key, "lock_wait_timeout", timeout * 1000)?;
                     self.event(id,"awaiting_user",json!({"reason":"device_lock_timeout","device":key,"wait_seconds":timeout,"message":"機器のロック待ちが続いています。待機を続けるか中止してください。"}).to_string())?;
                     if *cancel.borrow() {
                         return Err("cancelled".into());
@@ -379,6 +421,17 @@ impl Engine {
                 }
             }
         }
+    }
+    fn lock_audit(&self, key: &str, phase: &str, waited_ms: u64) -> Result<(), String> {
+        crate::audit::CanonicalAudit::for_service(self.service.clone()).append(
+            &mikomai_core::audit::record(
+                "device_lock",
+                Some(key.into()),
+                mikomai_core::domain::OperationClass::ReadOnly,
+                phase,
+                &json!({"waited_ms":waited_ms}),
+            ),
+        )
     }
     pub fn cancel(&self, id: &str) -> Result<(), AppError> {
         let tasks = self
@@ -560,6 +613,7 @@ pub(crate) struct TaskContext {
     pub(crate) cancel: watch::Receiver<bool>,
     pub(crate) engine: Arc<Engine>,
     slot: Option<Slot>,
+    _cancel_owner: Option<Arc<watch::Sender<bool>>>,
 }
 tokio::task_local! { static TASK_CONTEXT: TaskContext; }
 impl TaskContext {
@@ -574,12 +628,14 @@ impl TaskContext {
     }
 }
 pub(crate) fn current_task_id() -> Option<String> {
-    TaskContext::current().map(|context| context.id)
-}
-pub(crate) fn current_engine() -> Arc<Engine> {
     TaskContext::current()
-        .map(|context| context.engine)
-        .unwrap_or_else(|| engine().clone())
+        .map(|context| context.id)
+        .filter(|id| !id.is_empty())
+}
+pub fn current_engine() -> Arc<Engine> {
+    TaskContext::current()
+        .expect("application calls require an owned service context")
+        .engine
 }
 pub(crate) fn lock_audit(key: &str, phase: &str, waited_ms: u64) -> Result<(), String> {
     crate::audit::operation_audit_log()?.append(&mikomai_core::audit::record(
@@ -614,6 +670,103 @@ pub(crate) fn current_task_slot() -> Option<Slot> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn engines_isolate_journals_listeners_and_legacy_model_state() {
+        struct Listener(Mutex<Vec<TaskEvent>>);
+        impl EventListener for Listener {
+            fn on_event(&self, event: TaskEvent) {
+                self.0.lock().unwrap().push(event);
+            }
+        }
+        let root =
+            std::env::temp_dir().join(format!("mikomai-engine-isolation-{}", uuid::Uuid::new_v4()));
+        let first = Arc::new(Engine::new(Arc::new(crate::MikomaiService::at(
+            root.join("first"),
+        ))));
+        let second = Arc::new(Engine::new(Arc::new(crate::MikomaiService::at(
+            root.join("second"),
+        ))));
+        let listener = Arc::new(Listener(Mutex::new(vec![])));
+        first.subscribe(listener.clone());
+        first
+            .trace_event(
+                "one",
+                "core_response",
+                json!({"status":0,"text":"first"}).to_string(),
+            )
+            .unwrap();
+        second
+            .trace_event(
+                "two",
+                "core_response",
+                json!({"status":0,"text":"second"}).to_string(),
+            )
+            .unwrap();
+        assert_eq!(first.query("one").unwrap().result, "first");
+        assert_eq!(
+            second.query("one").unwrap_err().code,
+            crate::error::ErrorCode::NotFound
+        );
+        assert_eq!(
+            first.query("two").unwrap_err().code,
+            crate::error::ErrorCode::NotFound
+        );
+        assert_eq!(listener.0.lock().unwrap().len(), 1);
+        first.with_scope(|| {
+            crate::shared_service()
+                .llama
+                .set_params(0.3, 1.1, 1024, 32)
+                .unwrap();
+            crate::llm_runtime::cancel();
+            assert!(crate::shared_service()
+                .llama
+                .cancellation_flag()
+                .load(std::sync::atomic::Ordering::Relaxed));
+        });
+        second.with_scope(|| {
+            use mikomai_core::port::InferencePort;
+            assert!(!crate::shared_service()
+                .llama
+                .cancellation_flag()
+                .load(std::sync::atomic::Ordering::Relaxed));
+            assert_eq!(
+                crate::shared_service()
+                    .llama
+                    .capabilities()
+                    .token_limits
+                    .context_window,
+                Some(8192)
+            );
+        });
+    }
+    #[tokio::test]
+    async fn legacy_context_retains_cancellation_channel_for_spawned_jobs() {
+        let engine = Arc::new(Engine::default());
+        let job = engine.with_scope(|| {
+            let context = TaskContext::current().unwrap();
+            tokio::spawn(context.scope(async {
+                let mut cancel = crate::scheduling::current_cancellation().unwrap();
+                assert!(tokio::time::timeout(
+                    std::time::Duration::from_millis(20),
+                    cancel.changed()
+                )
+                .await
+                .is_err());
+                assert!(!*cancel.borrow());
+            }))
+        });
+        job.await.unwrap();
+    }
+    #[tokio::test]
+    async fn final_service_owner_can_drop_on_an_async_thread() {
+        let owned = Arc::new(Engine::default());
+        let weak = Arc::downgrade(&owned.service);
+        owned.with_scope(|| {
+            crate::shared_service().runtime().unwrap();
+        });
+        drop(owned);
+        assert!(weak.upgrade().is_none());
+    }
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn context_survives_async_blocking_round_trips_without_cross_task_leaks() {
         let mut jobs = vec![];
@@ -627,6 +780,7 @@ mod tests {
                 cancel: cancel.clone(),
                 engine: engine.clone(),
                 slot: Some(slot.clone()),
+                _cancel_owner: None,
             };
             jobs.push(tokio::spawn(context.clone().scope(async move {
                 for _ in 0..10 {
@@ -677,134 +831,153 @@ mod tests {
     }
     #[test]
     fn public_failures_expose_codes_without_classifying_messages() {
-        use crate::error::ErrorCode;
-        let engine = Engine::default();
-        let missing = engine.cancel("missing").unwrap_err();
-        assert_eq!(missing.code, ErrorCode::NotFound);
-        assert!(!missing.retryable);
-        assert_eq!(
-            engine.resume("missing").unwrap_err().code,
-            ErrorCode::NotFound
-        );
-        let (cancel, _receiver) = watch::channel(false);
-        let (resume, _) = watch::channel(0);
-        engine.tasks.lock().unwrap().insert(
-            "finished".into(),
-            Task {
-                snapshot: Snapshot {
-                    task_id: "finished".into(),
-                    state: TaskState::Unknown,
-                    seq: 0,
-                    result: "sent but unconfirmed".into(),
-                    events: vec![],
+        let test_engine = crate::api::test_engine();
+        test_engine.with_scope(|| {
+            use crate::error::ErrorCode;
+            let engine = Engine::default();
+            let missing = engine.cancel("missing").unwrap_err();
+            assert_eq!(missing.code, ErrorCode::NotFound);
+            assert!(!missing.retryable);
+            assert_eq!(
+                engine.resume("missing").unwrap_err().code,
+                ErrorCode::NotFound
+            );
+            let (cancel, _receiver) = watch::channel(false);
+            let (resume, _) = watch::channel(0);
+            engine.tasks.lock().unwrap().insert(
+                "finished".into(),
+                Task {
+                    snapshot: Snapshot {
+                        task_id: "finished".into(),
+                        state: TaskState::Unknown,
+                        seq: 0,
+                        result: "sent but unconfirmed".into(),
+                        events: vec![],
+                    },
+                    cancel,
+                    resume,
                 },
-                cancel,
-                resume,
-            },
-        );
-        assert_eq!(
-            engine.cancel("finished").unwrap_err().code,
-            ErrorCode::InvalidState
-        );
-        assert_eq!(
-            engine.resume("finished").unwrap_err().code,
-            ErrorCode::InvalidState
-        );
-        let changed_message = AppError::not_found("タスクが見つかりません");
-        assert_eq!(changed_message.code, missing.code);
-        assert_eq!(
-            serde_json::from_str::<AppError>(&serde_json::to_string(&changed_message).unwrap())
-                .unwrap(),
-            changed_message
-        );
+            );
+            assert_eq!(
+                engine.cancel("finished").unwrap_err().code,
+                ErrorCode::InvalidState
+            );
+            assert_eq!(
+                engine.resume("finished").unwrap_err().code,
+                ErrorCode::InvalidState
+            );
+            let changed_message = AppError::not_found("タスクが見つかりません");
+            assert_eq!(changed_message.code, missing.code);
+            assert_eq!(
+                serde_json::from_str::<AppError>(&serde_json::to_string(&changed_message).unwrap())
+                    .unwrap(),
+                changed_message
+            );
+        })
     }
     #[test]
     fn journal_states_round_trip_and_reject_unknown_values() {
-        for state in [
-            TaskState::Queued,
-            TaskState::Running,
-            TaskState::WaitingDevice,
-            TaskState::AwaitingUser,
-            TaskState::AwaitingApproval,
-            TaskState::Completed,
-            TaskState::Failed,
-            TaskState::Cancelled,
-            TaskState::Unknown,
-        ] {
-            let wire = serde_json::to_string(&state).unwrap();
-            assert_eq!(wire, format!("\"{}\"", state.as_str()));
-            assert_eq!(serde_json::from_str::<TaskState>(&wire).unwrap(), state);
-            assert_eq!(TaskState::from_event(state.as_str()), Some(state));
-        }
-        assert!(serde_json::from_str::<TaskState>("\"compeleted\"").is_err());
-        assert_eq!(TaskState::from_event("stream"), None);
-        assert!(!TaskState::AwaitingApproval.is_terminal());
-        assert!(TaskState::Unknown.is_terminal());
+        let test_engine = crate::api::test_engine();
+        test_engine.with_scope(|| {
+            for state in [
+                TaskState::Queued,
+                TaskState::Running,
+                TaskState::WaitingDevice,
+                TaskState::AwaitingUser,
+                TaskState::AwaitingApproval,
+                TaskState::Completed,
+                TaskState::Failed,
+                TaskState::Cancelled,
+                TaskState::Unknown,
+            ] {
+                let wire = serde_json::to_string(&state).unwrap();
+                assert_eq!(wire, format!("\"{}\"", state.as_str()));
+                assert_eq!(serde_json::from_str::<TaskState>(&wire).unwrap(), state);
+                assert_eq!(TaskState::from_event(state.as_str()), Some(state));
+            }
+            assert!(serde_json::from_str::<TaskState>("\"compeleted\"").is_err());
+            assert_eq!(TaskState::from_event("stream"), None);
+            assert!(!TaskState::AwaitingApproval.is_terminal());
+            assert!(TaskState::Unknown.is_terminal());
+        })
     }
     #[tokio::test(flavor = "multi_thread")]
     async fn lock_timeout_releases_all_slots_and_requires_explicit_resume_or_cancel() {
-        let _environment = crate::tests::TEST_ENV_LOCK.lock().unwrap();
-        let service = crate::shared_service();
-        let previous = service.load_document("settings").unwrap();
-        service
-            .save_document("settings", &json!({"deviceReadLockWaitSeconds":1}))
-            .unwrap();
-        let engine = Arc::new(Engine::default());
-        let id = uuid::Uuid::new_v4().to_string();
-        let (sender, mut cancel) = watch::channel(false);
-        let (resume, _) = watch::channel(0);
-        engine.tasks.lock().unwrap().insert(
-            id.clone(),
-            Task {
-                snapshot: Snapshot {
-                    task_id: id.clone(),
-                    state: TaskState::Queued,
-                    seq: 0,
-                    result: String::new(),
-                    events: vec![],
-                },
-                cancel: sender,
-                resume,
-            },
-        );
-        let locks = service.device_locks.get_or_init(Default::default);
-        let root = crate::runtime_support::portable_app_data_dir()
-            .unwrap()
-            .join("locks");
-        let key = format!("device:{id}");
-        let held = locks
-            .acquire(&key, true, false, false, root, &mut cancel)
-            .await
-            .unwrap();
-        let task = {
-            let engine = engine.clone();
-            let id = id.clone();
-            let key = key.clone();
-            tokio::spawn(async move {
-                engine
-                    .wait_device(&id, &key, false, false, &mut cancel)
+        let test_engine = crate::api::test_engine();
+        test_engine
+            .with_async_scope(async {
+                let _environment = crate::tests::TEST_ENV_LOCK.lock().unwrap();
+                let service = crate::shared_service();
+                let previous = service.load_document("settings").unwrap();
+                service
+                    .save_document("settings", &json!({"deviceReadLockWaitSeconds":1}))
+                    .unwrap();
+                let engine = Arc::new(Engine::new(service.clone()));
+                let id = uuid::Uuid::new_v4().to_string();
+                let (sender, mut cancel) = watch::channel(false);
+                let (resume, _) = watch::channel(0);
+                engine.tasks.lock().unwrap().insert(
+                    id.clone(),
+                    Task {
+                        snapshot: Snapshot {
+                            task_id: id.clone(),
+                            state: TaskState::Queued,
+                            seq: 0,
+                            result: String::new(),
+                            events: vec![],
+                        },
+                        cancel: sender,
+                        resume,
+                    },
+                );
+                let locks = service.device_locks.get_or_init(Default::default);
+                let root = crate::runtime_support::portable_app_data_dir()
+                    .unwrap()
+                    .join("locks");
+                let key = format!("device:{id}");
+                let held = locks
+                    .acquire(&key, true, false, false, root, &mut cancel)
                     .await
+                    .unwrap();
+                let task = {
+                    let engine = engine.clone();
+                    let id = id.clone();
+                    let key = key.clone();
+                    tokio::spawn(async move {
+                        engine
+                            .wait_device(&id, &key, false, false, &mut cancel)
+                            .await
+                    })
+                };
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                while engine.query(&id).unwrap().state != TaskState::AwaitingUser {
+                    assert!(std::time::Instant::now() < deadline);
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+                assert_eq!(engine.scheduler.0.available_permits(), 5);
+                drop(held);
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                assert!(
+                    !task.is_finished(),
+                    "must not automatically resume after timeout"
+                );
+                engine.resume(&id).unwrap();
+                assert!(task.await.unwrap().is_ok());
+                let snapshot = engine.query(&id).unwrap();
+                assert!(snapshot.events.iter().any(|e| e.kind == "awaiting_user"));
+                assert!(snapshot.events.windows(2).all(|e| e[1].seq == e[0].seq + 1));
+                service
+                    .save_document("settings", &previous.unwrap_or(json!({})))
+                    .unwrap();
             })
-        };
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while engine.query(&id).unwrap().state != TaskState::AwaitingUser {
-            assert!(std::time::Instant::now() < deadline);
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        assert_eq!(engine.scheduler.0.available_permits(), 5);
-        drop(held);
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        assert!(
-            !task.is_finished(),
-            "must not automatically resume after timeout"
-        );
-        engine.resume(&id).unwrap();
-        assert!(task.await.unwrap().is_ok());
-        let snapshot = engine.query(&id).unwrap();
-        assert!(snapshot.events.iter().any(|e| e.kind == "awaiting_user"));
-        assert!(snapshot.events.windows(2).all(|e| e[1].seq == e[0].seq + 1));
-        service
-            .save_document("settings", &previous.unwrap_or(json!({})))
-            .unwrap();
+            .await
     }
+}
+
+/// Each test owns its canonical database, including jobs still winding down.
+#[cfg(test)]
+pub(crate) fn test_engine() -> Arc<Engine> {
+    Arc::new(Engine::new(Arc::new(crate::service::MikomaiService::at(
+        std::env::temp_dir().join(format!("mikomai-test-engine-{}", uuid::Uuid::new_v4())),
+    ))))
 }

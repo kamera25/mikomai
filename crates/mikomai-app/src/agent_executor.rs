@@ -25,7 +25,11 @@ impl ToolExecutorPort for FfiAgentExecutor {
         args: &'a serde_json::Value,
     ) -> PortFuture<'a, ToolResult> {
         Box::pin(async move {
-            if crate::shared_service().llama.cancellation_flag().load(Ordering::Relaxed) {
+            if crate::shared_service()
+                .llama
+                .cancellation_flag()
+                .load(Ordering::Relaxed)
+            {
                 return Err("生成を停止しました。".into());
             }
             if matches!(tool, "query_state" | "diff_state") {
@@ -307,7 +311,8 @@ impl ToolExecutorPort for FfiAgentExecutor {
                     .or_else(|| args.get("planId"))
                     .and_then(serde_json::Value::as_str)
                     .ok_or_else(|| "operation plan id is required".to_string())?;
-                let plans = operation_plans()?
+                let plans_owner = operation_plans()?;
+                let plans = plans_owner
                     .lock()
                     .map_err(|_| "operation plan store lock is poisoned".to_string())?;
                 let Some(plan) = plans.get(id) else {

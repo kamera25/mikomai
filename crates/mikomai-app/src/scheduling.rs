@@ -240,14 +240,19 @@ pub fn inference_lease(priority: Priority) -> Result<InferenceLease, String> {
     crate::llm_runtime::reset_cancellation();
     let active_id = lease.1;
     let observed = queue.clone();
-    lease.2 = Some(crate::shared_service().runtime()?.spawn(async move {
-        if cancel.changed().await.is_ok() && *cancel.borrow() {
-            let state = observed.state.lock().unwrap();
-            if state.active && state.active_id == active_id {
-                crate::llm_runtime::cancel();
-            }
-        }
-    }));
+    let context = crate::api::TaskContext::current().ok_or("inference context missing")?;
+    lease.2 = Some(
+        crate::shared_service()
+            .runtime()?
+            .spawn(context.scope(async move {
+                if cancel.changed().await.is_ok() && *cancel.borrow() {
+                    let state = observed.state.lock().unwrap();
+                    if state.active && state.active_id == active_id {
+                        crate::llm_runtime::cancel();
+                    }
+                }
+            })),
+    );
     Ok(lease)
 }
 
@@ -260,119 +265,138 @@ mod tests {
     use super::*;
     #[tokio::test]
     async fn five_slots_queue_cancel_and_release() {
-        let scheduler = TaskScheduler::default();
-        let (sender, mut cancel) = watch::channel(false);
-        let mut slots = Vec::new();
-        for _ in 0..5 {
-            slots.push(scheduler.acquire(&mut cancel).await.unwrap());
-        }
-        assert!(
-            tokio::time::timeout(Duration::from_millis(20), scheduler.acquire(&mut cancel))
+        let test_engine = crate::api::test_engine();
+        test_engine
+            .with_async_scope(async {
+                let scheduler = TaskScheduler::default();
+                let (sender, mut cancel) = watch::channel(false);
+                let mut slots = Vec::new();
+                for _ in 0..5 {
+                    slots.push(scheduler.acquire(&mut cancel).await.unwrap());
+                }
+                assert!(tokio::time::timeout(
+                    Duration::from_millis(20),
+                    scheduler.acquire(&mut cancel)
+                )
                 .await
-                .is_err()
-        );
-        slots.pop();
-        let sixth = scheduler.acquire(&mut cancel).await.unwrap();
-        sender.send(true).unwrap();
-        assert!(scheduler.acquire(&mut cancel).await.is_err());
-        drop(sixth);
+                .is_err());
+                slots.pop();
+                let sixth = scheduler.acquire(&mut cancel).await.unwrap();
+                sender.send(true).unwrap();
+                assert!(scheduler.acquire(&mut cancel).await.is_err());
+                drop(sixth);
+            })
+            .await
     }
     #[tokio::test]
     async fn inference_priority_fifo_and_pending_cancellation() {
-        let queue = Arc::new(InferenceQueue::default());
-        let (_keep, mut cancel) = watch::channel(false);
-        let first = queue.acquire(Priority::Planner, &mut cancel).await.unwrap();
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let mut jobs = Vec::new();
-        for (label, p) in [
-            ("watch", Priority::Watch),
-            ("planner", Priority::Planner),
-            ("final1", Priority::FinalAnswer),
-            ("final2", Priority::FinalAnswer),
-        ] {
-            let q = queue.clone();
-            let tx = tx.clone();
-            let mut c = cancel.clone();
-            jobs.push(tokio::spawn(async move {
-                let _lease = q.acquire(p, &mut c).await.unwrap();
-                tx.send(label).unwrap();
-            }));
-            tokio::task::yield_now().await;
-        }
-        let (stop, mut cancelled) = watch::channel(false);
-        let q = queue.clone();
-        let pending =
-            tokio::spawn(async move { q.acquire(Priority::FinalAnswer, &mut cancelled).await });
-        tokio::task::yield_now().await;
-        stop.send(true).unwrap();
-        assert!(pending.await.unwrap().is_err());
-        drop(first);
-        let mut order = Vec::new();
-        for _ in 0..4 {
-            order.push(
-                tokio::time::timeout(Duration::from_secs(2), rx.recv())
-                    .await
-                    .unwrap()
-                    .unwrap(),
-            );
-        }
-        assert_eq!(order, ["final1", "final2", "planner", "watch"]);
-        for job in jobs {
-            job.await.unwrap();
-        }
-        assert!(queue.state.lock().unwrap().queued.is_empty());
+        let test_engine = crate::api::test_engine();
+        test_engine
+            .with_async_scope(async {
+                let queue = Arc::new(InferenceQueue::default());
+                let (_keep, mut cancel) = watch::channel(false);
+                let first = queue.acquire(Priority::Planner, &mut cancel).await.unwrap();
+                let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+                let mut jobs = Vec::new();
+                for (label, p) in [
+                    ("watch", Priority::Watch),
+                    ("planner", Priority::Planner),
+                    ("final1", Priority::FinalAnswer),
+                    ("final2", Priority::FinalAnswer),
+                ] {
+                    let q = queue.clone();
+                    let tx = tx.clone();
+                    let mut c = cancel.clone();
+                    jobs.push(tokio::spawn(async move {
+                        let _lease = q.acquire(p, &mut c).await.unwrap();
+                        tx.send(label).unwrap();
+                    }));
+                    tokio::task::yield_now().await;
+                }
+                let (stop, mut cancelled) = watch::channel(false);
+                let q = queue.clone();
+                let pending =
+                    tokio::spawn(
+                        async move { q.acquire(Priority::FinalAnswer, &mut cancelled).await },
+                    );
+                tokio::task::yield_now().await;
+                stop.send(true).unwrap();
+                assert!(pending.await.unwrap().is_err());
+                drop(first);
+                let mut order = Vec::new();
+                for _ in 0..4 {
+                    order.push(
+                        tokio::time::timeout(Duration::from_secs(2), rx.recv())
+                            .await
+                            .unwrap()
+                            .unwrap(),
+                    );
+                }
+                assert_eq!(order, ["final1", "final2", "planner", "watch"]);
+                for job in jobs {
+                    job.await.unwrap();
+                }
+                assert!(queue.state.lock().unwrap().queued.is_empty());
+            })
+            .await
     }
     #[tokio::test]
     async fn shared_reads_writer_fairness_serial_and_advisory_exclusion() {
-        let manager = Arc::new(DeviceLockManager::default());
-        let (_keep, mut cancel) = watch::channel(false);
-        let root = std::env::temp_dir().join(format!("mikomai-lock-{}", uuid::Uuid::new_v4()));
-        let one = manager
-            .acquire("device:x", false, false, false, root.clone(), &mut cancel)
-            .await
-            .unwrap();
-        let two = manager
-            .acquire("device:x", false, false, false, root.clone(), &mut cancel)
-            .await
-            .unwrap();
-        let writer = {
-            let manager = manager.clone();
-            let root = root.clone();
-            let mut c = cancel.clone();
-            tokio::spawn(async move {
-                manager
-                    .acquire("device:x", true, false, false, root, &mut c)
+        let test_engine = crate::api::test_engine();
+        test_engine
+            .with_async_scope(async {
+                let manager = Arc::new(DeviceLockManager::default());
+                let (_keep, mut cancel) = watch::channel(false);
+                let root =
+                    std::env::temp_dir().join(format!("mikomai-lock-{}", uuid::Uuid::new_v4()));
+                let one = manager
+                    .acquire("device:x", false, false, false, root.clone(), &mut cancel)
                     .await
-                    .unwrap()
+                    .unwrap();
+                let two = manager
+                    .acquire("device:x", false, false, false, root.clone(), &mut cancel)
+                    .await
+                    .unwrap();
+                let writer = {
+                    let manager = manager.clone();
+                    let root = root.clone();
+                    let mut c = cancel.clone();
+                    tokio::spawn(async move {
+                        manager
+                            .acquire("device:x", true, false, false, root, &mut c)
+                            .await
+                            .unwrap()
+                    })
+                };
+                tokio::task::yield_now().await;
+                assert!(manager
+                    .acquire("device:x", false, false, true, root.clone(), &mut cancel)
+                    .await
+                    .is_err());
+                drop(one);
+                drop(two);
+                let exclusive = writer.await.unwrap();
+                let other = DeviceLockManager::default();
+                assert!(other
+                    .acquire("device:x", true, false, true, root.clone(), &mut cancel)
+                    .await
+                    .is_err());
+                drop(exclusive);
+                let serial = manager
+                    .acquire("serial:x", false, true, false, root.clone(), &mut cancel)
+                    .await
+                    .unwrap();
+                assert!(manager
+                    .acquire("serial:x", false, true, true, root.clone(), &mut cancel)
+                    .await
+                    .is_err());
+                drop(serial);
+                assert!(other
+                    .acquire("device:x", true, false, true, root.clone(), &mut cancel)
+                    .await
+                    .is_ok());
+                std::fs::remove_dir_all(root).unwrap();
             })
-        };
-        tokio::task::yield_now().await;
-        assert!(manager
-            .acquire("device:x", false, false, true, root.clone(), &mut cancel)
             .await
-            .is_err());
-        drop(one);
-        drop(two);
-        let exclusive = writer.await.unwrap();
-        let other = DeviceLockManager::default();
-        assert!(other
-            .acquire("device:x", true, false, true, root.clone(), &mut cancel)
-            .await
-            .is_err());
-        drop(exclusive);
-        let serial = manager
-            .acquire("serial:x", false, true, false, root.clone(), &mut cancel)
-            .await
-            .unwrap();
-        assert!(manager
-            .acquire("serial:x", false, true, true, root.clone(), &mut cancel)
-            .await
-            .is_err());
-        drop(serial);
-        assert!(other
-            .acquire("device:x", true, false, true, root.clone(), &mut cancel)
-            .await
-            .is_ok());
-        std::fs::remove_dir_all(root).unwrap();
     }
 }

@@ -55,97 +55,109 @@ fn watch_request(name: &str) -> serde_json::Value {
 
 #[test]
 fn ffi_watch_lifecycle_runs_callback_notifies_persists_and_joins() {
-    let path = std::env::temp_dir().join(format!("mikomai-watch-{}.json", uuid::Uuid::new_v4()));
-    WATCH_NOTIFICATIONS.lock().unwrap().clear();
-    let path_text = CString::new(path.to_string_lossy().as_bytes()).unwrap();
-    let started = unsafe {
-        crate::watch::mikomai_watch_start(
-            path_text.as_ptr(),
-            Some(fake_watch_tool),
-            Some(fake_watch_notification),
-            1usize as *mut std::ffi::c_void,
-        )
-    };
-    assert_eq!(started.status, 0);
-    unsafe { crate::bridge::mikomai_result_free(started) };
-
-    let create = |name: &str| {
-        let request = CString::new(serde_json::to_string(&watch_request(name)).unwrap()).unwrap();
-        let response = unsafe { crate::watch::mikomai_watch_create(request.as_ptr()) };
-        assert_eq!(response.status, 0);
-        let json: serde_json::Value = unsafe {
-            serde_json::from_str(CStr::from_ptr(response.message).to_str().unwrap()).unwrap()
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        let path =
+            std::env::temp_dir().join(format!("mikomai-watch-{}.json", uuid::Uuid::new_v4()));
+        WATCH_NOTIFICATIONS.lock().unwrap().clear();
+        let path_text = CString::new(path.to_string_lossy().as_bytes()).unwrap();
+        let started = unsafe {
+            crate::watch::mikomai_watch_start(
+                path_text.as_ptr(),
+                Some(fake_watch_tool),
+                Some(fake_watch_notification),
+                1usize as *mut std::ffi::c_void,
+            )
         };
-        unsafe { crate::bridge::mikomai_result_free(response) };
-        json["id"].as_str().unwrap().to_owned()
-    };
-    let run = |id: &str| {
-        let id = CString::new(id).unwrap();
-        let response = unsafe { crate::watch::mikomai_watch_run_now(id.as_ptr()) };
-        assert_eq!(response.status, 0);
-        let json: serde_json::Value = unsafe {
-            serde_json::from_str(CStr::from_ptr(response.message).to_str().unwrap()).unwrap()
+        assert_eq!(started.status, 0);
+        unsafe { crate::bridge::mikomai_result_free(started) };
+
+        let create = |name: &str| {
+            let request =
+                CString::new(serde_json::to_string(&watch_request(name)).unwrap()).unwrap();
+            let response = unsafe { crate::watch::mikomai_watch_create(request.as_ptr()) };
+            assert_eq!(response.status, 0);
+            let json: serde_json::Value = unsafe {
+                serde_json::from_str(CStr::from_ptr(response.message).to_str().unwrap()).unwrap()
+            };
+            unsafe { crate::bridge::mikomai_result_free(response) };
+            json["id"].as_str().unwrap().to_owned()
         };
-        unsafe { crate::bridge::mikomai_result_free(response) };
-        json
-    };
+        let run = |id: &str| {
+            let id = CString::new(id).unwrap();
+            let response = unsafe { crate::watch::mikomai_watch_run_now(id.as_ptr()) };
+            assert_eq!(response.status, 0);
+            let json: serde_json::Value = unsafe {
+                serde_json::from_str(CStr::from_ptr(response.message).to_str().unwrap()).unwrap()
+            };
+            unsafe { crate::bridge::mikomai_result_free(response) };
+            json
+        };
 
-    let success_id = create("valid CPU");
-    let success_run = run(&success_id);
-    assert_eq!(success_run["notifications"].as_array().unwrap().len(), 1);
-    assert_eq!(WATCH_NOTIFICATIONS.lock().unwrap().len(), 1);
-    let listing = crate::watch::mikomai_watch_list();
-    let listed: serde_json::Value =
-        unsafe { serde_json::from_str(CStr::from_ptr(listing.message).to_str().unwrap()).unwrap() };
-    unsafe { crate::bridge::mikomai_result_free(listing) };
-    let persisted = listed
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|watch| watch["id"] == success_id)
-        .unwrap();
-    assert_eq!(persisted["history"].as_array().unwrap().len(), 1);
-    assert_eq!(
-        persisted["history"][0]["notifications"][0]["message"],
-        "cpu high"
-    );
+        let success_id = create("valid CPU");
+        let success_run = run(&success_id);
+        assert_eq!(success_run["notifications"].as_array().unwrap().len(), 1);
+        assert_eq!(WATCH_NOTIFICATIONS.lock().unwrap().len(), 1);
+        let listing = crate::watch::mikomai_watch_list();
+        let listed: serde_json::Value = unsafe {
+            serde_json::from_str(CStr::from_ptr(listing.message).to_str().unwrap()).unwrap()
+        };
+        unsafe { crate::bridge::mikomai_result_free(listing) };
+        let persisted = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|watch| watch["id"] == success_id)
+            .unwrap();
+        assert_eq!(persisted["history"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            persisted["history"][0]["notifications"][0]["message"],
+            "cpu high"
+        );
 
-    let invalid_id = create("missing usage");
-    let invalid_run = run(&invalid_id);
-    assert!(invalid_run["error"]
-        .as_str()
-        .unwrap()
-        .contains("numeric usage"));
-    let stopped = crate::watch::mikomai_watch_stop();
-    assert_eq!(stopped.status, 0);
-    unsafe { crate::bridge::mikomai_result_free(stopped) };
-    let _ = std::fs::remove_file(path);
+        let invalid_id = create("missing usage");
+        let invalid_run = run(&invalid_id);
+        assert!(invalid_run["error"]
+            .as_str()
+            .unwrap()
+            .contains("numeric usage"));
+        let stopped = crate::watch::mikomai_watch_stop();
+        assert_eq!(stopped.status, 0);
+        unsafe { crate::bridge::mikomai_result_free(stopped) };
+        let _ = std::fs::remove_file(path);
+    })
 }
 
 #[test]
 fn ffi_dispatch_matches_shared_agent_policy_and_device_context() {
-    for (message_text, expected) in [
-        ("F220のVLAN設定方法を教えて", "worker"),
-        ("R1の状態を確認して", "agent"),
-        ("router-aの現在状態", "agent"),
-        ("traceroute 8.8.8.8", "fast_router"),
-        ("trace 8.8.8.8", "fast_router"),
-    ] {
-        let message = CString::new(message_text).unwrap();
-        let devices =
-            CString::new(r#"[{"id":"r1","hostname":"router-a","ip":"192.0.2.1"}]"#).unwrap();
-        let response = unsafe { mikomai_dispatch_mode(message.as_ptr(), devices.as_ptr()) };
-        assert_eq!(response.status, 0);
-        assert_eq!(
-            unsafe { CStr::from_ptr(response.message).to_str().unwrap() },
-            expected
-        );
-        unsafe { mikomai_result_free(response) };
-    }
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        for (message_text, expected) in [
+            ("F220のVLAN設定方法を教えて", "worker"),
+            ("R1の状態を確認して", "agent"),
+            ("router-aの現在状態", "agent"),
+            ("traceroute 8.8.8.8", "fast_router"),
+            ("trace 8.8.8.8", "fast_router"),
+        ] {
+            let message = CString::new(message_text).unwrap();
+            let devices =
+                CString::new(r#"[{"id":"r1","hostname":"router-a","ip":"192.0.2.1"}]"#).unwrap();
+            let response = unsafe { mikomai_dispatch_mode(message.as_ptr(), devices.as_ptr()) };
+            assert_eq!(response.status, 0);
+            assert_eq!(
+                unsafe { CStr::from_ptr(response.message).to_str().unwrap() },
+                expected
+            );
+            unsafe { mikomai_result_free(response) };
+        }
+    })
 }
 
 #[test]
 fn choice_resume_keeps_agent_task_and_continues_to_the_next_tool() {
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+
     let mut pending = mikomai_core::TaskSnapshot::new("DHCPRequestを実行");
     let task_id = pending.task.id;
     pending.status = mikomai_core::domain::TaskStatus::AwaitingInput;
@@ -185,209 +197,233 @@ fn choice_resume_keeps_agent_task_and_continues_to_the_next_tool() {
         matches!(decision, mikomai_core::port::PlanDecision::Observe { ref tool, ref args, .. }
         if tool == "network_packet_safety" && args["intent"] == "dhcp_request_probe")
     );
+
+        })
 }
 
 #[test]
 fn old_agent_events_are_rejected_while_native_audits_can_resume() {
-    let _guard = TEST_ENV_LOCK.lock().unwrap();
-    let root = std::env::temp_dir().join(format!("mikomai-native-audit-{}", uuid::Uuid::new_v4()));
-    let previous = std::env::var_os("MIKOMAI_DATA_DIR");
-    std::env::set_var("MIKOMAI_DATA_DIR", &root);
-    let id = uuid::Uuid::new_v4();
-    let path = root.join("agent-events").join(format!("{id}.json"));
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(&path, r#"{"events":[{"event_type":"task_started"}]}"#).unwrap();
-    assert!(crate::audit::read_agent_audit(id).unwrap().is_none());
-    let mut snapshot = mikomai_core::TaskSnapshot::new("resume native investigation");
-    snapshot.evidence.push(mikomai_core::Evidence::from_tool(
-        "CPU usage 91%",
-        Some("router".into()),
-        Some("get_state".into()),
-    ));
-    crate::audit::persist_agent_audit(&snapshot, serde_json::json!({"event_type":"task_started"}))
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        let _guard = TEST_ENV_LOCK.lock().unwrap();
+        let root =
+            std::env::temp_dir().join(format!("mikomai-native-audit-{}", uuid::Uuid::new_v4()));
+        let previous = std::env::var_os("MIKOMAI_DATA_DIR");
+        std::env::set_var("MIKOMAI_DATA_DIR", &root);
+        let id = uuid::Uuid::new_v4();
+        let path = root.join("agent-events").join(format!("{id}.json"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, r#"{"events":[{"event_type":"task_started"}]}"#).unwrap();
+        assert!(crate::audit::read_agent_audit(id).unwrap().is_none());
+        let mut snapshot = mikomai_core::TaskSnapshot::new("resume native investigation");
+        snapshot.evidence.push(mikomai_core::Evidence::from_tool(
+            "CPU usage 91%",
+            Some("router".into()),
+            Some("get_state".into()),
+        ));
+        crate::audit::persist_agent_audit(
+            &snapshot,
+            serde_json::json!({"event_type":"task_started"}),
+        )
         .unwrap();
-    let resumed = crate::audit::resume_saved_agent_task(snapshot.task.id).unwrap();
-    assert_ne!(resumed.task.id, snapshot.task.id);
-    assert_eq!(resumed.evidence[0].content, "CPU usage 91%");
-    crate::audit::delete_agent_audit(snapshot.task.id).unwrap();
-    restore_env("MIKOMAI_DATA_DIR", previous);
-    std::fs::remove_dir_all(root).unwrap();
+        let resumed = crate::audit::resume_saved_agent_task(snapshot.task.id).unwrap();
+        assert_ne!(resumed.task.id, snapshot.task.id);
+        assert_eq!(resumed.evidence[0].content, "CPU usage 91%");
+        crate::audit::delete_agent_audit(snapshot.task.id).unwrap();
+        restore_env("MIKOMAI_DATA_DIR", previous);
+        std::fs::remove_dir_all(root).unwrap();
+    })
 }
 
 #[test]
 fn agent_task_deletion_removes_single_and_all_audits() {
-    let _guard = TEST_ENV_LOCK.lock().unwrap();
-    crate::audit::delete_all_agent_audits().unwrap();
-    let root = std::env::temp_dir().join(format!("mikomai-agent-del-{}", uuid::Uuid::new_v4()));
-    let previous = std::env::var_os("MIKOMAI_DATA_DIR");
-    std::env::set_var("MIKOMAI_DATA_DIR", &root);
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        let _guard = TEST_ENV_LOCK.lock().unwrap();
+        crate::audit::delete_all_agent_audits().unwrap();
+        let root = std::env::temp_dir().join(format!("mikomai-agent-del-{}", uuid::Uuid::new_v4()));
+        let previous = std::env::var_os("MIKOMAI_DATA_DIR");
+        std::env::set_var("MIKOMAI_DATA_DIR", &root);
 
-    let id1 = uuid::Uuid::new_v4();
-    let id2 = uuid::Uuid::new_v4();
-    let mut snap1 = mikomai_core::TaskSnapshot::new("task 1");
-    snap1.task.id = id1;
-    let mut snap2 = mikomai_core::TaskSnapshot::new("task 2");
-    snap2.task.id = id2;
+        let id1 = uuid::Uuid::new_v4();
+        let id2 = uuid::Uuid::new_v4();
+        let mut snap1 = mikomai_core::TaskSnapshot::new("task 1");
+        snap1.task.id = id1;
+        let mut snap2 = mikomai_core::TaskSnapshot::new("task 2");
+        snap2.task.id = id2;
 
-    crate::audit::persist_agent_audit(&snap1, serde_json::json!({"event_type":"task_started"}))
-        .unwrap();
-    crate::audit::persist_agent_audit(&snap2, serde_json::json!({"event_type":"task_started"}))
-        .unwrap();
+        crate::audit::persist_agent_audit(&snap1, serde_json::json!({"event_type":"task_started"}))
+            .unwrap();
+        crate::audit::persist_agent_audit(&snap2, serde_json::json!({"event_type":"task_started"}))
+            .unwrap();
 
-    assert_eq!(crate::audit::list_agent_audits().unwrap().len(), 2);
+        assert_eq!(crate::audit::list_agent_audits().unwrap().len(), 2);
 
-    // Delete single task
-    let c_id1 = CString::new(id1.to_string()).unwrap();
-    let res = unsafe { crate::audit::mikomai_agent_task_delete(c_id1.as_ptr()) };
-    assert_eq!(res.status, 0);
-    unsafe { crate::bridge::mikomai_result_free(res) };
+        // Delete single task
+        let c_id1 = CString::new(id1.to_string()).unwrap();
+        let res = unsafe { crate::audit::mikomai_agent_task_delete(c_id1.as_ptr()) };
+        assert_eq!(res.status, 0);
+        unsafe { crate::bridge::mikomai_result_free(res) };
 
-    let listed = crate::audit::list_agent_audits().unwrap();
-    assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].snapshot.task.id, id2);
+        let listed = crate::audit::list_agent_audits().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].snapshot.task.id, id2);
 
-    // Delete all tasks
-    let res_all = crate::audit::mikomai_agent_task_delete_all();
-    assert_eq!(res_all.status, 0);
-    unsafe { crate::bridge::mikomai_result_free(res_all) };
+        // Delete all tasks
+        let res_all = crate::audit::mikomai_agent_task_delete_all();
+        assert_eq!(res_all.status, 0);
+        unsafe { crate::bridge::mikomai_result_free(res_all) };
 
-    assert_eq!(crate::audit::list_agent_audits().unwrap().len(), 0);
+        assert_eq!(crate::audit::list_agent_audits().unwrap().len(), 0);
 
-    if let Some(previous) = previous {
-        std::env::set_var("MIKOMAI_DATA_DIR", previous);
-    } else {
-        std::env::remove_var("MIKOMAI_DATA_DIR");
-    }
-    let _ = std::fs::remove_dir_all(root);
+        if let Some(previous) = previous {
+            std::env::set_var("MIKOMAI_DATA_DIR", previous);
+        } else {
+            std::env::remove_var("MIKOMAI_DATA_DIR");
+        }
+        let _ = std::fs::remove_dir_all(root);
+    })
 }
 
 #[test]
 fn approved_write_claim_survives_runtime_reinitialization() {
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path = std::env::temp_dir()
-        .join(format!("mikomai-claims-{nonce}.json"))
-        .with_extension("executed.json");
-    let claims = std::collections::HashSet::from([format!("consumed-{nonce}")]);
-    crate::operations::persist_generic_execution_claims_at(&path, &claims).unwrap();
-    let restored = crate::operations::load_generic_execution_claims(&path);
-    assert!(restored.contains(&format!("consumed-{nonce}")));
-    let _ = std::fs::remove_file(path.with_extension("tmp"));
-    let _ = std::fs::remove_file(path);
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir()
+            .join(format!("mikomai-claims-{nonce}.json"))
+            .with_extension("executed.json");
+        let claims = std::collections::HashSet::from([format!("consumed-{nonce}")]);
+        crate::operations::persist_generic_execution_claims_at(&path, &claims).unwrap();
+        let restored = crate::operations::load_generic_execution_claims(&path);
+        assert!(restored.contains(&format!("consumed-{nonce}")));
+        let _ = std::fs::remove_file(path.with_extension("tmp"));
+        let _ = std::fs::remove_file(path);
+    })
 }
 
 #[test]
 fn assistant_chat_rejects_oversized_attachment_before_inference() {
-    let message = CString::new("質問").unwrap();
-    let history = CString::new("").unwrap();
-    let docs = CString::new("").unwrap();
-    let index = CString::new("").unwrap();
-    let attachments = CString::new("x".repeat(1024 * 1024 + 1)).unwrap();
-    let response = unsafe {
-        mikomai_assistant_chat_with_attachments(
-            message.as_ptr(),
-            history.as_ptr(),
-            docs.as_ptr(),
-            index.as_ptr(),
-            attachments.as_ptr(),
-        )
-    };
-    assert_eq!(response.status, 1);
-    let error = unsafe { CStr::from_ptr(response.message).to_string_lossy() };
-    assert!(error.contains("128 KiB"));
-    unsafe { mikomai_result_free(response) };
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        let message = CString::new("質問").unwrap();
+        let history = CString::new("").unwrap();
+        let docs = CString::new("").unwrap();
+        let index = CString::new("").unwrap();
+        let attachments = CString::new("x".repeat(1024 * 1024 + 1)).unwrap();
+        let response = unsafe {
+            mikomai_assistant_chat_with_attachments(
+                message.as_ptr(),
+                history.as_ptr(),
+                docs.as_ptr(),
+                index.as_ptr(),
+                attachments.as_ptr(),
+            )
+        };
+        assert_eq!(response.status, 1);
+        let error = unsafe { CStr::from_ptr(response.message).to_string_lossy() };
+        assert!(error.contains("128 KiB"));
+        unsafe { mikomai_result_free(response) };
+    })
 }
 
 #[test]
 fn assistant_chat_rejects_image_pdf_and_non_text_attachment_markers() {
-    let message = CString::new("添付を確認してください").unwrap();
-    let history = CString::new("").unwrap();
-    let docs = CString::new("").unwrap();
-    let index = CString::new("").unwrap();
-    for (payload, expected) in [
-        (
-            "[添付ファイル 1: diagram.png]\nimage bytes",
-            "画像添付は未対応",
-        ),
-        (
-            "[添付ファイル 1: notes.pdf]\nraw PDF bytes",
-            "PDFからテキストを抽出",
-        ),
-        (
-            "[添付ファイル 1: firmware.bin]\nbinary bytes",
-            "UTF-8テキスト形式のみ",
-        ),
-    ] {
-        let attachments = CString::new(payload).unwrap();
-        let response = unsafe {
-            mikomai_assistant_chat_with_attachments(
-                message.as_ptr(),
-                history.as_ptr(),
-                docs.as_ptr(),
-                index.as_ptr(),
-                attachments.as_ptr(),
-            )
-        };
-        assert_eq!(response.status, 1);
-        let error = unsafe { CStr::from_ptr(response.message).to_string_lossy() };
-        assert!(
-            error.contains(expected),
-            "expected {expected:?}, got {error:?}"
-        );
-        unsafe { mikomai_result_free(response) };
-    }
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        let message = CString::new("添付を確認してください").unwrap();
+        let history = CString::new("").unwrap();
+        let docs = CString::new("").unwrap();
+        let index = CString::new("").unwrap();
+        for (payload, expected) in [
+            (
+                "[添付ファイル 1: diagram.png]\nimage bytes",
+                "画像添付は未対応",
+            ),
+            (
+                "[添付ファイル 1: notes.pdf]\nraw PDF bytes",
+                "PDFからテキストを抽出",
+            ),
+            (
+                "[添付ファイル 1: firmware.bin]\nbinary bytes",
+                "UTF-8テキスト形式のみ",
+            ),
+        ] {
+            let attachments = CString::new(payload).unwrap();
+            let response = unsafe {
+                mikomai_assistant_chat_with_attachments(
+                    message.as_ptr(),
+                    history.as_ptr(),
+                    docs.as_ptr(),
+                    index.as_ptr(),
+                    attachments.as_ptr(),
+                )
+            };
+            assert_eq!(response.status, 1);
+            let error = unsafe { CStr::from_ptr(response.message).to_string_lossy() };
+            assert!(
+                error.contains(expected),
+                "expected {expected:?}, got {error:?}"
+            );
+            unsafe { mikomai_result_free(response) };
+        }
+    })
 }
 
 #[test]
 fn assistant_chat_keeps_supported_text_attachment_on_text_only_boundary() {
-    let message = CString::new("添付を確認してください").unwrap();
-    let history = CString::new("").unwrap();
-    let docs = CString::new("").unwrap();
-    let index = CString::new("").unwrap();
-    for payload in [
-        "[添付ファイル 1: notes.md]\nrouter config".to_owned(),
-        format!("[添付ファイル 1: notes.md]\n{}", "x".repeat(128 * 1024)),
-        "説明文に data:image/png と data:application/pdf を含みます。".to_owned(),
-    ] {
-        let attachments = CString::new(payload).unwrap();
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        let message = CString::new("添付を確認してください").unwrap();
+        let history = CString::new("").unwrap();
+        let docs = CString::new("").unwrap();
+        let index = CString::new("").unwrap();
+        for payload in [
+            "[添付ファイル 1: notes.md]\nrouter config".to_owned(),
+            format!("[添付ファイル 1: notes.md]\n{}", "x".repeat(128 * 1024)),
+            "説明文に data:image/png と data:application/pdf を含みます。".to_owned(),
+        ] {
+            let attachments = CString::new(payload).unwrap();
+            let response = unsafe {
+                mikomai_assistant_chat_with_attachments(
+                    message.as_ptr(),
+                    history.as_ptr(),
+                    docs.as_ptr(),
+                    index.as_ptr(),
+                    attachments.as_ptr(),
+                )
+            };
+            assert_eq!(response.status, 1);
+            let error = unsafe { CStr::from_ptr(response.message).to_string_lossy() };
+            assert!(
+                error.contains("モデルが未ロードです"),
+                "supported text payload should reach inference, got: {error}"
+            );
+            unsafe { mikomai_result_free(response) };
+        }
+
+        let oversized = CString::new(format!(
+            "[添付ファイル 1: notes.md]\n{}",
+            "x".repeat(128 * 1024 + 1)
+        ))
+        .unwrap();
         let response = unsafe {
             mikomai_assistant_chat_with_attachments(
                 message.as_ptr(),
                 history.as_ptr(),
                 docs.as_ptr(),
                 index.as_ptr(),
-                attachments.as_ptr(),
+                oversized.as_ptr(),
             )
         };
         assert_eq!(response.status, 1);
         let error = unsafe { CStr::from_ptr(response.message).to_string_lossy() };
-        assert!(
-            error.contains("モデルが未ロードです"),
-            "supported text payload should reach inference, got: {error}"
-        );
+        assert!(error.contains("128 KiB"), "got unexpected error: {error}");
         unsafe { mikomai_result_free(response) };
-    }
-
-    let oversized = CString::new(format!(
-        "[添付ファイル 1: notes.md]\n{}",
-        "x".repeat(128 * 1024 + 1)
-    ))
-    .unwrap();
-    let response = unsafe {
-        mikomai_assistant_chat_with_attachments(
-            message.as_ptr(),
-            history.as_ptr(),
-            docs.as_ptr(),
-            index.as_ptr(),
-            oversized.as_ptr(),
-        )
-    };
-    assert_eq!(response.status, 1);
-    let error = unsafe { CStr::from_ptr(response.message).to_string_lossy() };
-    assert!(error.contains("128 KiB"), "got unexpected error: {error}");
-    unsafe { mikomai_result_free(response) };
+    })
 }
 
 unsafe extern "C" fn capture_chat_chunk(
@@ -401,39 +437,45 @@ unsafe extern "C" fn capture_chat_chunk(
 
 #[test]
 fn rust_chat_callback_streams_answer_and_does_not_outlive_request() {
-    let mut events = Vec::new();
-    let answer = crate::chat::local_model_chat_with_callback(
-        "こんにちは",
-        "",
-        "/nonexistent-mikomai-docs",
-        "/nonexistent-mikomai-index",
-        |text, done| events.push((text.to_owned(), done)),
-    )
-    .unwrap();
-    let streamed: String = events
-        .iter()
-        .filter(|(text, _)| !text.starts_with("__MIKOMAI_DEBUG__"))
-        .map(|(text, _)| text.as_str())
-        .collect();
-    assert_eq!(streamed, answer);
-    assert!(events.last().unwrap().1);
-    let before = events.len();
-    super::debug_trace::emit("after_request", serde_json::json!({}));
-    assert_eq!(events.len(), before);
-    assert_eq!(
-        crate::chat::local_model_chat(
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        let mut events = Vec::new();
+        let answer = crate::chat::local_model_chat_with_callback(
             "こんにちは",
             "",
             "/nonexistent-mikomai-docs",
-            "/nonexistent-mikomai-index"
+            "/nonexistent-mikomai-index",
+            |text, done| events.push((text.to_owned(), done)),
         )
-        .unwrap(),
-        answer
-    );
+        .unwrap();
+        let streamed: String = events
+            .iter()
+            .filter(|(text, _)| !text.starts_with("__MIKOMAI_DEBUG__"))
+            .map(|(text, _)| text.as_str())
+            .collect();
+        assert_eq!(streamed, answer);
+        assert!(events.last().unwrap().1);
+        let before = events.len();
+        super::debug_trace::emit("after_request", serde_json::json!({}));
+        assert_eq!(events.len(), before);
+        assert_eq!(
+            crate::chat::local_model_chat(
+                "こんにちは",
+                "",
+                "/nonexistent-mikomai-docs",
+                "/nonexistent-mikomai-index"
+            )
+            .unwrap(),
+            answer
+        );
+    })
 }
 
 #[test]
 fn agent_reporter_streams_structured_phases_separately_from_answer() {
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+
     use mikomai_core::port::{ReportEvent, ReporterPort};
     let mut chunks: Vec<(String, i32)> = Vec::new();
     let reporter = crate::agent_reporter::FfiAgentReporter {
@@ -456,287 +498,261 @@ fn agent_reporter_streams_structured_phases_separately_from_answer() {
     assert_eq!(start["phase"], "開始");
     assert_eq!(executing["detail"], "get_state · sw1");
     assert_eq!(chunks[2].0, "診断完了");
+
+        })
 }
 
 #[test]
 fn named_port_check_reaches_native_callback_with_registered_ip() {
-    unsafe extern "C" fn probe(
-        tool: *const c_char,
-        _: *const c_char,
-        args: *const c_char,
-        output: *mut c_char,
-        capacity: usize,
-        _: *mut std::ffi::c_void,
-    ) -> i32 {
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        unsafe extern "C" fn probe(
+            tool: *const c_char,
+            _: *const c_char,
+            args: *const c_char,
+            output: *mut c_char,
+            capacity: usize,
+            _: *mut std::ffi::c_void,
+        ) -> i32 {
+            assert_eq!(
+                CStr::from_ptr(tool).to_str().unwrap(),
+                "self_network_test_connection"
+            );
+            let args: serde_json::Value =
+                serde_json::from_str(CStr::from_ptr(args).to_str().unwrap()).unwrap();
+            assert_eq!(args["host"], "192.168.50.1");
+            assert_eq!(args["port"], 22);
+            let payload = b"{\"success\":true,\"output\":\"TCP observed\"}\0";
+            assert!(payload.len() <= capacity);
+            std::ptr::copy_nonoverlapping(payload.as_ptr().cast(), output, payload.len());
+            0
+        }
+        let input = CString::new("NakaokuGW の22/tcpが空いているかチェック").unwrap();
+        let empty = CString::new("").unwrap();
+        let path = CString::new("/nonexistent-mikomai-port-check").unwrap();
+        let devices = CString::new(r#"[{"hostname":"NakaokuGW","ip":"192.168.50.1"}]"#).unwrap();
+        let mut events: Vec<(String, i32)> = vec![];
+        let response = unsafe {
+            crate::agent_chat::mikomai_agent_chat_streaming(
+                input.as_ptr(),
+                empty.as_ptr(),
+                path.as_ptr(),
+                path.as_ptr(),
+                empty.as_ptr(),
+                devices.as_ptr(),
+                Some(capture_chat_chunk),
+                Some(probe),
+                None,
+                &mut events as *mut _ as *mut _,
+            )
+        };
+        assert_eq!(response.status, 0);
         assert_eq!(
-            CStr::from_ptr(tool).to_str().unwrap(),
-            "self_network_test_connection"
+            unsafe { CStr::from_ptr(response.message).to_str().unwrap() },
+            "TCP observed"
         );
-        let args: serde_json::Value =
-            serde_json::from_str(CStr::from_ptr(args).to_str().unwrap()).unwrap();
-        assert_eq!(args["host"], "192.168.50.1");
-        assert_eq!(args["port"], 22);
-        let payload = b"{\"success\":true,\"output\":\"TCP observed\"}\0";
-        assert!(payload.len() <= capacity);
-        std::ptr::copy_nonoverlapping(payload.as_ptr().cast(), output, payload.len());
-        0
-    }
-    let input = CString::new("NakaokuGW の22/tcpが空いているかチェック").unwrap();
-    let empty = CString::new("").unwrap();
-    let path = CString::new("/nonexistent-mikomai-port-check").unwrap();
-    let devices = CString::new(r#"[{"hostname":"NakaokuGW","ip":"192.168.50.1"}]"#).unwrap();
-    let mut events: Vec<(String, i32)> = vec![];
-    let response = unsafe {
-        crate::agent_chat::mikomai_agent_chat_streaming(
-            input.as_ptr(),
-            empty.as_ptr(),
-            path.as_ptr(),
-            path.as_ptr(),
-            empty.as_ptr(),
-            devices.as_ptr(),
-            Some(capture_chat_chunk),
-            Some(probe),
-            None,
-            &mut events as *mut _ as *mut _,
-        )
-    };
-    assert_eq!(response.status, 0);
-    assert_eq!(
-        unsafe { CStr::from_ptr(response.message).to_str().unwrap() },
-        "TCP observed"
-    );
-    unsafe { mikomai_result_free(response) };
-    let debug: Vec<serde_json::Value> = events
-        .iter()
-        .filter_map(|(text, _)| text.strip_prefix("__MIKOMAI_DEBUG__"))
-        .map(|json| serde_json::from_str(json).unwrap())
-        .collect();
-    assert!(debug
-        .iter()
-        .any(|event| event["kind"] == "fast_route_result" && event["payload"]["success"] == true));
-    assert!(!debug.iter().any(|event| event["kind"] == "llm_request"));
+        unsafe { mikomai_result_free(response) };
+        let debug: Vec<serde_json::Value> = events
+            .iter()
+            .filter_map(|(text, _)| text.strip_prefix("__MIKOMAI_DEBUG__"))
+            .map(|json| serde_json::from_str(json).unwrap())
+            .collect();
+        assert!(debug.iter().any(
+            |event| event["kind"] == "fast_route_result" && event["payload"]["success"] == true
+        ));
+        assert!(!debug.iter().any(|event| event["kind"] == "llm_request"));
+    })
 }
 
 #[test]
 fn fast_router_streams_exact_tool_output_without_agent_or_rag() {
-    unsafe extern "C" fn trace_tool(
-        tool: *const c_char,
-        target: *const c_char,
-        args: *const c_char,
-        output: *mut c_char,
-        capacity: usize,
-        _context: *mut std::ffi::c_void,
-    ) -> i32 {
-        assert!(matches!(
-            CStr::from_ptr(tool).to_str().unwrap(),
-            "self_network_traceroute" | "self_network_ping"
-        ));
-        let target: serde_json::Value =
-            serde_json::from_str(CStr::from_ptr(target).to_str().unwrap()).unwrap();
-        let args: serde_json::Value =
-            serde_json::from_str(CStr::from_ptr(args).to_str().unwrap()).unwrap();
-        assert_eq!(target["hostname"], "localhost");
-        assert_eq!(args["host"], "8.8.8.8");
-        let payload = b"{\"success\":true,\"output\":\"1 192.0.2.1 2 ms\\n2 8.8.8.8 12 ms\\n\"}\0";
-        assert!(payload.len() <= capacity);
-        std::ptr::copy_nonoverlapping(payload.as_ptr().cast(), output, payload.len());
-        0
-    }
-    for command in [
-        "traceroute 8.8.8.8",
-        "trace -m 5 8.8.8.8",
-        "ping -df 5000 8.8.8.8",
-    ] {
-        let input = CString::new(command).unwrap();
-        // Invalid directories ensure success cannot depend on reference search.
-        let path = CString::new("/nonexistent-mikomai-fast-route").unwrap();
-        let empty = CString::new("").unwrap();
-        let devices = CString::new("[]").unwrap();
-        let mut events: Vec<(String, i32)> = Vec::new();
-        let response = unsafe {
-            crate::agent_chat::mikomai_agent_chat_streaming(
-                input.as_ptr(),
-                empty.as_ptr(),
-                path.as_ptr(),
-                path.as_ptr(),
-                empty.as_ptr(),
-                devices.as_ptr(),
-                Some(capture_chat_chunk),
-                Some(trace_tool),
-                None,
-                &mut events as *mut _ as *mut _,
-            )
-        };
-        assert_eq!(response.status, 0);
-        let expected = "1 192.0.2.1 2 ms\n2 8.8.8.8 12 ms";
-        assert_eq!(
-            unsafe { CStr::from_ptr(response.message).to_str().unwrap() },
-            expected
-        );
-        unsafe { mikomai_result_free(response) };
-        let visible: Vec<_> = events
-            .iter()
-            .filter(|(text, _)| !text.starts_with("__MIKOMAI_DEBUG__"))
-            .cloned()
-            .collect();
-        assert_eq!(visible, vec![(expected.into(), 0), (String::new(), 1)]);
-        let debug: Vec<serde_json::Value> = events
-            .iter()
-            .filter_map(|(text, _)| text.strip_prefix("__MIKOMAI_DEBUG__"))
-            .map(|json| serde_json::from_str(json).unwrap())
-            .collect();
-        assert!(debug.iter().any(|event| event["kind"] == "fast_route"));
-        assert!(debug.iter().any(
-            |event| event["kind"] == "fast_route_result" && event["payload"]["success"] == true
-        ));
-        assert!(!debug.iter().any(|event| matches!(
-            event["kind"].as_str(),
-            Some("agent_event" | "agent_query" | "llm_request")
-        )));
-    }
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        unsafe extern "C" fn trace_tool(
+            tool: *const c_char,
+            target: *const c_char,
+            args: *const c_char,
+            output: *mut c_char,
+            capacity: usize,
+            _context: *mut std::ffi::c_void,
+        ) -> i32 {
+            assert!(matches!(
+                CStr::from_ptr(tool).to_str().unwrap(),
+                "self_network_traceroute" | "self_network_ping"
+            ));
+            let target: serde_json::Value =
+                serde_json::from_str(CStr::from_ptr(target).to_str().unwrap()).unwrap();
+            let args: serde_json::Value =
+                serde_json::from_str(CStr::from_ptr(args).to_str().unwrap()).unwrap();
+            assert_eq!(target["hostname"], "localhost");
+            assert_eq!(args["host"], "8.8.8.8");
+            let payload =
+                b"{\"success\":true,\"output\":\"1 192.0.2.1 2 ms\\n2 8.8.8.8 12 ms\\n\"}\0";
+            assert!(payload.len() <= capacity);
+            std::ptr::copy_nonoverlapping(payload.as_ptr().cast(), output, payload.len());
+            0
+        }
+        for command in [
+            "traceroute 8.8.8.8",
+            "trace -m 5 8.8.8.8",
+            "ping -df 5000 8.8.8.8",
+        ] {
+            let input = CString::new(command).unwrap();
+            // Invalid directories ensure success cannot depend on reference search.
+            let path = CString::new("/nonexistent-mikomai-fast-route").unwrap();
+            let empty = CString::new("").unwrap();
+            let devices = CString::new("[]").unwrap();
+            let mut events: Vec<(String, i32)> = Vec::new();
+            let response = unsafe {
+                crate::agent_chat::mikomai_agent_chat_streaming(
+                    input.as_ptr(),
+                    empty.as_ptr(),
+                    path.as_ptr(),
+                    path.as_ptr(),
+                    empty.as_ptr(),
+                    devices.as_ptr(),
+                    Some(capture_chat_chunk),
+                    Some(trace_tool),
+                    None,
+                    &mut events as *mut _ as *mut _,
+                )
+            };
+            assert_eq!(response.status, 0);
+            let expected = "1 192.0.2.1 2 ms\n2 8.8.8.8 12 ms";
+            assert_eq!(
+                unsafe { CStr::from_ptr(response.message).to_str().unwrap() },
+                expected
+            );
+            unsafe { mikomai_result_free(response) };
+            let visible: Vec<_> = events
+                .iter()
+                .filter(|(text, _)| !text.starts_with("__MIKOMAI_DEBUG__"))
+                .cloned()
+                .collect();
+            assert_eq!(visible, vec![(expected.into(), 0), (String::new(), 1)]);
+            let debug: Vec<serde_json::Value> = events
+                .iter()
+                .filter_map(|(text, _)| text.strip_prefix("__MIKOMAI_DEBUG__"))
+                .map(|json| serde_json::from_str(json).unwrap())
+                .collect();
+            assert!(debug.iter().any(|event| event["kind"] == "fast_route"));
+            assert!(debug
+                .iter()
+                .any(|event| event["kind"] == "fast_route_result"
+                    && event["payload"]["success"] == true));
+            assert!(!debug.iter().any(|event| matches!(
+                event["kind"].as_str(),
+                Some("agent_event" | "agent_query" | "llm_request")
+            )));
+        }
+    })
 }
 
 #[test]
 fn local_routing_streams_observed_result_without_model_or_rag() {
-    unsafe extern "C" fn route_tool(
-        tool: *const c_char,
-        target: *const c_char,
-        args: *const c_char,
-        output: *mut c_char,
-        capacity: usize,
-        _context: *mut std::ffi::c_void,
-    ) -> i32 {
-        assert_eq!(CStr::from_ptr(tool).to_str().unwrap(), "self_network_route");
-        let target: serde_json::Value =
-            serde_json::from_str(CStr::from_ptr(target).to_str().unwrap()).unwrap();
-        let args: serde_json::Value =
-            serde_json::from_str(CStr::from_ptr(args).to_str().unwrap()).unwrap();
-        assert_eq!(target["hostname"], "localhost");
-        assert!(matches!(args["scope"].as_str(), Some("default" | "table")));
-        let payload = b"{\"success\":true,\"output\":\"gateway: 192.0.2.1\\ninterface: en0\\n\"}\0";
-        assert!(payload.len() <= capacity);
-        std::ptr::copy_nonoverlapping(payload.as_ptr().cast(), output, payload.len());
-        0
-    }
-    for goal in [
-        "localhost のデフォルトルートはどこ？",
-        "自機のルーティングを確認して",
-    ] {
-        let input = CString::new(goal).unwrap();
-        // Invalid directories ensure success cannot depend on reference search.
-        let path = CString::new("/nonexistent-mikomai-fast-route").unwrap();
-        let empty = CString::new("").unwrap();
-        let devices = CString::new("[]").unwrap();
-        let mut events: Vec<(String, i32)> = Vec::new();
-        let response = unsafe {
-            crate::agent_chat::mikomai_agent_chat_streaming(
-                input.as_ptr(),
-                empty.as_ptr(),
-                path.as_ptr(),
-                path.as_ptr(),
-                empty.as_ptr(),
-                devices.as_ptr(),
-                Some(capture_chat_chunk),
-                Some(route_tool),
-                None,
-                &mut events as *mut _ as *mut _,
-            )
-        };
-        assert_eq!(response.status, 0);
-        let expected = mikomai_core::network::route::local_route_answer(
-            if goal.contains("デフォルト") {
-                "default"
-            } else {
-                "table"
-            },
-            "gateway: 192.0.2.1\ninterface: en0",
-        );
-        assert_eq!(
-            unsafe { CStr::from_ptr(response.message).to_str().unwrap() },
-            expected
-        );
-        unsafe { mikomai_result_free(response) };
-        let visible: Vec<_> = events
-            .iter()
-            .filter(|(text, _)| !text.starts_with("__MIKOMAI_DEBUG__"))
-            .cloned()
-            .collect();
-        assert_eq!(visible, vec![(expected.into(), 0), (String::new(), 1)]);
-        let debug: Vec<serde_json::Value> = events
-            .iter()
-            .filter_map(|(text, _)| text.strip_prefix("__MIKOMAI_DEBUG__"))
-            .map(|json| serde_json::from_str(json).unwrap())
-            .collect();
-        assert!(debug.iter().any(|event| event["kind"] == "fast_route"));
-        assert!(debug.iter().any(
-            |event| event["kind"] == "fast_route_result" && event["payload"]["success"] == true
-        ));
-        assert!(!debug.iter().any(|event| matches!(
-            event["kind"].as_str(),
-            Some("agent_event" | "agent_query" | "llm_request")
-        )));
-    }
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        unsafe extern "C" fn route_tool(
+            tool: *const c_char,
+            target: *const c_char,
+            args: *const c_char,
+            output: *mut c_char,
+            capacity: usize,
+            _context: *mut std::ffi::c_void,
+        ) -> i32 {
+            assert_eq!(CStr::from_ptr(tool).to_str().unwrap(), "self_network_route");
+            let target: serde_json::Value =
+                serde_json::from_str(CStr::from_ptr(target).to_str().unwrap()).unwrap();
+            let args: serde_json::Value =
+                serde_json::from_str(CStr::from_ptr(args).to_str().unwrap()).unwrap();
+            assert_eq!(target["hostname"], "localhost");
+            assert!(matches!(args["scope"].as_str(), Some("default" | "table")));
+            let payload =
+                b"{\"success\":true,\"output\":\"gateway: 192.0.2.1\\ninterface: en0\\n\"}\0";
+            assert!(payload.len() <= capacity);
+            std::ptr::copy_nonoverlapping(payload.as_ptr().cast(), output, payload.len());
+            0
+        }
+        for goal in [
+            "localhost のデフォルトルートはどこ？",
+            "自機のルーティングを確認して",
+        ] {
+            let input = CString::new(goal).unwrap();
+            // Invalid directories ensure success cannot depend on reference search.
+            let path = CString::new("/nonexistent-mikomai-fast-route").unwrap();
+            let empty = CString::new("").unwrap();
+            let devices = CString::new("[]").unwrap();
+            let mut events: Vec<(String, i32)> = Vec::new();
+            let response = unsafe {
+                crate::agent_chat::mikomai_agent_chat_streaming(
+                    input.as_ptr(),
+                    empty.as_ptr(),
+                    path.as_ptr(),
+                    path.as_ptr(),
+                    empty.as_ptr(),
+                    devices.as_ptr(),
+                    Some(capture_chat_chunk),
+                    Some(route_tool),
+                    None,
+                    &mut events as *mut _ as *mut _,
+                )
+            };
+            assert_eq!(response.status, 0);
+            let expected = mikomai_core::network::route::local_route_answer(
+                if goal.contains("デフォルト") {
+                    "default"
+                } else {
+                    "table"
+                },
+                "gateway: 192.0.2.1\ninterface: en0",
+            );
+            assert_eq!(
+                unsafe { CStr::from_ptr(response.message).to_str().unwrap() },
+                expected
+            );
+            unsafe { mikomai_result_free(response) };
+            let visible: Vec<_> = events
+                .iter()
+                .filter(|(text, _)| !text.starts_with("__MIKOMAI_DEBUG__"))
+                .cloned()
+                .collect();
+            assert_eq!(visible, vec![(expected.into(), 0), (String::new(), 1)]);
+            let debug: Vec<serde_json::Value> = events
+                .iter()
+                .filter_map(|(text, _)| text.strip_prefix("__MIKOMAI_DEBUG__"))
+                .map(|json| serde_json::from_str(json).unwrap())
+                .collect();
+            assert!(debug.iter().any(|event| event["kind"] == "fast_route"));
+            assert!(debug
+                .iter()
+                .any(|event| event["kind"] == "fast_route_result"
+                    && event["payload"]["success"] == true));
+            assert!(!debug.iter().any(|event| matches!(
+                event["kind"].as_str(),
+                Some("agent_event" | "agent_query" | "llm_request")
+            )));
+        }
+    })
 }
 
 #[test]
 fn local_routing_failure_never_generates_an_answer() {
-    unsafe extern "C" fn failed_route(
-        _tool: *const c_char,
-        _target: *const c_char,
-        _args: *const c_char,
-        output: *mut c_char,
-        capacity: usize,
-        _context: *mut std::ffi::c_void,
-    ) -> i32 {
-        let payload = b"{\"success\":false,\"output\":\"route: not in table\"}\0";
-        assert!(payload.len() <= capacity);
-        std::ptr::copy_nonoverlapping(payload.as_ptr().cast(), output, payload.len());
-        0
-    }
-    let input = CString::new("localhost のデフォルトルートはどこ？").unwrap();
-    let empty = CString::new("").unwrap();
-    let devices = CString::new("[]").unwrap();
-    let mut events: Vec<(String, i32)> = Vec::new();
-    let response = unsafe {
-        crate::agent_chat::mikomai_agent_chat_streaming(
-            input.as_ptr(),
-            empty.as_ptr(),
-            empty.as_ptr(),
-            empty.as_ptr(),
-            empty.as_ptr(),
-            devices.as_ptr(),
-            Some(capture_chat_chunk),
-            Some(failed_route),
-            None,
-            &mut events as *mut _ as *mut _,
-        )
-    };
-    assert_ne!(response.status, 0);
-    assert!(
-        unsafe { CStr::from_ptr(response.message).to_str().unwrap() }
-            .contains("route: not in table")
-    );
-    unsafe { mikomai_result_free(response) };
-    assert!(events
-        .iter()
-        .all(|(text, _)| text.starts_with("__MIKOMAI_DEBUG__")));
-    assert!(!events.iter().any(|(text, _)| text.contains("llm_request")));
-}
-
-#[test]
-fn agent_greetings_preserve_legacy_reply_without_progress_or_model() {
-    for greeting in [
-        "やっほー",
-        "やっほー！",
-        "こんにちは！",
-        "こんにちは",
-        "おはようございます",
-        "こんばんは",
-        "hello",
-        "hi",
-        "自己紹介",
-    ] {
-        let input = CString::new(greeting).unwrap();
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        unsafe extern "C" fn failed_route(
+            _tool: *const c_char,
+            _target: *const c_char,
+            _args: *const c_char,
+            output: *mut c_char,
+            capacity: usize,
+            _context: *mut std::ffi::c_void,
+        ) -> i32 {
+            let payload = b"{\"success\":false,\"output\":\"route: not in table\"}\0";
+            assert!(payload.len() <= capacity);
+            std::ptr::copy_nonoverlapping(payload.as_ptr().cast(), output, payload.len());
+            0
+        }
+        let input = CString::new("localhost のデフォルトルートはどこ？").unwrap();
         let empty = CString::new("").unwrap();
         let devices = CString::new("[]").unwrap();
         let mut events: Vec<(String, i32)> = Vec::new();
@@ -749,57 +765,108 @@ fn agent_greetings_preserve_legacy_reply_without_progress_or_model() {
                 empty.as_ptr(),
                 devices.as_ptr(),
                 Some(capture_chat_chunk),
-                Some(fake_watch_tool),
+                Some(failed_route),
                 None,
                 &mut events as *mut _ as *mut _,
             )
         };
-        assert_eq!(response.status, 0);
-        let answer = unsafe { CStr::from_ptr(response.message) }
-            .to_str()
-            .unwrap();
-        let expected = mikomai_core::dispatch::legacy_shortcut(greeting)
-            .unwrap()
-            .reply
-            .unwrap();
-        assert_eq!(answer, expected);
-        assert_eq!(events, vec![(expected, 0), (String::new(), 1)]);
+        assert_ne!(response.status, 0);
+        assert!(
+            unsafe { CStr::from_ptr(response.message).to_str().unwrap() }
+                .contains("route: not in table")
+        );
         unsafe { mikomai_result_free(response) };
-    }
+        assert!(events
+            .iter()
+            .all(|(text, _)| text.starts_with("__MIKOMAI_DEBUG__")));
+        assert!(!events.iter().any(|(text, _)| text.contains("llm_request")));
+    })
+}
+
+#[test]
+fn agent_greetings_preserve_legacy_reply_without_progress_or_model() {
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        for greeting in [
+            "やっほー",
+            "やっほー！",
+            "こんにちは！",
+            "こんにちは",
+            "おはようございます",
+            "こんばんは",
+            "hello",
+            "hi",
+            "自己紹介",
+        ] {
+            let input = CString::new(greeting).unwrap();
+            let empty = CString::new("").unwrap();
+            let devices = CString::new("[]").unwrap();
+            let mut events: Vec<(String, i32)> = Vec::new();
+            let response = unsafe {
+                crate::agent_chat::mikomai_agent_chat_streaming(
+                    input.as_ptr(),
+                    empty.as_ptr(),
+                    empty.as_ptr(),
+                    empty.as_ptr(),
+                    empty.as_ptr(),
+                    devices.as_ptr(),
+                    Some(capture_chat_chunk),
+                    Some(fake_watch_tool),
+                    None,
+                    &mut events as *mut _ as *mut _,
+                )
+            };
+            assert_eq!(response.status, 0);
+            let answer = unsafe { CStr::from_ptr(response.message) }
+                .to_str()
+                .unwrap();
+            let expected = mikomai_core::dispatch::legacy_shortcut(greeting)
+                .unwrap()
+                .reply
+                .unwrap();
+            assert_eq!(answer, expected);
+            assert_eq!(events, vec![(expected, 0), (String::new(), 1)]);
+            unsafe { mikomai_result_free(response) };
+        }
+    })
 }
 
 #[test]
 fn worker_greeting_uses_the_same_legacy_reply_without_model_or_rag() {
-    for greeting in ["こんにちは", "こんにちは！", "やっほー", "やっほー！"] {
-        let input = CString::new(greeting).unwrap();
-        let docs = CString::new("nw-docs").unwrap();
-        let empty = CString::new("").unwrap();
-        let mut events: Vec<(String, i32)> = Vec::new();
-        let response = unsafe {
-            crate::chat::mikomai_assistant_chat_streaming(
-                input.as_ptr(),
-                empty.as_ptr(),
-                docs.as_ptr(),
-                empty.as_ptr(),
-                empty.as_ptr(),
-                Some(capture_chat_chunk),
-                &mut events as *mut _ as *mut _,
-            )
-        };
-        assert_eq!(response.status, 0);
-        let expected = mikomai_core::dispatch::legacy_shortcut(greeting)
-            .unwrap()
-            .reply
-            .unwrap();
-        assert_eq!(
-            unsafe { CStr::from_ptr(response.message) }
-                .to_str()
-                .unwrap(),
-            expected
-        );
-        assert_eq!(events, vec![(expected, 0), (String::new(), 1)]);
-        unsafe { mikomai_result_free(response) };
-    }
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        for greeting in ["こんにちは", "こんにちは！", "やっほー", "やっほー！"]
+        {
+            let input = CString::new(greeting).unwrap();
+            let docs = CString::new("nw-docs").unwrap();
+            let empty = CString::new("").unwrap();
+            let mut events: Vec<(String, i32)> = Vec::new();
+            let response = unsafe {
+                crate::chat::mikomai_assistant_chat_streaming(
+                    input.as_ptr(),
+                    empty.as_ptr(),
+                    docs.as_ptr(),
+                    empty.as_ptr(),
+                    empty.as_ptr(),
+                    Some(capture_chat_chunk),
+                    &mut events as *mut _ as *mut _,
+                )
+            };
+            assert_eq!(response.status, 0);
+            let expected = mikomai_core::dispatch::legacy_shortcut(greeting)
+                .unwrap()
+                .reply
+                .unwrap();
+            assert_eq!(
+                unsafe { CStr::from_ptr(response.message) }
+                    .to_str()
+                    .unwrap(),
+                expected
+            );
+            assert_eq!(events, vec![(expected, 0), (String::new(), 1)]);
+            unsafe { mikomai_result_free(response) };
+        }
+    })
 }
 
 use mikomai_core::{port::PlanDecision, TaskSnapshot};
@@ -807,83 +874,89 @@ use std::ffi::c_char;
 
 #[test]
 fn named_yamaha_manual_query_executes_filtered_rag_without_device_io() {
-    use mikomai_core::port::ToolExecutorPort;
-    struct FixedEmbedding;
-    impl mikomai_adapters::portable_rag::RagEmbedder for FixedEmbedding {
-        fn embed(&self, inputs: &[String]) -> Result<Vec<Vec<f32>>, String> {
-            Ok(inputs
-                .iter()
-                .map(|_| {
-                    let mut vector = vec![0.0; 1024];
-                    vector[0] = 1.0;
-                    vector
-                })
-                .collect())
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        use mikomai_core::port::ToolExecutorPort;
+        struct FixedEmbedding;
+        impl mikomai_adapters::portable_rag::RagEmbedder for FixedEmbedding {
+            fn embed(&self, inputs: &[String]) -> Result<Vec<Vec<f32>>, String> {
+                Ok(inputs
+                    .iter()
+                    .map(|_| {
+                        let mut vector = vec![0.0; 1024];
+                        vector[0] = 1.0;
+                        vector
+                    })
+                    .collect())
+            }
         }
-    }
-    unsafe extern "C" fn no_device_io(
-        _: *const c_char,
-        _: *const c_char,
-        _: *const c_char,
-        _: *mut c_char,
-        _: usize,
-        _: *mut std::ffi::c_void,
-    ) -> i32 {
-        1
-    }
-    let _guard = TEST_ENV_LOCK.lock().unwrap();
-    crate::shared_service().llama.cancellation_flag()
-        .store(false, std::sync::atomic::Ordering::Relaxed);
-    let root = std::env::temp_dir().join(format!("mikomai-yamaha-manual-{}", uuid::Uuid::new_v4()));
-    let runtime = crate::runtime_support::portable_runtime().unwrap();
-    let graph = runtime
-        .block_on(mikomai_adapters::portable_graph::PortableGraph::initialize_at(&root))
+        unsafe extern "C" fn no_device_io(
+            _: *const c_char,
+            _: *const c_char,
+            _: *const c_char,
+            _: *mut c_char,
+            _: usize,
+            _: *mut std::ffi::c_void,
+        ) -> i32 {
+            1
+        }
+        let _guard = TEST_ENV_LOCK.lock().unwrap();
+        crate::shared_service()
+            .llama
+            .cancellation_flag()
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("mikomai-yamaha-manual-{}", uuid::Uuid::new_v4()));
+        let runtime = crate::runtime_support::portable_runtime().unwrap();
+        let graph = runtime
+            .block_on(mikomai_adapters::portable_graph::PortableGraph::initialize_at(&root))
+            .unwrap();
+        let registry = mikomai_adapters::portable_device::ReadOnlyToolRegistry::from_json(
+            r#"[{"hostname":"NakaokuGW","ip":"192.168.50.1","deviceType":"yamaha"}]"#,
+        )
         .unwrap();
-    let registry = mikomai_adapters::portable_device::ReadOnlyToolRegistry::from_json(
-        r#"[{"hostname":"NakaokuGW","ip":"192.168.50.1","deviceType":"yamaha"}]"#,
-    )
-    .unwrap();
-    let rag = mikomai_adapters::portable_rag::PortableRag::new(
-        graph.clone(),
-        std::sync::Arc::new(FixedEmbedding),
-    );
-    let docs = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../nw-docs");
-    runtime
-        .block_on(rag.ingest_path(&docs.join("yamaha")))
+        let rag = mikomai_adapters::portable_rag::PortableRag::new(
+            graph.clone(),
+            std::sync::Arc::new(FixedEmbedding),
+        );
+        let docs = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../nw-docs");
+        runtime
+            .block_on(rag.ingest_path(&docs.join("yamaha")))
+            .unwrap();
+        runtime
+            .block_on(rag.ingest_path(&docs.join("cisco")))
+            .unwrap();
+        let (target, args) = mikomai_core::agent::registered_manual_query(
+            "NakaokuGW で設定変更する方法を教えて",
+            registry.devices(),
+        )
         .unwrap();
-    runtime
-        .block_on(rag.ingest_path(&docs.join("cisco")))
-        .unwrap();
-    let (target, args) = mikomai_core::agent::registered_manual_query(
-        "NakaokuGW で設定変更する方法を教えて",
-        registry.devices(),
-    )
-    .unwrap();
-    let executor = crate::agent_executor::FfiAgentExecutor {
-        registry,
-        transport: crate::callback_transport::SwiftCallbackTransport {
-            callback: no_device_io,
-            context: 0,
-        },
-        graph,
-        rag,
-        rag_sources: vec![],
-        canonical_inference: |_, _| unreachable!(),
-    };
-    let result = runtime
-        .block_on(executor.execute(uuid::Uuid::new_v4(), "query_rag", Some(&target), &args))
-        .unwrap();
-    assert!(result.success);
-    assert!(result.output.contains("show config"), "{}", result.output);
-    assert!(result.output.contains("2-02_show_config.md"));
-    assert!(!result.output.contains("configure terminal"));
-    assert!(!result.output.contains("/cisco/"));
-    assert_eq!(
-        crate::chat::infer_rag_brand("Yamaha RTX1300 設定方法"),
-        Some("yamaha")
-    );
-    drop(executor);
-    std::fs::remove_dir_all(root).unwrap();
+        let executor = crate::agent_executor::FfiAgentExecutor {
+            registry,
+            transport: crate::callback_transport::SwiftCallbackTransport {
+                callback: no_device_io,
+                context: 0,
+            },
+            graph,
+            rag,
+            rag_sources: vec![],
+            canonical_inference: |_, _| unreachable!(),
+        };
+        let result = runtime
+            .block_on(executor.execute(uuid::Uuid::new_v4(), "query_rag", Some(&target), &args))
+            .unwrap();
+        assert!(result.success);
+        assert!(result.output.contains("show config"), "{}", result.output);
+        assert!(result.output.contains("2-02_show_config.md"));
+        assert!(!result.output.contains("configure terminal"));
+        assert!(!result.output.contains("/cisco/"));
+        assert_eq!(
+            crate::chat::infer_rag_brand("Yamaha RTX1300 設定方法"),
+            Some("yamaha")
+        );
+        drop(executor);
+        std::fs::remove_dir_all(root).unwrap();
+    })
 }
 
 fn arp_inventory(names: &[&str]) -> Vec<mikomai_adapters::portable_device::RegisteredDevice> {
@@ -900,6 +973,9 @@ fn arp_inventory(names: &[&str]) -> Vec<mikomai_adapters::portable_device::Regis
 
 #[test]
 fn registered_arp_resolves_name_or_unique_model_and_asks_on_ambiguity() {
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+
     let task = TaskSnapshot::new("F220 のARPを確認して");
     for inventory in [arp_inventory(&["F220"]), arp_inventory(&["branch-router"])] {
         let decision = registered_arp_decision(&task, &inventory).unwrap();
@@ -931,6 +1007,8 @@ fn registered_arp_resolves_name_or_unique_model_and_asks_on_ambiguity() {
         registered_arp_decision(&TaskSnapshot::new("F220 のARP確認方法を教えて"), &inventory)
             .is_none()
     );
+
+        })
 }
 
 unsafe extern "C" fn fake_arp_read(
@@ -990,64 +1068,72 @@ unsafe extern "C" fn fake_raw_arp_read(
 
 #[test]
 fn plotter_validation_and_renderer_errors_remain_observations_for_repair() {
-    use mikomai_core::port::ToolExecutorPort;
-    unsafe extern "C" fn failed_renderer(
-        _: *const c_char,
-        _: *const c_char,
-        _: *const c_char,
-        output: *mut c_char,
-        capacity: usize,
-        context: *mut std::ffi::c_void,
-    ) -> i32 {
-        *(context as *mut usize) = capacity;
-        let message = b"nwdiag syntax error\0";
-        std::ptr::copy_nonoverlapping(message.as_ptr(), output.cast::<u8>(), message.len());
-        1
-    }
-    let _guard = TEST_ENV_LOCK.lock().unwrap();
-    crate::shared_service().llama.cancellation_flag()
-        .store(false, std::sync::atomic::Ordering::Relaxed);
-    let root =
-        std::env::temp_dir().join(format!("mikomai-plotter-errors-{}", uuid::Uuid::new_v4()));
-    let runtime = crate::runtime_support::portable_runtime().unwrap();
-    let graph = runtime
-        .block_on(mikomai_adapters::portable_graph::PortableGraph::initialize_at(&root))
-        .unwrap();
-    let mut capacity = 0_usize;
-    let executor = crate::agent_executor::FfiAgentExecutor {
-        registry: mikomai_adapters::portable_device::ReadOnlyToolRegistry::new(vec![]).unwrap(),
-        transport: crate::callback_transport::SwiftCallbackTransport {
-            callback: failed_renderer,
-            context: (&mut capacity as *mut usize) as usize,
-        },
-        rag: mikomai_adapters::portable_rag::PortableRag::new(
-            graph.clone(),
-            std::sync::Arc::new(mikomai_adapters::e5_embedder::FastEmbedE5::new()),
-        ),
-        graph,
-        rag_sources: vec![],
-        canonical_inference: |_, _| unreachable!(),
-    };
-    let invalid = serde_json::json!({"schema":"invalid"});
-    let result = runtime
-        .block_on(executor.execute(uuid::Uuid::new_v4(), "self_network_nwdiag", None, &invalid))
-        .unwrap();
-    assert!(!result.success);
-    assert!(result.output.contains("validation failed"));
-    assert_eq!(capacity, 0);
-    let valid = serde_json::json!({"schema":"nwdiag {\n network lan {\n router;\n }\n}"});
-    let result = runtime
-        .block_on(executor.execute(uuid::Uuid::new_v4(), "self_network_nwdiag", None, &valid))
-        .unwrap();
-    assert!(!result.success);
-    assert!(result.output.contains("syntax error"));
-    assert_eq!(capacity, 8 * 1024 * 1024);
-    drop(executor);
-    let _ = std::fs::remove_dir_all(root);
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        use mikomai_core::port::ToolExecutorPort;
+        unsafe extern "C" fn failed_renderer(
+            _: *const c_char,
+            _: *const c_char,
+            _: *const c_char,
+            output: *mut c_char,
+            capacity: usize,
+            context: *mut std::ffi::c_void,
+        ) -> i32 {
+            *(context as *mut usize) = capacity;
+            let message = b"nwdiag syntax error\0";
+            std::ptr::copy_nonoverlapping(message.as_ptr(), output.cast::<u8>(), message.len());
+            1
+        }
+        let _guard = TEST_ENV_LOCK.lock().unwrap();
+        crate::shared_service()
+            .llama
+            .cancellation_flag()
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("mikomai-plotter-errors-{}", uuid::Uuid::new_v4()));
+        let runtime = crate::runtime_support::portable_runtime().unwrap();
+        let graph = runtime
+            .block_on(mikomai_adapters::portable_graph::PortableGraph::initialize_at(&root))
+            .unwrap();
+        let mut capacity = 0_usize;
+        let executor = crate::agent_executor::FfiAgentExecutor {
+            registry: mikomai_adapters::portable_device::ReadOnlyToolRegistry::new(vec![]).unwrap(),
+            transport: crate::callback_transport::SwiftCallbackTransport {
+                callback: failed_renderer,
+                context: (&mut capacity as *mut usize) as usize,
+            },
+            rag: mikomai_adapters::portable_rag::PortableRag::new(
+                graph.clone(),
+                std::sync::Arc::new(mikomai_adapters::e5_embedder::FastEmbedE5::new()),
+            ),
+            graph,
+            rag_sources: vec![],
+            canonical_inference: |_, _| unreachable!(),
+        };
+        let invalid = serde_json::json!({"schema":"invalid"});
+        let result = runtime
+            .block_on(executor.execute(uuid::Uuid::new_v4(), "self_network_nwdiag", None, &invalid))
+            .unwrap();
+        assert!(!result.success);
+        assert!(result.output.contains("validation failed"));
+        assert_eq!(capacity, 0);
+        let valid = serde_json::json!({"schema":"nwdiag {\n network lan {\n router;\n }\n}"});
+        let result = runtime
+            .block_on(executor.execute(uuid::Uuid::new_v4(), "self_network_nwdiag", None, &valid))
+            .unwrap();
+        assert!(!result.success);
+        assert!(result.output.contains("syntax error"));
+        assert_eq!(capacity, 8 * 1024 * 1024);
+        drop(executor);
+        let _ = std::fs::remove_dir_all(root);
+    })
 }
 
 #[test]
 fn stored_state_executor_uses_no_transport_or_inference() {
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+
     use mikomai_core::port::ToolExecutorPort;
     let _guard = TEST_ENV_LOCK.lock().unwrap();
     crate::shared_service().llama.cancellation_flag()
@@ -1107,10 +1193,15 @@ fn stored_state_executor_uses_no_transport_or_inference() {
             .unwrap()
             .success
     );
+
+        })
 }
 
 #[test]
 fn interface_executor_canonicalizes_with_llm_and_reads_saved_graph_state() {
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+
     use mikomai_core::port::ToolExecutorPort;
     let _guard = TEST_ENV_LOCK.lock().unwrap();
     crate::shared_service().llama.cancellation_flag()
@@ -1208,10 +1299,15 @@ fn interface_executor_canonicalizes_with_llm_and_reads_saved_graph_state() {
     );
     // RocksDB background shutdown is asynchronous; keep its temporary
     // directory intact until the process has finished closing the store.
+
+        })
 }
 
 #[test]
 fn router_state_executor_canonicalizes_registered_target_and_reuses_graph() {
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+
     use mikomai_core::port::ToolExecutorPort;
     let _guard = TEST_ENV_LOCK.lock().unwrap();
     crate::shared_service().llama.cancellation_flag()
@@ -1321,10 +1417,15 @@ fn router_state_executor_canonicalizes_registered_target_and_reuses_graph() {
         .unwrap()
         .canonical
         .is_none());
+
+        })
 }
 
 #[test]
 fn arp_executor_hides_raw_canonicalizes_and_reuses_graph() {
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+
     use mikomai_core::port::ToolExecutorPort;
     use std::sync::Arc;
     let _guard = TEST_ENV_LOCK.lock().unwrap();
@@ -1387,10 +1488,15 @@ fn arp_executor_hides_raw_canonicalizes_and_reuses_graph() {
     drop(executor);
     drop(graph);
     let _ = std::fs::remove_dir_all(root);
+
+        })
 }
 
 #[test]
 fn local_arp_mac_planner_reads_native_observation_without_llm() {
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+
     let planner = crate::agent_planner::FfiAgentPlanner {
         inventory: vec![],
         devices: vec![],
@@ -1429,52 +1535,61 @@ fn local_arp_mac_planner_reads_native_observation_without_llm() {
     assert!(
         matches!(decision, PlanDecision::Complete { brief } if brief.contains("判定できません") && !brief.contains("存在しません"))
     );
+
+        })
 }
 
 #[test]
 fn registered_arp_agent_runs_one_read_and_completes_without_llm() {
-    let _guard = TEST_ENV_LOCK.lock().unwrap();
-    let root = std::env::temp_dir().join(format!("mikomai-arp-test-{}", uuid::Uuid::new_v4()));
-    let previous = std::env::var_os("MIKOMAI_DATA_DIR");
-    std::env::set_var("MIKOMAI_DATA_DIR", &root);
-    let input = CString::new("F220 のARPを確認して").unwrap();
-    let empty = CString::new("").unwrap();
-    let devices =
-        CString::new(serde_json::to_string(&arp_inventory(&["branch-router"])).unwrap()).unwrap();
-    let mut calls: Vec<(String, serde_json::Value, serde_json::Value)> = Vec::new();
-    let response = unsafe {
-        crate::agent_chat::mikomai_agent_chat_streaming(
-            input.as_ptr(),
-            empty.as_ptr(),
-            empty.as_ptr(),
-            empty.as_ptr(),
-            empty.as_ptr(),
-            devices.as_ptr(),
-            None,
-            Some(fake_arp_read),
-            None,
-            (&mut calls as *mut Vec<_>).cast(),
-        )
-    };
-    let answer = unsafe { CStr::from_ptr(response.message) }
-        .to_string_lossy()
-        .into_owned();
-    let status = response.status;
-    unsafe { mikomai_result_free(response) };
-    match previous {
-        Some(value) => std::env::set_var("MIKOMAI_DATA_DIR", value),
-        None => std::env::remove_var("MIKOMAI_DATA_DIR"),
-    }
-    assert_eq!(status, 0, "{answer}");
-    assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0].0, "get_state");
-    assert_eq!(calls[0].1["hostname"], "branch-router");
-    assert_eq!(calls[0].2["resource"], "arp");
-    assert!(answer.contains("branch-router のARP確認結果") && answer.contains("192.0.2.10"));
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        let _guard = TEST_ENV_LOCK.lock().unwrap();
+        let root = std::env::temp_dir().join(format!("mikomai-arp-test-{}", uuid::Uuid::new_v4()));
+        let previous = std::env::var_os("MIKOMAI_DATA_DIR");
+        std::env::set_var("MIKOMAI_DATA_DIR", &root);
+        let input = CString::new("F220 のARPを確認して").unwrap();
+        let empty = CString::new("").unwrap();
+        let devices =
+            CString::new(serde_json::to_string(&arp_inventory(&["branch-router"])).unwrap())
+                .unwrap();
+        let mut calls: Vec<(String, serde_json::Value, serde_json::Value)> = Vec::new();
+        let response = unsafe {
+            crate::agent_chat::mikomai_agent_chat_streaming(
+                input.as_ptr(),
+                empty.as_ptr(),
+                empty.as_ptr(),
+                empty.as_ptr(),
+                empty.as_ptr(),
+                devices.as_ptr(),
+                None,
+                Some(fake_arp_read),
+                None,
+                (&mut calls as *mut Vec<_>).cast(),
+            )
+        };
+        let answer = unsafe { CStr::from_ptr(response.message) }
+            .to_string_lossy()
+            .into_owned();
+        let status = response.status;
+        unsafe { mikomai_result_free(response) };
+        match previous {
+            Some(value) => std::env::set_var("MIKOMAI_DATA_DIR", value),
+            None => std::env::remove_var("MIKOMAI_DATA_DIR"),
+        }
+        assert_eq!(status, 0, "{answer}");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "get_state");
+        assert_eq!(calls[0].1["hostname"], "branch-router");
+        assert_eq!(calls[0].2["resource"], "arp");
+        assert!(answer.contains("branch-router のARP確認結果") && answer.contains("192.0.2.10"));
+    })
 }
 
 #[test]
 fn router_arp_mac_lookup_reads_canonical_cisco_table_through_callback() {
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+
     let _guard = TEST_ENV_LOCK.lock().unwrap();
     let root = std::env::temp_dir().join(format!("mikomai-router-arp-{}", uuid::Uuid::new_v4()));
     let previous = std::env::var_os("MIKOMAI_DATA_DIR");
@@ -1515,10 +1630,15 @@ fn router_arp_mac_lookup_reads_canonical_cisco_table_through_callback() {
         answer.contains("見つかりました") && answer.contains("192.168.50.23"),
         "{answer}"
     );
+
+        })
 }
 
 #[test]
 fn router_arp_mac_lookup_reads_canonical_yamaha_table_through_callback() {
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+
     let _guard = TEST_ENV_LOCK.lock().unwrap();
     let root = std::env::temp_dir().join(format!("mikomai-router-arp-{}", uuid::Uuid::new_v4()));
     let previous = std::env::var_os("MIKOMAI_DATA_DIR");
@@ -1559,107 +1679,125 @@ fn router_arp_mac_lookup_reads_canonical_yamaha_table_through_callback() {
         answer.contains("見つかりました") && answer.contains("192.168.20.1"),
         "{answer}"
     );
+
+        })
 }
 
 #[test]
 fn agent_planner_stops_before_planning_another_tool() {
-    let planner = crate::agent_planner::FfiAgentPlanner {
-        inventory: Vec::new(),
-        devices: vec!["router-01".into()],
-        tools: vec!["get_state".into()],
-        history: String::new(),
-        attachments: String::new(),
-        reference_material: String::new(),
-        plan_callback: None,
-        callback_context: 0,
-    };
-    let task = mikomai_core::TaskSnapshot::new("router-01 のARPを確認");
-    let decision = crate::runtime_support::portable_runtime()
-        .unwrap()
-        .block_on(planner.plan_with_cancellation(&task, true));
-    assert!(
-        matches!(decision.unwrap(), mikomai_core::port::PlanDecision::Complete { brief }
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        let planner = crate::agent_planner::FfiAgentPlanner {
+            inventory: Vec::new(),
+            devices: vec!["router-01".into()],
+            tools: vec!["get_state".into()],
+            history: String::new(),
+            attachments: String::new(),
+            reference_material: String::new(),
+            plan_callback: None,
+            callback_context: 0,
+        };
+        let task = mikomai_core::TaskSnapshot::new("router-01 のARPを確認");
+        let decision = crate::runtime_support::portable_runtime()
+            .unwrap()
+            .block_on(planner.plan_with_cancellation(&task, true));
+        assert!(
+            matches!(decision.unwrap(), mikomai_core::port::PlanDecision::Complete { brief }
         if brief == "生成を停止しました。")
-    );
+        );
+    })
 }
 
 #[test]
 fn agent_completion_returns_after_snapshot_update_and_can_run_again() {
-    let _guard = TEST_ENV_LOCK.lock().unwrap();
-    let root = std::env::temp_dir().join(format!("mikomai-chat-finish-{}", uuid::Uuid::new_v4()));
-    let previous = std::env::var_os("MIKOMAI_DATA_DIR");
-    std::env::set_var("MIKOMAI_DATA_DIR", &root);
-    let (sender, receiver) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        // Missing ARP target deterministically asks the user, exercising
-        // post-loop snapshot updates without an LLM or a real device.
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        let _guard = TEST_ENV_LOCK.lock().unwrap();
+        let root =
+            std::env::temp_dir().join(format!("mikomai-chat-finish-{}", uuid::Uuid::new_v4()));
+        let previous = std::env::var_os("MIKOMAI_DATA_DIR");
+        std::env::set_var("MIKOMAI_DATA_DIR", &root);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let context = crate::api::TaskContext::current().unwrap();
+        std::thread::spawn(move || {
+            context.scope_sync(|| {
+                // Missing ARP target deterministically asks the user, exercising
+                // post-loop snapshot updates without an LLM or a real device.
+                for _ in 0..2 {
+                    let input = CString::new("ARPでMAC 00:11:22:33:44:55を確認").unwrap();
+                    let empty = CString::new("").unwrap();
+                    let devices = CString::new("[]").unwrap();
+                    let response = unsafe {
+                        crate::agent_chat::mikomai_agent_chat_streaming(
+                            input.as_ptr(),
+                            empty.as_ptr(),
+                            empty.as_ptr(),
+                            empty.as_ptr(),
+                            empty.as_ptr(),
+                            devices.as_ptr(),
+                            None,
+                            Some(fake_watch_tool),
+                            None,
+                            std::ptr::null_mut(),
+                        )
+                    };
+                    let answer = unsafe { CStr::from_ptr(response.message) }
+                        .to_string_lossy()
+                        .into_owned();
+                    let status = response.status;
+                    unsafe { mikomai_result_free(response) };
+                    sender.send((status, answer)).unwrap();
+                }
+            })
+        });
         for _ in 0..2 {
-            let input = CString::new("ARPでMAC 00:11:22:33:44:55を確認").unwrap();
-            let empty = CString::new("").unwrap();
-            let devices = CString::new("[]").unwrap();
-            let response = unsafe {
-                crate::agent_chat::mikomai_agent_chat_streaming(
-                    input.as_ptr(),
-                    empty.as_ptr(),
-                    empty.as_ptr(),
-                    empty.as_ptr(),
-                    empty.as_ptr(),
-                    devices.as_ptr(),
-                    None,
-                    Some(fake_watch_tool),
-                    None,
-                    std::ptr::null_mut(),
-                )
-            };
-            let answer = unsafe { CStr::from_ptr(response.message) }
-                .to_string_lossy()
-                .into_owned();
-            let status = response.status;
-            unsafe { mikomai_result_free(response) };
-            sender.send((status, answer)).unwrap();
+            let (status, answer) = receiver
+                .recv_timeout(std::time::Duration::from_secs(15))
+                .expect("agent completion must release its snapshot lock and return");
+            assert_eq!(status, 0, "{answer}");
+            assert!(answer.contains("登録機器がありません"), "{answer}");
         }
-    });
-    for _ in 0..2 {
-        let (status, answer) = receiver
-            .recv_timeout(std::time::Duration::from_secs(15))
-            .expect("agent completion must release its snapshot lock and return");
-        assert_eq!(status, 0, "{answer}");
-        assert!(answer.contains("登録機器がありません"), "{answer}");
-    }
-    if let Some(previous) = previous {
-        std::env::set_var("MIKOMAI_DATA_DIR", previous);
-    } else {
-        std::env::remove_var("MIKOMAI_DATA_DIR");
-    }
-    let _ = fs::remove_dir_all(root);
+        if let Some(previous) = previous {
+            std::env::set_var("MIKOMAI_DATA_DIR", previous);
+        } else {
+            std::env::remove_var("MIKOMAI_DATA_DIR");
+        }
+        let _ = fs::remove_dir_all(root);
+    })
 }
 
 #[test]
 fn assistant_chat_proceeds_to_model_when_docs_missing() {
-    let message = CString::new("F220のVLAN設定方法を教えて").unwrap();
-    let history = CString::new("").unwrap();
-    let docs = CString::new("/nonexistent/documents/dir").unwrap();
-    let index = CString::new("/nonexistent/knowledge/dir").unwrap();
-    let response = unsafe {
-        mikomai_assistant_chat(
-            message.as_ptr(),
-            history.as_ptr(),
-            docs.as_ptr(),
-            index.as_ptr(),
-        )
-    };
-    // Should reach model check and report uninitialized model, NOT fail on documents missing
-    assert_eq!(response.status, 1);
-    let error = unsafe { CStr::from_ptr(response.message).to_string_lossy() };
-    assert!(
-        error.contains("モデルが未ロードです"),
-        "got unexpected error: {error}"
-    );
-    unsafe { mikomai_result_free(response) };
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        let message = CString::new("F220のVLAN設定方法を教えて").unwrap();
+        let history = CString::new("").unwrap();
+        let docs = CString::new("/nonexistent/documents/dir").unwrap();
+        let index = CString::new("/nonexistent/knowledge/dir").unwrap();
+        let response = unsafe {
+            mikomai_assistant_chat(
+                message.as_ptr(),
+                history.as_ptr(),
+                docs.as_ptr(),
+                index.as_ptr(),
+            )
+        };
+        // Should reach model check and report uninitialized model, NOT fail on documents missing
+        assert_eq!(response.status, 1);
+        let error = unsafe { CStr::from_ptr(response.message).to_string_lossy() };
+        assert!(
+            error.contains("モデルが未ロードです"),
+            "got unexpected error: {error}"
+        );
+        unsafe { mikomai_result_free(response) };
+    })
 }
 
 #[test]
 fn device_registry_import_returns_metadata_without_secrets() {
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock should be after the Unix epoch")
@@ -1682,27 +1820,36 @@ fn device_registry_import_returns_metadata_without_secrets() {
     assert_eq!(fs::read_to_string(&path).unwrap(), original);
     unsafe { mikomai_result_free(response) };
     fs::remove_file(path).ok();
+
+        })
 }
 
 #[test]
 fn device_registry_import_rejects_oversized_files() {
-    let unique = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock should be after the Unix epoch")
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!("mikomai-device-registry-large-{unique}.json"));
-    fs::write(&path, vec![b' '; 2 * 1024 * 1024 + 1]).expect("write large fixture");
-    let path_arg = CString::new(path.to_string_lossy().as_bytes()).unwrap();
-    let response = unsafe { mikomai_device_registry_read(path_arg.as_ptr()) };
-    assert_eq!(response.status, 1);
-    let error = unsafe { CStr::from_ptr(response.message).to_string_lossy() };
-    assert!(error.contains("2 MiB"));
-    unsafe { mikomai_result_free(response) };
-    fs::remove_file(path).ok();
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock should be after the Unix epoch")
+            .as_nanos();
+        let path =
+            std::env::temp_dir().join(format!("mikomai-device-registry-large-{unique}.json"));
+        fs::write(&path, vec![b' '; 2 * 1024 * 1024 + 1]).expect("write large fixture");
+        let path_arg = CString::new(path.to_string_lossy().as_bytes()).unwrap();
+        let response = unsafe { mikomai_device_registry_read(path_arg.as_ptr()) };
+        assert_eq!(response.status, 1);
+        let error = unsafe { CStr::from_ptr(response.message).to_string_lossy() };
+        assert!(error.contains("2 MiB"));
+        unsafe { mikomai_result_free(response) };
+        fs::remove_file(path).ok();
+    })
 }
 
 #[test]
 fn c_abi_reports_errors_answers_from_local_documents_and_frees_results() {
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock should be after the Unix epoch")
@@ -1792,10 +1939,15 @@ fn c_abi_reports_errors_answers_from_local_documents_and_frees_results() {
     restore_env("MIKOMAI_DOCS_DIR", old_docs);
     restore_env("MIKOMAI_KNOWLEDGE_DIR", old_index);
     fs::remove_dir_all(root).expect("remove temporary FFI test data");
+
+        })
 }
 
 #[test]
 fn real_model_smoke_when_local_gguf_is_configured() {
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+
     let Ok(model_path) = std::env::var("MIKOMAI_TEST_GGUF") else {
         return;
     };
@@ -1840,169 +1992,193 @@ fn real_model_smoke_when_local_gguf_is_configured() {
         println!("Real model F220 answer:\n{text}");
         mikomai_result_free(answer);
     }
+
+        })
 }
 
 #[test]
 fn test_tcp_connection_reports_success_and_failure() {
-    use crate::device::mikomai_test_tcp_connection;
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        use crate::device::mikomai_test_tcp_connection;
 
-    // Test with invalid / closed port or unreachable host
-    let host = CString::new("127.0.0.1").unwrap();
-    // Port 1 is typically closed/unassigned
-    let response = unsafe { mikomai_test_tcp_connection(host.as_ptr(), 1, 200) };
-    assert_eq!(response.status, 1);
-    let error_msg = unsafe { CStr::from_ptr(response.message).to_string_lossy() };
-    assert!(error_msg.contains("接続失敗"));
-    unsafe { crate::bridge::mikomai_result_free(response) };
+        // Test with invalid / closed port or unreachable host
+        let host = CString::new("127.0.0.1").unwrap();
+        // Port 1 is typically closed/unassigned
+        let response = unsafe { mikomai_test_tcp_connection(host.as_ptr(), 1, 200) };
+        assert_eq!(response.status, 1);
+        let error_msg = unsafe { CStr::from_ptr(response.message).to_string_lossy() };
+        assert!(error_msg.contains("接続失敗"));
+        unsafe { crate::bridge::mikomai_result_free(response) };
 
-    // Test with empty host
-    let empty_host = CString::new("").unwrap();
-    let empty_res = unsafe { mikomai_test_tcp_connection(empty_host.as_ptr(), 80, 200) };
-    assert_eq!(empty_res.status, 1);
-    unsafe { crate::bridge::mikomai_result_free(empty_res) };
+        // Test with empty host
+        let empty_host = CString::new("").unwrap();
+        let empty_res = unsafe { mikomai_test_tcp_connection(empty_host.as_ptr(), 80, 200) };
+        assert_eq!(empty_res.status, 1);
+        unsafe { crate::bridge::mikomai_result_free(empty_res) };
 
-    // Test with null host
-    let null_res = unsafe { mikomai_test_tcp_connection(std::ptr::null(), 80, 200) };
-    assert_eq!(null_res.status, 1);
-    unsafe { crate::bridge::mikomai_result_free(null_res) };
+        // Test with null host
+        let null_res = unsafe { mikomai_test_tcp_connection(std::ptr::null(), 80, 200) };
+        assert_eq!(null_res.status, 1);
+        unsafe { crate::bridge::mikomai_result_free(null_res) };
+    })
 }
 
 #[test]
 fn assistant_chat_streaming_rejects_nulls_and_oversized() {
-    use crate::chat::mikomai_assistant_chat_streaming;
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        use crate::chat::mikomai_assistant_chat_streaming;
 
-    let res = unsafe {
-        mikomai_assistant_chat_streaming(
-            std::ptr::null(),
-            std::ptr::null(),
-            std::ptr::null(),
-            std::ptr::null(),
-            std::ptr::null(),
-            None,
-            std::ptr::null_mut(),
-        )
-    };
-    assert_eq!(res.status, 1);
-    unsafe { crate::bridge::mikomai_result_free(res) };
+        let res = unsafe {
+            mikomai_assistant_chat_streaming(
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                None,
+                std::ptr::null_mut(),
+            )
+        };
+        assert_eq!(res.status, 1);
+        unsafe { crate::bridge::mikomai_result_free(res) };
+    })
 }
 
 #[test]
 fn test_set_inference_params() {
-    use crate::model::mikomai_set_inference_params;
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        use crate::model::mikomai_set_inference_params;
 
-    let res = unsafe { mikomai_set_inference_params(0.7, 1.2, 4096, 1024) };
-    assert_eq!(res.status, 0);
-    unsafe { crate::bridge::mikomai_result_free(res) };
+        let res = unsafe { mikomai_set_inference_params(0.7, 1.2, 4096, 1024) };
+        assert_eq!(res.status, 0);
+        unsafe { crate::bridge::mikomai_result_free(res) };
+    })
 }
 
 #[test]
 fn ffi_operation_plan_binds_hash_approval_and_single_execution_claim() {
-    use super::{
-        mikomai_operation_plan_approve, mikomai_operation_plan_begin,
-        mikomai_operation_plan_create, mikomai_operation_plan_create_generic,
-        mikomai_operation_plan_finish, mikomai_operation_plan_get,
-    };
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let storage = std::env::temp_dir().join(format!("mikomai-operation-{nonce}.json"));
-    let previous = std::env::var_os("MIKOMAI_OPERATION_PLANS_PATH");
-    std::env::set_var("MIKOMAI_OPERATION_PLANS_PATH", &storage);
-    let target = CString::new("edge-01").unwrap();
-    let snapshot = CString::new(r#"{"id":"device-1","host":"192.0.2.10"}"#).unwrap();
-    let commands = CString::new(r#"["hostname edge-01"]"#).unwrap();
-    let rationale = CString::new("Approved maintenance window").unwrap();
-    let created = unsafe {
-        mikomai_operation_plan_create(
-            target.as_ptr(),
-            snapshot.as_ptr(),
-            commands.as_ptr(),
-            rationale.as_ptr(),
-        )
-    };
-    assert_eq!(created.status, 0);
-    let plan_json = unsafe {
-        CStr::from_ptr(created.message)
-            .to_string_lossy()
-            .into_owned()
-    };
-    let plan: serde_json::Value = serde_json::from_str(&plan_json).unwrap();
-    unsafe { crate::bridge::mikomai_result_free(created) };
-    let id = CString::new(plan["id"].as_str().unwrap()).unwrap();
-    let hash_text = plan["planHash"].as_str().unwrap();
-    let wrong_hash = CString::new("wrong-hash").unwrap();
-    let correct_hash = CString::new(hash_text).unwrap();
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        use super::{
+            mikomai_operation_plan_approve, mikomai_operation_plan_begin,
+            mikomai_operation_plan_create, mikomai_operation_plan_create_generic,
+            mikomai_operation_plan_finish, mikomai_operation_plan_get,
+        };
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let storage = std::env::temp_dir().join(format!("mikomai-operation-{nonce}.json"));
+        let previous = std::env::var_os("MIKOMAI_OPERATION_PLANS_PATH");
+        std::env::set_var("MIKOMAI_OPERATION_PLANS_PATH", &storage);
+        let target = CString::new("edge-01").unwrap();
+        let snapshot = CString::new(r#"{"id":"device-1","host":"192.0.2.10"}"#).unwrap();
+        let commands = CString::new(r#"["hostname edge-01"]"#).unwrap();
+        let rationale = CString::new("Approved maintenance window").unwrap();
+        let created = unsafe {
+            mikomai_operation_plan_create(
+                target.as_ptr(),
+                snapshot.as_ptr(),
+                commands.as_ptr(),
+                rationale.as_ptr(),
+            )
+        };
+        assert_eq!(created.status, 0);
+        let plan_json = unsafe {
+            CStr::from_ptr(created.message)
+                .to_string_lossy()
+                .into_owned()
+        };
+        let plan: serde_json::Value = serde_json::from_str(&plan_json).unwrap();
+        unsafe { crate::bridge::mikomai_result_free(created) };
+        let id = CString::new(plan["id"].as_str().unwrap()).unwrap();
+        let hash_text = plan["planHash"].as_str().unwrap();
+        let wrong_hash = CString::new("wrong-hash").unwrap();
+        let correct_hash = CString::new(hash_text).unwrap();
 
-    let unapproved_claim =
-        unsafe { mikomai_operation_plan_begin(id.as_ptr(), correct_hash.as_ptr()) };
-    assert_eq!(unapproved_claim.status, 1);
-    unsafe { crate::bridge::mikomai_result_free(unapproved_claim) };
-    let wrong_approval =
-        unsafe { mikomai_operation_plan_approve(id.as_ptr(), wrong_hash.as_ptr()) };
-    assert_eq!(wrong_approval.status, 1);
-    unsafe { crate::bridge::mikomai_result_free(wrong_approval) };
-    let fetched = unsafe { mikomai_operation_plan_get(id.as_ptr()) };
-    assert_eq!(fetched.status, 0);
-    unsafe { crate::bridge::mikomai_result_free(fetched) };
-    let approved = unsafe { mikomai_operation_plan_approve(id.as_ptr(), correct_hash.as_ptr()) };
-    assert_eq!(approved.status, 0);
-    unsafe { crate::bridge::mikomai_result_free(approved) };
-    let first_claim = unsafe { mikomai_operation_plan_begin(id.as_ptr(), correct_hash.as_ptr()) };
-    assert_eq!(first_claim.status, 0);
-    unsafe { crate::bridge::mikomai_result_free(first_claim) };
-    let duplicate_claim =
-        unsafe { mikomai_operation_plan_begin(id.as_ptr(), correct_hash.as_ptr()) };
-    assert_eq!(duplicate_claim.status, 1);
-    unsafe { crate::bridge::mikomai_result_free(duplicate_claim) };
-    let before_execution = CString::new(format!("missing-{nonce}")).unwrap();
-    let finish_before_execution =
-        unsafe { mikomai_operation_plan_finish(before_execution.as_ptr(), 1) };
-    assert_eq!(finish_before_execution.status, 1);
-    unsafe { crate::bridge::mikomai_result_free(finish_before_execution) };
-    let completed = unsafe { mikomai_operation_plan_finish(id.as_ptr(), 1) };
-    assert_eq!(completed.status, 0);
-    unsafe { crate::bridge::mikomai_result_free(completed) };
-    let duplicate_finish = unsafe { mikomai_operation_plan_finish(id.as_ptr(), 1) };
-    assert_eq!(duplicate_finish.status, 1);
-    unsafe { crate::bridge::mikomai_result_free(duplicate_finish) };
+        let unapproved_claim =
+            unsafe { mikomai_operation_plan_begin(id.as_ptr(), correct_hash.as_ptr()) };
+        assert_eq!(unapproved_claim.status, 1);
+        unsafe { crate::bridge::mikomai_result_free(unapproved_claim) };
+        let wrong_approval =
+            unsafe { mikomai_operation_plan_approve(id.as_ptr(), wrong_hash.as_ptr()) };
+        assert_eq!(wrong_approval.status, 1);
+        unsafe { crate::bridge::mikomai_result_free(wrong_approval) };
+        let fetched = unsafe { mikomai_operation_plan_get(id.as_ptr()) };
+        assert_eq!(fetched.status, 0);
+        unsafe { crate::bridge::mikomai_result_free(fetched) };
+        let approved =
+            unsafe { mikomai_operation_plan_approve(id.as_ptr(), correct_hash.as_ptr()) };
+        assert_eq!(approved.status, 0);
+        unsafe { crate::bridge::mikomai_result_free(approved) };
+        let first_claim =
+            unsafe { mikomai_operation_plan_begin(id.as_ptr(), correct_hash.as_ptr()) };
+        assert_eq!(first_claim.status, 0);
+        unsafe { crate::bridge::mikomai_result_free(first_claim) };
+        let duplicate_claim =
+            unsafe { mikomai_operation_plan_begin(id.as_ptr(), correct_hash.as_ptr()) };
+        assert_eq!(duplicate_claim.status, 1);
+        unsafe { crate::bridge::mikomai_result_free(duplicate_claim) };
+        let before_execution = CString::new(format!("missing-{nonce}")).unwrap();
+        let finish_before_execution =
+            unsafe { mikomai_operation_plan_finish(before_execution.as_ptr(), 1) };
+        assert_eq!(finish_before_execution.status, 1);
+        unsafe { crate::bridge::mikomai_result_free(finish_before_execution) };
+        let completed = unsafe { mikomai_operation_plan_finish(id.as_ptr(), 1) };
+        assert_eq!(completed.status, 0);
+        unsafe { crate::bridge::mikomai_result_free(completed) };
+        let duplicate_finish = unsafe { mikomai_operation_plan_finish(id.as_ptr(), 1) };
+        assert_eq!(duplicate_finish.status, 1);
+        unsafe { crate::bridge::mikomai_result_free(duplicate_finish) };
 
-    let generic_tool = CString::new("network_config").unwrap();
-    let generic_args = CString::new(r#"{"commands":["hostname edge-01"]}"#).unwrap();
-    let generic_plan = unsafe {
-        mikomai_operation_plan_create_generic(
-            target.as_ptr(),
-            generic_tool.as_ptr(),
-            snapshot.as_ptr(),
-            generic_args.as_ptr(),
-            rationale.as_ptr(),
-        )
-    };
-    assert_eq!(generic_plan.status, 0);
-    let generic_json = unsafe {
-        CStr::from_ptr(generic_plan.message)
-            .to_string_lossy()
-            .into_owned()
-    };
-    assert_eq!(
-        serde_json::from_str::<serde_json::Value>(&generic_json).unwrap()["toolId"],
-        "network_config"
-    );
-    unsafe { crate::bridge::mikomai_result_free(generic_plan) };
-    assert!(crate::operations::validate_native_config_command("hostname edge-01").is_ok());
-    assert!(crate::operations::validate_native_config_command("hostname edge-01; reload").is_err());
-    let _ = std::fs::remove_file(storage);
-    restore_env("MIKOMAI_OPERATION_PLANS_PATH", previous);
+        let generic_tool = CString::new("network_config").unwrap();
+        let generic_args = CString::new(r#"{"commands":["hostname edge-01"]}"#).unwrap();
+        let generic_plan = unsafe {
+            mikomai_operation_plan_create_generic(
+                target.as_ptr(),
+                generic_tool.as_ptr(),
+                snapshot.as_ptr(),
+                generic_args.as_ptr(),
+                rationale.as_ptr(),
+            )
+        };
+        assert_eq!(generic_plan.status, 0);
+        let generic_json = unsafe {
+            CStr::from_ptr(generic_plan.message)
+                .to_string_lossy()
+                .into_owned()
+        };
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&generic_json).unwrap()["toolId"],
+            "network_config"
+        );
+        unsafe { crate::bridge::mikomai_result_free(generic_plan) };
+        assert!(crate::operations::validate_native_config_command("hostname edge-01").is_ok());
+        assert!(
+            crate::operations::validate_native_config_command("hostname edge-01; reload").is_err()
+        );
+        let _ = std::fs::remove_file(storage);
+        restore_env("MIKOMAI_OPERATION_PLANS_PATH", previous);
+    })
 }
 
 #[test]
 fn async_approved_operation_transfers_on_worker_without_blocking_and_rejects_replays() {
-    async_upload_worker(false);
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        async_upload_worker(false);
+    })
 }
 
 #[test]
 fn async_approved_ftp_operation_transfers_on_worker_without_blocking_and_rejects_replays() {
-    async_upload_worker(true);
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        async_upload_worker(true);
+    })
 }
 
 fn async_upload_worker(ftp: bool) {
@@ -2218,12 +2394,18 @@ fn async_upload_worker(ftp: bool) {
 
 #[test]
 fn opaque_tftp_attachment_bypasses_vision_and_preserves_original_bytes() {
-    opaque_attachment_upload("TFTP", "network_tftp_upload", 69);
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        opaque_attachment_upload("TFTP", "network_tftp_upload", 69);
+    })
 }
 
 #[test]
 fn opaque_ftp_attachment_bypasses_vision_and_preserves_original_bytes() {
-    opaque_attachment_upload("FTP", "network_ftp_upload", 21);
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        opaque_attachment_upload("FTP", "network_ftp_upload", 21);
+    })
 }
 
 fn opaque_attachment_upload(protocol: &str, expected_tool: &'static str, port: u16) {

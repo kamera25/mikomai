@@ -1,4 +1,6 @@
 import Foundation
+// The desktop owns one persistent Rust handle for its complete application lifecycle.
+public let desktopService = MikomaiService()
 public struct MikomaiResult { public let status: Int32; public let message: UnsafeMutablePointer<CChar>? }
 public typealias MikomaiStreamCallback = (UnsafePointer<CChar>?, Int32, UnsafeMutableRawPointer?) -> Void
 public typealias MikomaiToolCallback = (UnsafePointer<CChar>?, UnsafePointer<CChar>?, UnsafePointer<CChar>?, UnsafeMutablePointer<CChar>?, UInt, UnsafeMutableRawPointer?) -> Int32
@@ -11,7 +13,7 @@ init(_ stream: MikomaiStreamCallback?, _ notice: MikomaiWatchNotificationCallbac
 func event(kind:String,text:String,done:Bool) { text.withCString { p in if kind == "notification" { notice?(p,context) } else { stream?(p,done ? 1:0,context) } } }
 }
 public func mikomai_result_free(_ value:MikomaiResult) { free(value.message) }
-private func invoke(_ op:String,_ args:[String],_ listener: LegacyListener? = nil)->MikomaiResult { let result=legacyInvoke(op:op,args:args,listener:listener); return MikomaiResult(status:result.status,message:strdup(result.text)) }
+private func invoke(_ op:String,_ args:[String],_ listener: LegacyListener? = nil)->MikomaiResult { let result=desktopService.legacyInvoke(op:op,args:args,listener:listener); return MikomaiResult(status:result.status,message:strdup(result.text)) }
 public func mikomai_dispatch_mode(_ message: UnsafePointer<CChar>?,_ devices_json: UnsafePointer<CChar>?)->MikomaiResult { invoke("mikomai_dispatch_mode",[message.map { String(cString:$0) } ?? "",devices_json.map { String(cString:$0) } ?? ""],nil) }
 public func mikomai_agent_chat_streaming(_ message: UnsafePointer<CChar>?,_ history: UnsafePointer<CChar>?,_ documents_dir: UnsafePointer<CChar>?,_ knowledge_dir: UnsafePointer<CChar>?,_ attachments: UnsafePointer<CChar>?,_ devices_json: UnsafePointer<CChar>?,_ callback: MikomaiStreamCallback?,_ tool_callback: MikomaiToolCallback?,_ plan_callback: MikomaiPlanCallback?,_ context: UnsafeMutableRawPointer?)->MikomaiResult { invoke("mikomai_agent_chat_streaming",[message.map { String(cString:$0) } ?? "",history.map { String(cString:$0) } ?? "",documents_dir.map { String(cString:$0) } ?? "",knowledge_dir.map { String(cString:$0) } ?? "",attachments.map { String(cString:$0) } ?? "",devices_json.map { String(cString:$0) } ?? ""],CompatListener(callback,nil,context)) }
 public func mikomai_agent_task_list()->MikomaiResult { invoke("mikomai_agent_task_list",[],nil) }

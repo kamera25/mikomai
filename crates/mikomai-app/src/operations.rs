@@ -11,7 +11,8 @@ use std::ffi::{c_char, CStr};
 use std::path::Path;
 use std::sync::Mutex;
 
-pub(super) fn operation_plans() -> Result<&'static Mutex<HashMap<String, OperationPlan>>, String> {
+pub(super) fn operation_plans(
+) -> Result<std::sync::Arc<Mutex<HashMap<String, OperationPlan>>>, String> {
     shared_service()
         .operation_plans
         .get_or_init(|| {
@@ -20,14 +21,15 @@ pub(super) fn operation_plans() -> Result<&'static Mutex<HashMap<String, Operati
                 .unwrap_or(serde_json::json!({}));
             let plans: HashMap<String, OperationPlan> = serde_json::from_value(value)
                 .map_err(|e| format!("invalid operation store: {e}"))?;
-            Ok(Mutex::new(plans))
+            Ok(std::sync::Arc::new(Mutex::new(plans)))
         })
         .as_ref()
+        .cloned()
         .map_err(Clone::clone)
 }
 
 pub(super) fn generic_execution_claims(
-) -> Result<&'static Mutex<std::collections::HashSet<String>>, String> {
+) -> Result<std::sync::Arc<Mutex<std::collections::HashSet<String>>>, String> {
     shared_service()
         .generic_execution_claims
         .get_or_init(|| {
@@ -35,10 +37,11 @@ pub(super) fn generic_execution_claims(
                 .load_document("claims")?
                 .unwrap_or(serde_json::json!([]));
             serde_json::from_value(value)
-                .map(Mutex::new)
+                .map(|claims| std::sync::Arc::new(Mutex::new(claims)))
                 .map_err(|e| format!("invalid operation claims: {e}"))
         })
         .as_ref()
+        .cloned()
         .map_err(Clone::clone)
 }
 
@@ -164,7 +167,8 @@ pub unsafe fn mikomai_operation_plan_create(
             rationale,
         )?;
         let json = serde_json::to_string(&plan).map_err(|e| e.to_string())?;
-        let mut plans = operation_plans()?
+        let plans_owner = operation_plans()?;
+        let mut plans = plans_owner
             .lock()
             .map_err(|_| "operation plan state is unavailable".to_string())?;
         plans.insert(plan.id.to_string(), plan.clone());
@@ -252,7 +256,8 @@ pub unsafe fn mikomai_operation_plan_create_generic(
         let args = serde_json::Value::Object(args);
         let plan = ChangePlanner::create(tool_id, Some(target), args, rationale)?;
         let json = serde_json::to_string(&plan).map_err(|e| e.to_string())?;
-        let mut plans = operation_plans()?
+        let plans_owner = operation_plans()?;
+        let mut plans = plans_owner
             .lock()
             .map_err(|_| "operation plan state is unavailable".to_string())?;
         plans.insert(plan.id.to_string(), plan.clone());
@@ -291,7 +296,8 @@ pub unsafe fn mikomai_operation_plan_approve(
             .to_str()
             .map_err(|e| e.to_string())?
             .to_owned();
-        let mut plans = operation_plans()?
+        let plans_owner = operation_plans()?;
+        let mut plans = plans_owner
             .lock()
             .map_err(|_| "operation plan state is unavailable".to_string())?;
         let previous = plans
@@ -336,7 +342,8 @@ pub unsafe fn mikomai_operation_plan_get(id: *const c_char) -> MikomaiResult {
             .to_str()
             .map_err(|e| e.to_string())?
             .to_owned();
-        let plans = operation_plans()?
+        let plans_owner = operation_plans()?;
+        let plans = plans_owner
             .lock()
             .map_err(|_| "operation plan state is unavailable".to_string())?;
         let plan = plans
@@ -368,7 +375,8 @@ pub unsafe fn mikomai_operation_plan_begin(
             .to_str()
             .map_err(|e| e.to_string())?
             .to_owned();
-        let mut plans = operation_plans()?
+        let plans_owner = operation_plans()?;
+        let mut plans = plans_owner
             .lock()
             .map_err(|_| "operation plan state is unavailable".to_string())?;
         let previous = plans
@@ -413,7 +421,8 @@ pub unsafe fn mikomai_operation_plan_finish(id: *const c_char, succeeded: i32) -
             .to_str()
             .map_err(|e| e.to_string())?
             .to_owned();
-        let mut plans = operation_plans()?
+        let plans_owner = operation_plans()?;
+        let mut plans = plans_owner
             .lock()
             .map_err(|_| "operation plan state is unavailable".to_string())?;
         let previous = plans
@@ -554,7 +563,8 @@ pub(super) async fn execute_approved_operation(
     let credentials: serde_json::Value = serde_json::from_str(&credentials_json)
         .map_err(|e| format!("invalid ephemeral credential payload: {e}"))?;
     let plan = {
-        let plans = operation_plans()?
+        let plans_owner = operation_plans()?;
+        let plans = plans_owner
             .lock()
             .map_err(|_| "operation plan state is unavailable".to_string())?;
         let plan = plans
@@ -571,7 +581,8 @@ pub(super) async fn execute_approved_operation(
             return Err("approved operation has not been claimed for execution".into());
         }
         OperationGate::authorize(&plan, Some(&hash))?;
-        let mut claims = generic_execution_claims()?
+        let claims_owner = generic_execution_claims()?;
+        let mut claims = claims_owner
             .lock()
             .map_err(|_| "operation execution state is unavailable".to_string())?;
         if !claims.insert(id.clone()) {

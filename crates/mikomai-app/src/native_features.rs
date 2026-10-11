@@ -315,20 +315,26 @@ mod tests {
     use super::*;
     #[test]
     fn dry_run_cannot_authorize_empty_failed_or_malformed_results() {
-        for output in [
-            "{}",
-            "{\"success\":true,\"results\":[]}",
-            "{\"success\":true,\"results\":[{\"ok\":false}]}",
-            "invalid",
-        ] {
-            assert!(!accepts_dry_run(true, output));
-        }
-        let good = r#"{"success":true,"results":[{"ok":true}]}"#;
-        assert!(accepts_dry_run(true, good));
-        assert!(!accepts_dry_run(false, good));
+        let test_engine = crate::api::test_engine();
+        test_engine.with_scope(|| {
+            for output in [
+                "{}",
+                "{\"success\":true,\"results\":[]}",
+                "{\"success\":true,\"results\":[{\"ok\":false}]}",
+                "invalid",
+            ] {
+                assert!(!accepts_dry_run(true, output));
+            }
+            let good = r#"{"success":true,"results":[{"ok":true}]}"#;
+            assert!(accepts_dry_run(true, good));
+            assert!(!accepts_dry_run(false, good));
+        })
     }
     #[test]
     fn connection_rejects_shell_input_and_resolves_ipv6_and_telnet() {
+        let test_engine = crate::api::test_engine();
+        test_engine.with_scope(|| {
+
         let mut c = json!({"name":"edge","host":"2001:db8::1","port":"23","username":"admin","deviceType":"cisco_xr","connectionType":"Telnet"});
         assert!(validate_connection(&c).is_none());
         assert_eq!(
@@ -341,9 +347,14 @@ mod tests {
         c["host"] = json!("localhost");
         c["port"] = json!("65536");
         assert!(validate_connection(&c).is_some());
+
+        })
     }
     #[test]
     fn deleting_last_session_creates_replacement_and_preserves_other_fields() {
+        let test_engine = crate::api::test_engine();
+        test_engine.with_scope(|| {
+
         let state = json!({"sessions":[{"id":"first","title":"old","messages":[{"role":"user","text":"hello"}]}],"activeSessionID":"first"});
         let renamed = query(&json!({"op":"sessions","state":state,"action":"rename","id":"first","title":"  title  "})).unwrap();
         assert_eq!(
@@ -358,6 +369,8 @@ mod tests {
         assert_eq!(deleted["sessions"].as_array().unwrap().len(), 1);
         assert_ne!(deleted["activeSessionID"], "first");
         assert_eq!(deleted["activeSessionID"], deleted["sessions"][0]["id"]);
+
+        })
     }
 }
 

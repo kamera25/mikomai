@@ -44,23 +44,26 @@ mod tests {
 
     #[test]
     fn ffi_boundary_requires_matching_approval_and_claims_execution_once() {
-        let mut boundary = ApprovalBoundary::new(
-            "network_config",
-            Some("edge-01".into()),
-            serde_json::json!({"commands": ["hostname edge-01"]}),
-            "Approved maintenance window",
-        )
-        .unwrap();
-        let hash = boundary.plan_hash().to_owned();
+        let test_engine = crate::api::test_engine();
+        test_engine.with_scope(|| {
+            let mut boundary = ApprovalBoundary::new(
+                "network_config",
+                Some("edge-01".into()),
+                serde_json::json!({"commands": ["hostname edge-01"]}),
+                "Approved maintenance window",
+            )
+            .unwrap();
+            let hash = boundary.plan_hash().to_owned();
 
-        assert!(boundary.begin_execution(&hash).is_err());
-        assert!(boundary.approve("incorrect").is_err());
-        boundary.approve(&hash).unwrap();
-        assert!(boundary.begin_execution("incorrect").is_err());
-        boundary.begin_execution(&hash).unwrap();
-        assert!(boundary.begin_execution(&hash).is_err());
-        boundary.finish_execution(true).unwrap();
-        assert!(boundary.finish_execution(false).is_err());
-        assert_eq!(boundary.0.status, OperationStatus::Executed);
+            assert!(boundary.begin_execution(&hash).is_err());
+            assert!(boundary.approve("incorrect").is_err());
+            boundary.approve(&hash).unwrap();
+            assert!(boundary.begin_execution("incorrect").is_err());
+            boundary.begin_execution(&hash).unwrap();
+            assert!(boundary.begin_execution(&hash).is_err());
+            boundary.finish_execution(true).unwrap();
+            assert!(boundary.finish_execution(false).is_err());
+            assert_eq!(boundary.0.status, OperationStatus::Executed);
+        })
     }
 }

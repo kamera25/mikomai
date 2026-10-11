@@ -42,11 +42,20 @@ impl<W: Write> Trace<W> {
     pub fn emit(&mut self, kind: &str, payload: Value) {
         if self.enabled {
             if self.journal {
-                match mikomai_app::api::engine().trace_event(&self.task_id, kind, payload.to_string()) {
+                match mikomai_app::api::current_engine().trace_event(
+                    &self.task_id,
+                    kind,
+                    payload.to_string(),
+                ) {
                     Ok(event) => self.seq = event.seq,
-                    Err(error) => { self.error = Some(std::io::Error::other(error)); return; }
+                    Err(error) => {
+                        self.error = Some(std::io::Error::other(error));
+                        return;
+                    }
                 }
-            } else { self.seq += 1; }
+            } else {
+                self.seq += 1;
+            }
             self.write_record(
                 &json!({"task_id":self.task_id,"seq":self.seq,"version":1,"timestamp": chrono::Utc::now(), "kind": kind, "payload": payload})
                     .to_string(),
@@ -98,7 +107,9 @@ impl<W: Write> Trace<W> {
     }
 
     pub fn check(&self) -> Result<(), String> {
-        self.error.as_ref().map_or(Ok(()), |error| Err(format!("TaskEvent journal failed: {error}")))
+        self.error.as_ref().map_or(Ok(()), |error| {
+            Err(format!("TaskEvent journal failed: {error}"))
+        })
     }
 
     pub fn finish(self) -> Result<(), String> {

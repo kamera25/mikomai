@@ -15,7 +15,7 @@ final class OperationCoordinator: ObservableObject {
         guard let model, let plan = model.operationPlan else { return "変更計画がありません。" }
         if let error = model.approveOperationPlan() { return error }
         model.operationPhase = "承認済み操作を実行中…"
-        let service=MikomaiService()
+        let service=desktopService
         do {
             let id=try service.submit(command:.executeApproved(planId:plan.id,planHash:plan.planHash))
             model.operationTaskID=id
@@ -26,7 +26,7 @@ final class OperationCoordinator: ObservableObject {
                 if model.operationWaitingDecision {model.operationPhase="機器のロック待ちが続いています。継続か中止を選んでください。"}
                 if [.completed, .failed, .cancelled, .unknown].contains(snapshot.state) {
                     model.operationLogs.append(snapshot.result)
-                    let result=legacyInvoke(op:"mikomai_operation_plan_get",args:[plan.id],listener:nil)
+                    let result=service.legacyInvoke(op:"mikomai_operation_plan_get",args:[plan.id],listener:nil)
                     if result.status == 0 {model.operationPlan=try? JSONDecoder().decode(NativeOperationPlan.self,from:Data(result.text.utf8))}
                     if snapshot.state == .completed {
                         if let object=try? JSONSerialization.jsonObject(with:Data(snapshot.result.utf8)) as? [String:Any] {

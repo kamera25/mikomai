@@ -331,7 +331,7 @@ final class DesktopModel: ObservableObject {
         onToolResult: @escaping (AgentToolResult) -> Void,
         onChunk: @escaping (String, Bool) -> Void
     ) -> String {
-        let service = MikomaiService()
+        let service = desktopService
         do {
             let taskID = try service.submit(command: .chat(message:prompt,history:history,documentsDir:documents,knowledgeDir:knowledge,attachments:attachments,devicesJson:Self.publicDevicesJSON(connections),agent:true))
             onTaskID(taskID)

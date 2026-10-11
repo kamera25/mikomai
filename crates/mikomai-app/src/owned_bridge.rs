@@ -32,7 +32,8 @@ pub fn invoke(
     let listener = if op == "mikomai_watch_start" {
         let forward = crate::shared_service()
             .watch_listener
-            .get_or_init(|| std::sync::Arc::new(WatchListener::default()));
+            .get_or_init(|| std::sync::Arc::new(WatchListener::default()))
+            .clone();
         *forward.0.lock().map_err(|_| "watch listener unavailable")? = listener;
         Some(forward.clone() as std::sync::Arc<dyn LegacyListener>)
     } else {
