@@ -1,7 +1,6 @@
 //! Opaque FTP/TFTP attachments bypass vision, RAG, and model planning.
-use crate::{debug_trace, MikomaiPlanCallback};
+use crate::debug_trace;
 use crate::runtime_support::portable_app_data_dir;
-use crate::callback_transport::SwiftPlanTransport;
 use mikomai_core::port::OperationProposalPort;
 use mikomai_core::OperationPlan;
 use sha2::{Digest, Sha256};
@@ -16,8 +15,7 @@ pub(super) enum Outcome {
 pub(super) fn prepare(
     goal: &str,
     payload: &str,
-    callback: Option<MikomaiPlanCallback>,
-    context: usize,
+    proposal: &dyn OperationProposalPort,
 ) -> Result<Option<Outcome>, String> {
     let Some(protocol) = mikomai_core::attachment_transfer::upload_protocol(goal) else {
         return Ok(None);
@@ -101,8 +99,7 @@ pub(super) fn prepare(
             "attachment_transfer",
             serde_json::json!({"target":target, "filename":name, "bytes":bytes.len(), "sha256":digest, "vision":false}),
         );
-        let transport = SwiftPlanTransport { callback, context };
-        futures_lite::future::block_on(transport.propose(
+        futures_lite::future::block_on(proposal.propose(
             &target,
             protocol.tool(),
             &args,

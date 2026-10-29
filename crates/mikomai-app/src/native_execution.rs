@@ -797,46 +797,6 @@ pub extern "C" fn tool_callback(
         copy_output(&payload, output, capacity)
     }
 }
-pub extern "C" fn plan_callback(
-    target: *const c_char,
-    tool: *const c_char,
-    args: *const c_char,
-    rationale: *const c_char,
-    output: *mut c_char,
-    capacity: usize,
-    _context: *mut c_void,
-) -> i32 {
-    if [target, tool, args, rationale]
-        .iter()
-        .any(|value| value.is_null())
-    {
-        return 1;
-    }
-    unsafe {
-        let result = (|| {
-            let connection =
-                connection(CStr::from_ptr(target).to_str().map_err(|e| e.to_string())?)?;
-            let plan = crate::operations::create_generic_plan(
-                CStr::from_ptr(target).to_str().map_err(|e| e.to_string())?,
-                CStr::from_ptr(tool).to_str().map_err(|e| e.to_string())?,
-                snapshot(&connection)?,
-                serde_json::from_str(CStr::from_ptr(args).to_str().map_err(|e| e.to_string())?)
-                    .map_err(|e| e.to_string())?,
-                CStr::from_ptr(rationale)
-                    .to_str()
-                    .map_err(|e| e.to_string())?,
-            )?;
-            serde_json::to_string(&plan).map_err(|e| e.to_string())
-        })();
-        match result {
-            Ok(text) => copy_output(&text, output, capacity),
-            Err(error) => {
-                copy_output(&error, output, capacity);
-                1
-            }
-        }
-    }
-}
 unsafe fn copy_output(text: &str, output: *mut c_char, capacity: usize) -> i32 {
     if output.is_null() || text.len() + 1 > capacity {
         return 1;

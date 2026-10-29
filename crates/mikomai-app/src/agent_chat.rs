@@ -4,7 +4,7 @@ use crate::agent_planner::FfiAgentPlanner;
 use crate::agent_reporter::FfiAgentReporter;
 use crate::audit::{persist_agent_audit, resume_saved_agent_task};
 use crate::bridge::{
-    error_result, result, MikomaiPlanCallback, MikomaiResult, MikomaiStreamCallback,
+    error_result, result, MikomaiResult, MikomaiStreamCallback,
     MikomaiToolCallback,
 };
 use crate::callback_transport::{execute_fast_route, SwiftCallbackTransport};
@@ -57,7 +57,7 @@ pub unsafe fn mikomai_agent_chat_streaming(
     devices_json: *const c_char,
     callback: Option<MikomaiStreamCallback>,
     tool_callback: Option<MikomaiToolCallback>,
-    plan_callback: Option<MikomaiPlanCallback>,
+    proposal: Option<Arc<dyn mikomai_core::port::OperationProposalPort>>,
     context: *mut std::ffi::c_void,
 ) -> MikomaiResult {
     if message.is_null()
@@ -87,7 +87,7 @@ pub unsafe fn mikomai_agent_chat_streaming(
                 .map_err(|e| e.to_string())?
         };
         if let Some(outcome) =
-            attachment_upload::prepare(&incoming, raw_attachments, plan_callback, context as usize)?
+            attachment_upload::prepare(&incoming, raw_attachments, &crate::operation_proposal::OperationProposals(proposal.clone()))?
         {
             let answer = match outcome {
                 attachment_upload::Outcome::Ask(answer) => answer,
@@ -341,8 +341,7 @@ pub unsafe fn mikomai_agent_chat_streaming(
             history,
             attachments: attachments.to_string(),
             reference_material,
-            plan_callback,
-            callback_context: context as usize,
+            proposal,
         };
         let graph = portable_graph()?;
         let rag = mikomai_adapters::portable_rag::PortableRag::new(

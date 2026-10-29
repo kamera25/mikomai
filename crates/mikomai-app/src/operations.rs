@@ -677,54 +677,30 @@ mod typed_plan_tests {
         });
     }
     #[test]
-    fn native_plan_callback_resolves_trusted_device_and_rejects_invalid_pointers() {
+    fn native_proposal_resolves_trusted_device_and_rejects_invalid_requests() {
+        use mikomai_core::port::OperationProposalPort;
         let engine = crate::api::test_engine();
         let id = uuid::Uuid::new_v4().to_string();
         engine.service.save_document("connections", &serde_json::json!([{"id":id,"name":"registered-device","host":"192.0.2.10","username":"admin","deviceType":"furukawa_fitelnet","connectionType":"SSH","port":"22"}])).unwrap();
         engine.with_scope(|| {
-            let target = std::ffi::CString::new(id.clone()).unwrap();
-            let tool = std::ffi::CString::new("network_ftp_upload").unwrap();
-            let args = std::ffi::CString::new(
-                r#"{"deviceSnapshot":{"id":"fake"},"password":"secret","remote_path":"file.txt"}"#,
-            )
-            .unwrap();
-            let rationale = std::ffi::CString::new("reason").unwrap();
-            let mut output = vec![0i8; 16384];
-            let call = |tool, output: &mut Vec<i8>| {
-                crate::native_execution::plan_callback(
-                    target.as_ptr(),
-                    tool,
-                    args.as_ptr(),
-                    rationale.as_ptr(),
-                    output.as_mut_ptr(),
-                    output.len(),
-                    std::ptr::null_mut(),
-                )
-            };
-            assert_eq!(call(tool.as_ptr(), &mut output), 0);
-            let plan: OperationPlan = serde_json::from_str(unsafe {
-                std::ffi::CStr::from_ptr(output.as_ptr()).to_str().unwrap()
-            })
-            .unwrap();
-            assert_eq!(plan.args["deviceSnapshot"]["id"], id);
-            assert_eq!(plan.args["deviceSnapshot"]["host"], "192.0.2.10");
-            assert!(plan.args.get("password").is_none());
-            assert_eq!(
-                stored_plan(&engine.service, &plan.id.to_string())
-                    .unwrap()
-                    .plan_hash,
-                plan.plan_hash
-            );
-            assert_eq!(call(std::ptr::null(), &mut output), 1);
-            assert_eq!(
-                call(
-                    std::ffi::CString::new("invalid-tool").unwrap().as_ptr(),
-                    &mut output
-                ),
-                1
-            );
-        });
+                let proposal = crate::operation_proposal::NativeOperationProposal;
+                let args = serde_json::json!({"deviceSnapshot":{"id":"fake"},"password":"secret","remote_path":"file.txt"});
+                let plan = futures_lite::future::block_on(proposal.propose(&id, "network_ftp_upload", &args, "reason")).unwrap();
+                assert_eq!(plan.args["deviceSnapshot"]["id"], id);
+                assert_eq!(plan.args["deviceSnapshot"]["host"], "192.0.2.10");
+                assert!(plan.args.get("password").is_none());
+                assert_eq!(stored_plan(&engine.service, &plan.id.to_string()).unwrap().plan_hash, plan.plan_hash);
+                assert!(futures_lite::future::block_on(proposal.propose("missing-device", "network_ftp_upload", &args, "reason")).is_err());
+                assert!(futures_lite::future::block_on(proposal.propose(&id, "invalid-tool", &args, "reason")).is_err());
+                // A proposal is a record, without the former 256KiB callback buffer ceiling.
+                let rationale = "日本語の理由".repeat(20_000);
+                let large = futures_lite::future::block_on(proposal.propose(&id, "network_ftp_upload", &args, &rationale)).unwrap();
+                assert!(serde_json::to_vec(&large).unwrap().len() > 256*1024);
+                assert_eq!(stored_plan(&engine.service, &large.id.to_string()).unwrap().rationale, rationale);
+                assert_eq!(large.status, mikomai_core::OperationStatus::Pending);
+            });
     }
+
     #[test]
     #[ignore = "explicit isolated foreign-language contract fixture"]
     fn seed_foreign_operation_contract() {

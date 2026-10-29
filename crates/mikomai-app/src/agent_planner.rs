@@ -1,8 +1,7 @@
 //! Agent planning with cancellation and operation proposals.
-use crate::bridge::MikomaiPlanCallback;
-use crate::callback_transport::SwiftPlanTransport;
 use crate::debug_trace;
 use crate::llm_runtime::infer;
+use crate::operation_proposal::OperationProposals;
 use mikomai_core::port::{PlanDecision, PlannerPort, PortFuture};
 use mikomai_core::TaskSnapshot;
 use std::sync::atomic::Ordering;
@@ -14,13 +13,18 @@ pub(super) struct FfiAgentPlanner {
     pub(super) history: String,
     pub(super) attachments: String,
     pub(super) reference_material: String,
-    pub(super) plan_callback: Option<MikomaiPlanCallback>,
-    pub(super) callback_context: usize,
+    pub(super) proposal: Option<std::sync::Arc<dyn mikomai_core::port::OperationProposalPort>>,
 }
 
 impl PlannerPort for FfiAgentPlanner {
     fn plan<'a>(&'a self, task: &'a TaskSnapshot) -> PortFuture<'a, PlanDecision> {
-        self.plan_with_cancellation(task, crate::shared_service().llama.cancellation_flag().load(Ordering::Relaxed))
+        self.plan_with_cancellation(
+            task,
+            crate::shared_service()
+                .llama
+                .cancellation_flag()
+                .load(Ordering::Relaxed),
+        )
     }
 }
 impl FfiAgentPlanner {
@@ -40,10 +44,7 @@ impl FfiAgentPlanner {
                 };
                 futures_lite::future::block_on(context.answer(&inference))
             });
-            let approval = SwiftPlanTransport {
-                callback: self.plan_callback,
-                context: self.callback_context,
-            };
+            let approval = OperationProposals(self.proposal.clone());
             let planner = mikomai_core::agent::AgentPlanner {
                 inventory: &self.inventory,
                 devices: &self.devices,

@@ -11,16 +11,6 @@ pub type MikomaiToolCallback = unsafe extern "C" fn(
     output_capacity: usize,
     context: *mut std::ffi::c_void,
 ) -> i32;
-pub type MikomaiPlanCallback = unsafe extern "C" fn(
-    target: *const c_char,
-    tool_id: *const c_char,
-    args_json: *const c_char,
-    rationale: *const c_char,
-    output: *mut c_char,
-    output_capacity: usize,
-    context: *mut std::ffi::c_void,
-) -> i32;
-
 #[repr(C)]
 pub struct MikomaiResult {
     pub status: i32,

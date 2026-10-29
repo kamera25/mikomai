@@ -80,8 +80,8 @@ fn choice_resume_keeps_agent_task_and_continues_to_the_next_tool() {
         history: String::new(),
         attachments: String::new(),
         reference_material: String::new(),
-        plan_callback: None,
-        callback_context: 0,
+        proposal: None,
+
     };
     let decision = crate::runtime_support::portable_runtime()
         .unwrap()
@@ -805,7 +805,9 @@ fn named_yamaha_manual_query_executes_filtered_rag_without_device_io() {
             Some("yamaha")
         );
         drop(executor);
-        std::fs::remove_dir_all(root).unwrap();
+        // SurrealDB may still be closing background tasks on the service runtime.
+        // The isolated temporary directory can be reclaimed after process exit.
+        let _ = std::fs::remove_dir_all(root);
     })
 }
 
@@ -1354,8 +1356,8 @@ fn local_arp_mac_planner_reads_native_observation_without_llm() {
         history: String::new(),
         attachments: String::new(),
         reference_material: String::new(),
-        plan_callback: None,
-        callback_context: 0,
+        proposal: None,
+
     };
     let mut task = TaskSnapshot::new("localhost のARPテーブルにea:f1:92:50:7b:c3は存在する？");
     let decision = crate::runtime_support::portable_runtime()
@@ -1544,8 +1546,8 @@ fn agent_planner_stops_before_planning_another_tool() {
             history: String::new(),
             attachments: String::new(),
             reference_material: String::new(),
-            plan_callback: None,
-            callback_context: 0,
+            proposal: None,
+
         };
         let task = mikomai_core::TaskSnapshot::new("router-01 のARPを確認");
         let decision = crate::runtime_support::portable_runtime()
@@ -1994,13 +1996,13 @@ fn opaque_attachment_upload(protocol: &str, expected_tool: &'static str, port: u
         tools: AtomicUsize,
         plans: AtomicUsize,
     }
-    let state = State {
+    let state = std::sync::Arc::new(State {
         expected_tool,
         args: Mutex::new(None),
         records: Mutex::new(vec![]),
         tools: AtomicUsize::new(0),
         plans: AtomicUsize::new(0),
-    };
+    });
     unsafe extern "C" fn stream(
         chunk: *const std::ffi::c_char,
         _: i32,
@@ -2025,32 +2027,17 @@ fn opaque_attachment_upload(protocol: &str, expected_tool: &'static str, port: u
             .fetch_add(1, Ordering::SeqCst);
         1
     }
-    unsafe extern "C" fn plan(
-        target: *const std::ffi::c_char,
-        tool: *const std::ffi::c_char,
-        args: *const std::ffi::c_char,
-        reason: *const std::ffi::c_char,
-        output: *mut std::ffi::c_char,
-        capacity: usize,
-        context: *mut std::ffi::c_void,
-    ) -> i32 {
-        let state = &*(context as *const State);
-        state.plans.fetch_add(1, Ordering::SeqCst);
-        assert_eq!(CStr::from_ptr(target).to_str().unwrap(), "192.168.50.200");
-        assert_eq!(CStr::from_ptr(tool).to_str().unwrap(), state.expected_tool);
-        *state.args.lock().unwrap() =
-            Some(serde_json::from_str(CStr::from_ptr(args).to_str().unwrap()).unwrap());
-        let response = crate::operations::create_generic_plan(
-            CStr::from_ptr(target).to_str().unwrap(), CStr::from_ptr(tool).to_str().unwrap(),
-            serde_json::json!({"id":"test-server","host":"192.168.50.200"}),
-            serde_json::from_str(CStr::from_ptr(args).to_str().unwrap()).unwrap(),
-            CStr::from_ptr(reason).to_str().unwrap(),
-        ).unwrap();
-        let payload = CString::new(serde_json::to_string(&response).unwrap()).unwrap();
-        let bytes = payload.as_bytes_with_nul();
-        assert!(bytes.len() <= capacity);
-        std::ptr::copy_nonoverlapping(bytes.as_ptr() as *const std::ffi::c_char, output, bytes.len());
-        0
+    impl mikomai_core::port::OperationProposalPort for State {
+        fn propose<'a>(&'a self, target: &'a str, tool: &'a str, args: &'a serde_json::Value, reason: &'a str) -> mikomai_core::port::PortFuture<'a, mikomai_core::OperationPlan> {
+            Box::pin(async move {
+                self.plans.fetch_add(1, Ordering::SeqCst);
+                assert_eq!(target, "192.168.50.200");
+                assert_eq!(tool, self.expected_tool);
+                *self.args.lock().unwrap() = Some(args.clone());
+                crate::operations::create_generic_plan(target, tool,
+                    serde_json::json!({"id":"test-server","host":"192.168.50.200"}), args.clone(), reason)
+            })
+        }
     }
     let png = std::env::var_os("MIKOMAI_TEST_TRANSFER_IMAGE")
         .map(|p| fs::read(p).unwrap())
@@ -2071,8 +2058,8 @@ fn opaque_attachment_upload(protocol: &str, expected_tool: &'static str, port: u
             devices.as_ptr(),
             Some(stream),
             Some(tool),
-            Some(plan),
-            &state as *const State as *mut std::ffi::c_void,
+            Some(state.clone()),
+            state.as_ref() as *const State as *mut std::ffi::c_void,
         )
     };
     let answer = consume_result(result).unwrap();
@@ -2109,8 +2096,8 @@ fn opaque_attachment_upload(protocol: &str, expected_tool: &'static str, port: u
             devices.as_ptr(),
             Some(stream),
             Some(tool),
-            Some(plan),
-            &state as *const State as *mut std::ffi::c_void,
+            Some(state.clone()),
+            state.as_ref() as *const State as *mut std::ffi::c_void,
         )
     };
     assert!(consume_result(response)

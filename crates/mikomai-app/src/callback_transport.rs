@@ -1,66 +1,7 @@
 //! Native host callback adapters for tools and operation proposals.
-use crate::bridge::{MikomaiPlanCallback, MikomaiToolCallback};
-use mikomai_core::domain::OperationPlan;
-use mikomai_core::port::{PortFuture, ToolResult};
+use crate::bridge::MikomaiToolCallback;
+use mikomai_core::port::ToolResult;
 use std::ffi::{CStr, CString};
-
-pub(super) struct SwiftPlanTransport {
-    pub(super) callback: Option<MikomaiPlanCallback>,
-    pub(super) context: usize,
-}
-impl mikomai_core::port::OperationProposalPort for SwiftPlanTransport {
-    fn propose<'a>(
-        &'a self,
-        target: &'a str,
-        tool_id: &'a str,
-        args: &'a serde_json::Value,
-        rationale: &'a str,
-    ) -> PortFuture<'a, OperationPlan> {
-        Box::pin(async move {
-            let callback = self
-                .callback
-                .ok_or_else(|| "native operation approval callback is unavailable".to_string())?;
-            let target_c = CString::new(target).map_err(|error| error.to_string())?;
-            let tool_c = CString::new(tool_id).map_err(|error| error.to_string())?;
-            let args_c =
-                CString::new(serde_json::to_string(&args).map_err(|error| error.to_string())?)
-                    .map_err(|error| error.to_string())?;
-            let rationale_c = CString::new(rationale).map_err(|error| error.to_string())?;
-            let mut output = vec![0_i8; 256 * 1024];
-            let status = unsafe {
-                callback(
-                    target_c.as_ptr(),
-                    tool_c.as_ptr(),
-                    args_c.as_ptr(),
-                    rationale_c.as_ptr(),
-                    output.as_mut_ptr(),
-                    output.len(),
-                    self.context as *mut std::ffi::c_void,
-                )
-            };
-            let end = output
-                .iter()
-                .position(|byte| *byte == 0)
-                .ok_or("native plan response is not NUL-terminated")?;
-            let bytes = output[..end]
-                .iter()
-                .map(|byte| *byte as u8)
-                .collect::<Vec<_>>();
-            let plan_json = String::from_utf8(bytes)
-                .map_err(|e| format!("native plan response is not UTF-8: {e}"))?;
-            if status != 0 {
-                return Err(if plan_json.is_empty() {
-                    "Swift could not create the approved operation plan".into()
-                } else {
-                    plan_json
-                });
-            }
-            let plan: OperationPlan = serde_json::from_str(&plan_json)
-                .map_err(|error| format!("native operation plan response was invalid: {error}"))?;
-            Ok(plan)
-        })
-    }
-}
 
 pub(super) struct SwiftCallbackTransport {
     pub(super) callback: MikomaiToolCallback,

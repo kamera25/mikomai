@@ -29,7 +29,9 @@ pub(crate) fn invoke_agent(
             p(5),
             Some(stream_callback),
             Some(crate::native_execution::tool_callback),
-            Some(crate::native_execution::plan_callback),
+            Some(std::sync::Arc::new(
+                crate::operation_proposal::NativeOperationProposal,
+            )),
             context,
         )
     };

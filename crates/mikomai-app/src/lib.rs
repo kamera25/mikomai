@@ -25,6 +25,7 @@ pub mod model;
 pub mod native_execution;
 pub mod native_features;
 mod operations;
+mod operation_proposal;
 pub mod operation_result;
 mod owned_bridge;
 mod runtime_support;
@@ -35,7 +36,7 @@ pub mod watch;
 pub use agent_chat::mikomai_agent_chat_streaming;
 pub use agent_executor::local_arp_state;
 pub use bridge::{
-    mikomai_result_free, MikomaiPlanCallback, MikomaiResult, MikomaiStreamCallback,
+    mikomai_result_free, MikomaiResult, MikomaiStreamCallback,
     MikomaiToolCallback,
 };
 pub use chat::load_local_model;
