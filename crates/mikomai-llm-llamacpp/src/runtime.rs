@@ -14,6 +14,12 @@ enum Request {
         grammar: Option<String>,
         reply: Sender<Event>,
     },
+    ScoreChoice {
+        system: String,
+        prompt: String,
+        option_keys: Vec<String>,
+        reply: Sender<Result<Vec<f32>, String>>,
+    },
 }
 
 // llama.cpp permits exactly one native backend initialization per process.
@@ -159,6 +165,23 @@ impl Worker {
             }
         }
         Err("inference worker stopped".into())
+    }
+    pub(super) fn score_choice_logits(
+        &self,
+        system: &str,
+        prompt: &str,
+        option_keys: &[String],
+    ) -> Result<Vec<f32>, String> {
+        let (tx, rx) = mpsc::channel();
+        self.sender
+            .send(Request::ScoreChoice {
+                system: system.to_owned(),
+                prompt: prompt.to_owned(),
+                option_keys: option_keys.to_vec(),
+                reply: tx,
+            })
+            .map_err(|_| "inference worker stopped")?;
+        rx.recv().map_err(|_| "inference worker stopped".to_string())?
     }
 }
 impl Drop for Worker {
@@ -308,13 +331,22 @@ fn run(rx: Receiver<Request>, state: Arc<InferenceState>) {
                 let _ = reply.send(());
                 return;
             }
-            request @ Request::Infer { .. } => {
+            request @ (Request::Infer { .. } | Request::ScoreChoice { .. }) => {
                 let Some(model) = loaded.as_ref() else {
-                    if let Request::Infer { reply, .. } = request {
-                        let _ = reply.send(Event::Done(Err(
-                            "モデルが未ロードです。設定から GGUF モデルを読み込んでください。"
-                                .into(),
-                        )));
+                    match request {
+                        Request::Infer { reply, .. } => {
+                            let _ = reply.send(Event::Done(Err(
+                                "モデルが未ロードです。設定から GGUF モデルを読み込んでください。"
+                                    .into(),
+                            )));
+                        }
+                        Request::ScoreChoice { reply, .. } => {
+                            let _ = reply.send(Err(
+                                "モデルが未ロードです。設定から GGUF モデルを読み込んでください。"
+                                    .into(),
+                            ));
+                        }
+                        _ => unreachable!(),
                     }
                     continue;
                 };
@@ -346,10 +378,11 @@ fn run(rx: Receiver<Request>, state: Arc<InferenceState>) {
                     }
                 }
                 let active_mtp_path = loaded_mtp.as_ref().map(|m| m.path.clone());
-                // Two bounded slots keep answer and constrained agent prefixes
-                // separate. Vision is never token-only cached.
+                // Three bounded slots keep answer, constrained JSON and Nev
+                // decision prefixes separate. Vision is never token-only cached.
                 let mut answer = None;
                 let mut constrained = None;
+                let mut decision = None;
                 let mut next = Some(request);
                 loop {
                     let Some(request) = next.take().or_else(|| rx.recv().ok()) else {
@@ -361,6 +394,25 @@ fn run(rx: Receiver<Request>, state: Arc<InferenceState>) {
                         | Request::Shutdown(..)) => {
                             pending = Some(control);
                             break;
+                        }
+                        Request::ScoreChoice {
+                            system,
+                            prompt,
+                            option_keys,
+                            reply,
+                        } => {
+                            let result = score_choice_loaded(
+                                &state,
+                                model,
+                                &mut decision,
+                                &system,
+                                &prompt,
+                                &option_keys,
+                            );
+                            if result.is_err() || state.cancelled.load(Ordering::Relaxed) {
+                                decision = None;
+                            }
+                            let _ = reply.send(result);
                         }
                         req @ Request::Infer { .. } => {
                             let new_wanted_mtp = desired_mtp_path(&state, &model.path);

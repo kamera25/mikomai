@@ -5,7 +5,7 @@ use std::ffi::CString;
 
 tokio::task_local! { static LISTENER: Option<std::sync::Arc<dyn crate::chat::ChatListener>>; }
 
-pub(crate) fn with_listener<T>(
+pub fn with_listener<T>(
     listener: Option<std::sync::Arc<dyn crate::chat::ChatListener>>,
     job: impl FnOnce() -> T,
 ) -> T {

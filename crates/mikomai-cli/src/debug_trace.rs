@@ -42,16 +42,29 @@ impl<W: Write> Trace<W> {
     pub fn emit(&mut self, kind: &str, payload: Value) {
         if self.enabled {
             if self.journal {
+                let event_kind = match mikomai_app::api::TaskEventKind::from_wire(kind) {
+                    Ok(kind) => kind,
+                    Err(error) => {
+                        self.error = Some(std::io::Error::other(error));
+                        return;
+                    }
+                };
+                let journal_payload = if event_kind == mikomai_app::api::TaskEventKind::Debug {
+                    json!({
+                        "text": format!(
+                            "__MIKOMAI_DEBUG__{}",
+                            json!({"timestamp": chrono::Utc::now(), "kind": kind, "payload": payload})
+                        ),
+                        "done": false
+                    })
+                    .to_string()
+                } else {
+                    payload.to_string()
+                };
                 match mikomai_app::api::current_engine().trace_event(
                     &self.task_id,
-                    match mikomai_app::api::TaskEventKind::from_wire(kind) {
-                        Ok(kind) => kind,
-                        Err(error) => {
-                            self.error = Some(std::io::Error::other(error));
-                            return;
-                        }
-                    },
-                    payload.to_string(),
+                    event_kind,
+                    journal_payload,
                 ) {
                     Ok(event) => self.seq = event.seq,
                     Err(error) => {

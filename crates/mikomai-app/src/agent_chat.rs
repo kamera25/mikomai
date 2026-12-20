@@ -120,6 +120,7 @@ pub unsafe fn mikomai_agent_chat_streaming(
                 next_hop
                     .clone()
                     .or_else(|| mikomai_core::dispatch::fast_route(&incoming))
+                    .or_else(|| llm_runtime::nev_fast_route(&incoming))
             })
             .flatten()
         {
@@ -358,6 +359,7 @@ pub unsafe fn mikomai_agent_chat_streaming(
             rag,
             rag_sources: vec![documents.clone(), knowledge.clone()],
             canonical_inference: llm_runtime::infer_constrained,
+            decision_port: Some(&llm_runtime::RUNTIME_DECISION_PORT),
         };
         let task_snapshots = Arc::new(Mutex::new(HashMap::new()));
         let reporter = FfiAgentReporter {

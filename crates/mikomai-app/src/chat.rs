@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 /// Owned, synchronous Rust notification boundary for chat and diagnostics.
-pub(crate) trait ChatListener: Send + Sync {
+pub trait ChatListener: Send + Sync {
     fn stream(&self, text: &str, done: bool);
 }
 impl<F: Fn(&str, bool) + Send + Sync> ChatListener for F {

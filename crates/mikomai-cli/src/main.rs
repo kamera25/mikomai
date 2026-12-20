@@ -389,56 +389,104 @@ fn chat(goal: String, json: bool, debug_jsonl: bool) -> Result<String, String> {
             answer
         } else if let Some(path) = model_path {
             mikomai_app::load_local_model(&path)?;
-            let engine = mikomai_app::api::current_engine();
-            let id = engine.submit(mikomai_app::api::Command::Chat {
-                request: mikomai_app::chat_input::ChatRequest {
-                    version: 1,
-                    message: goal.clone(),
-                    history: vec![],
-                    documents_dir: docs.to_string_lossy().into(),
-                    knowledge_dir: knowledge.to_string_lossy().into(),
-                    attachments: vec![],
-                    devices: vec![],
-                    agent: mikomai_core::dispatch::is_stored_state_request(&goal),
-                },
-            })?;
-            let mut seq = 0;
-            loop {
-                let snapshot = engine.query(&id)?;
-                for event in snapshot
-                    .events
-                    .iter()
-                    .filter(|event| event.seq > seq)
-                    .collect::<Vec<_>>()
-                {
-                    use mikomai_app::api::TaskEventPayload as P;
-                    match &event.payload {
-                        P::Stream { text, done } => trace.stream(text, *done),
-                        P::Diagnostic { record } => {
-                            trace.emit(record.kind.as_str(), record.data.clone().into())
-                        }
-                        P::Progress { .. } => {
-                            trace.emit("agent_event", event.payload.trace_value())
-                        }
-                        _ => trace.emit(event.kind.as_str(), event.payload.trace_value()),
+            let captured = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+            let sink_buf = captured.clone();
+            let listener: std::sync::Arc<dyn mikomai_app::ChatListener> =
+                std::sync::Arc::new(move |text: &str, _done: bool| {
+                    if let Ok(mut buf) = sink_buf.lock() {
+                        buf.push(text.to_owned());
                     }
-                    seq = event.seq;
+                });
+            let nev_shortcut = mikomai_app::with_debug_listener(Some(listener), || {
+                mikomai_app::nev_fast_route(&goal)
+            });
+            if let Ok(events) = captured.lock() {
+                for event in events.iter() {
+                    trace.stream(event, false);
                 }
-                if snapshot.state.is_terminal()
-                    || matches!(
-                        snapshot.state,
-                        TaskState::AwaitingUser | TaskState::AwaitingApproval
-                    )
-                {
-                    if matches!(
-                        snapshot.state,
-                        TaskState::Failed | TaskState::Cancelled | TaskState::Unknown
-                    ) {
-                        return Err(snapshot.result);
+            }
+            let nev_output = nev_shortcut.and_then(|shortcut| {
+                let tool = shortcut.tool.as_deref()?;
+                trace.emit(
+                    "fast_route",
+                    serde_json::json!({"event_type":"tool_call","tool":tool,"target":"localhost","args":shortcut.args,"source":"nev"}),
+                );
+                match mikomai_app::native_execution::execute_tool(
+                    tool,
+                    &serde_json::Value::Null,
+                    &shortcut.args,
+                ) {
+                    Ok(output) => {
+                        trace.emit(
+                            "fast_route_result",
+                            serde_json::json!({"event_type":"observation","tool":tool,"target":"localhost","success":true,"output":output}),
+                        );
+                        trace.stream(&output, true);
+                        Some(output)
                     }
-                    break snapshot.result;
+                    Err(error) => {
+                        trace.emit(
+                            "fast_route_result",
+                            serde_json::json!({"event_type":"observation","tool":tool,"target":"localhost","success":false,"output":error}),
+                        );
+                        None
+                    }
                 }
-                std::thread::sleep(std::time::Duration::from_millis(10));
+            });
+            if let Some(output) = nev_output {
+                output
+            } else {
+                let engine = mikomai_app::api::current_engine();
+                let id = engine.submit(mikomai_app::api::Command::Chat {
+                    request: mikomai_app::chat_input::ChatRequest {
+                        version: 1,
+                        message: goal.clone(),
+                        history: vec![],
+                        documents_dir: docs.to_string_lossy().into(),
+                        knowledge_dir: knowledge.to_string_lossy().into(),
+                        attachments: vec![],
+                        devices: vec![],
+                        agent: mikomai_core::dispatch::is_stored_state_request(&goal),
+                    },
+                })?;
+                let mut seq = 0;
+                loop {
+                    let snapshot = engine.query(&id)?;
+                    for event in snapshot
+                        .events
+                        .iter()
+                        .filter(|event| event.seq > seq)
+                        .collect::<Vec<_>>()
+                    {
+                        use mikomai_app::api::TaskEventPayload as P;
+                        match &event.payload {
+                            P::Stream { text, done } => trace.stream(text, *done),
+                            P::Diagnostic { record } => {
+                                trace.emit(record.kind.as_str(), record.data.clone().into())
+                            }
+                            P::Progress { .. } => {
+                                trace.emit("agent_event", event.payload.trace_value())
+                            }
+                            _ => trace.emit(event.kind.as_str(), event.payload.trace_value()),
+                        }
+                        seq = event.seq;
+                    }
+                    if snapshot.state.is_terminal()
+                        || matches!(
+                            snapshot.state,
+                            TaskState::AwaitingUser | TaskState::AwaitingApproval
+                        )
+                    {
+                        if matches!(
+                            snapshot.state,
+                            TaskState::Failed | TaskState::Cancelled | TaskState::Unknown
+                        ) {
+                            return Err(snapshot.result);
+                        }
+                        break snapshot.result;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
             }
         } else if !mikomai_core::reference_context::needs_selected_references(&goal) {
             trace.emit(

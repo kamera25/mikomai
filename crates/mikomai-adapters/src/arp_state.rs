@@ -14,6 +14,8 @@ pub struct GraphArpState<'a> {
     pub collect: &'a (dyn Fn(&str) -> Result<String, String> + Send + Sync),
     pub infer: &'a (dyn Fn(&str, &str) -> Result<String, String> + Send + Sync),
     pub os_type: &'a str,
+    pub decision: Option<&'a (dyn mikomai_core::nev::DecisionPort + Sync)>,
+    pub policy: mikomai_core::nev::NevPolicy,
 }
 impl ArpStatePort for GraphArpState<'_> {
     fn fresh_observation<'a>(&'a self, device: &'a str) -> PortFuture<'a, Option<ArpObservation>> {
@@ -28,13 +30,24 @@ impl ArpStatePort for GraphArpState<'_> {
         observation: &'a ArpObservation,
     ) -> PortFuture<'a, CanonicalArpResult> {
         Box::pin(async move {
-            arp::canonicalize(
-                &observation.raw,
-                device,
-                self.os_type,
-                observation.collected_at,
-                self.infer,
-            )
+            if let Some(decision) = self.decision {
+                arp::canonicalize_nev(
+                    &observation.raw,
+                    device,
+                    self.os_type,
+                    observation.collected_at,
+                    decision,
+                    &self.policy,
+                )
+            } else {
+                arp::canonicalize(
+                    &observation.raw,
+                    device,
+                    self.os_type,
+                    observation.collected_at,
+                    self.infer,
+                )
+            }
         })
     }
     fn store<'a>(
@@ -44,13 +57,18 @@ impl ArpStatePort for GraphArpState<'_> {
         evidence: Option<Value>,
     ) -> PortFuture<'a, ()> {
         Box::pin(async move {
+            let normalizer_version = if self.decision.is_some() {
+                "arp-nev-v1"
+            } else {
+                "arp-constrained-index-v2"
+            };
             self.graph.ingest(GraphIngestInput {
             source_id: "get_state.arp.read_through".into(), collected_at: observation.collected_at, device_name: device.into(), kind: GraphDataKind::Arp,
             raw: observation.raw.clone(), normalized: observation.canonical.as_ref().map(|table| {
                 let ips = table["arp_table"].as_array().into_iter().flatten().map(|entry| serde_json::json!({"address":entry["ip_address"],"interface":entry["interface"]})).collect::<Vec<_>>();
                 serde_json::json!({"ip_addresses":ips})
             }), canonical: observation.canonical.clone(), evidence,
-            normalizer_version: "arp-constrained-index-v2".into(),
+            normalizer_version: normalizer_version.into(),
         }).await
         })
     }
@@ -86,6 +104,8 @@ mod tests {
             collect: &collector,
             infer: &selection,
             os_type: "unknown",
+            decision: None,
+            policy: mikomai_core::nev::NevPolicy::default(),
         };
         let table = mikomai_core::network::arp_state::get_state(&state, "router")
             .await
@@ -125,6 +145,8 @@ mod tests {
             collect: &collector,
             infer: &selection,
             os_type: "unknown",
+            decision: None,
+            policy: mikomai_core::nev::NevPolicy::default(),
         };
         let observed_at = Utc::now() - Duration::minutes(1);
         state
@@ -210,6 +232,8 @@ mod tests {
             collect: &collector,
             infer: &|_, _| Err("inference failed".into()),
             os_type: "unknown",
+            decision: None,
+            policy: mikomai_core::nev::NevPolicy::default(),
         };
         assert!(
             mikomai_core::network::arp_state::get_state(&state, "router")
@@ -258,7 +282,7 @@ mod tests {
             ("novel", "Neighbor cache\nMAC=port-independent ordering\nnovel-port aa:bb:cc:dd:ee:ff 192.0.2.12 dynamic 45", "192.0.2.12", "aa:bb:cc:dd:ee:ff", "novel-port"),
         ] {
             let collector = |_: &str| Ok(raw.to_string());
-            let state = GraphArpState { graph: &graph, collect: &collector, infer: &|prompt, grammar| backend.infer_constrained(prompt, grammar), os_type: "unknown" };
+            let state = GraphArpState { graph: &graph, collect: &collector, infer: &|prompt, grammar| backend.infer_constrained(prompt, grammar), os_type: "unknown", decision: None, policy: mikomai_core::nev::NevPolicy::default() };
             let table = mikomai_core::network::arp_state::get_state(&state, device).await.unwrap();
             assert_eq!(table["arp_table"][0]["ip_address"], ip);
             assert_eq!(table["arp_table"][0]["mac_address"], mac);
@@ -267,5 +291,84 @@ mod tests {
             let cached = GraphArpState { collect: &collector, infer: &no_inference, ..state };
             assert_eq!(mikomai_core::network::arp_state::get_state(&cached, device).await.unwrap(), table);
         }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an explicitly configured local GGUF model"]
+    async fn real_llm_nev_arp_canonicalization() {
+        use mikomai_core::nev::{
+            format_choice_prompt, softmax_choices, ChoiceDecision, ChoiceQuestion, DecisionPort,
+            NevPolicy, NEV_CHOICE_SYSTEM_PROMPT,
+        };
+        struct LlamaDecisionPort(crate::local_llama::LocalInference);
+        impl DecisionPort for LlamaDecisionPort {
+            fn score_choice(&self, q: &ChoiceQuestion, threshold: f32) -> Result<ChoiceDecision, String> {
+                let started = std::time::Instant::now();
+                let prompt = format_choice_prompt(q);
+                let keys: Vec<String> = q.options.iter().map(|o| o.key.to_string()).collect();
+                let logits = self.0.score_choice_logits(NEV_CHOICE_SYSTEM_PROMPT, &prompt, &keys)?;
+                let decision = softmax_choices(
+                    q.task,
+                    &q.options,
+                    &logits,
+                    "llamacpp_logits",
+                    started.elapsed().as_millis() as u64,
+                )?;
+                eprintln!(
+                    "NEV {} -> {} ({:.3} >= {:.2} ? {}) {}ms {:?}",
+                    decision.task,
+                    decision.selected_label,
+                    decision.confidence,
+                    threshold,
+                    decision.meets(threshold),
+                    decision.elapsed_ms,
+                    decision.scores
+                );
+                Ok(decision)
+            }
+            fn extract_structured(
+                &self,
+                _task: &str,
+                prompt: &str,
+                grammar: &str,
+                _schema: &serde_json::Value,
+            ) -> Result<String, String> {
+                self.0.infer_constrained(prompt, grammar)
+            }
+        }
+        let model = std::env::var("MIKOMAI_ARP_TEST_MODEL").expect("set MIKOMAI_ARP_TEST_MODEL");
+        let backend = crate::local_llama::LocalInference::default();
+        backend.load(std::path::Path::new(&model)).unwrap();
+        backend.set_params(0.0, 1.0, 8192, 512).unwrap();
+        let port = LlamaDecisionPort(backend);
+        let policy = NevPolicy::default();
+        for (device, raw, ip, mac, interface) in [
+            ("cisco", "Protocol Address Age (min) Hardware Addr Type Interface\nInternet 192.0.2.11 2 0011.2233.4455 ARPA Gi1/0/1", "192.0.2.11", "00:11:22:33:44:55", "Gi1/0/1"),
+            ("yamaha", "IP Address MAC Address TTL(sec) Interface\n192.0.2.10 44:55:66:b3:37:22 1194 LAN1(port1)", "192.0.2.10", "44:55:66:b3:37:22", "LAN1(port1)"),
+            ("novel", "novel-port aa:bb:cc:dd:ee:ff 192.0.2.12 dynamic 45", "192.0.2.12", "aa:bb:cc:dd:ee:ff", "novel-port"),
+        ] {
+            let result = arp::canonicalize_nev(raw, device, "unknown", Utc::now(), &port, &policy).unwrap();
+            assert_eq!(result.table.arp_table[0].ip_address, ip);
+            assert_eq!(result.table.arp_table[0].mac_address.as_deref(), Some(mac));
+            assert_eq!(result.table.arp_table[0].interface.as_deref(), Some(interface));
+        }
+        assert!(arp::canonicalize_nev(
+            "% Invalid input detected at '^' marker.",
+            "cisco",
+            "ios",
+            Utc::now(),
+            &port,
+            &policy,
+        )
+        .is_err());
+        assert!(arp::canonicalize_nev(
+            "192.0.2.10 44:55:66:b3:37:22 1194 LAN1\n% Permission denied",
+            "yamaha",
+            "yamaha",
+            Utc::now(),
+            &port,
+            &policy,
+        )
+        .is_err());
     }
 }

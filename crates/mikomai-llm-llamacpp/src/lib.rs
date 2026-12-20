@@ -270,6 +270,17 @@ impl LocalInference {
         self.infer_inner(prompt, None, Some(grammar), |_, _| {})
     }
 
+    /// Evaluate a single prefill pass and return raw last-token logits for each
+    /// discrete single-token option key (used by Nev-style classification).
+    pub fn score_choice_logits(
+        &self,
+        system: &str,
+        prompt: &str,
+        option_keys: &[String],
+    ) -> Result<Vec<f32>, String> {
+        self.worker()?.score_choice_logits(system, prompt, option_keys)
+    }
+
     fn infer_inner<F: FnMut(&str, bool)>(
         &self,
         prompt: &str,
@@ -769,6 +780,123 @@ fn infer_with_mtp<'a, F: FnMut(&str, bool)>(
     }
     stats.total_ms = started.elapsed().as_secs_f64() * 1000.0;
     Ok((out.trim().to_string(), stats))
+}
+
+fn score_choice_loaded<'a>(
+    state: &InferenceState,
+    loaded: &'a LoadedModel,
+    cached: &mut Option<CachedContext<'a>>,
+    system: &str,
+    prompt: &str,
+    option_keys: &[String],
+) -> Result<Vec<f32>, String> {
+    if option_keys.is_empty() {
+        return Err("choice option_keys must not be empty".into());
+    }
+    if state.cancelled.load(Ordering::Relaxed) {
+        return Err("Nev decision cancelled".into());
+    }
+    let n_ctx = state
+        .config
+        .lock()
+        .map(|g| g.n_ctx)
+        .unwrap_or(8192)
+        .max(512);
+    let vocab = loaded.model.vocab();
+    let mut option_token_ids = Vec::with_capacity(option_keys.len());
+    for key in option_keys {
+        let toks = vocab.tokenize(key.as_bytes(), false, false);
+        if toks.len() != 1 {
+            return Err(format!(
+                "choice key '{key}' must tokenize to exactly 1 token (got {})",
+                toks.len()
+            ));
+        }
+        option_token_ids.push(toks[0]);
+    }
+    let sys_text = format!("<|turn>system\n{system}<turn|>\n");
+    let mut tokens = vocab.tokenize(sys_text.as_bytes(), true, true);
+    let user_text = format!("<|turn>user\n{prompt}<turn|>\n<|turn>model\n");
+    let user_tokens = vocab.tokenize(user_text.as_bytes(), false, true);
+    if tokens.len() + user_tokens.len() >= n_ctx as usize {
+        return Err("Nev decision input exceeds model context".into());
+    }
+    tokens.extend(user_tokens);
+
+    let cache_enabled = std::env::var_os("MIKOMAI_DISABLE_KV_CACHE").is_none();
+    let fa_policy = flash_attn_policy(std::env::var("MIKOMAI_FLASH_ATTN").ok().as_deref());
+    let standard_fa = !matches!(fa_policy, FlashAttnPolicy::Off);
+    let context_reused = cache_enabled
+        && matches!(
+            cached.as_ref(),
+            Some(CachedContext::Standard {
+                n_ctx: c_ctx,
+                flash_attn: c_fa,
+                ..
+            }) if *c_ctx == n_ctx && *c_fa == standard_fa
+        );
+    if !context_reused {
+        *cached = None;
+        let ctx = create_standard_context(loaded, n_ctx, false, standard_fa)?;
+        *cached = Some(CachedContext::Standard {
+            ctx,
+            tokens: Vec::new(),
+            n_ctx,
+            flash_attn: standard_fa,
+        });
+    }
+    let Some(CachedContext::Standard {
+        ctx,
+        tokens: cached_tokens,
+        ..
+    }) = cached.as_mut()
+    else {
+        unreachable!()
+    };
+    let mut reused = if cache_enabled {
+        reusable_prefix(cached_tokens, &tokens)
+    } else {
+        0
+    };
+    if reused == 0 {
+        ctx.clear_kv_cache();
+    } else if !ctx
+        .clear_kv_cache_seq(Some(0), Some(reused as u32), None)
+        .map_err(|e| e.to_string())?
+    {
+        ctx.clear_kv_cache();
+        reused = 0;
+    }
+    cached_tokens.clear();
+    let mut batch = LlamaBatch::new(512, 1);
+    for (chunk_index, chunk) in tokens[reused..].chunks(256).enumerate() {
+        if state.cancelled.load(Ordering::Relaxed) {
+            return Err("Nev decision cancelled".into());
+        }
+        batch.clear();
+        let base = reused + chunk_index * 256;
+        for (offset, token) in chunk.iter().copied().enumerate() {
+            let absolute = base + offset;
+            batch
+                .add(token, absolute as i32, &[0], absolute + 1 == tokens.len())
+                .map_err(|e| format!("decision prompt decode setup failed: {e}"))?;
+        }
+        ctx.decode(&mut batch)
+            .map_err(|e| format!("decision prompt evaluation failed: {e}"))?;
+    }
+    if cache_enabled {
+        *cached_tokens = tokens;
+    }
+    let logits = ctx.get_logits_ith(-1);
+    let mut out = Vec::with_capacity(option_token_ids.len());
+    for token_id in option_token_ids {
+        let index = token_id.0 as usize;
+        let value = *logits
+            .get(index)
+            .ok_or_else(|| format!("logit index {index} out of bounds (len {})", logits.len()))?;
+        out.push(value);
+    }
+    Ok(out)
 }
 
 fn infer_loaded<'a, F: FnMut(&str, bool)>(

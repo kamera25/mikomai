@@ -9,6 +9,7 @@ pub mod dispatch;
 pub mod domain;
 pub mod graph_identity;
 pub mod intent;
+pub mod nev;
 pub mod network;
 pub mod service_ports;
 pub mod nwdiag;

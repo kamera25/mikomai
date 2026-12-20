@@ -14,6 +14,7 @@ pub(super) struct FfiAgentExecutor {
     pub(super) rag: mikomai_adapters::portable_rag::PortableRag,
     pub(super) rag_sources: Vec<PathBuf>,
     pub(super) canonical_inference: fn(&str, &str) -> Result<String, String>,
+    pub(super) decision_port: Option<&'static (dyn mikomai_core::nev::DecisionPort + Sync)>,
 }
 
 impl ToolExecutorPort for FfiAgentExecutor {
@@ -89,6 +90,8 @@ impl ToolExecutorPort for FfiAgentExecutor {
                     collect: &collector,
                     infer: &self.canonical_inference,
                     os_type,
+                    decision: self.decision_port,
+                    policy: mikomai_core::nev::NevPolicy::from_env(),
                 };
                 return Ok(
                     match mikomai_core::network::arp_state::get_state(&state, device).await {
@@ -618,6 +621,8 @@ pub fn local_arp_state() -> Result<serde_json::Value, String> {
         collect: &collector,
         infer: &llm_runtime::infer_constrained,
         os_type: std::env::consts::OS,
+        decision: Some(&llm_runtime::RUNTIME_DECISION_PORT),
+        policy: mikomai_core::nev::NevPolicy::from_env(),
     };
     portable_runtime()?.block_on(mikomai_core::network::arp_state::get_state(
         &state,

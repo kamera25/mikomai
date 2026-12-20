@@ -791,6 +791,7 @@ fn named_yamaha_manual_query_executes_filtered_rag_without_device_io() {
             rag,
             rag_sources: vec![],
             canonical_inference: |_, _| unreachable!(),
+            decision_port: None,
         };
         let result = runtime
             .block_on(executor.execute(uuid::Uuid::new_v4(), "query_rag", Some(&target), &args))
@@ -961,6 +962,7 @@ fn plotter_validation_and_renderer_errors_remain_observations_for_repair() {
             graph,
             rag_sources: vec![],
             canonical_inference: |_, _| unreachable!(),
+            decision_port: None,
         };
         let invalid = serde_json::json!({"schema":"invalid"});
         let result = runtime
@@ -1024,6 +1026,7 @@ fn stored_state_executor_uses_no_transport_or_inference() {
         graph,
         rag_sources: vec![],
         canonical_inference: |_, _| panic!("inference forbidden"),
+        decision_port: None,
     };
     let args =
         serde_json::json!({"snapshot_id":"latest","resource":"interfaces","fields":["status"]});
@@ -1098,6 +1101,7 @@ fn interface_executor_canonicalizes_with_llm_and_reads_saved_graph_state() {
         ),
         graph: graph.clone(),
         rag_sources: vec![],
+        decision_port: None,
         canonical_inference: |prompt, grammar| {
             assert!(prompt.contains("PORT1") && grammar.contains("name ::="));
             Ok(r#"{"entries":[{"line_idx":0,"name_idx":0,"status":"up","ip_idxs":[],"prefix_len":null}]}"#.into())
@@ -1210,6 +1214,7 @@ fn router_state_executor_canonicalizes_registered_target_and_reuses_graph() {
         ),
         graph: graph.clone(),
         rag_sources: vec![],
+        decision_port: None,
         canonical_inference: |prompt, grammar| {
             assert!(prompt.contains("dns_server") && grammar.contains("field0 ::="));
             let candidates: Vec<serde_json::Value> = serde_json::from_str(
@@ -1309,6 +1314,7 @@ fn arp_executor_hides_raw_canonicalizes_and_reuses_graph() {
         ),
         graph: graph.clone(),
         rag_sources: vec![],
+        decision_port: None,
         canonical_inference: |prompt, grammar| {
             assert!(prompt.contains("unusual0"));
             assert!(grammar.contains("ip ::= \"0\""));
