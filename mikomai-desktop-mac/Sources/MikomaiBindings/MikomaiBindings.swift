@@ -1915,10 +1915,12 @@ public struct ModelConfiguration: Equatable, Hashable {
     public var maxOutputTokens: UInt32
     public var visionEnabled: Bool
     public var projectorPath: String?
+    public var mtpEnabled: Bool
+    public var mtpModelPath: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(backend: RuntimeLlmBackend, modelPath: String?, temperature: Float, repetitionPenalty: Float, contextTokens: UInt32, maxOutputTokens: UInt32, visionEnabled: Bool, projectorPath: String?) {
+    public init(backend: RuntimeLlmBackend, modelPath: String?, temperature: Float, repetitionPenalty: Float, contextTokens: UInt32, maxOutputTokens: UInt32, visionEnabled: Bool, projectorPath: String?, mtpEnabled: Bool, mtpModelPath: String?) {
         self.backend = backend
         self.modelPath = modelPath
         self.temperature = temperature
@@ -1927,6 +1929,8 @@ public struct ModelConfiguration: Equatable, Hashable {
         self.maxOutputTokens = maxOutputTokens
         self.visionEnabled = visionEnabled
         self.projectorPath = projectorPath
+        self.mtpEnabled = mtpEnabled
+        self.mtpModelPath = mtpModelPath
     }
 
 
@@ -1952,7 +1956,9 @@ public struct FfiConverterTypeModelConfiguration: FfiConverterRustBuffer {
                 contextTokens: FfiConverterUInt32.read(from: &buf),
                 maxOutputTokens: FfiConverterUInt32.read(from: &buf),
                 visionEnabled: FfiConverterBool.read(from: &buf),
-                projectorPath: FfiConverterOptionString.read(from: &buf)
+                projectorPath: FfiConverterOptionString.read(from: &buf),
+                mtpEnabled: FfiConverterBool.read(from: &buf),
+                mtpModelPath: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -1965,6 +1971,8 @@ public struct FfiConverterTypeModelConfiguration: FfiConverterRustBuffer {
         FfiConverterUInt32.write(value.maxOutputTokens, into: &buf)
         FfiConverterBool.write(value.visionEnabled, into: &buf)
         FfiConverterOptionString.write(value.projectorPath, into: &buf)
+        FfiConverterBool.write(value.mtpEnabled, into: &buf)
+        FfiConverterOptionString.write(value.mtpModelPath, into: &buf)
     }
 }
 
@@ -1990,15 +1998,17 @@ public struct ModelPresetRecord: Equatable, Hashable {
     public var repo: String
     public var filename: String
     public var mmprojFilename: String?
+    public var mtpFilename: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, name: String, repo: String, filename: String, mmprojFilename: String?) {
+    public init(id: String, name: String, repo: String, filename: String, mmprojFilename: String?, mtpFilename: String?) {
         self.id = id
         self.name = name
         self.repo = repo
         self.filename = filename
         self.mmprojFilename = mmprojFilename
+        self.mtpFilename = mtpFilename
     }
 
 
@@ -2021,7 +2031,8 @@ public struct FfiConverterTypeModelPresetRecord: FfiConverterRustBuffer {
                 name: FfiConverterString.read(from: &buf),
                 repo: FfiConverterString.read(from: &buf),
                 filename: FfiConverterString.read(from: &buf),
-                mmprojFilename: FfiConverterOptionString.read(from: &buf)
+                mmprojFilename: FfiConverterOptionString.read(from: &buf),
+                mtpFilename: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -2031,6 +2042,7 @@ public struct FfiConverterTypeModelPresetRecord: FfiConverterRustBuffer {
         FfiConverterString.write(value.repo, into: &buf)
         FfiConverterString.write(value.filename, into: &buf)
         FfiConverterOptionString.write(value.mmprojFilename, into: &buf)
+        FfiConverterOptionString.write(value.mtpFilename, into: &buf)
     }
 }
 
@@ -2826,10 +2838,12 @@ public struct SettingsRecord: Equatable, Hashable {
     public var visionEnabled: Bool
     public var autoDryRun: Bool
     public var mmprojPath: String?
+    public var mtpEnabled: Bool
+    public var mtpModelPath: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(historyLimit: Int64, temperature: Double, repetitionPenalty: Double, documentsDirectory: String?, knowledgeDirectory: String?, modelPath: String?, llmBackend: RuntimeLlmBackend, recentIps: [String], mcpTimeout: Int64?, ipVersion: String?, consolePort: String?, consoleBaudRate: Int64?, preloadKnowledge: Bool, preloadAnalysis: Bool, preloadRag: Bool, preloadPlotter: Bool, preloadBuilder: Bool, preloadSummarization: Bool, cacheExpiryMinutes: Int64?, nCtx: Int64, maxGen: Int64, promptKeepTokens: Int64, visionEnabled: Bool, autoDryRun: Bool, mmprojPath: String?) {
+    public init(historyLimit: Int64, temperature: Double, repetitionPenalty: Double, documentsDirectory: String?, knowledgeDirectory: String?, modelPath: String?, llmBackend: RuntimeLlmBackend, recentIps: [String], mcpTimeout: Int64?, ipVersion: String?, consolePort: String?, consoleBaudRate: Int64?, preloadKnowledge: Bool, preloadAnalysis: Bool, preloadRag: Bool, preloadPlotter: Bool, preloadBuilder: Bool, preloadSummarization: Bool, cacheExpiryMinutes: Int64?, nCtx: Int64, maxGen: Int64, promptKeepTokens: Int64, visionEnabled: Bool, autoDryRun: Bool, mmprojPath: String?, mtpEnabled: Bool, mtpModelPath: String?) {
         self.historyLimit = historyLimit
         self.temperature = temperature
         self.repetitionPenalty = repetitionPenalty
@@ -2855,6 +2869,8 @@ public struct SettingsRecord: Equatable, Hashable {
         self.visionEnabled = visionEnabled
         self.autoDryRun = autoDryRun
         self.mmprojPath = mmprojPath
+        self.mtpEnabled = mtpEnabled
+        self.mtpModelPath = mtpModelPath
     }
 
 
@@ -2897,7 +2913,9 @@ public struct FfiConverterTypeSettingsRecord: FfiConverterRustBuffer {
                 promptKeepTokens: FfiConverterInt64.read(from: &buf),
                 visionEnabled: FfiConverterBool.read(from: &buf),
                 autoDryRun: FfiConverterBool.read(from: &buf),
-                mmprojPath: FfiConverterOptionString.read(from: &buf)
+                mmprojPath: FfiConverterOptionString.read(from: &buf),
+                mtpEnabled: FfiConverterBool.read(from: &buf),
+                mtpModelPath: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -2927,6 +2945,8 @@ public struct FfiConverterTypeSettingsRecord: FfiConverterRustBuffer {
         FfiConverterBool.write(value.visionEnabled, into: &buf)
         FfiConverterBool.write(value.autoDryRun, into: &buf)
         FfiConverterOptionString.write(value.mmprojPath, into: &buf)
+        FfiConverterBool.write(value.mtpEnabled, into: &buf)
+        FfiConverterOptionString.write(value.mtpModelPath, into: &buf)
     }
 }
 

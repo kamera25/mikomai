@@ -219,7 +219,9 @@ public sealed class UniFfiMikomaiClient : IMikomaiClient, EventListener
                 s.PromptKeepTokens,
                 s.VisionEnabled,
                 s.AutoDryRun,
-                s.MmprojPath);
+                s.MmprojPath,
+                s.MtpEnabled,
+                s.MtpModelPath);
         }
         return SettingsModel.Default;
     }
@@ -236,7 +238,9 @@ public sealed class UniFfiMikomaiClient : IMikomaiClient, EventListener
             (uint)Math.Clamp(settings.NCtx, 256, uint.MaxValue),
             (uint)Math.Clamp(settings.MaxGen, 64, uint.MaxValue),
             settings.VisionEnabled,
-            settings.MmprojPath)));
+            settings.MmprojPath,
+            settings.MtpEnabled,
+            settings.MtpModelPath)));
 
     public ModelStatusModel LoadModelStatus()
     {
@@ -262,7 +266,7 @@ public sealed class UniFfiMikomaiClient : IMikomaiClient, EventListener
     {
         if (_service.Query(new Query.ModelPresets()) is QueryResponse.ModelPresets response)
         {
-            return response.Presets.Select(p => new ModelPresetItem(p.Id, p.Name, p.Repo, p.Filename, p.MmprojFilename)).ToArray();
+            return response.Presets.Select(p => new ModelPresetItem(p.Id, p.Name, p.Repo, p.Filename, p.MmprojFilename, p.MtpFilename)).ToArray();
         }
         return Array.Empty<ModelPresetItem>();
     }
@@ -321,7 +325,9 @@ public sealed class UniFfiMikomaiClient : IMikomaiClient, EventListener
         s.PromptKeepTokens,
         s.VisionEnabled,
         s.AutoDryRun,
-        s.MmprojPath);
+        s.MmprojPath,
+        s.MtpEnabled,
+        s.MtpModelPath);
 
     private static SessionRecord ToRecord(SessionItem item) => new(
         item.Id,

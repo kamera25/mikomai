@@ -6,7 +6,8 @@ struct ModelPresetPolicyTests {
     @Test func shippedPresetCatalogHasThreeStableEntries() {
         #expect(ModelPresetCatalog.presets.count == 3)
         let first = ModelPresetCatalog.presets[0]
-        #expect(ModelPresetCatalog.find(repo: first.repo, filename: first.filename)?.id == "gemma-4-e4b-ud")
+        #expect(ModelPresetCatalog.find(repo: first.repo, filename: first.filename)?.id == "gemma-4-e4b-qat")
+        #expect(first.mtpFilename == "mtp-gemma-4-E4B-it.gguf")
     }
 
     @Test func customModelCoordinatesDoNotMatchAShippedPreset() {

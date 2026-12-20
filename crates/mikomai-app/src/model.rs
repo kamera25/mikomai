@@ -17,6 +17,8 @@ pub struct ModelConfiguration {
     pub max_output_tokens: u32,
     pub vision_enabled: bool,
     pub projector_path: Option<String>,
+    pub mtp_enabled: bool,
+    pub mtp_model_path: Option<String>,
 }
 impl ModelConfiguration {
     pub fn validate(&self) -> Result<(), AppError> {
@@ -31,7 +33,7 @@ impl ModelConfiguration {
                 "invalid inference parameters",
             ));
         }
-        for path in [&self.model_path, &self.projector_path]
+        for path in [&self.model_path, &self.projector_path, &self.mtp_model_path]
             .into_iter()
             .flatten()
         {
@@ -102,9 +104,16 @@ pub fn configure(service: &MikomaiService, config: ModelConfiguration) -> Result
                 .projector_path
                 .as_ref()
                 .map(|p| crate::runtime_support::expand_tilde(Path::new(p)));
+            let mtp_model = config
+                .mtp_model_path
+                .as_ref()
+                .map(|p| crate::runtime_support::expand_tilde(Path::new(p)));
             service
                 .llama
                 .configure_vision(config.vision_enabled, projector.as_deref())?;
+            service
+                .llama
+                .configure_mtp(config.mtp_enabled, mtp_model.as_deref())?;
             service.llama.set_params(
                 config.temperature,
                 config.repetition_penalty,
@@ -186,6 +195,8 @@ mod tests {
             max_output_tokens: 128,
             vision_enabled: false,
             projector_path: None,
+            mtp_enabled: true,
+            mtp_model_path: None,
         }
     }
     fn wait(engine: &crate::api::Engine, id: &str) -> crate::api::Snapshot {

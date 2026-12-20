@@ -91,9 +91,9 @@ final class DesktopModel: ObservableObject {
     @Published var settingsStatusMessage: String = ""
 
     // Model Presets & HuggingFace
-    @Published var selectedPresetId: String = "gemma-4-e4b-ud"
-    @Published var repoPath: String = "unsloth/gemma-4-E4B-it-GGUF"
-    @Published var modelFilename: String = "gemma-4-E4B-it-UD-Q4_K_XL.gguf"
+    @Published var selectedPresetId: String = "gemma-4-e4b-qat"
+    @Published var repoPath: String = "unsloth/gemma-4-E4B-it-qat-GGUF"
+    @Published var modelFilename: String = "gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf"
     @Published var isDownloadingModel: Bool = false
     @Published var downloadProgressText: String = ""
 

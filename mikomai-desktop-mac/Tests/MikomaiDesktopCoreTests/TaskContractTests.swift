@@ -17,7 +17,7 @@ struct TaskContractTests {
         for (message, expected) in [("F220のVLAN設定方法を教えて", DispatchMode.worker), ("router-aの現在状態", .agent), ("trace 8.8.8.8", .fastRouter)] {
             #expect(try NativeDispatch.mode(message, deviceNames: ["router-a", "192.0.2.1"], service: service) == expected)
         }
-        if case let .modelPresets(presets) = try service.query(query: .modelPresets) { #expect(presets.contains { $0.id == "gemma-4-e4b-ud" && $0.mmprojFilename == "mmproj-F16.gguf" }) } else { Issue.record("Wrong model catalog result") }
+        if case let .modelPresets(presets) = try service.query(query: .modelPresets) { #expect(presets.contains { $0.id == "gemma-4-e4b-qat" && $0.mmprojFilename == "mmproj-F16.gguf" && $0.mtpFilename == "mtp-gemma-4-E4B-it.gguf" }) } else { Issue.record("Wrong model catalog result") }
         if case let .deviceCatalog(catalog) = try service.query(query: .deviceCatalog) { #expect(catalog.deviceTypes.contains("cisco_ios")) } else { Issue.record("Wrong device catalog result") }
         if case let .pingParse(command) = try service.query(query: .pingParse(input: "ping 192.0.2.1 size 64 count 3 df")) {
             let command = try #require(command)

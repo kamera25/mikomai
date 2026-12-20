@@ -2809,7 +2809,9 @@ internal record ModelConfiguration (
     uint ContextTokens,
     uint MaxOutputTokens,
     bool VisionEnabled,
-    string? ProjectorPath
+    string? ProjectorPath,
+    bool MtpEnabled,
+    string? MtpModelPath
 ) {
 }
 
@@ -2825,7 +2827,9 @@ class FfiConverterTypeModelConfiguration: FfiConverterRustBuffer<ModelConfigurat
             ContextTokens: FfiConverterUInt32.INSTANCE.Read(stream),
             MaxOutputTokens: FfiConverterUInt32.INSTANCE.Read(stream),
             VisionEnabled: FfiConverterBoolean.INSTANCE.Read(stream),
-            ProjectorPath: FfiConverterOptionalString.INSTANCE.Read(stream)
+            ProjectorPath: FfiConverterOptionalString.INSTANCE.Read(stream),
+            MtpEnabled: FfiConverterBoolean.INSTANCE.Read(stream),
+            MtpModelPath: FfiConverterOptionalString.INSTANCE.Read(stream)
         );
     }
 
@@ -2838,7 +2842,9 @@ class FfiConverterTypeModelConfiguration: FfiConverterRustBuffer<ModelConfigurat
             + FfiConverterUInt32.INSTANCE.AllocationSize(value.ContextTokens)
             + FfiConverterUInt32.INSTANCE.AllocationSize(value.MaxOutputTokens)
             + FfiConverterBoolean.INSTANCE.AllocationSize(value.VisionEnabled)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.ProjectorPath);
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.ProjectorPath)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.MtpEnabled)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.MtpModelPath);
     }
 
     public override void Write(ModelConfiguration value, BigEndianStream stream) {
@@ -2850,6 +2856,8 @@ class FfiConverterTypeModelConfiguration: FfiConverterRustBuffer<ModelConfigurat
             FfiConverterUInt32.INSTANCE.Write(value.MaxOutputTokens, stream);
             FfiConverterBoolean.INSTANCE.Write(value.VisionEnabled, stream);
             FfiConverterOptionalString.INSTANCE.Write(value.ProjectorPath, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.MtpEnabled, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.MtpModelPath, stream);
     }
 }
 
@@ -2860,7 +2868,8 @@ internal record ModelPresetRecord (
     string Name,
     string Repo,
     string Filename,
-    string? MmprojFilename
+    string? MmprojFilename,
+    string? MtpFilename
 ) {
 }
 
@@ -2873,7 +2882,8 @@ class FfiConverterTypeModelPresetRecord: FfiConverterRustBuffer<ModelPresetRecor
             Name: FfiConverterString.INSTANCE.Read(stream),
             Repo: FfiConverterString.INSTANCE.Read(stream),
             Filename: FfiConverterString.INSTANCE.Read(stream),
-            MmprojFilename: FfiConverterOptionalString.INSTANCE.Read(stream)
+            MmprojFilename: FfiConverterOptionalString.INSTANCE.Read(stream),
+            MtpFilename: FfiConverterOptionalString.INSTANCE.Read(stream)
         );
     }
 
@@ -2883,7 +2893,8 @@ class FfiConverterTypeModelPresetRecord: FfiConverterRustBuffer<ModelPresetRecor
             + FfiConverterString.INSTANCE.AllocationSize(value.Name)
             + FfiConverterString.INSTANCE.AllocationSize(value.Repo)
             + FfiConverterString.INSTANCE.AllocationSize(value.Filename)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.MmprojFilename);
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.MmprojFilename)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.MtpFilename);
     }
 
     public override void Write(ModelPresetRecord value, BigEndianStream stream) {
@@ -2892,6 +2903,7 @@ class FfiConverterTypeModelPresetRecord: FfiConverterRustBuffer<ModelPresetRecor
             FfiConverterString.INSTANCE.Write(value.Repo, stream);
             FfiConverterString.INSTANCE.Write(value.Filename, stream);
             FfiConverterOptionalString.INSTANCE.Write(value.MmprojFilename, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.MtpFilename, stream);
     }
 }
 
@@ -3408,7 +3420,9 @@ internal record SettingsRecord (
     long PromptKeepTokens,
     bool VisionEnabled,
     bool AutoDryRun,
-    string? MmprojPath
+    string? MmprojPath,
+    bool MtpEnabled,
+    string? MtpModelPath
 ) {
 }
 
@@ -3441,7 +3455,9 @@ class FfiConverterTypeSettingsRecord: FfiConverterRustBuffer<SettingsRecord> {
             PromptKeepTokens: FfiConverterInt64.INSTANCE.Read(stream),
             VisionEnabled: FfiConverterBoolean.INSTANCE.Read(stream),
             AutoDryRun: FfiConverterBoolean.INSTANCE.Read(stream),
-            MmprojPath: FfiConverterOptionalString.INSTANCE.Read(stream)
+            MmprojPath: FfiConverterOptionalString.INSTANCE.Read(stream),
+            MtpEnabled: FfiConverterBoolean.INSTANCE.Read(stream),
+            MtpModelPath: FfiConverterOptionalString.INSTANCE.Read(stream)
         );
     }
 
@@ -3471,7 +3487,9 @@ class FfiConverterTypeSettingsRecord: FfiConverterRustBuffer<SettingsRecord> {
             + FfiConverterInt64.INSTANCE.AllocationSize(value.PromptKeepTokens)
             + FfiConverterBoolean.INSTANCE.AllocationSize(value.VisionEnabled)
             + FfiConverterBoolean.INSTANCE.AllocationSize(value.AutoDryRun)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.MmprojPath);
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.MmprojPath)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.MtpEnabled)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.MtpModelPath);
     }
 
     public override void Write(SettingsRecord value, BigEndianStream stream) {
@@ -3500,6 +3518,8 @@ class FfiConverterTypeSettingsRecord: FfiConverterRustBuffer<SettingsRecord> {
             FfiConverterBoolean.INSTANCE.Write(value.VisionEnabled, stream);
             FfiConverterBoolean.INSTANCE.Write(value.AutoDryRun, stream);
             FfiConverterOptionalString.INSTANCE.Write(value.MmprojPath, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.MtpEnabled, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.MtpModelPath, stream);
     }
 }
 

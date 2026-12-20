@@ -268,7 +268,7 @@ struct SettingsWorkspace: View {
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Hugging Face リポジトリ").font(.system(size: 13, weight: .medium))
-                        TextField("unsloth/gemma-4-E4B-it-GGUF", text: $model.repoPath)
+                        TextField("unsloth/gemma-4-E4B-it-qat-GGUF", text: $model.repoPath)
                             .accessibilityLabel("Hugging Faceリポジトリ")
                             .textFieldStyle(.roundedBorder)
                             .disabled(model.selectedPresetId != "custom")
@@ -276,7 +276,7 @@ struct SettingsWorkspace: View {
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text("GGUF ファイル名").font(.system(size: 13, weight: .medium))
-                        TextField("gemma-4-E4B-it-UD-Q4_K_XL.gguf", text: $model.modelFilename)
+                        TextField("gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf", text: $model.modelFilename)
                             .accessibilityLabel("GGUFファイル名")
                             .textFieldStyle(.roundedBorder)
                             .disabled(model.selectedPresetId != "custom")
@@ -324,6 +324,42 @@ struct SettingsWorkspace: View {
                 Text(model.modelStatus)
                     .font(.system(size: 13))
                     .foregroundStyle(model.modelStatus.hasPrefix("エラー") ? .red : .secondary)
+            }
+
+            Divider()
+
+            // Multi-Token Prediction (MTP) speculative decoding
+            VStack(alignment: .leading, spacing: 8) {
+                AccessibleToggle("MTPを有効にする", isOn: Binding(
+                    get: { model.settings.mtpEnabled },
+                    set: { model.settings.mtpEnabled = $0; model.saveSettings() }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("MTP (Multi-Token Prediction) を有効化").font(.system(size: 14, weight: .medium))
+                        Text("通常テキスト応答で複数トークンを先読みして高速化します。未指定時はモデルと同じディレクトリ（または MTP/）の mtp-*.gguf を自動検出します。").font(.system(size: 12)).foregroundStyle(.secondary)
+                    }
+                }
+                if model.settings.mtpEnabled {
+                    HStack(spacing: 8) {
+                        TextField("自動検出（任意で mtp-*.gguf を指定）", text: Binding(
+                            get: { model.settings.mtpModelPath ?? "" },
+                            set: { model.settings.mtpModelPath = $0.isEmpty ? nil : $0; model.saveSettings() }
+                        ))
+                        .textFieldStyle(.roundedBorder)
+                        AccessibleButton("MTPドラフターを選択") {
+                            let panel = NSOpenPanel()
+                            if let gguf = UTType(filenameExtension: "gguf") { panel.allowedContentTypes = [gguf] }
+                            panel.canChooseFiles = true
+                            panel.canChooseDirectories = false
+                            panel.allowsMultipleSelection = false
+                            FilePanelPresenter.present(panel) { response in
+                                guard response == .OK, let url = panel.url else { return }
+                                model.settings.mtpModelPath = url.path
+                                model.saveSettings()
+                            }
+                        }
+                    }
+                }
             }
 
             Divider()

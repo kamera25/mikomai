@@ -167,26 +167,31 @@ impl Drop for Worker {
     }
 }
 
+fn load_model_with_layers(
+    backend: &LlamaBackend,
+    path: &Path,
+    n_layers: u32,
+) -> Result<LlamaModel, String> {
+    let mut params = LlamaModelParams::default().with_n_gpu_layers(n_layers);
+    if n_layers == 0 {
+        params = params.with_devices(&[]).map_err(|e| e.to_string())?;
+    }
+    let params = std::pin::pin!(params);
+    LlamaModel::load_from_file(backend, path, &params)
+        .map_err(|e| format!("model load failed: {e}"))
+}
+
 fn load_native(backend: Arc<LlamaBackend>, path: PathBuf) -> Result<LoadedModel, String> {
     let explicit = std::env::var("MIKOMAI_N_GPU_LAYERS").ok();
     let layers = gpu_layers(explicit.as_deref(), backend.supports_gpu_offload())?;
-    let try_load = |n_layers: u32| -> Result<LlamaModel, String> {
-        let mut params = LlamaModelParams::default().with_n_gpu_layers(n_layers);
-        if n_layers == 0 {
-            params = params.with_devices(&[]).map_err(|e| e.to_string())?;
-        }
-        let params = std::pin::pin!(params);
-        LlamaModel::load_from_file(&backend, &path, &params)
-            .map_err(|e| format!("model load failed: {e}"))
-    };
-    let (model, used_layers) = match try_load(layers) {
+    let (model, used_layers) = match load_model_with_layers(&backend, &path, layers) {
         Ok(model) => (model, layers),
         Err(gpu_error) if explicit.is_none() && layers > 0 => {
             eprintln!(
                 "mikomai-llm-llamacpp: GPU offload ({}) failed ({gpu_error}); falling back to CPU",
                 compiled_gpu_backend_label()
             );
-            let model = try_load(0)?;
+            let model = load_model_with_layers(&backend, &path, 0)?;
             (model, 0)
         }
         Err(error) => return Err(error),
@@ -199,9 +204,48 @@ fn load_native(backend: Arc<LlamaBackend>, path: PathBuf) -> Result<LoadedModel,
     })
 }
 
+fn load_mtp_model(
+    backend: &LlamaBackend,
+    path: PathBuf,
+    target_gpu_layers: u32,
+) -> Result<LoadedMtpModel, String> {
+    let model = match load_model_with_layers(backend, &path, target_gpu_layers) {
+        Ok(model) => model,
+        Err(gpu_error) if target_gpu_layers > 0 => {
+            eprintln!(
+                "mikomai-llm-llamacpp: MTP GPU offload ({}) failed ({gpu_error}); falling back to CPU",
+                compiled_gpu_backend_label()
+            );
+            load_model_with_layers(backend, &path, 0)?
+        }
+        Err(error) => return Err(error),
+    };
+    Ok(LoadedMtpModel {
+        model: Arc::new(model),
+        path,
+    })
+}
+
+fn desired_mtp_path(state: &InferenceState, model_path: &Path) -> Option<PathBuf> {
+    if std::env::var_os("MIKOMAI_DISABLE_MTP").is_some() {
+        return None;
+    }
+    if !state.mtp_enabled.load(Ordering::Relaxed) {
+        return None;
+    }
+    let env_mtp = std::env::var_os("MIKOMAI_MTP_MODEL")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    let configured = state.mtp_model_path.lock().ok().and_then(|v| v.clone());
+    let explicit = env_mtp.or(configured);
+    resolve_mtp_draft_path(model_path, explicit.as_deref())
+}
+
 fn run(rx: Receiver<Request>, state: Arc<InferenceState>) {
     let mut backend = None;
-    let mut loaded = None;
+    let mut loaded: Option<LoadedModel> = None;
+    let mut loaded_mtp: Option<LoadedMtpModel> = None;
+    let mut failed_mtp_path: Option<PathBuf> = None;
     let mut pending = None;
     loop {
         let Some(request) = pending.take().or_else(|| rx.recv().ok()) else {
@@ -228,6 +272,8 @@ fn run(rx: Receiver<Request>, state: Arc<InferenceState>) {
                     if let Ok(mut active) = state.active_backend.lock() {
                         *active = Some(label);
                     }
+                    loaded_mtp = None;
+                    failed_mtp_path = None;
                     loaded = Some(next);
                     state.cancelled.store(false, Ordering::Relaxed);
                     Ok("モデルを読み込みました".into())
@@ -235,6 +281,8 @@ fn run(rx: Receiver<Request>, state: Arc<InferenceState>) {
                 let _ = reply.send(result);
             }
             Request::Unload(reply) => {
+                drop(loaded_mtp.take());
+                drop(failed_mtp_path.take());
                 drop(loaded.take());
                 if let Ok(mut path) = state.model_path.lock() {
                     *path = None;
@@ -246,7 +294,9 @@ fn run(rx: Receiver<Request>, state: Arc<InferenceState>) {
             }
             Request::Shutdown(reply) => {
                 // All borrowed contexts have already dropped on leaving the
-                // inner loop. Model must drop before backend, then acknowledge.
+                // inner loop. Models must drop before backend, then acknowledge.
+                drop(loaded_mtp.take());
+                drop(failed_mtp_path.take());
                 drop(loaded.take());
                 drop(backend.take());
                 if let Ok(mut path) = state.model_path.lock() {
@@ -268,6 +318,34 @@ fn run(rx: Receiver<Request>, state: Arc<InferenceState>) {
                     }
                     continue;
                 };
+                // Sync the MTP drafter before entering the borrow scope. If
+                // the desired MTP path changes or is disabled, rebuild the
+                // inner loop so borrowed contexts drop before the model drops.
+                let wanted_mtp = desired_mtp_path(&state, &model.path);
+                if wanted_mtp != loaded_mtp.as_ref().map(|m| m.path.clone()) {
+                    if wanted_mtp.is_none() {
+                        loaded_mtp = None;
+                        failed_mtp_path = None;
+                    } else if let Some(mtp_path) = wanted_mtp {
+                        if failed_mtp_path.as_deref() != Some(mtp_path.as_path()) {
+                            match load_mtp_model(model.backend.as_ref(), mtp_path.clone(), model.gpu_layers) {
+                                Ok(mtp) => {
+                                    failed_mtp_path = None;
+                                    loaded_mtp = Some(mtp);
+                                }
+                                Err(err) => {
+                                    eprintln!(
+                                        "mikomai-llm-llamacpp: MTP drafter {} failed to load ({err}); continuing without MTP",
+                                        mtp_path.display()
+                                    );
+                                    failed_mtp_path = Some(mtp_path);
+                                    loaded_mtp = None;
+                                }
+                            }
+                        }
+                    }
+                }
+                let active_mtp_path = loaded_mtp.as_ref().map(|m| m.path.clone());
                 // Two bounded slots keep answer and constrained agent prefixes
                 // separate. Vision is never token-only cached.
                 let mut answer = None;
@@ -284,12 +362,23 @@ fn run(rx: Receiver<Request>, state: Arc<InferenceState>) {
                             pending = Some(control);
                             break;
                         }
-                        Request::Infer {
-                            prompt,
-                            vision,
-                            grammar,
-                            reply,
-                        } => {
+                        req @ Request::Infer { .. } => {
+                            let new_wanted_mtp = desired_mtp_path(&state, &model.path);
+                            if new_wanted_mtp != active_mtp_path
+                                && new_wanted_mtp != failed_mtp_path
+                            {
+                                pending = Some(req);
+                                break;
+                            }
+                            let Request::Infer {
+                                prompt,
+                                vision,
+                                grammar,
+                                reply,
+                            } = req
+                            else {
+                                unreachable!()
+                            };
                             let mut vision_context = None;
                             let cache = if vision.is_some() {
                                 &mut vision_context
@@ -298,9 +387,15 @@ fn run(rx: Receiver<Request>, state: Arc<InferenceState>) {
                             } else {
                                 &mut answer
                             };
+                            let mtp_for_request = if vision.is_none() && grammar.is_none() {
+                                loaded_mtp.as_ref()
+                            } else {
+                                None
+                            };
                             let result = infer_loaded(
                                 &state,
                                 model,
+                                mtp_for_request,
                                 cache,
                                 &prompt,
                                 vision.as_ref(),

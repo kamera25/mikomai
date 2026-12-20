@@ -8,9 +8,10 @@ static DEBUG: AtomicBool = AtomicBool::new(false);
 pub(crate) fn inference_stats(stats: &crate::InferenceStats) {
     if DEBUG.load(Ordering::Relaxed) {
         let _ = writeln!(std::io::stderr().lock(),
-            "mikomai llama: context_reused={} prompt_tokens={} reused_tokens={} evaluated_tokens={} first_token_ms={:.2} total_ms={:.2}",
+            "mikomai llama: context_reused={} prompt_tokens={} reused_tokens={} evaluated_tokens={} first_token_ms={:.2} total_ms={:.2} flash_attn={} mtp_used={} mtp_drafted={} mtp_accepted={}",
             stats.context_reused, stats.prompt_tokens, stats.reused_tokens,
-            stats.evaluated_tokens, stats.first_token_ms, stats.total_ms);
+            stats.evaluated_tokens, stats.first_token_ms, stats.total_ms,
+            stats.flash_attn, stats.mtp_used, stats.mtp_drafted_tokens, stats.mtp_accepted_tokens);
     }
 }
 

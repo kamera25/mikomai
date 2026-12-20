@@ -27,7 +27,9 @@ extension DesktopSettings {
    promptKeepTokens: Int64(promptKeepTokens),
    visionEnabled: visionEnabled,
    autoDryRun: autoDryRun,
-   mmprojPath: mmprojPath)
+   mmprojPath: mmprojPath,
+   mtpEnabled: mtpEnabled,
+   mtpModelPath: mtpModelPath)
  }
  init(record: SettingsRecord) {
   historyLimit = Int(record.historyLimit)
@@ -55,6 +57,8 @@ extension DesktopSettings {
   visionEnabled = record.visionEnabled
   autoDryRun = record.autoDryRun
   mmprojPath = record.mmprojPath
+  mtpEnabled = record.mtpEnabled
+  mtpModelPath = record.mtpModelPath
  }
 }
 public enum NativeSettings {

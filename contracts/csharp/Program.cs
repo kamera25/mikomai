@@ -71,14 +71,14 @@ static class Program {
             catch (AppException.Failure error) when (error.code == ErrorCode.NotFound && !error.retryable) { }
         }
         var listener = new Listener(); service.Subscribe(listener);
-        if (service.Query(new Query.ModelPresets()) is not QueryResponse.ModelPresets presets || !presets.Presets.Any(p => p.Id == "gemma-4-e4b-ud" && p.MmprojFilename == "mmproj-F16.gguf")) throw new Exception("model catalog query mismatch");
+        if (service.Query(new Query.ModelPresets()) is not QueryResponse.ModelPresets presets || !presets.Presets.Any(p => p.Id == "gemma-4-e4b-qat" && p.MmprojFilename == "mmproj-F16.gguf" && p.MtpFilename == "mtp-gemma-4-E4B-it.gguf")) throw new Exception("model catalog query mismatch");
         if (service.Query(new Query.DeviceCatalog()) is not QueryResponse.DeviceCatalog catalog || !catalog.Catalog.DeviceTypes.Contains("cisco_ios")) throw new Exception("device catalog query mismatch");
         if (service.Query(new Query.PingParse("ping 192.0.2.1 size 64 count 3 df")) is not QueryResponse.PingParse ping || ping.Command is not { Count: 3, Size: 64, Df: true }) throw new Exception("ping parse mismatch");
         if (service.Query(new Query.PingArguments(ping.Command)) is not QueryResponse.PingArguments pingArgs || !pingArgs.Arguments!.SequenceEqual(new[] { "-c", "3", "-s", "64", "-D", "192.0.2.1" })) throw new Exception("ping args mismatch");
         if (service.Query(new Query.NetworkError("% Invalid input detected")) is not QueryResponse.NetworkError { Error.Kind: DeviceOutputErrorKind.InvalidInput }) throw new Exception("device error query mismatch");
         try { service.Query(new Query.InterfaceCommand("yamaha", null)); throw new Exception("Yamaha requires a LAN"); }
         catch (AppException.Failure error) { if (error.code != ErrorCode.InvalidInput || error.retryable) throw new Exception("interface error mismatch"); }
-        var modelConfig = new ModelConfiguration(RuntimeLlmBackend.Llamacpp, null, 0.3f, 1.1f, 2048, 128, false, null);
+        var modelConfig = new ModelConfiguration(RuntimeLlmBackend.Llamacpp, null, 0.3f, 1.1f, 2048, 128, false, null, true, null);
         var modelID = service.Submit(new Command.ConfigureModel(modelConfig));
         var modelDeadline = DateTime.UtcNow.AddSeconds(10);
         Snapshot modelTask;
@@ -136,7 +136,7 @@ static class Program {
         Snapshot sessionSaved;
         do { sessionSaved = service.TaskSnapshot(sessionSaveID); if (DateTime.UtcNow > sessionDeadline) throw new Exception("session save timeout"); Thread.Sleep(5); } while (sessionSaved.State != TaskState.Completed && sessionSaved.State != TaskState.Failed);
         if (sessionSaved.State != TaskState.Completed || service.Query(new Query.LoadSessions()) is not QueryResponse.Sessions { State: {} restored } || restored.ActiveSessionId != sessionId || restored.Sessions[0].Messages[0].AgentProgress![0].Phase != "確認" || restored.Sessions[0].Messages[0].ProbeResults![0].MessageId != messageId) throw new Exception("session save/load mismatch");
-        var settings = new SettingsRecord(7, 0.3, 1.2, "/資料", "/knowledge", "/models/example.gguf", RuntimeLlmBackend.Apple, new[] { "192.0.2.1" }, 45, "ipv6", "/dev/tty.usbserial", 115200, true, false, true, false, true, false, 15, 16384, 4096, 700, true, true, "/models/mmproj.gguf");
+        var settings = new SettingsRecord(7, 0.3, 1.2, "/資料", "/knowledge", "/models/example.gguf", RuntimeLlmBackend.Apple, new[] { "192.0.2.1" }, 45, "ipv6", "/dev/tty.usbserial", 115200, true, false, true, false, true, false, 15, 16384, 4096, 700, true, true, "/models/mmproj.gguf", true, "/models/mtp-gemma-4-E4B-it.gguf");
         var settingsSaveID = service.Submit(new Command.SaveSettings(settings));
         var settingsDeadline = DateTime.UtcNow.AddSeconds(10);
         Snapshot settingsSaved;

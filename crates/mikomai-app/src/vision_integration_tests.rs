@@ -95,6 +95,8 @@ fn real_image_reaches_core_through_typed_chat_request() {
                 max_output_tokens: 128,
                 vision_enabled: true,
                 projector_path: Some(std::env::var("MIKOMAI_TEST_VISION_PROJECTOR").unwrap()),
+                mtp_enabled: false,
+                mtp_model_path: None,
             },
         })
         .unwrap();

@@ -229,7 +229,8 @@ public sealed record ModelPresetItem(
     string Name,
     string Repo,
     string Filename,
-    string? MmprojFilename);
+    string? MmprojFilename,
+    string? MtpFilename = null);
 
 public sealed record SettingsModel(
     long HistoryLimit,
@@ -256,7 +257,9 @@ public sealed record SettingsModel(
     long PromptKeepTokens,
     bool VisionEnabled,
     bool AutoDryRun,
-    string? MmprojPath)
+    string? MmprojPath,
+    bool MtpEnabled = true,
+    string? MtpModelPath = null)
 {
     public static SettingsModel Default { get; } = new(
         HistoryLimit: 20,
@@ -283,7 +286,9 @@ public sealed record SettingsModel(
         PromptKeepTokens: 512,
         VisionEnabled: false,
         AutoDryRun: false,
-        MmprojPath: null);
+        MmprojPath: null,
+        MtpEnabled: true,
+        MtpModelPath: null);
 }
 
 public sealed record TaskEventModel(

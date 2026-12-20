@@ -19,7 +19,8 @@ struct StorageOwnershipTests {
         var owner: MikomaiService? = MikomaiService()
         var configuration = ModelConfiguration(backend: .llamacpp, modelPath: nil,
             temperature: 0.3, repetitionPenalty: 1.1, contextTokens: 2048,
-            maxOutputTokens: 128, visionEnabled: false, projectorPath: nil)
+            maxOutputTokens: 128, visionEnabled: false, projectorPath: nil,
+            mtpEnabled: true, mtpModelPath: nil)
         let originalID = try owner!.submit(command: .configureModel(configuration: configuration))
         try await completed(owner!, id: originalID)
         let survivor = MikomaiService()

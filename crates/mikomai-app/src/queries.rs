@@ -42,6 +42,7 @@ pub struct ModelPresetRecord {
     pub repo: String,
     pub filename: String,
     pub mmproj_filename: Option<String>,
+    pub mtp_filename: Option<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]

@@ -464,6 +464,8 @@ pub struct SettingsRecord {
     pub vision_enabled: bool,
     pub auto_dry_run: bool,
     pub mmproj_path: Option<String>,
+    pub mtp_enabled: bool,
+    pub mtp_model_path: Option<String>,
 }
 impl From<SettingsRecord> for mikomai_app::settings::SettingsRecord {
     fn from(v: SettingsRecord) -> Self {
@@ -493,6 +495,8 @@ impl From<SettingsRecord> for mikomai_app::settings::SettingsRecord {
             vision_enabled: v.vision_enabled,
             auto_dry_run: v.auto_dry_run,
             mmproj_path: v.mmproj_path,
+            mtp_enabled: v.mtp_enabled,
+            mtp_model_path: v.mtp_model_path,
         }
     }
 }
@@ -524,6 +528,8 @@ impl From<mikomai_app::settings::SettingsRecord> for SettingsRecord {
             vision_enabled: v.vision_enabled,
             auto_dry_run: v.auto_dry_run,
             mmproj_path: v.mmproj_path,
+            mtp_enabled: v.mtp_enabled,
+            mtp_model_path: v.mtp_model_path,
         }
     }
 }
@@ -537,6 +543,8 @@ pub struct ModelConfiguration {
     pub max_output_tokens: u32,
     pub vision_enabled: bool,
     pub projector_path: Option<String>,
+    pub mtp_enabled: bool,
+    pub mtp_model_path: Option<String>,
 }
 impl From<ModelConfiguration> for mikomai_app::model::ModelConfiguration {
     fn from(v: ModelConfiguration) -> Self {
@@ -549,6 +557,8 @@ impl From<ModelConfiguration> for mikomai_app::model::ModelConfiguration {
             max_output_tokens: v.max_output_tokens,
             vision_enabled: v.vision_enabled,
             projector_path: v.projector_path,
+            mtp_enabled: v.mtp_enabled,
+            mtp_model_path: v.mtp_model_path,
         }
     }
 }
@@ -1052,6 +1062,7 @@ pub struct ModelPresetRecord {
     pub repo: String,
     pub filename: String,
     pub mmproj_filename: Option<String>,
+    pub mtp_filename: Option<String>,
 }
 impl From<mikomai_app::queries::ModelPresetRecord> for ModelPresetRecord {
     fn from(v: mikomai_app::queries::ModelPresetRecord) -> Self {
@@ -1061,6 +1072,7 @@ impl From<mikomai_app::queries::ModelPresetRecord> for ModelPresetRecord {
             repo: v.repo,
             filename: v.filename,
             mmproj_filename: v.mmproj_filename,
+            mtp_filename: v.mtp_filename,
         }
     }
 }
@@ -1072,6 +1084,7 @@ impl From<ModelPresetRecord> for mikomai_app::queries::ModelPresetRecord {
             repo: v.repo,
             filename: v.filename,
             mmproj_filename: v.mmproj_filename,
+            mtp_filename: v.mtp_filename,
         }
     }
 }

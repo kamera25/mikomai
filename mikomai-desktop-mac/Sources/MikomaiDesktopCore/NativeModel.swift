@@ -7,10 +7,12 @@ public enum NativeModel {
             throw AppError.Failure(code: .invalidInput, retryable: false, userMessage: "推論トークン数が不正です。")
         }
         let projector = settings.mmprojPath.flatMap { $0.isEmpty ? nil : $0 }
+        let mtpPath = settings.mtpModelPath.flatMap { $0.isEmpty ? nil : $0 }
         return ModelConfiguration(backend: settings.llmBackend == .apple ? .apple : .llamacpp,
             modelPath: loadPath, temperature: Float(settings.temperature),
             repetitionPenalty: Float(settings.repetitionPenalty), contextTokens: context,
-            maxOutputTokens: output, visionEnabled: settings.visionEnabled, projectorPath: projector)
+            maxOutputTokens: output, visionEnabled: settings.visionEnabled, projectorPath: projector,
+            mtpEnabled: settings.mtpEnabled, mtpModelPath: mtpPath)
     }
     public static func status(service: MikomaiService = desktopService) throws -> ModelStatusRecord {
         guard case let .modelStatus(status) = try service.query(query: .modelStatus) else {

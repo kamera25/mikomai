@@ -31,6 +31,8 @@ public struct DesktopSettings: Codable, Equatable, Sendable {
     public var visionEnabled: Bool
     public var autoDryRun: Bool
     public var mmprojPath: String?
+    public var mtpEnabled: Bool
+    public var mtpModelPath: String?
 
     public init(
         historyLimit: Int = 5, temperature: Double = 0.0, repetitionPenalty: Double = 1.1,
@@ -41,7 +43,8 @@ public struct DesktopSettings: Codable, Equatable, Sendable {
         cacheExpiryMinutes: Int? = 10, nCtx: Int = 8192, maxGen: Int = 2048,
         promptKeepTokens: Int = 500, visionEnabled: Bool = false, autoDryRun: Bool = false,
         mmprojPath: String? = nil, llmBackend: LLMBackend = .llamacpp,
-        documentsDirectory: String? = nil, knowledgeDirectory: String? = nil
+        documentsDirectory: String? = nil, knowledgeDirectory: String? = nil,
+        mtpEnabled: Bool = true, mtpModelPath: String? = nil
     ) {
         self.historyLimit = historyLimit
         self.temperature = temperature
@@ -68,6 +71,8 @@ public struct DesktopSettings: Codable, Equatable, Sendable {
         self.visionEnabled = visionEnabled
         self.autoDryRun = autoDryRun
         self.mmprojPath = mmprojPath
+        self.mtpEnabled = mtpEnabled
+        self.mtpModelPath = mtpModelPath
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -75,6 +80,7 @@ public struct DesktopSettings: Codable, Equatable, Sendable {
         case consolePort, consoleBaudRate, preloadKnowledge, preloadAnalysis, preloadRag, preloadPlotter
         case preloadBuilder, preloadSummarization, cacheExpiryMinutes, nCtx, maxGen, promptKeepTokens
         case visionEnabled, autoDryRun, mmprojPath, llmBackend, documentsDirectory, knowledgeDirectory
+        case mtpEnabled, mtpModelPath
     }
 
     public init(from decoder: Decoder) throws {
@@ -104,7 +110,9 @@ public struct DesktopSettings: Codable, Equatable, Sendable {
             mmprojPath: try values.decodeIfPresent(String.self, forKey: .mmprojPath),
             llmBackend: try values.decodeIfPresent(LLMBackend.self, forKey: .llmBackend) ?? .llamacpp,
             documentsDirectory: try values.decodeIfPresent(String.self, forKey: .documentsDirectory),
-            knowledgeDirectory: try values.decodeIfPresent(String.self, forKey: .knowledgeDirectory)
+            knowledgeDirectory: try values.decodeIfPresent(String.self, forKey: .knowledgeDirectory),
+            mtpEnabled: try values.decodeIfPresent(Bool.self, forKey: .mtpEnabled) ?? true,
+            mtpModelPath: try values.decodeIfPresent(String.self, forKey: .mtpModelPath)
         )
     }
 
@@ -132,6 +140,8 @@ public struct DesktopSettings: Codable, Equatable, Sendable {
         apply(patch.visionEnabled, to: \.visionEnabled)
         apply(patch.autoDryRun, to: \.autoDryRun)
         apply(patch.mmprojPath, to: \.mmprojPath)
+        apply(patch.mtpEnabled, to: \.mtpEnabled)
+        apply(patch.mtpModelPath, to: \.mtpModelPath)
     }
 
     private mutating func apply<Value>(_ update: SettingUpdate<Value>, to keyPath: WritableKeyPath<DesktopSettings, Value>) {
@@ -168,6 +178,8 @@ public struct DesktopSettingsPatch {
     public var visionEnabled: SettingUpdate<Bool> = .unchanged
     public var autoDryRun: SettingUpdate<Bool> = .unchanged
     public var mmprojPath: SettingUpdate<String?> = .unchanged
+    public var mtpEnabled: SettingUpdate<Bool> = .unchanged
+    public var mtpModelPath: SettingUpdate<String?> = .unchanged
 
     public init(temperature: SettingUpdate<Double> = .unchanged) {
         self.temperature = temperature

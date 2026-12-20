@@ -34,6 +34,8 @@ pub struct SettingsRecord {
     pub vision_enabled: bool,
     pub auto_dry_run: bool,
     pub mmproj_path: Option<String>,
+    pub mtp_enabled: bool,
+    pub mtp_model_path: Option<String>,
 }
 impl Default for SettingsRecord {
     fn default() -> Self {
@@ -63,6 +65,8 @@ impl Default for SettingsRecord {
             vision_enabled: false,
             auto_dry_run: false,
             mmproj_path: None,
+            mtp_enabled: true,
+            mtp_model_path: None,
         }
     }
 }
