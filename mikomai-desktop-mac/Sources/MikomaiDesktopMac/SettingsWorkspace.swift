@@ -242,7 +242,7 @@ struct SettingsWorkspace: View {
                     }
                     modelSelectionRow("custom", title: "カスタムモデル (任意の GGUF)")
                 }
-                .disabled(model.isWorking || model.isLoadingModel)
+                .disabled(model.isWorking || model.isLoadingModel || model.isDownloadingModel)
                 if !model.supportsAppleModelOS {
                     Text(AppleModelPolicy.unsupportedOSMessage)
                         .font(.system(size: 11))
@@ -260,7 +260,7 @@ struct SettingsWorkspace: View {
                     Text("長い会話履歴や参考資料は入力上限に合わせて短縮します。大きな添付資料や画像入力には、Gemma のモデルを選択してください。")
                         .font(.system(size: 12)).foregroundStyle(.secondary)
                     AccessibleButton(model.isLoadingModel ? "確認中…" : "利用可否を再確認") { model.loadModel() }
-                        .disabled(model.isWorking || model.isLoadingModel)
+                        .disabled(model.isWorking || model.isLoadingModel || model.isDownloadingModel)
                 }
             } else {
             // Hugging Face Repo & Filename
@@ -271,7 +271,7 @@ struct SettingsWorkspace: View {
                         TextField("unsloth/gemma-4-E4B-it-qat-GGUF", text: $model.repoPath)
                             .accessibilityLabel("Hugging Faceリポジトリ")
                             .textFieldStyle(.roundedBorder)
-                            .disabled(model.selectedPresetId != "custom")
+                            .disabled(model.selectedPresetId != "custom" || model.isDownloadingModel)
                     }
 
                     VStack(alignment: .leading, spacing: 2) {
@@ -279,12 +279,13 @@ struct SettingsWorkspace: View {
                         TextField("gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf", text: $model.modelFilename)
                             .accessibilityLabel("GGUFファイル名")
                             .textFieldStyle(.roundedBorder)
-                            .disabled(model.selectedPresetId != "custom")
+                            .disabled(model.selectedPresetId != "custom" || model.isDownloadingModel)
                     }
                 }
 
                 // Presence check
                 let exists = HuggingFaceHub.modelExists(repo: model.repoPath, filename: model.modelFilename)
+                let canDownload = HuggingFaceDownloadPolicy.downloadURL(repo: model.repoPath, filename: model.modelFilename) != nil
                 HStack(spacing: 6) {
                     Circle().fill(exists ? Color.green : Color.secondary).frame(width: 8, height: 8)
                     Text(exists ? "HuggingFace キャッシュに配置済みです" : "HuggingFace キャッシュに未ダウンロードです")
@@ -300,12 +301,25 @@ struct SettingsWorkspace: View {
                         }
                         .accessibleButtonStyle(.prominent)
                         .controlSize(.small)
+                    } else {
+                        AccessibleButton(model.isDownloadingModel ? "ダウンロード中…" : "ダウンロード") {
+                            model.downloadModel()
+                        }
+                        .accessibleButtonStyle(.prominent)
+                        .controlSize(.small)
+                        .disabled(!canDownload || model.isDownloadingModel || model.isLoadingModel || model.isWorking)
                     }
                     AccessibleButton("キャッシュフォルダを開く") {
                         model.openModelDirectory()
                     }
                     .accessibleButtonStyle(.standard)
                     .controlSize(.small)
+                }
+
+                if !model.downloadProgressText.isEmpty {
+                    Text(model.downloadProgressText)
+                        .font(.system(size: 12))
+                        .foregroundStyle(model.downloadProgressText.hasPrefix("エラー") ? .red : .secondary)
                 }
             }
 

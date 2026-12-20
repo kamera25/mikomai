@@ -75,10 +75,40 @@ enum SerialPortDetector {
 
 // MARK: - Native Settings Store
 
+enum AppDataPaths {
+    static let canonicalDirectoryName = "Mikomai"
+    static let legacyDirectoryName = "MikomaiDesktopMac"
+    private static let dataMarkers = [
+        "surrealdb",
+        "settings.json",
+        "watches.json",
+        "artifacts",
+        "knowledge",
+        "models",
+        "agent-events",
+    ]
+
+    static func appDataDirectory(
+        base: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true),
+        fileManager: FileManager = .default
+    ) -> URL {
+        let canonical = base.appendingPathComponent(canonicalDirectoryName, isDirectory: true)
+        let legacy = base.appendingPathComponent(legacyDirectoryName, isDirectory: true)
+        let canonicalHasData = dataMarkers.contains { marker in
+            fileManager.fileExists(atPath: canonical.appendingPathComponent(marker).path)
+        }
+        if !canonicalHasData && fileManager.fileExists(atPath: legacy.path) {
+            return legacy
+        }
+        return canonical
+    }
+}
+
 enum SettingsManager {
     static var settingsURL: URL {
         if let path = ProcessInfo.processInfo.environment["MIKOMAI_GRAPH_DB_PATH"] { return URL(fileURLWithPath: path) }
-        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/MikomaiDesktopMac/surrealdb")
+        return AppDataPaths.appDataDirectory().appendingPathComponent("surrealdb")
     }
 
     static func load() throws -> (settings: AppSettings, url: URL, source: String?) {

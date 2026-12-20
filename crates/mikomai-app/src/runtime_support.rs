@@ -3,6 +3,27 @@ use crate::service::shared_service;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+#[cfg(any(target_os = "macos", test))]
+pub(super) fn resolve_macos_app_data_dir(home: &Path) -> PathBuf {
+    let support = home.join("Library/Application Support");
+    let canonical = support.join("Mikomai");
+    let legacy = support.join("MikomaiDesktopMac");
+    const MARKERS: &[&str] = &[
+        "surrealdb",
+        "settings.json",
+        "watches.json",
+        "artifacts",
+        "knowledge",
+        "models",
+        "agent-events",
+    ];
+    let canonical_has_data = MARKERS.iter().any(|marker| canonical.join(marker).exists());
+    if !canonical_has_data && legacy.exists() {
+        return legacy;
+    }
+    canonical
+}
+
 pub(super) fn home_dir() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     {
@@ -38,7 +59,7 @@ pub(super) fn portable_app_data_dir() -> Result<PathBuf, String> {
     #[cfg(target_os = "macos")]
     {
         let home = home_dir().ok_or_else(|| "home directory is unavailable".to_string())?;
-        return Ok(home.join("Library/Application Support/MikomaiDesktopMac"));
+        return Ok(resolve_macos_app_data_dir(&home));
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {

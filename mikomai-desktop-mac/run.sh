@@ -36,4 +36,4 @@ MIKOMAI_DOCS_DIR="$ROOT/nw-docs" \
 MIKOMAI_DEVICE_WORKER="$ROOT/target/debug/mikomai-device-worker-macos-arm64" \
 MIKOMAI_ASSETS_DIR="$ROOT/mikomai-core/assets" \
 DYLD_LIBRARY_PATH="$ROOT/target/debug${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}" \
-swift_environment run --disable-sandbox --package-path "$APP" --scratch-path "$SCRATCH" MikomaiDesktopMac
+swift_environment run --disable-sandbox --package-path "$APP" --scratch-path "$SCRATCH" Mikomai

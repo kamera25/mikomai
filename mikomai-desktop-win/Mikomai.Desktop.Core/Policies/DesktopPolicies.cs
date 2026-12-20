@@ -22,7 +22,7 @@ public static class DataPathsPolicy
             if (OperatingSystem.IsMacOS())
             {
                 var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-                return Path.Combine(home, "Library", "Application Support", "MikomaiDesktopMac");
+                return ResolveMacOsAppDataDirectory(home);
             }
             var xdg = Environment.GetEnvironmentVariable("XDG_DATA_HOME");
             var baseDir = !string.IsNullOrWhiteSpace(xdg)
@@ -30,6 +30,31 @@ public static class DataPathsPolicy
                 : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "share");
             return Path.Combine(baseDir, "mikomai");
         }
+    }
+
+    private static readonly string[] MacOsDataMarkers =
+    [
+        "surrealdb",
+        "settings.json",
+        "watches.json",
+        "artifacts",
+        "knowledge",
+        "models",
+        "agent-events",
+    ];
+
+    internal static string ResolveMacOsAppDataDirectory(string home)
+    {
+        var support = Path.Combine(home, "Library", "Application Support");
+        var canonical = Path.Combine(support, "Mikomai");
+        var legacy = Path.Combine(support, "MikomaiDesktopMac");
+        var canonicalHasData = MacOsDataMarkers.Any(marker =>
+            File.Exists(Path.Combine(canonical, marker)) || Directory.Exists(Path.Combine(canonical, marker)));
+        if (!canonicalHasData && Directory.Exists(legacy))
+        {
+            return legacy;
+        }
+        return canonical;
     }
 
     public static string ModelCacheDirectory

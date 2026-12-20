@@ -62,10 +62,11 @@ macOS 向けのネイティブ SwiftUI デスクトップアプリケーショ�
 
 ## 設定と保存場所
 
-- **設定ファイル**: `~/Library/Application Support/MikomaiDesktopMac/settings.json`
-- **データベース (SurrealDB)**: `~/Library/Application Support/MikomaiDesktopMac/surrealdb/`
-- **監視設定・タスク**: `~/Library/Application Support/MikomaiDesktopMac/watches.json`
-- **生成アーティファクト (NW図 SVG 等)**: `~/Library/Application Support/MikomaiDesktopMac/artifacts/`
+- **設定ファイル**: `~/Library/Application Support/Mikomai/settings.json`
+- **データベース (SurrealDB)**: `~/Library/Application Support/Mikomai/surrealdb/`
+- **監視設定・タスク**: `~/Library/Application Support/Mikomai/watches.json`
+- **生成アーティファクト (NW図 SVG 等)**: `~/Library/Application Support/Mikomai/artifacts/`
+- **後方互換**: 既存の `~/Library/Application Support/MikomaiDesktopMac/` にデータがある場合はフォールバック参照します
 - **認証情報**: macOS Keychain（`keyring` クレート経由で安全に管理）
 
 ---

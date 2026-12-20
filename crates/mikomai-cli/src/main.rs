@@ -46,7 +46,13 @@ fn cli_graph_path(
             if cfg!(target_os = "windows") {
                 root.join("Mikomai/surrealdb")
             } else {
-                root.join("Library/Application Support/MikomaiDesktopMac/surrealdb")
+                let canonical = root.join("Library/Application Support/Mikomai/surrealdb");
+                let legacy = root.join("Library/Application Support/MikomaiDesktopMac/surrealdb");
+                if !canonical.exists() && legacy.exists() {
+                    legacy
+                } else {
+                    canonical
+                }
             }
         })
     })
@@ -69,7 +75,7 @@ mod graph_path_tests {
             if cfg!(target_os = "windows") {
                 home.join("Mikomai/surrealdb")
             } else {
-                home.join("Library/Application Support/MikomaiDesktopMac/surrealdb")
+                home.join("Library/Application Support/Mikomai/surrealdb")
             }
         );
     }

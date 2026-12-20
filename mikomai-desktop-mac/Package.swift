@@ -9,10 +9,10 @@ let rustLibraryDirectory = packageRoot
     .path
 
 let package = Package(
-    name: "MikomaiDesktopMac",
+    name: "Mikomai",
     platforms: [.macOS(.v13)],
     products: [
-        .executable(name: "MikomaiDesktopMac", targets: ["MikomaiDesktopMac"])
+        .executable(name: "Mikomai", targets: ["Mikomai"])
     ],
     dependencies: [
         // Supply the Testing macros explicitly and stay on 6.2: Testing 6.3
@@ -24,8 +24,9 @@ let package = Package(
         .target(name: "MikomaiGeneratedFFI", path: "Sources/MikomaiGeneratedFFI", publicHeadersPath:"include", linkerSettings:[.unsafeFlags(["-L\(rustLibraryDirectory)"]),.unsafeFlags(["-Xlinker","-rpath","-Xlinker","@executable_path/../Frameworks"]),.linkedLibrary("mikomai_bindings")]),
         .target(name:"MikomaiBindings",dependencies:["MikomaiGeneratedFFI"],path:"Sources/MikomaiBindings"),
         .executableTarget(
-            name: "MikomaiDesktopMac",
+            name: "Mikomai",
             dependencies: ["MikomaiDesktopCore", "MikomaiBindings"],
+            path: "Sources/MikomaiDesktopMac",
             resources: [.copy("Resources/AppIcon.icns")]
         ),
         .testTarget(

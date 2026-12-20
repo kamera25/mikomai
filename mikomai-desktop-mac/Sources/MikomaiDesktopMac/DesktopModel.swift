@@ -114,8 +114,8 @@ final class DesktopModel: ObservableObject {
             }
             return bundledDocuments ?? repoRootDocuments
         }()
-        let defaultKnowledge = (FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory)
-            .appendingPathComponent("MikomaiDesktopMac/knowledge", isDirectory: true).path
+        let defaultKnowledge = AppDataPaths.appDataDirectory()
+            .appendingPathComponent("knowledge", isDirectory: true).path
         let rawDocs = ProcessInfo.processInfo.environment["MIKOMAI_DOCS_DIR"] ?? defaultDocuments
         let rawKnowledge = ProcessInfo.processInfo.environment["MIKOMAI_KNOWLEDGE_DIR"] ?? defaultKnowledge
         documentsDirectory = (rawDocs as NSString).expandingTildeInPath

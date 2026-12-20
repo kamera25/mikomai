@@ -4,6 +4,9 @@
     <TargetFramework>net9.0-windows10.0.19041.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
     <RootNamespace>Mikomai.Desktop.WinUI</RootNamespace>
+    <AssemblyName>Mikomai</AssemblyName>
+    <Product>Mikomai</Product>
+    <ApplicationTitle>Mikomai</ApplicationTitle>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Platforms>x64</Platforms>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
