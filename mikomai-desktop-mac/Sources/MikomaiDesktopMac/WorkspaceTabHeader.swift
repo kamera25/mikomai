@@ -2,6 +2,7 @@ import SwiftUI
 
 struct RightPaneTabHeader: View {
     let selectedTab: String
+    let showsDebugTab: Bool
     let onSelect: (String) -> Void
 
     var body: some View {
@@ -23,7 +24,9 @@ struct RightPaneTabHeader: View {
             WorkspaceTabButton(title: "ログ", icon: "text.alignleft", isSelected: selectedTab == "logs", showsTitle: showsTitles) {
                 onSelect("logs")
             }
-            WorkspaceTabButton(title: "デバッグ", icon: "ladybug", isSelected: selectedTab == "debug", showsTitle: showsTitles) { onSelect("debug") }
+            if showsDebugTab {
+                WorkspaceTabButton(title: "デバッグ", icon: "ladybug", isSelected: selectedTab == "debug", showsTitle: showsTitles) { onSelect("debug") }
+            }
             Spacer(minLength: 0)
         }
     }

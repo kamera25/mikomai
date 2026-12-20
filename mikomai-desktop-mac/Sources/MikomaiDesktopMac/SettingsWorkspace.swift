@@ -6,6 +6,7 @@ import MikomaiDesktopCore
 
 struct SettingsWorkspace: View {
     @ObservedObject var model: DesktopModel
+    @AppStorage("mikomai.desktop.mac.developerMode") private var developerMode = false
     @State private var selectedCategory = 0
     @State private var availablePorts: [String] = []
     @State private var presetModelExists: [String: Bool] = [:]
@@ -664,6 +665,15 @@ struct SettingsWorkspace: View {
                     }
                     .accessibleButtonStyle(.plain)
                     .foregroundStyle(.red)
+                }
+            }
+
+            Divider()
+
+            AccessibleToggle("開発者モードを有効にする", isOn: $developerMode) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("開発者モードを有効にする").font(.system(size: 15, weight: .medium))
+                    Text("右ペインにデバッグタブを表示します。").font(.system(size: 13)).foregroundStyle(.secondary)
                 }
             }
 

@@ -74,11 +74,14 @@ private struct ToolbarHeaderSizing: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             NotificationCenter.default.removeObserver(self)
+            postsFrameChangedNotifications = true
             if let window {
                 NotificationCenter.default.addObserver(self, selector: #selector(resized),
                     name: NSWindow.didResizeNotification, object: window)
                 NotificationCenter.default.addObserver(self, selector: #selector(resized),
                     name: NSSplitView.didResizeSubviewsNotification, object: nil)
+                NotificationCenter.default.addObserver(self, selector: #selector(resized),
+                    name: NSView.frameDidChangeNotification, object: self)
                 resized()
             }
         }
@@ -99,7 +102,9 @@ private struct ToolbarHeaderSizing: NSViewRepresentable {
         nsView.onResize = { window in
             if showsRightPane, let content = window.contentView,
                let split = Self.mainSplit(in: content), let pane = split.arrangedSubviews.last {
-                let width = pane.frame.width
+                let paneFrame = pane.convert(pane.bounds, to: nil)
+                let headerFrame = nsView.convert(nsView.bounds, to: nil)
+                let width = headerFrame.maxX - paneFrame.minX + split.dividerThickness
                 if width > 0 && abs(rightPaneWidth - width) > 0.5 { rightPaneWidth = width }
             }
         }
@@ -141,6 +146,7 @@ struct DesktopWindow: View {
     @State private var historyWidth: CGFloat = 248
     @State private var isHistoryOpen = true
     @AppStorage("mikomai.desktop.mac.rightPaneWidth") private var rightPaneWidth = 330.0
+    @AppStorage("mikomai.desktop.mac.developerMode") private var developerMode = false
     @State private var isRightPaneOpen = false
     @State private var rightPaneTab = "diff"
     @State private var renderedRightPaneWidth: CGFloat = 330
@@ -276,7 +282,17 @@ struct DesktopWindow: View {
                 isHistoryOpen = true
             }
         }
-        .onAppear { model.startWatchService() }
+        .onChange(of: developerMode) { enabled in
+            if !enabled && rightPaneTab == "debug" {
+                rightPaneTab = "diff"
+            }
+        }
+        .onAppear {
+            if !developerMode && rightPaneTab == "debug" {
+                rightPaneTab = "diff"
+            }
+            model.startWatchService()
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
             model.flushSessionsSynchronously()
             model.stopWatchService()
@@ -498,8 +514,8 @@ struct DesktopWindow: View {
                     withAnimation(.easeInOut(duration: 0.18)) { isRightPaneOpen.toggle() }
                 }
                 if isRightPaneOpen {
-                    RightPaneTabHeader(selectedTab: rightPaneTab, onSelect: { rightPaneTab = $0 })
-                        .frame(width: max(154, renderedRightPaneWidth - 20))
+                    RightPaneTabHeader(selectedTab: rightPaneTab, showsDebugTab: developerMode, onSelect: { rightPaneTab = $0 })
+                        .frame(width: max(154, renderedRightPaneWidth))
                         .overlay(alignment: .leading) { Divider() }
                 }
             }
@@ -568,7 +584,7 @@ struct DesktopWindow: View {
 
     private var rightSidePane: some View {
         VStack(spacing: 0) {
-            if rightPaneTab == "diff" {
+            if rightPaneTab == "diff" || (rightPaneTab == "debug" && !developerMode) {
                 operationDiffPane
             } else if rightPaneTab == "debug" {
                 CoreDebugView(model: model)
