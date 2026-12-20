@@ -125,6 +125,17 @@ flowchart TD
 - **macOS SDK & Swift Toolchain**: Xcode または Command Line Tools
 - **Node.js**: npm (CLI 呼び出し用ラッパー)
 
+#### 主要ミドルウェア・依存バージョン
+| コンポーネント | バージョン | 備考 |
+| --- | --- | --- |
+| **SurrealDB** (`surrealdb`) | `3.3.5` | `kv-rocksdb` 互換維持のため 3.x 系に固定（4.x で削除） |
+| **UniFFI** (`uniffi` / `uniffi-bindgen-cs`) | `0.32.2` / `v0.12.1+v0.32.2` | C# バインディング対応の最新安定版 |
+| **FastEmbed** (`fastembed`) | `8.0.0` | ベクトル RAG（Multilingual E5-Large） |
+| **llama.cpp** (`llama-cpp-2` / `llama-cpp-sys-2`) | `0.1.161` | ローカル GGUF 推論（`mtmd` 有効） |
+| **Keyring** (`keyring`) | `4.2.0` | macOS Keychain（`apple-native-keyring-store`） |
+| **Netmiko / PyInstaller / fonttools** | `4.8.0` / `6.22.3` / `4.69.1` | `workers/device-worker/requirements-build.txt` |
+| **swift-testing** | `6.2.x` | macOS 26.5 CLT 互換維持のため固定 |
+
 ### 2. macOS デスクトップアプリの起動
 リポジトリルートで実行します：
 ```bash

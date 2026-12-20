@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="Mikomai.Desktop.WinUI.Views.RightPaneView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid BorderThickness="1,0,0,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="4" Padding="10,8">
+            <Button x:Name="DiffTabButton" Content="Diff" Click="OnTabClick" Tag="Diff" AutomationProperties.Name="Diffタブ" />
+            <Button x:Name="ExecutionTabButton" Content="実行" Click="OnTabClick" Tag="Execution" AutomationProperties.Name="実行タブ" />
+            <Button x:Name="LogsTabButton" Content="ログ" Click="OnTabClick" Tag="Logs" AutomationProperties.Name="ログタブ" />
+            <Button x:Name="DebugTabButton" Content="デバッグ" Click="OnTabClick" Tag="Debug" AutomationProperties.Name="デバッグタブ" />
+        </StackPanel>
+
+        <Grid Grid.Row="1" Padding="10,0,10,10">
+            <ScrollViewer x:Name="DiffPanel">
+                <ItemsControl x:Name="DiffList">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <TextBlock
+                                Text="{Binding Content}"
+                                FontFamily="Cascadia Code, Consolas, Courier New"
+                                FontSize="12"
+                                TextWrapping="NoWrap"
+                                IsTextSelectionEnabled="True" />
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+
+            <ScrollViewer x:Name="ExecutionPanel" Visibility="Collapsed">
+                <ItemsControl x:Name="ExecutionList">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <TextBlock
+                                Text="{Binding}"
+                                FontFamily="Cascadia Code, Consolas, Courier New"
+                                FontSize="12"
+                                TextWrapping="Wrap"
+                                IsTextSelectionEnabled="True"
+                                Margin="0,0,0,6" />
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+
+            <ScrollViewer x:Name="LogsPanel" Visibility="Collapsed">
+                <ItemsControl x:Name="LogsList">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <TextBlock
+                                Text="{Binding}"
+                                FontFamily="Cascadia Code, Consolas, Courier New"
+                                FontSize="11"
+                                TextWrapping="Wrap"
+                                IsTextSelectionEnabled="True"
+                                Margin="0,0,0,4" />
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+
+            <ScrollViewer x:Name="DebugPanel" Visibility="Collapsed">
+                <ItemsControl x:Name="DebugList">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Margin="0,0,0,6" Padding="8" CornerRadius="6" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="{Binding Kind}" FontWeight="SemiBold" FontSize="11" />
+                                    <TextBlock Text="{Binding RawJson}" FontFamily="Cascadia Code, Consolas, Courier New" FontSize="11" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </Grid>
+    </Grid>
+</UserControl>

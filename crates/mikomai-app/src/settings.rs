@@ -80,8 +80,8 @@ impl SettingsRecord {
 }
 
 pub(crate) fn legacy_locations() -> Vec<String> {
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-    let paths = home
+    #[cfg(target_os = "macos")]
+    let paths: Vec<std::path::PathBuf> = crate::runtime_support::home_dir()
         .into_iter()
         .flat_map(|home| {
             [
@@ -90,10 +90,23 @@ pub(crate) fn legacy_locations() -> Vec<String> {
                 home.join(".config/mikomai"),
             ]
         })
+        .collect();
+    #[cfg(target_os = "windows")]
+    let paths: Vec<std::path::PathBuf> = std::env::var_os("APPDATA")
+        .map(std::path::PathBuf::from)
+        .into_iter()
+        .flat_map(|appdata| [appdata.join("com.mikomai.agent"), appdata.join("mikomai-legacy")])
+        .collect();
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let paths: Vec<std::path::PathBuf> = crate::runtime_support::home_dir()
+        .into_iter()
+        .map(|home| home.join(".config/mikomai"))
+        .collect();
+    paths
+        .into_iter()
         .filter(|p| p.is_dir())
         .map(|p| p.to_string_lossy().into_owned())
-        .collect::<Vec<_>>();
-    paths
+        .collect::<Vec<_>>()
 }
 #[cfg(test)]
 mod tests {

@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2021"
 rust-version.workspace = true
 
+[features]
+default = []
+vulkan = ["llama-cpp-2/vulkan"]
+
 [dependencies]
 mikomai-core = { path = "../../mikomai-core" }
 mikomai-llm = { path = "../mikomai-llm" }

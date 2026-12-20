@@ -41,6 +41,7 @@ impl Default for InferenceConfig {
 #[derive(Default)]
 struct InferenceState {
     model_path: Mutex<Option<PathBuf>>,
+    active_backend: Mutex<Option<String>>,
     config: Mutex<InferenceConfig>,
     last_stats: Mutex<InferenceStats>,
     vision: Mutex<Option<PathBuf>>,
@@ -77,6 +78,20 @@ impl LocalInference {
         }
         self.worker()?.load(path)
     }
+    pub fn active_backend(&self) -> String {
+        self.state
+            .active_backend
+            .lock()
+            .ok()
+            .and_then(|v| v.clone())
+            .unwrap_or_else(|| {
+                if self.status().ok().filter(|s| !s.is_empty()).is_some() {
+                    "cpu".to_string()
+                } else {
+                    compiled_gpu_backend_label().to_string()
+                }
+            })
+    }
     pub fn unload(&self) -> Result<(), String> {
         self.cancel();
         if let Some(worker) = self.worker.get() {
@@ -91,10 +106,23 @@ fn gpu_layers(explicit: Option<&str>, supported: bool) -> Result<u32, String> {
         Some(value) => value
             .parse()
             .map_err(|_| "MIKOMAI_N_GPU_LAYERS must be a non-negative integer".into()),
-        None if cfg!(all(target_os = "macos", target_arch = "aarch64")) && supported => {
+        None if (cfg!(all(target_os = "macos", target_arch = "aarch64"))
+            || cfg!(feature = "vulkan"))
+            && supported =>
+        {
             Ok(u32::MAX)
         }
         None => Ok(0),
+    }
+}
+
+fn compiled_gpu_backend_label() -> &'static str {
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        "metal"
+    } else if cfg!(feature = "vulkan") {
+        "vulkan"
+    } else {
+        "cpu"
     }
 }
 
@@ -656,7 +684,9 @@ mod tests {
         let automatic = gpu_layers(None, true).unwrap();
         assert_eq!(
             automatic,
-            if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            if cfg!(all(target_os = "macos", target_arch = "aarch64"))
+                || cfg!(feature = "vulkan")
+            {
                 u32::MAX
             } else {
                 0

@@ -170,18 +170,32 @@ impl Drop for Worker {
 fn load_native(backend: Arc<LlamaBackend>, path: PathBuf) -> Result<LoadedModel, String> {
     let explicit = std::env::var("MIKOMAI_N_GPU_LAYERS").ok();
     let layers = gpu_layers(explicit.as_deref(), backend.supports_gpu_offload())?;
-    let mut params = LlamaModelParams::default().with_n_gpu_layers(layers);
-    if layers == 0 {
-        params = params.with_devices(&[]).map_err(|e| e.to_string())?;
-    }
-    let params = std::pin::pin!(params);
-    let model = LlamaModel::load_from_file(&backend, &path, &params)
-        .map_err(|e| format!("model load failed: {e}"))?;
+    let try_load = |n_layers: u32| -> Result<LlamaModel, String> {
+        let mut params = LlamaModelParams::default().with_n_gpu_layers(n_layers);
+        if n_layers == 0 {
+            params = params.with_devices(&[]).map_err(|e| e.to_string())?;
+        }
+        let params = std::pin::pin!(params);
+        LlamaModel::load_from_file(&backend, &path, &params)
+            .map_err(|e| format!("model load failed: {e}"))
+    };
+    let (model, used_layers) = match try_load(layers) {
+        Ok(model) => (model, layers),
+        Err(gpu_error) if explicit.is_none() && layers > 0 => {
+            eprintln!(
+                "mikomai-llm-llamacpp: GPU offload ({}) failed ({gpu_error}); falling back to CPU",
+                compiled_gpu_backend_label()
+            );
+            let model = try_load(0)?;
+            (model, 0)
+        }
+        Err(error) => return Err(error),
+    };
     Ok(LoadedModel {
         backend,
         model: Arc::new(model),
         path,
-        gpu_layers: layers,
+        gpu_layers: used_layers,
     })
 }
 
@@ -202,10 +216,18 @@ fn run(rx: Receiver<Request>, state: Arc<InferenceState>) {
                     let next = load_native(backend.as_ref().unwrap().clone(), path);
                     register_shutdown()?;
                     let next = next?;
+                    let label = if next.gpu_layers > 0 {
+                        compiled_gpu_backend_label().to_string()
+                    } else {
+                        "cpu".to_string()
+                    };
                     *state
                         .model_path
                         .lock()
                         .map_err(|_| "model state is unavailable")? = Some(next.path.clone());
+                    if let Ok(mut active) = state.active_backend.lock() {
+                        *active = Some(label);
+                    }
                     loaded = Some(next);
                     state.cancelled.store(false, Ordering::Relaxed);
                     Ok("モデルを読み込みました".into())
@@ -217,6 +239,9 @@ fn run(rx: Receiver<Request>, state: Arc<InferenceState>) {
                 if let Ok(mut path) = state.model_path.lock() {
                     *path = None;
                 }
+                if let Ok(mut active) = state.active_backend.lock() {
+                    *active = None;
+                }
                 let _ = reply.send(());
             }
             Request::Shutdown(reply) => {
@@ -226,6 +251,9 @@ fn run(rx: Receiver<Request>, state: Arc<InferenceState>) {
                 drop(backend.take());
                 if let Ok(mut path) = state.model_path.lock() {
                     *path = None;
+                }
+                if let Ok(mut active) = state.active_backend.lock() {
+                    *active = None;
                 }
                 let _ = reply.send(());
                 return;

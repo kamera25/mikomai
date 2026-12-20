@@ -31,3 +31,47 @@ jobs:
           sh scripts/test-contracts.sh
           venv/bin/python workers/device-worker/tests/bundled_helpers.py
           venv/bin/python workers/device-worker/tests/fake_devices.py
+  windows-x64:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.100.1
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Vulkan SDK
+        shell: pwsh
+        run: |
+          $url = "https://sdk.lunarg.com/sdk/download/1.4.304.0/windows/VulkanSDK-1.4.304.0-Installer.exe"
+          Invoke-WebRequest -Uri $url -OutFile "$env:TEMP\VulkanSDK.exe"
+          Start-Process -Wait -FilePath "$env:TEMP\VulkanSDK.exe" -ArgumentList "--accept-licenses --default-answer --confirm-command install"
+          echo "VULKAN_SDK=C:\VulkanSDK\1.4.304.0" | Out-File -FilePath $env:GITHUB_ENV -Append
+          echo "C:\VulkanSDK\1.4.304.0\Bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+      - name: Rust tests (Windows x64)
+        run: cargo test --workspace -- --test-threads=1
+      - name: Build Rust bindings (Vulkan + CPU fallback)
+        run: cargo build -p mikomai-bindings --features vulkan
+      - name: Build Windows device worker
+        shell: pwsh
+        run: |
+          python -m venv venv
+          venv\Scripts\pip install -r workers\device-worker\requirements-build.txt
+          pwsh scripts/build-device-worker.ps1
+          venv\Scripts\python workers\device-worker\tests\bundled_helpers.py
+      - name: Verify C# contract tests
+        shell: pwsh
+        run: |
+          $env:PATH = "$PWD\target\debug;$env:PATH"
+          $tmp = Join-Path $env:TEMP "mikomai-win-contract"
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          $env:MIKOMAI_GRAPH_DB_PATH = "$tmp\csharp-db"
+          $actual = dotnet run --project contracts/csharp/Contracts.csproj -- contracts/fixtures/task-lifecycle.json
+          Set-Content -Path "$tmp\csharp.json" -Value $actual -Encoding utf8
+          python -c "import json,pathlib; exp=json.loads(pathlib.Path('contracts/fixtures/task-lifecycle.expected.json').read_text(encoding='utf-8')); act=json.loads(pathlib.Path(r'$tmp\csharp.json').read_text(encoding='utf-8-sig')); assert act==exp, act; print('PASS Windows C# contract')"
+      - name: Test Mikomai.Desktop.Core
+        run: dotnet test mikomai-desktop-win/Mikomai.Desktop.Core.Tests -c Release
+      - name: Build WinUI 3 app
+        run: dotnet build mikomai-desktop-win/Mikomai.Desktop.WinUI/Mikomai.Desktop.WinUI.csproj -c Release -r win-x64 -p:Platform=x64

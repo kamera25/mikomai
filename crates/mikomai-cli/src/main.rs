@@ -11,10 +11,14 @@ mod logging;
 
 fn main() {
     // GUI and CLI use the same canonical path; an explicit override still wins.
-    if let Some(path) = cli_graph_path(
-        std::env::var_os("MIKOMAI_GRAPH_DB_PATH"),
-        std::env::var_os("HOME"),
-    ) {
+    let home = if cfg!(target_os = "windows") {
+        std::env::var_os("APPDATA")
+            .or_else(|| std::env::var_os("LOCALAPPDATA"))
+            .or_else(|| std::env::var_os("USERPROFILE"))
+    } else {
+        std::env::var_os("HOME")
+    };
+    if let Some(path) = cli_graph_path(std::env::var_os("MIKOMAI_GRAPH_DB_PATH"), home) {
         std::env::set_var("MIKOMAI_GRAPH_DB_PATH", path);
     }
     let args = std::env::args().skip(1).collect::<Vec<_>>();
@@ -34,11 +38,16 @@ fn main() {
 
 fn cli_graph_path(
     explicit: Option<std::ffi::OsString>,
-    home: Option<std::ffi::OsString>,
+    base: Option<std::ffi::OsString>,
 ) -> Option<PathBuf> {
     explicit.map(PathBuf::from).or_else(|| {
-        home.map(|home| {
-            PathBuf::from(home).join("Library/Application Support/MikomaiDesktopMac/surrealdb")
+        base.map(|base| {
+            let root = PathBuf::from(base);
+            if cfg!(target_os = "windows") {
+                root.join("Mikomai/surrealdb")
+            } else {
+                root.join("Library/Application Support/MikomaiDesktopMac/surrealdb")
+            }
         })
     })
 }
@@ -57,7 +66,11 @@ mod graph_path_tests {
         );
         assert_eq!(
             cli,
-            home.join("Library/Application Support/MikomaiDesktopMac/surrealdb")
+            if cfg!(target_os = "windows") {
+                home.join("Mikomai/surrealdb")
+            } else {
+                home.join("Library/Application Support/MikomaiDesktopMac/surrealdb")
+            }
         );
     }
 
@@ -489,7 +502,12 @@ fn configured_model_path() -> Result<Option<String>, String> {
     Ok(configured.and_then(|path| {
         let text = path.to_string_lossy();
         let expanded = if let Some(relative) = text.strip_prefix("~/") {
-            PathBuf::from(std::env::var_os("HOME")?).join(relative)
+            let home = if cfg!(target_os = "windows") {
+                std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?
+            } else {
+                std::env::var_os("HOME")?
+            };
+            PathBuf::from(home).join(relative)
         } else {
             path
         };

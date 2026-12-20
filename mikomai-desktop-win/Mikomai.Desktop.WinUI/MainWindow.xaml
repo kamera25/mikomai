@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="Mikomai.Desktop.WinUI.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:Mikomai.Desktop.WinUI.Controls"
+    xmlns:views="using:Mikomai.Desktop.WinUI.Views"
+    Title="Mikomai">
+    <Window.SystemBackdrop>
+        <MicaBackdrop Kind="Base" />
+    </Window.SystemBackdrop>
+
+    <Grid x:Name="RootGrid" KeyDown="OnRootKeyDown">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="44" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Custom Fluent 2 Title Bar -->
+        <Grid x:Name="AppTitleBar" Grid.Row="0" Padding="12,0" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Button Grid.Column="0" Click="OnToggleSidebarClick" ToolTipService.ToolTip="サイドバー切替" AutomationProperties.Name="サイドバー切替">
+                <FontIcon Glyph="&#xE700;" FontSize="14" />
+            </Button>
+            <TextBlock Grid.Column="1" Text="Mikomai" FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center" Margin="4,0,0,0" />
+            <Button Grid.Column="3" Click="OnToggleRightPaneClick" ToolTipService.ToolTip="右ペイン切替" AutomationProperties.Name="右ペイン切替">
+                <FontIcon Glyph="&#xE8A1;" FontSize="14" />
+            </Button>
+        </Grid>
+
+        <!-- Status / Error Banners -->
+        <StackPanel Grid.Row="1" Spacing="4" Padding="12,0">
+            <InfoBar x:Name="StatusInfoBar" IsOpen="False" Severity="Informational" />
+            <InfoBar x:Name="ErrorInfoBar" IsOpen="False" Severity="Error" />
+        </StackPanel>
+
+        <!-- 3-Pane Shell -->
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="SidebarColumn" Width="264" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition x:Name="RightPaneColumn" Width="400" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Left Sidebar: Workspaces + Full-width HistorySelectionRow List -->
+            <Grid
+                x:Name="SidebarPanel"
+                Grid.Column="0"
+                BorderThickness="0,0,1,0"
+                BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                Padding="8">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <Button
+                    Grid.Row="0"
+                    Style="{StaticResource HistoryRowButtonStyle}"
+                    Click="OnNewChatClick"
+                    Margin="0,0,0,6"
+                    AutomationProperties.Name="新しい会話">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE710;" FontSize="14" />
+                        <TextBlock Text="新しい会話" FontWeight="SemiBold" />
+                    </StackPanel>
+                </Button>
+
+                <TextBlock Grid.Row="1" Text="会話履歴" FontSize="11" Opacity="0.6" Padding="12,4" />
+
+                <ScrollViewer Grid.Row="2">
+                    <ItemsControl x:Name="SessionList">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <controls:HistorySelectionRow
+                                    Title="{Binding Title}"
+                                    Glyph="&#xE8BD;"
+                                    Tag="{Binding Id}"
+                                    Invoked="OnSessionRowInvoked" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+
+                <StackPanel Grid.Row="3" Spacing="2" Margin="0,8,0,0" BorderThickness="0,1,0,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" Padding="0,6,0,0">
+                    <controls:HistorySelectionRow Title="エージェント履歴" Glyph="&#xE81C;" Tag="AgentTasks" Invoked="OnNavRowInvoked" />
+                    <controls:HistorySelectionRow Title="機器接続" Glyph="&#xE839;" Tag="Connections" Invoked="OnNavRowInvoked" />
+                    <controls:HistorySelectionRow Title="定期監視 (Watch)" Glyph="&#xE9D9;" Tag="Monitoring" Invoked="OnNavRowInvoked" />
+                    <controls:HistorySelectionRow Title="設定" Glyph="&#xE713;" Tag="Settings" Invoked="OnNavRowInvoked" />
+                </StackPanel>
+            </Grid>
+
+            <!-- Center Workspace Host -->
+            <Grid Grid.Column="1">
+                <views:ChatView x:Name="ChatWorkspace" />
+                <views:AgentTasksView x:Name="AgentTasksWorkspace" Visibility="Collapsed" />
+                <views:ConnectionsView x:Name="ConnectionsWorkspace" Visibility="Collapsed" />
+                <views:MonitoringView x:Name="MonitoringWorkspace" Visibility="Collapsed" />
+                <views:SettingsView x:Name="SettingsWorkspace" Visibility="Collapsed" />
+            </Grid>
+
+            <!-- Right 4-Tab Pane -->
+            <views:RightPaneView x:Name="RightPane" Grid.Column="2" />
+        </Grid>
+    </Grid>
+</Window>

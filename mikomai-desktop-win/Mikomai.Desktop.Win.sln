@@ -1,0 +1,30 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.12.35527.113
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Mikomai.Desktop.Core", "Mikomai.Desktop.Core\Mikomai.Desktop.Core.csproj", "{B640E5A9-1F53-42E1-A1B4-4F9939B387C1}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Mikomai.Desktop.Core.Tests", "Mikomai.Desktop.Core.Tests\Mikomai.Desktop.Core.Tests.csproj", "{D0F187C2-265E-404A-BC5B-3167028E4F81}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Mikomai.Desktop.WinUI", "Mikomai.Desktop.WinUI\Mikomai.Desktop.WinUI.csproj", "{9A8C6134-F557-46A4-8730-8A067B6DBB72}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|x64 = Debug|x64
+		Release|x64 = Release|x64
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{B640E5A9-1F53-42E1-A1B4-4F9939B387C1}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{B640E5A9-1F53-42E1-A1B4-4F9939B387C1}.Debug|x64.Build.0 = Debug|Any CPU
+		{B640E5A9-1F53-42E1-A1B4-4F9939B387C1}.Release|x64.ActiveCfg = Release|Any CPU
+		{B640E5A9-1F53-42E1-A1B4-4F9939B387C1}.Release|x64.Build.0 = Release|Any CPU
+		{D0F187C2-265E-404A-BC5B-3167028E4F81}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{D0F187C2-265E-404A-BC5B-3167028E4F81}.Debug|x64.Build.0 = Debug|Any CPU
+		{D0F187C2-265E-404A-BC5B-3167028E4F81}.Release|x64.ActiveCfg = Release|Any CPU
+		{D0F187C2-265E-404A-BC5B-3167028E4F81}.Release|x64.Build.0 = Release|Any CPU
+		{9A8C6134-F557-46A4-8730-8A067B6DBB72}.Debug|x64.ActiveCfg = Debug|x64
+		{9A8C6134-F557-46A4-8730-8A067B6DBB72}.Debug|x64.Build.0 = Debug|x64
+		{9A8C6134-F557-46A4-8730-8A067B6DBB72}.Release|x64.ActiveCfg = Release|x64
+		{9A8C6134-F557-46A4-8730-8A067B6DBB72}.Release|x64.Build.0 = Release|x64
+	EndGlobalSection
+EndGlobal

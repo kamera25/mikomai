@@ -3,6 +3,10 @@ name = "mikomai-bindings"
 version = "0.1.0"
 edition = "2021"
 rust-version.workspace = true
+
+[features]
+default = []
+vulkan = ["mikomai-app/vulkan"]
 [lib]
 crate-type = ["cdylib", "rlib"]
 [dependencies]

@@ -437,23 +437,70 @@ fn host_tool(tool: &str, args: &Value) -> Result<String, String> {
         "self_network_ping" => {
             let mut request = args.clone();
             request["host"] = json!(host);
-            let arguments = crate::native_features::ping_arguments(&request);
-            (
-                "/sbin/ping",
-                serde_json::from_value(arguments).map_err(|_| "invalid ping arguments")?,
-            )
+            #[cfg(target_os = "windows")]
+            {
+                let count = request["count"].as_i64().unwrap_or(4).clamp(1, 10);
+                let mut arguments = vec!["-n".to_owned(), count.to_string()];
+                if let Some(size) = request["size"].as_i64() {
+                    if !(1..=65500).contains(&size) {
+                        return Err("invalid ping packet size".into());
+                    }
+                    arguments.extend(["-l".into(), size.to_string()]);
+                }
+                if request["df"] == true {
+                    arguments.push("-f".into());
+                }
+                arguments.push(host.into());
+                ("ping.exe", arguments)
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                let arguments = crate::native_features::ping_arguments(&request);
+                (
+                    "/sbin/ping",
+                    serde_json::from_value(arguments).map_err(|_| "invalid ping arguments")?,
+                )
+            }
         }
-        "self_network_traceroute" => (
-            "/usr/sbin/traceroute",
-            vec![
-                "-w".into(),
-                "2".into(),
-                "-m".into(),
-                "15".into(),
-                host.into(),
-            ],
-        ),
-        "network_get_ip_info" => ("/sbin/ifconfig", vec!["-a".into()]),
+        "self_network_traceroute" => {
+            #[cfg(target_os = "windows")]
+            {
+                (
+                    "tracert.exe",
+                    vec![
+                        "-d".into(),
+                        "-w".into(),
+                        "2000".into(),
+                        "-h".into(),
+                        "15".into(),
+                        host.into(),
+                    ],
+                )
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                (
+                    "/usr/sbin/traceroute",
+                    vec![
+                        "-w".into(),
+                        "2".into(),
+                        "-m".into(),
+                        "15".into(),
+                        host.into(),
+                    ],
+                )
+            }
+        }
+        "network_get_ip_info" => {
+            #[cfg(target_os = "windows")]
+            {
+                ("ipconfig.exe", vec!["/all".into()])
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                ("/sbin/ifconfig", vec!["-a".into()])
+            }
+        }
         "network_list_serial_ports" => return Ok(serialport_names()),
         "self_network_test_connection" | "self_network_test_net_connection" => {
             return crate::test_tcp_connection_core(
@@ -478,14 +525,7 @@ fn host_tool(tool: &str, args: &Value) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).into())
 }
 fn serialport_names() -> String {
-    std::fs::read_dir("/dev")
-        .into_iter()
-        .flatten()
-        .filter_map(Result::ok)
-        .filter(|p| p.file_name().to_string_lossy().starts_with("cu."))
-        .map(|p| p.path().to_string_lossy().into_owned())
-        .collect::<Vec<_>>()
-        .join("\n")
+    mikomai_adapters::host_network::list_serial_ports().join("\n")
 }
 
 /// Publish an execution claim only after the canonical store accepts it.

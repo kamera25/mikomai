@@ -1,0 +1,48 @@
+using Mikomai.Desktop.Core.Models;
+
+namespace Mikomai.Desktop.Core.Services;
+
+public interface IMikomaiClient : IDisposable
+{
+    event Action<TaskEventModel>? EventReceived;
+
+    string SubmitChat(ChatSendRequest request);
+    void CancelTask(string taskId);
+    void ResumeTask(string taskId);
+
+    string SubmitSaveSessions(SessionStateModel state);
+    SessionStateModel LoadSessions();
+
+    string SubmitSaveConnections(IReadOnlyList<ConnectionItem> connections);
+    IReadOnlyList<ConnectionItem> LoadConnections();
+    string SubmitUpdateCredentials(string connectionId, string? password, string? enablePassword);
+
+    string SubmitCreateOperationPlan(string connectionId, string proposal, string rationale);
+    string SubmitApproveOperation(string planId, string planHash);
+    string SubmitExecuteApproved(string planId, string planHash);
+
+    string SubmitReadDevice(string target, IReadOnlyList<string> commands, uint timeoutSeconds = 30);
+
+    string SubmitStartWatch();
+    string SubmitStopWatch();
+    string SubmitRunWatch(string watchId);
+    string SubmitCreateWatch(WatchDraft draft);
+    string SubmitUpdateWatch(string watchId, WatchDraft draft);
+    string SubmitSetWatchEnabled(string watchId, bool enabled);
+    string SubmitDeleteWatch(string watchId);
+    IReadOnlyList<WatchItem> LoadWatches();
+
+    IReadOnlyList<AgentTaskSummaryItem> LoadAgentTasks();
+    string SubmitDeleteAgentTask(string taskId);
+    string SubmitDeleteAllAgentTasks();
+    IReadOnlyList<OperationAuditItem> LoadOperationAudit();
+
+    SettingsModel LoadSettings();
+    string SubmitSaveSettings(SettingsModel settings);
+    string SubmitConfigureModel(SettingsModel settings);
+    ModelStatusModel LoadModelStatus();
+    IReadOnlyList<ModelPresetItem> LoadModelPresets();
+    IReadOnlyList<string> LoadDeviceTypes();
+    IReadOnlyList<string> LoadLegacyLocations();
+    string ResolveDispatchMode(string message, IReadOnlyList<string> deviceNames);
+}

@@ -367,10 +367,9 @@ pub(super) async fn execute_approved_operation(
             .and_then(serde_json::Value::as_str)
             .map(str::to_owned)
             .unwrap_or_else(|| {
-                let base = std::env::var_os("HOME")
-                    .map(std::path::PathBuf::from)
-                    .unwrap_or_else(std::env::temp_dir);
-                base.join("Library/Application Support/MikomaiDesktopMac/artifacts")
+                let base = crate::runtime_support::portable_app_data_dir()
+                    .unwrap_or_else(|_| std::env::temp_dir().join("Mikomai"));
+                base.join("artifacts")
                     .join(format!(
                         "{}-{}",
                         id,

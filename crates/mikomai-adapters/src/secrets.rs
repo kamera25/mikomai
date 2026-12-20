@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, Zeroizing};
 const SERVICE: &str = "com.mikomai.native.v1";
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn update(id: &str, password: Option<&str>, enable: Option<&str>) -> Result<(), String> {
     let id = uuid::Uuid::parse_str(id)
         .map_err(|_| "invalid credential reference")?
@@ -26,7 +26,7 @@ pub fn update(id: &str, password: Option<&str>, enable: Option<&str>) -> Result<
     }
     Ok(())
 }
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn load(id: &str) -> Result<Value, String> {
     let id = uuid::Uuid::parse_str(id)
         .map_err(|_| "invalid credential reference")?
@@ -58,11 +58,11 @@ pub fn fingerprint(id: &str) -> Result<String, String> {
     Ok(fingerprint)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn update(_: &str, _: Option<&str>, _: Option<&str>) -> Result<(), String> {
     Err("OS credential provider is not implemented on this platform".into())
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn load(_: &str) -> Result<Value, String> {
     Err("OS credential provider is not implemented on this platform".into())
 }

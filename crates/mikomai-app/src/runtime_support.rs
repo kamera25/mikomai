@@ -3,6 +3,19 @@ use crate::service::shared_service;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+pub(super) fn home_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var_os("USERPROFILE")
+            .or_else(|| std::env::var_os("HOME"))
+            .map(PathBuf::from)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::env::var_os("HOME").map(PathBuf::from)
+    }
+}
+
 pub(super) fn portable_app_data_dir() -> Result<PathBuf, String> {
     if let Some(path) = std::env::var_os("MIKOMAI_DATA_DIR") {
         return Ok(PathBuf::from(path));
@@ -13,10 +26,28 @@ pub(super) fn portable_app_data_dir() -> Result<PathBuf, String> {
             .map(Path::to_path_buf)
             .ok_or_else(|| "operation plan path has no parent directory".to_string());
     }
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .ok_or_else(|| "home directory is unavailable".to_string())?;
-    Ok(home.join("Library/Application Support/MikomaiDesktopMac"))
+    #[cfg(target_os = "windows")]
+    {
+        let base = std::env::var_os("APPDATA")
+            .or_else(|| std::env::var_os("LOCALAPPDATA"))
+            .map(PathBuf::from)
+            .or_else(home_dir)
+            .ok_or_else(|| "app data directory is unavailable".to_string())?;
+        return Ok(base.join("Mikomai"));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let home = home_dir().ok_or_else(|| "home directory is unavailable".to_string())?;
+        return Ok(home.join("Library/Application Support/MikomaiDesktopMac"));
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let base = std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| home_dir().map(|home| home.join(".local/share")))
+            .ok_or_else(|| "data directory is unavailable".to_string())?;
+        Ok(base.join("mikomai"))
+    }
 }
 
 pub(super) fn portable_runtime() -> Result<tokio::runtime::Handle, String> {
@@ -37,10 +68,10 @@ pub(super) fn resolve_portable_graph_path() -> Result<PathBuf, String> {
     }
     #[cfg(not(test))]
     {
-        let home = std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| {
+        let base = portable_app_data_dir().map_err(|_| {
             "graph database path is unavailable; set MIKOMAI_GRAPH_DB_PATH".to_string()
         })?;
-        Ok(home.join("Library/Application Support/MikomaiDesktopMac/surrealdb"))
+        Ok(base.join("surrealdb"))
     }
 }
 
@@ -53,8 +84,8 @@ pub(super) fn rag_ingested_paths() -> std::sync::Arc<Mutex<std::collections::Has
 
 pub(super) fn expand_tilde(path: &Path) -> PathBuf {
     if let Ok(stripped) = path.strip_prefix("~") {
-        if let Some(home) = std::env::var_os("HOME") {
-            return PathBuf::from(home).join(stripped);
+        if let Some(home) = home_dir() {
+            return home.join(stripped);
         }
     }
     path.to_path_buf()

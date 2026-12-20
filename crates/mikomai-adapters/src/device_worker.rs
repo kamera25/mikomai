@@ -197,6 +197,12 @@ pub fn bundled_path() -> Result<PathBuf, String> {
     }
     let executable = std::env::current_exe().map_err(|e| e.to_string())?;
     let parent = executable.parent().ok_or("executable path unavailable")?;
+    #[cfg(target_os = "windows")]
+    let candidates = [
+        parent.join("mikomai-device-worker-windows-x64.exe"),
+        parent.join("resources/mikomai-device-worker-windows-x64.exe"),
+    ];
+    #[cfg(not(target_os = "windows"))]
     let candidates = [
         parent.join("../Resources/mikomai-device-worker-macos-arm64"),
         parent.join("mikomai-device-worker-macos-arm64"),
@@ -222,7 +228,7 @@ impl WorkerPool {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     #[tokio::test]

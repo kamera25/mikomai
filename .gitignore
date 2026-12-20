@@ -34,4 +34,9 @@ build/
 # Generated build products; checked-in bindings remain source.
 contracts/csharp/bin/
 contracts/csharp/obj/
+mikomai-desktop-win/**/bin/
+mikomai-desktop-win/**/obj/
+mikomai-desktop-win/**/AppPackages/
+mikomai-desktop-win/**/BundleArtifacts/
+!mikomai-desktop-win/Mikomai.Desktop.Win.sln
 workers/device-worker/**/__pycache__/

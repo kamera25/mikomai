@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="Mikomai.Desktop.WinUI.Controls.MarkdownMessageView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel x:Name="BlocksPanel" Spacing="8" />
+</UserControl>

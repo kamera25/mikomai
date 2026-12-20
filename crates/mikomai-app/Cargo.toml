@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2021"
 rust-version.workspace = true
 
+[features]
+default = []
+vulkan = ["mikomai-adapters/vulkan"]
+
 [dependencies]
 mikomai-core = { path = "../../mikomai-core" }
 mikomai-adapters = { path = "../mikomai-adapters" }

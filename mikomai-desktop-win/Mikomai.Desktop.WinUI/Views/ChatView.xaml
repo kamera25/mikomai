@@ -1,0 +1,164 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="Mikomai.Desktop.WinUI.Views.ChatView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:Mikomai.Desktop.WinUI.Controls">
+    <Grid RowSpacing="8" Padding="16,12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <ScrollViewer x:Name="ChatScroll" Grid.Row="0" ViewChanged="OnScrollChanged">
+            <StackPanel Spacing="12" Padding="0,0,8,8">
+                <ItemsControl x:Name="MessagesList">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border
+                                Margin="0,0,0,10"
+                                Padding="12,10"
+                                CornerRadius="8"
+                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderThickness="1"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                <StackPanel Spacing="6">
+                                    <TextBlock
+                                        Text="{Binding Role}"
+                                        FontSize="11"
+                                        FontWeight="SemiBold"
+                                        Opacity="0.65" />
+                                    <controls:MarkdownMessageView Markdown="{Binding Text}" />
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <ItemsControl x:Name="ApprovalsList">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border
+                                Margin="0,4"
+                                Padding="12"
+                                CornerRadius="8"
+                                BorderThickness="1"
+                                BorderBrush="{ThemeResource SystemFillColorCautionBrush}"
+                                Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}">
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="変更承認ゲート (OperationGate)" FontWeight="SemiBold" />
+                                    <TextBlock Text="{Binding Rationale}" TextWrapping="Wrap" />
+                                    <TextBlock Text="{Binding PlanHash}" FontFamily="Cascadia Code, Consolas" FontSize="11" Opacity="0.75" />
+                                    <TextBlock Text="{Binding ArgsSummary}" FontFamily="Cascadia Code, Consolas" FontSize="11" TextWrapping="Wrap" />
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Button
+                                            Content="承認して実行"
+                                            Style="{StaticResource AccentButtonStyle}"
+                                            Tag="{Binding}"
+                                            Click="OnApproveClick"
+                                            AutomationProperties.Name="変更計画を承認して実行" />
+                                        <Button
+                                            Content="却下"
+                                            Tag="{Binding}"
+                                            Click="OnRejectClick"
+                                            AutomationProperties.Name="変更計画を却下" />
+                                        <TextBlock Text="{Binding Status}" VerticalAlignment="Center" Opacity="0.75" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <ItemsControl x:Name="ProgressList">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border
+                                Padding="10,6"
+                                CornerRadius="6"
+                                Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="{Binding Phase}" FontWeight="SemiBold" FontSize="12" />
+                                    <TextBlock Text="{Binding Detail}" FontSize="12" TextWrapping="Wrap" Opacity="0.8" />
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </ScrollViewer>
+
+        <ListView
+            x:Name="SuggestionsList"
+            Grid.Row="1"
+            MaxHeight="120"
+            Visibility="Collapsed"
+            SelectionMode="Single"
+            ItemClick="OnSuggestionClick"
+            IsItemClickEnabled="True"
+            AutomationProperties.Name="機器名補完候補" />
+
+        <Border
+            Grid.Row="2"
+            CornerRadius="8"
+            BorderThickness="1"
+            BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+            Padding="10">
+            <StackPanel Spacing="8">
+                <ItemsControl x:Name="AttachmentsList">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <StackPanel Orientation="Horizontal" Spacing="6" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border CornerRadius="4" Padding="8,4" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <TextBlock Text="{Binding Name}" FontSize="12" VerticalAlignment="Center" />
+                                    <Button Content="×" Padding="4,0" Tag="{Binding Name}" Click="OnRemoveAttachmentClick" AutomationProperties.Name="添付を削除" />
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <TextBox
+                    x:Name="ComposerBox"
+                    PlaceholderText="メッセージを入力（Tabで機器名補完、Ctrl+Enterで送信）"
+                    AcceptsReturn="True"
+                    TextWrapping="Wrap"
+                    MinHeight="64"
+                    MaxHeight="180"
+                    TextChanged="OnComposerTextChanged"
+                    KeyDown="OnComposerKeyDown"
+                    AutomationProperties.Name="チャット入力欄" />
+
+                <Grid>
+                    <Button Click="OnAttachClick" AutomationProperties.Name="画像やファイルを添付">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE723;" FontSize="14" />
+                            <TextBlock Text="添付" />
+                        </StackPanel>
+                    </Button>
+                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                        <Button
+                            x:Name="CancelButton"
+                            Content="停止"
+                            Visibility="Collapsed"
+                            Click="OnCancelClick"
+                            AutomationProperties.Name="タスクを停止" />
+                        <Button
+                            x:Name="SendButton"
+                            Content="送信"
+                            Style="{StaticResource AccentButtonStyle}"
+                            Click="OnSendClick"
+                            AutomationProperties.Name="メッセージを送信" />
+                    </StackPanel>
+                </Grid>
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

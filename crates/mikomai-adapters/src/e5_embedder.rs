@@ -32,7 +32,16 @@ impl FastEmbedE5 {
                 .unwrap_or_else(std::env::temp_dir);
             home.join("Library/Application Support/MikomaiDesktopMac/models/fastembed")
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
+        {
+            let base = std::env::var_os("LOCALAPPDATA")
+                .or_else(|| std::env::var_os("APPDATA"))
+                .or_else(|| std::env::var_os("USERPROFILE"))
+                .map(PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir);
+            base.join("Mikomai/models/fastembed")
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
             std::env::var_os("XDG_CACHE_HOME")
                 .map(PathBuf::from)

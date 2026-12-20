@@ -1,0 +1,322 @@
+namespace Mikomai.Desktop.Core.Models;
+
+public enum WorkspacePage
+{
+    Chat,
+    AgentTasks,
+    Connections,
+    Monitoring,
+    Settings
+}
+
+public enum RightPaneTab
+{
+    Diff,
+    Execution,
+    Logs,
+    Debug
+}
+
+public enum MessageRole
+{
+    User,
+    Assistant
+}
+
+public enum LlmBackendKind
+{
+    LlamaCpp,
+    Apple
+}
+
+public enum ReadinessKind
+{
+    Available,
+    NotLoaded,
+    Unavailable,
+    Unknown
+}
+
+public enum PlanStatusKind
+{
+    Unknown,
+    Pending,
+    Approved,
+    Executing,
+    Executed,
+    Failed,
+    Rejected
+}
+
+public enum ExecutionOutcomeKind
+{
+    Completed,
+    Failed,
+    Cancelled,
+    Unknown
+}
+
+public enum WatchStatusKind
+{
+    Enabled,
+    Disabled
+}
+
+public enum TaskStatusKind
+{
+    Queued,
+    Running,
+    WaitingDevice,
+    AwaitingUser,
+    AwaitingApproval,
+    Completed,
+    Failed,
+    Cancelled,
+    Unknown
+}
+
+public sealed record SessionProgressItem(
+    string Id,
+    string Phase,
+    string NextAction,
+    string Detail);
+
+public sealed record ToolExecutionItem(
+    string Id,
+    string Tool,
+    string Command,
+    string Output,
+    bool Succeeded,
+    bool IsHistorical = false);
+
+public sealed record AttachmentItem(
+    string Name,
+    string MimeType,
+    byte[] Data,
+    string? TextContent = null)
+{
+    public bool IsImage => MimeType.StartsWith("image/", StringComparison.OrdinalIgnoreCase);
+}
+
+public sealed record ChatMessageItem(
+    string Id,
+    MessageRole Role,
+    string Text,
+    string? AgentGoal = null,
+    IReadOnlyList<SessionProgressItem>? AgentProgress = null,
+    IReadOnlyList<string>? Attachments = null,
+    IReadOnlyList<ToolExecutionItem>? ProbeResults = null);
+
+public sealed record SessionItem(
+    string Id,
+    string Title,
+    IReadOnlyList<ChatMessageItem> Messages,
+    double UpdatedAt);
+
+public sealed record SessionStateModel(
+    IReadOnlyList<SessionItem> Sessions,
+    string? ActiveSessionId);
+
+public sealed record ApprovalCardItem(
+    string PlanId,
+    string PlanHash,
+    string ToolId,
+    string? Target,
+    string Rationale,
+    PlanStatusKind Status,
+    string ArgsSummary,
+    string Message);
+
+public sealed record OperationExecutionItem(
+    string PlanId,
+    ExecutionOutcomeKind Outcome,
+    string Output,
+    string Message,
+    string? BeforeConfig,
+    string? AfterConfig,
+    IReadOnlyList<string> DiffLines);
+
+public sealed record ConnectionItem(
+    string Id,
+    string? SourceId,
+    string Name,
+    string Host,
+    string Port,
+    string ConnectionType,
+    string Username,
+    string DeviceType,
+    bool HasPassword,
+    bool HasEnablePassword)
+{
+    public string DisplaySubtitle => string.IsNullOrWhiteSpace(Host)
+        ? ConnectionType
+        : $"{ConnectionType} · {Host}{(string.IsNullOrWhiteSpace(Port) ? "" : $":{Port}")}";
+}
+
+public sealed record WatchRunItem(
+    string RunId,
+    string StartedAt,
+    string CompletedAt,
+    IReadOnlyList<string> Notifications,
+    string? Error);
+
+public sealed record WatchItem(
+    string Id,
+    string Name,
+    WatchStatusKind Status,
+    string Schedule,
+    string Target,
+    string Resource,
+    string ThresholdOperator,
+    double ThresholdValue,
+    string NotificationText,
+    string CreatedAt,
+    string? LastRunAt,
+    string? LastError,
+    IReadOnlyList<WatchRunItem> History)
+{
+    public bool IsEnabled => Status == WatchStatusKind.Enabled;
+}
+
+public sealed record AgentTaskSummaryItem(
+    string TaskId,
+    string StartedAt,
+    string Goal,
+    string LastEventAt,
+    ulong EventCount,
+    string StatusText);
+
+public sealed record OperationAuditItem(
+    string Id,
+    string Timestamp,
+    string ToolId,
+    string? Target,
+    string OperationClass,
+    string Outcome,
+    string DetailsSummary,
+    string IntegrityHash);
+
+public sealed record DebugLogEntry(
+    string Timestamp,
+    string TaskId,
+    ulong Seq,
+    string Kind,
+    string Summary,
+    string RawJson);
+
+public sealed record DiffLineItem(
+    int LineNumber,
+    string Prefix,
+    string Content,
+    DiffLineKind Kind);
+
+public enum DiffLineKind
+{
+    Context,
+    Added,
+    Removed,
+    Header
+}
+
+public sealed record ModelStatusModel(
+    LlmBackendKind Backend,
+    ReadinessKind Readiness,
+    string? ModelPath,
+    string? Reason);
+
+public sealed record ModelPresetItem(
+    string Id,
+    string Name,
+    string Repo,
+    string Filename,
+    string? MmprojFilename);
+
+public sealed record SettingsModel(
+    long HistoryLimit,
+    double Temperature,
+    double RepetitionPenalty,
+    string? DocumentsDirectory,
+    string? KnowledgeDirectory,
+    string? ModelPath,
+    LlmBackendKind LlmBackend,
+    IReadOnlyList<string> RecentIps,
+    long? McpTimeout,
+    string? IpVersion,
+    string? ConsolePort,
+    long? ConsoleBaudRate,
+    bool PreloadKnowledge,
+    bool PreloadAnalysis,
+    bool PreloadRag,
+    bool PreloadPlotter,
+    bool PreloadBuilder,
+    bool PreloadSummarization,
+    long? CacheExpiryMinutes,
+    long NCtx,
+    long MaxGen,
+    long PromptKeepTokens,
+    bool VisionEnabled,
+    bool AutoDryRun,
+    string? MmprojPath)
+{
+    public static SettingsModel Default { get; } = new(
+        HistoryLimit: 20,
+        Temperature: 0.2,
+        RepetitionPenalty: 1.1,
+        DocumentsDirectory: null,
+        KnowledgeDirectory: null,
+        ModelPath: null,
+        LlmBackend: LlmBackendKind.LlamaCpp,
+        RecentIps: Array.Empty<string>(),
+        McpTimeout: 30,
+        IpVersion: "auto",
+        ConsolePort: null,
+        ConsoleBaudRate: 9600,
+        PreloadKnowledge: false,
+        PreloadAnalysis: false,
+        PreloadRag: false,
+        PreloadPlotter: false,
+        PreloadBuilder: false,
+        PreloadSummarization: false,
+        CacheExpiryMinutes: 30,
+        NCtx: 8192,
+        MaxGen: 2048,
+        PromptKeepTokens: 512,
+        VisionEnabled: false,
+        AutoDryRun: false,
+        MmprojPath: null);
+}
+
+public sealed record TaskEventModel(
+    string TaskId,
+    ulong Seq,
+    uint Version,
+    string Kind,
+    string? LifecycleText = null,
+    string? StreamText = null,
+    bool StreamDone = false,
+    int? ResponseStatus = null,
+    string? ResponseText = null,
+    SessionProgressItem? Progress = null,
+    ApprovalCardItem? Approval = null,
+    OperationExecutionItem? Execution = null,
+    DebugLogEntry? Debug = null,
+    string? WatchChangedId = null,
+    IReadOnlyList<string>? WatchNotifications = null);
+
+public sealed record ChatSendRequest(
+    string Message,
+    IReadOnlyList<ChatMessageItem> History,
+    string DocumentsDirectory,
+    string KnowledgeDirectory,
+    IReadOnlyList<AttachmentItem> Attachments,
+    IReadOnlyList<ConnectionItem> Devices,
+    bool UseAgent);
+
+public sealed record WatchDraft(
+    string Name,
+    string Schedule,
+    string Target,
+    string Resource,
+    string Operator,
+    double Threshold,
+    string NotificationMessage);

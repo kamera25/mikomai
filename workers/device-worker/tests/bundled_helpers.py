@@ -2,10 +2,12 @@
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-WORKER = os.environ.get('MIKOMAI_DEVICE_WORKER', str(ROOT / 'target/debug/mikomai-device-worker-macos-arm64'))
+DEFAULT_WORKER = 'mikomai-device-worker-windows-x64.exe' if sys.platform == 'win32' else 'mikomai-device-worker-macos-arm64'
+WORKER = os.environ.get('MIKOMAI_DEVICE_WORKER', str(ROOT / 'target/debug' / DEFAULT_WORKER))
 CONFIG = 'hostname fixture\ninterface GigabitEthernet0/1\n description test\n'
 requests = [
     dict(op='config_validate', config=CONFIG),

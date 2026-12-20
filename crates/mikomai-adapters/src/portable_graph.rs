@@ -233,6 +233,7 @@ impl PortableGraph {
     pub async fn initialize_at(path: &Path) -> Result<Self, String> {
         std::fs::create_dir_all(path)
             .map_err(|e| format!("Failed to create SurrealDB directory: {e}"))?;
+        #[cfg_attr(not(unix), allow(unused_mut, unused_variables))]
         let mut attempt = 0;
         let (db, owner_lease) = loop {
             #[cfg(unix)]
@@ -285,6 +286,7 @@ impl PortableGraph {
             .use_db("network_graph")
             .await
             .map_err(|e| format!("Failed to select SurrealDB namespace: {e}"))?;
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut state = Self { db,remote:None,broker:None,owner_lease,operations_lock:Default::default(),documents_lock:Default::default() };
         state.define_schema().await?;
         // Only the process that owns the RocksDB lock performs crash recovery.
