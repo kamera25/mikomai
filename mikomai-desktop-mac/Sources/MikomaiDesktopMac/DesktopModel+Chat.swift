@@ -63,13 +63,15 @@ extension DesktopModel {
             submissionText = userText
         }
 
-        sessions[index].messages.append(ChatMessage(role: .user, text: userText, attachments: attachedNames))
-        if sessions[index].messages.count == 1 { sessions[index].title = String(userText.prefix(36)) }
-
         let assistantMsg = ChatMessage(role: .assistant, text: "")
         let assistantID = assistantMsg.id
-        sessions[index].messages.append(assistantMsg)
-        sessions[index].updatedAt = Date()
+        withBatchSessionUpdate {
+            sessions[index].messages.append(ChatMessage(role: .user, text: userText, attachments: attachedNames))
+            if sessions[index].messages.count == 1 { sessions[index].title = String(userText.prefix(36)) }
+            sessions[index].messages.append(assistantMsg)
+            sessions[index].updatedAt = Date()
+        }
+        persistSessions()
 
         let documents = (documentsDirectory as NSString).expandingTildeInPath
         let knowledge = (knowledgeDirectory as NSString).expandingTildeInPath
@@ -91,8 +93,10 @@ extension DesktopModel {
         let isAgentRequest = dispatchMode == .agent
         let showsAgentProgress = isAgentRequest && !GreetingPresentation.isGreeting(userText)
         if showsAgentProgress, let messageIndex = sessions[index].messages.firstIndex(where: { $0.id == assistantID }) {
-            sessions[index].messages[messageIndex].agentGoal = userText
-            sessions[index].messages[messageIndex].agentProgress = [AgentProgressEntry(phase: "準備", nextAction: "実行環境を確認して計画を作成", detail: "Agentを起動しています")]
+            withBatchSessionUpdate {
+                sessions[index].messages[messageIndex].agentGoal = userText
+                sessions[index].messages[messageIndex].agentProgress = [AgentProgressEntry(phase: "準備", nextAction: "実行環境を確認して計画を作成", detail: "Agentを起動しています")]
+            }
         }
 
         Task.detached(priority: .userInitiated) {
@@ -104,7 +108,9 @@ extension DesktopModel {
                         guard self.chatResponse.acceptsChunk(for: requestID),
                               let sIdx = self.sessions.firstIndex(where: { $0.id == id }),
                               let mIdx = self.sessions[sIdx].messages.firstIndex(where: { $0.id == assistantID }) else { return }
-                        self.sessions[sIdx].messages[mIdx].agentProgress?.append(AgentProgressEntry(phase: "モデル準備", nextAction: "モデルを読み込んで調査を開始", detail: "ローカルモデルを読み込んでいます"))
+                        self.withBatchSessionUpdate {
+                            self.sessions[sIdx].messages[mIdx].agentProgress?.append(AgentProgressEntry(phase: "モデル準備", nextAction: "モデルを読み込んで調査を開始", detail: "ローカルモデルを読み込んでいます"))
+                        }
                     }
                 }
                 do {
@@ -170,8 +176,11 @@ extension DesktopModel {
                               let plan = NativeOperationPlan(request: request) else { return }
                         if let sIdx = self.sessions.firstIndex(where: { $0.id == id }),
                            let mIdx = self.sessions[sIdx].messages.firstIndex(where: { $0.id == assistantID }) {
-                            self.sessions[sIdx].messages[mIdx].agentGoal = userText
-                            self.sessions[sIdx].messages[mIdx].agentProgress = (self.sessions[sIdx].messages[mIdx].agentProgress ?? []) + [AgentProgressEntry(phase: "承認待ち", nextAction: "変更計画を確認して承認", detail: plan.rationale)]
+                            self.withBatchSessionUpdate {
+                                self.sessions[sIdx].messages[mIdx].agentGoal = userText
+                                self.sessions[sIdx].messages[mIdx].agentProgress = (self.sessions[sIdx].messages[mIdx].agentProgress ?? []) + [AgentProgressEntry(phase: "承認待ち", nextAction: "変更計画を確認して承認", detail: plan.rationale)]
+                            }
+                            self.persistSessions()
                         }
                         self.operationPlan = plan
                         var args = request.args.objectFields
@@ -194,7 +203,9 @@ extension DesktopModel {
                               let sIdx = self.sessions.firstIndex(where: { $0.id == id }),
                               let mIdx = self.sessions[sIdx].messages.firstIndex(where: { $0.id == assistantID }),
                               self.sessions[sIdx].messages[mIdx].agentProgress != nil else { return }
-                        self.sessions[sIdx].messages[mIdx].agentProgress?.append(AgentProgressEntry(phase: progress.phase, nextAction: progress.nextAction, detail: progress.detail))
+                        self.withBatchSessionUpdate {
+                            self.sessions[sIdx].messages[mIdx].agentProgress?.append(AgentProgressEntry(phase: progress.phase, nextAction: progress.nextAction, detail: progress.detail))
+                        }
                     }
                 },
                 onDebug: { json in
@@ -209,8 +220,10 @@ extension DesktopModel {
                         if result.isLocalProbe {
                             if let sIdx = self.sessions.firstIndex(where: { $0.id == id }),
                                let mIdx = self.sessions[sIdx].messages.firstIndex(where: { $0.id == assistantID }) {
-                                self.sessions[sIdx].messages[mIdx].probeResults =
-                                    (self.sessions[sIdx].messages[mIdx].probeResults ?? []) + [result]
+                                self.withBatchSessionUpdate {
+                                    self.sessions[sIdx].messages[mIdx].probeResults =
+                                        (self.sessions[sIdx].messages[mIdx].probeResults ?? []) + [result]
+                                }
                             }
                             self.selectedExecutionMessageID = assistantID
                         } else {
@@ -224,8 +237,10 @@ extension DesktopModel {
                     guard self.chatResponse.acceptsChunk(for: requestID),
                           let sIdx = self.sessions.firstIndex(where: { $0.id == id }),
                           let mIdx = self.sessions[sIdx].messages.firstIndex(where: { $0.id == assistantID }) else { return }
-                    self.sessions[sIdx].messages[mIdx].text += chunk
-                    self.sessions[sIdx].updatedAt = Date()
+                    self.withBatchSessionUpdate {
+                        self.sessions[sIdx].messages[mIdx].text += chunk
+                        self.sessions[sIdx].updatedAt = Date()
+                    }
                 }
             }
             // Use the same FIFO main queue as callback delivery. This both
@@ -255,29 +270,31 @@ extension DesktopModel {
                             displayAnswer += "\n\n" + values.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
                         }
                     }
-                    if self.sessions[sIdx].messages[mIdx].agentProgress != nil {
-                        let phase: String
-                        let nextAction: String
-                        let detail: String
-                        if self.isCancelling {
-                            phase = "停止"; nextAction = "必要に応じて再開"; detail = "生成を停止しました"
-                        } else if finalAnswer.hasPrefix("エラー:") {
-                            phase = "失敗"; nextAction = "エラー内容と接続設定を確認"; detail = displayAnswer
-                        } else if self.pendingAgentTaskIDs[id] != nil || displayAnswer.hasPrefix("### ❓ 確認要求") {
-                            phase = "確認待ち"; nextAction = "確認事項に回答"; detail = "追加の情報が必要です"
-                        } else if displayAnswer.hasPrefix("### ✅ 承認待ち") {
-                            phase = "承認待ち"; nextAction = "変更計画を確認して承認"; detail = "承認後に変更を実行できます"
-                        } else {
-                            phase = "完了"; nextAction = "回答と実行結果を確認"; detail = "調査結果を回答にまとめました"
+                    self.withBatchSessionUpdate {
+                        if self.sessions[sIdx].messages[mIdx].agentProgress != nil {
+                            let phase: String
+                            let nextAction: String
+                            let detail: String
+                            if self.isCancelling {
+                                phase = "停止"; nextAction = "必要に応じて再開"; detail = "生成を停止しました"
+                            } else if finalAnswer.hasPrefix("エラー:") {
+                                phase = "失敗"; nextAction = "エラー内容と接続設定を確認"; detail = displayAnswer
+                            } else if self.pendingAgentTaskIDs[id] != nil || displayAnswer.hasPrefix("### ❓ 確認要求") {
+                                phase = "確認待ち"; nextAction = "確認事項に回答"; detail = "追加の情報が必要です"
+                            } else if displayAnswer.hasPrefix("### ✅ 承認待ち") {
+                                phase = "承認待ち"; nextAction = "変更計画を確認して承認"; detail = "承認後に変更を実行できます"
+                            } else {
+                                phase = "完了"; nextAction = "回答と実行結果を確認"; detail = "調査結果を回答にまとめました"
+                            }
+                            self.sessions[sIdx].messages[mIdx].agentProgress?.append(AgentProgressEntry(phase: phase, nextAction: nextAction, detail: detail))
                         }
-                        self.sessions[sIdx].messages[mIdx].agentProgress?.append(AgentProgressEntry(phase: phase, nextAction: nextAction, detail: detail))
+                        // The FFI result is authoritative. Reporter status and queued
+                        // chunks must never remain in the saved final answer.
+                        self.sessions[sIdx].messages[mIdx].text = self.chatResponse.finalText(
+                            streamed: self.sessions[sIdx].messages[mIdx].text, answer: displayAnswer
+                        )
+                        self.sessions[sIdx].updatedAt = Date()
                     }
-                    // The FFI result is authoritative. Reporter status and queued
-                    // chunks must never remain in the saved final answer.
-                    self.sessions[sIdx].messages[mIdx].text = self.chatResponse.finalText(
-                        streamed: self.sessions[sIdx].messages[mIdx].text, answer: displayAnswer
-                    )
-                    self.sessions[sIdx].updatedAt = Date()
                     self.persistSessions()
                 }
             }

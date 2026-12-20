@@ -12,8 +12,8 @@ import UniformTypeIdentifiers
 final class DesktopModel: ObservableObject {
     @Published var debugRecords: [CoreDebugRecord] = []
     @Published var workspace: Workspace = .chat
-    @Published var sessions: [ChatSession] = [] { didSet { persistSessions() } }
-    @Published var activeSessionID: UUID? { didSet { persistActiveSession() } }
+    @Published var sessions: [ChatSession] = [] { didSet { if !suppressAutoPersistSessions { persistSessions() } } }
+    @Published var activeSessionID: UUID? { didSet { if !suppressAutoPersistSessions { persistActiveSession() } } }
     @Published var draft = ""
     @Published var pendingAttachments: [PendingAttachment] = []
     @Published var attachmentError = ""
@@ -47,6 +47,11 @@ final class DesktopModel: ObservableObject {
     @Published var agentTasks: [NativeAgentTask] = []
     @Published var agentTaskError = ""
     var agentTaskRevision: UInt64 = 0
+    var agentHistoryRequestID: UInt64 = 0
+    var watchRefreshRevision: UInt64 = 0
+    var suppressAutoPersistSessions = false
+    private var sessionsSaveTask: Task<Void, Never>?
+    private var pendingSessionsRecord: SessionStateRecord?
     @Published var selectedTaskHistory: [AgentTaskHistoryItem] = []
     @Published var chatQueue = ChatSubmissionQueue()
     @Published var selectedExecutionMessageID: UUID?
@@ -142,22 +147,50 @@ final class DesktopModel: ObservableObject {
     var activeSession: ChatSession? { sessions.first(where: { $0.id == activeSessionID }) }
 
     func createSession() {
-        var state = ChatSessionState(sessions: sessions, activeSessionID: activeSessionID)
-        _ = state.create()
-        sessions = state.sessions
-        activeSessionID = state.activeSessionID
+        let newSession = ChatSession(title: "新しい会話")
+        withBatchSessionUpdate {
+            sessions.insert(newSession, at: 0)
+            activeSessionID = newSession.id
+        }
+        persistSessions()
         workspace = .chat
     }
 
     func refreshAgentTasks() {
-        do { agentTasks = try NativeAgentTasks.list(); agentTaskError = "" }
-        catch { agentTaskError = NativeModel.errorMessage(error); return }
-        if let selectedID = selectedAgentTaskID {
-            if let selected = agentTasks.first(where: { $0.id == selectedID }) {
-                loadAgentTaskHistory(selected)
-            } else {
-                selectedAgentTaskID = nil
-                selectedTaskHistory = []
+        let revision = agentTaskRevision
+        let selectedID = selectedAgentTaskID
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let tasks: [NativeAgentTask]
+            do { tasks = try NativeAgentTasks.list() }
+            catch {
+                let message = NativeModel.errorMessage(error)
+                await MainActor.run {
+                    guard let self, self.agentTaskRevision == revision else { return }
+                    self.agentTaskError = message
+                }
+                return
+            }
+            let targetID: String? = selectedID.flatMap { id in tasks.contains(where: { $0.id == id }) ? id : nil }
+            var historyItems: [AgentTaskHistoryItem] = []
+            var historyError: String? = nil
+            if let targetID {
+                do { historyItems = AgentTaskHistoryPresentation.items(from: try NativeAgentTasks.history(targetID)) }
+                catch { historyError = NativeModel.errorMessage(error) }
+            }
+            await MainActor.run {
+                guard let self, self.agentTaskRevision == revision else { return }
+                self.agentTasks = tasks
+                self.agentTaskError = ""
+                guard let currentSelectedID = self.selectedAgentTaskID else { return }
+                if !tasks.contains(where: { $0.id == currentSelectedID }) {
+                    self.selectedAgentTaskID = nil
+                    self.selectedTaskHistory = []
+                } else if currentSelectedID == targetID {
+                    self.selectedTaskHistory = historyError == nil ? historyItems : []
+                    if let historyError { self.agentTaskError = historyError }
+                } else if let selected = tasks.first(where: { $0.id == currentSelectedID }) {
+                    self.loadAgentTaskHistory(selected)
+                }
             }
         }
     }
@@ -191,12 +224,32 @@ final class DesktopModel: ObservableObject {
 
     func loadAgentTaskHistory(_ task: NativeAgentTask) {
         selectedAgentTaskID = task.id
-        do {
-            selectedTaskHistory = AgentTaskHistoryPresentation.items(from: try NativeAgentTasks.history(task.id))
-            agentTaskError = ""
-        } catch {
-            selectedTaskHistory = []
-            agentTaskError = NativeModel.errorMessage(error)
+        agentHistoryRequestID &+= 1
+        let requestID = agentHistoryRequestID
+        let revision = agentTaskRevision
+        let taskID = task.id
+        Task.detached(priority: .userInitiated) { [weak self] in
+            do {
+                let items = AgentTaskHistoryPresentation.items(from: try NativeAgentTasks.history(taskID))
+                await MainActor.run {
+                    guard let self,
+                          self.agentTaskRevision == revision,
+                          self.agentHistoryRequestID == requestID,
+                          self.selectedAgentTaskID == taskID else { return }
+                    self.selectedTaskHistory = items
+                    self.agentTaskError = ""
+                }
+            } catch {
+                let message = NativeModel.errorMessage(error)
+                await MainActor.run {
+                    guard let self,
+                          self.agentTaskRevision == revision,
+                          self.agentHistoryRequestID == requestID,
+                          self.selectedAgentTaskID == taskID else { return }
+                    self.selectedTaskHistory = []
+                    self.agentTaskError = message
+                }
+            }
         }
     }
 
@@ -221,10 +274,10 @@ final class DesktopModel: ObservableObject {
     }
 
     func select(_ id: UUID) {
-        var state = ChatSessionState(sessions: sessions, activeSessionID: activeSessionID)
-        state.select(id)
-        guard state.activeSessionID == id else { return }
-        activeSessionID = state.activeSessionID
+        guard sessions.contains(where: { $0.id == id }) else { return }
+        if activeSessionID != id {
+            activeSessionID = id
+        }
         workspace = .chat
     }
 
@@ -232,16 +285,26 @@ final class DesktopModel: ObservableObject {
         chatQueue.remove(sessionID: id)
         pendingAgentTaskIDs.removeValue(forKey: id)
         pendingSavedAgentTaskIDs.removeValue(forKey: id)
-        var state = ChatSessionState(sessions: sessions, activeSessionID: activeSessionID)
-        state.delete(id)
-        sessions = state.sessions
-        activeSessionID = state.activeSessionID
+        withBatchSessionUpdate {
+            sessions.removeAll { $0.id == id }
+            if activeSessionID == nil || !sessions.contains(where: { $0.id == activeSessionID }) {
+                activeSessionID = sessions.first?.id
+            }
+            if sessions.isEmpty {
+                let fallback = ChatSession(title: "新しい会話")
+                sessions = [fallback]
+                activeSessionID = fallback.id
+            }
+        }
+        persistSessions()
     }
 
     func renameSession(_ id: UUID, title: String) {
-        var state = ChatSessionState(sessions: sessions, activeSessionID: activeSessionID)
-        state.rename(id, to: title)
-        sessions = state.sessions
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let index = sessions.firstIndex(where: { $0.id == id }),
+              sessions[index].title != trimmed else { return }
+        sessions[index].title = trimmed
     }
 
     var availableCompletionHosts: [HostSuggestion] {
@@ -253,11 +316,49 @@ final class DesktopModel: ObservableObject {
     // MARK: - Persistence
 
 
+    func withBatchSessionUpdate(_ body: () -> Void) {
+        let previous = suppressAutoPersistSessions
+        suppressAutoPersistSessions = true
+        defer { suppressAutoPersistSessions = previous }
+        body()
+    }
+
     func persistSessions() {
         guard !isRestoringPersistence && persistenceAvailable else { return }
+        pendingSessionsRecord = NativeSessions.makeRecord(sessions: sessions, activeSessionID: activeSessionID)
+        guard sessionsSaveTask == nil else { return }
+        sessionsSaveTask = Task.detached(priority: .utility) { [weak self] in
+            while let self {
+                let record = await MainActor.run { () -> SessionStateRecord? in
+                    guard let next = self.pendingSessionsRecord else {
+                        self.sessionsSaveTask = nil
+                        return nil
+                    }
+                    self.pendingSessionsRecord = nil
+                    return next
+                }
+                guard let record else { return }
+                do {
+                    try NativeSessions.save(record: record)
+                } catch {
+                    let message = error.localizedDescription
+                    await MainActor.run {
+                        self.persistenceError = "会話を保存できませんでした: \(message)"
+                    }
+                }
+            }
+        }
+    }
+
+    func flushSessionsSynchronously() {
+        guard !isRestoringPersistence && persistenceAvailable else { return }
+        let record = pendingSessionsRecord ?? NativeSessions.makeRecord(sessions: sessions, activeSessionID: activeSessionID)
+        pendingSessionsRecord = nil
         do {
-            try NativeSessions.save(ChatSessionState(sessions: sessions, activeSessionID: activeSessionID))
-        } catch { persistenceError = "会話を保存できませんでした: \(error.localizedDescription)" }
+            try NativeSessions.save(record: record)
+        } catch {
+            persistenceError = "会話を保存できませんでした: \(error.localizedDescription)"
+        }
     }
     func persistActiveSession() { persistSessions() }
     func persistConnections() {

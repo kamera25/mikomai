@@ -43,9 +43,12 @@ struct AccessiblePicker<Value: Hashable>: View {
             }
             if let index = options.firstIndex(where: { $0.0 == selection }) { control.selectItem(at: index) }
             else { control.select(nil) }
+            let wasEnabled = control.isEnabled
             control.isEnabled = isEnabled
             control.setAccessibilityLabel(title)
-            KeyboardNavigation.schedule(in: control.window)
+            if wasEnabled != isEnabled {
+                KeyboardNavigation.schedule(in: control.window)
+            }
         }
         @MainActor
         final class Coordinator: NSObject {
@@ -158,9 +161,12 @@ struct AccessibleSlider: NSViewRepresentable {
         control.maxValue = range.upperBound
         control.doubleValue = value
         control.step = step
+        let wasEnabled = control.isEnabled
         control.isEnabled = isEnabled
         control.setAccessibilityLabel(title)
-        KeyboardNavigation.schedule(in: control.window)
+        if wasEnabled != isEnabled {
+            KeyboardNavigation.schedule(in: control.window)
+        }
     }
     @MainActor
     final class Coordinator: NSObject {

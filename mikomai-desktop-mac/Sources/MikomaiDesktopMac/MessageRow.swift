@@ -8,8 +8,8 @@ struct MessageRow: View {
     var onShowTraceResults: () -> Void = {}
     @State private var showsCopyConfirmation = false
     @State private var copyFeedbackGeneration = 0
-    private var readableConversation: String {
-        ChatMarkdownParser.parse(message.conversationText).compactMap { block -> String? in
+    private func readableConversation(from blocks: [ChatMarkdownBlock]) -> String {
+        blocks.compactMap { block -> String? in
             switch block.kind {
             case let .heading(_, content), let .paragraph(content), let .bullet(content), let .quote(content):
                 if let attributed = try? AttributedString(markdown: content, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
@@ -24,6 +24,10 @@ struct MessageRow: View {
         }.joined(separator: "\n")
     }
     var body: some View {
+        let conversationText = message.conversationText
+        let markdownBlocks: [ChatMarkdownBlock] = (message.role == .assistant && !conversationText.isEmpty)
+            ? ChatMarkdownParser.parse(conversationText)
+            : []
         VStack(alignment: message.role == .user ? .trailing : .leading, spacing: 6) {
             Group {
                 if message.role == .user {
@@ -47,10 +51,10 @@ struct MessageRow: View {
                     if !message.hasProbeResults, let entries = message.agentProgress, !entries.isEmpty {
                         AgentProgressView(goal: message.agentGoal ?? "", entries: entries, isRunning: isRunning)
                     }
-                    if !message.conversationText.isEmpty {
-                        MarkdownMessage(text: message.conversationText, onSelectConfig: onSelectConfig)
+                    if !conversationText.isEmpty {
+                        MarkdownMessage(blocks: markdownBlocks, onSelectConfig: onSelectConfig)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .keyboardReadable("AIの発言", text: readableConversation, preservesChildren: true)
+                            .keyboardReadable("AIの発言", text: readableConversation(from: markdownBlocks), preservesChildren: true)
                     }
                     if message.hasProbeResults {
                         VStack(alignment: .leading, spacing: 6) {

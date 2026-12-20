@@ -45,28 +45,30 @@ struct AgentTaskHistoryList: View {
             Text("エージェント履歴はありません")
                 .font(.system(size: 14)).foregroundStyle(.secondary).padding(8)
         } else {
-            ForEach(AgentTaskHistoryPresentation.taskDateGroups(tasks)) { group in
-                VStack(alignment: .leading, spacing: 2) {
-                    historyDayDivider(group.date.map { AgentTaskHistoryPresentation.dateLabel($0) } ?? "日時不明")
-                    ForEach(group.tasks) { task in
-                        HStack(spacing: 0) {
-                            HistorySelectionRow("\(task.goal)、\(AgentTaskHistoryIcon(status: task.status).accessibilityLabel)、\(task.eventCount)件", isSelected: task.id == selectedTaskID, action: {
-                                selectedTaskID = task.id
-                                onSelect(task)
-                            }) {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(task.goal).font(.system(size: 14, weight: .medium)).lineLimit(2)
-                                    HStack(spacing: 8) {
-                                        AgentTaskStatusLabel(status: task.status, updatedAt: task.lastEventAt, showsUnknownTime: true)
-                                        Text("\(task.eventCount)件")
-                                            .font(.system(size: 12)).foregroundStyle(.secondary)
+            LazyVStack(alignment: .leading, spacing: 2) {
+                ForEach(AgentTaskHistoryPresentation.taskDateGroups(tasks)) { group in
+                    VStack(alignment: .leading, spacing: 2) {
+                        historyDayDivider(group.date.map { AgentTaskHistoryPresentation.dateLabel($0) } ?? "日時不明")
+                        ForEach(group.tasks) { task in
+                            HStack(spacing: 0) {
+                                HistorySelectionRow("\(task.goal)、\(AgentTaskHistoryIcon(status: task.status).accessibilityLabel)、\(task.eventCount)件", isSelected: task.id == selectedTaskID, action: {
+                                    selectedTaskID = task.id
+                                    onSelect(task)
+                                }) {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(task.goal).font(.system(size: 14, weight: .medium)).lineLimit(2)
+                                        HStack(spacing: 8) {
+                                            AgentTaskStatusLabel(status: task.status, updatedAt: task.lastEventAt, showsUnknownTime: true)
+                                            Text("\(task.eventCount)件")
+                                                .font(.system(size: 12)).foregroundStyle(.secondary)
+                                        }
                                     }
                                 }
-                            }
-                            .contextMenu {
-                                if let onDelete {
-                                    Button("削除", role: .destructive) {
-                                        onDelete(task)
+                                .contextMenu {
+                                    if let onDelete {
+                                        Button("削除", role: .destructive) {
+                                            onDelete(task)
+                                        }
                                     }
                                 }
                             }

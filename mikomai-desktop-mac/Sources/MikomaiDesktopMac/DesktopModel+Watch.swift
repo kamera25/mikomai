@@ -45,8 +45,23 @@ extension DesktopModel {
     }
 
     func refreshWatches() {
-        do { watches = try NativeWatches.load() }
-        catch { watchStatus = error.localizedDescription }
+        watchRefreshRevision &+= 1
+        let revision = watchRefreshRevision
+        Task.detached(priority: .userInitiated) { [weak self] in
+            do {
+                let loaded = try NativeWatches.load()
+                await MainActor.run {
+                    guard let self, self.watchRefreshRevision == revision else { return }
+                    self.watches = loaded
+                }
+            } catch {
+                let message = error.localizedDescription
+                await MainActor.run {
+                    guard let self, self.watchRefreshRevision == revision else { return }
+                    self.watchStatus = message
+                }
+            }
+        }
     }
 
     func createCPUWatch() {

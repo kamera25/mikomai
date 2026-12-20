@@ -23,8 +23,10 @@ enum KeyboardNavigation {
 
     private static func controls(in window: NSWindow) -> [NSView] {
         guard let content = window.contentView else { return [] }
-        func collect(_ view: NSView) -> [NSView] {
-            guard !view.isHiddenOrHasHiddenAncestor else { return [] }
+        var result: [NSView] = []
+        result.reserveCapacity(64)
+        func collect(_ view: NSView) {
+            guard !view.isHiddenOrHasHiddenAncestor else { return }
             let eligible: Bool
             switch view {
             case let content as ReadableContentView: eligible = content.isEnabled
@@ -36,9 +38,11 @@ enum KeyboardNavigation {
             case is NSTableView: eligible = true
             default: eligible = false
             }
-            return (eligible ? [view] : []) + view.subviews.flatMap(collect)
+            if eligible { result.append(view) }
+            for subview in view.subviews { collect(subview) }
         }
-        return collect(content.superview ?? content)
+        collect(content.superview ?? content)
+        return result
     }
 
     static func rebuild(in window: NSWindow) {

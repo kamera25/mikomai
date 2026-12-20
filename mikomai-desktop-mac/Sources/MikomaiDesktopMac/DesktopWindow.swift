@@ -103,8 +103,10 @@ private struct ToolbarHeaderSizing: NSViewRepresentable {
                 if width > 0 && abs(rightPaneWidth - width) > 0.5 { rightPaneWidth = width }
             }
         }
-        DispatchQueue.main.async {
-            if let window = nsView.window { nsView.onResize?(window) }
+        if showsRightPane {
+            DispatchQueue.main.async {
+                if let window = nsView.window { nsView.onResize?(window) }
+            }
         }
     }
 
@@ -275,7 +277,10 @@ struct DesktopWindow: View {
             }
         }
         .onAppear { model.startWatchService() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in model.stopWatchService() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+            model.flushSessionsSynchronously()
+            model.stopWatchService()
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResizeNotification)) { notif in
             if let w = notif.object as? NSWindow, window == nil || w == window {
                 if window == nil { window = w }
@@ -389,7 +394,7 @@ struct DesktopWindow: View {
             .padding(.horizontal, 14).padding(.vertical, 12)
             Divider()
             ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
+                LazyVStack(alignment: .leading, spacing: 2) {
                     if model.workspace == .agentHistory {
                         AgentTaskHistoryList(
                             tasks: model.agentTasks,
@@ -772,7 +777,7 @@ struct DesktopWindow: View {
             GeometryReader { geometry in
                 ScrollViewReader { proxy in
                     ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
+                    LazyVStack(alignment: .leading, spacing: 18) {
                         if model.activeSession?.messages.isEmpty ?? true { emptyState }
                         if let session = model.activeSession {
                             ForEach(session.messages) { message in
@@ -881,10 +886,14 @@ struct DesktopWindow: View {
         .transition(.opacity)
     }
 
+    private static let cachedAppIcon: NSImage? = {
+        guard let iconURL = Bundle.module.url(forResource: "AppIcon", withExtension: "icns") else { return nil }
+        return NSImage(contentsOf: iconURL)
+    }()
+
     private var emptyState: some View {
         VStack(spacing: 24) {
-            if let iconURL = Bundle.module.url(forResource: "AppIcon", withExtension: "icns"),
-               let icon = NSImage(contentsOf: iconURL) {
+            if let icon = Self.cachedAppIcon {
                 Image(nsImage: icon)
                     .resizable()
                     .scaledToFit()

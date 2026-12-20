@@ -8,6 +8,8 @@ struct SettingsWorkspace: View {
     @ObservedObject var model: DesktopModel
     @State private var selectedCategory = 0
     @State private var availablePorts: [String] = []
+    @State private var presetModelExists: [String: Bool] = [:]
+    @State private var currentModelExists = false
 
     private let categories: [(title: String, icon: String, color: Color)] = [
         ("チャット・通信", "bubble.left.and.bubble.right.fill", .blue),
@@ -84,7 +86,49 @@ struct SettingsWorkspace: View {
 
         .accessibleButtonHoverHighlight(cornerRadius: 6)
         .onAppear {
-            availablePorts = SerialPortDetector.listPorts()
+            refreshAvailablePorts()
+            refreshModelExistence()
+        }
+        .onChange(of: model.repoPath) { _ in refreshCurrentModelExistence() }
+        .onChange(of: model.modelFilename) { _ in refreshCurrentModelExistence() }
+        .onChange(of: model.isDownloadingModel) { downloading in
+            if !downloading { refreshModelExistence() }
+        }
+    }
+
+    private func refreshAvailablePorts() {
+        Task.detached(priority: .userInitiated) {
+            let ports = SerialPortDetector.listPorts()
+            await MainActor.run { availablePorts = ports }
+        }
+    }
+
+    private func refreshModelExistence() {
+        let presets = PRESET_MODELS.map { ($0.id, $0.repo, $0.filename) }
+        let repo = model.repoPath
+        let filename = model.modelFilename
+        Task.detached(priority: .userInitiated) {
+            var map: [String: Bool] = [:]
+            for (id, presetRepo, presetFile) in presets {
+                map[id] = HuggingFaceHub.modelExists(repo: presetRepo, filename: presetFile)
+            }
+            let current = HuggingFaceHub.modelExists(repo: repo, filename: filename)
+            await MainActor.run {
+                presetModelExists = map
+                currentModelExists = current
+            }
+        }
+    }
+
+    private func refreshCurrentModelExistence() {
+        let repo = model.repoPath
+        let filename = model.modelFilename
+        Task.detached(priority: .userInitiated) {
+            let exists = HuggingFaceHub.modelExists(repo: repo, filename: filename)
+            await MainActor.run {
+                guard model.repoPath == repo, model.modelFilename == filename else { return }
+                currentModelExists = exists
+            }
         }
     }
 
@@ -234,7 +278,7 @@ struct SettingsWorkspace: View {
                 Text("モデルプリセット").font(.system(size: 14, weight: .medium))
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(PRESET_MODELS) { preset in
-                        let exists = HuggingFaceHub.modelExists(repo: preset.repo, filename: preset.filename)
+                        let exists = presetModelExists[preset.id] ?? false
                         modelSelectionRow(preset.id, title: "\(preset.name) \(exists ? "(✓ DL済)" : "(未DL)")")
                     }
                     if model.supportsAppleModelOS {
@@ -284,7 +328,7 @@ struct SettingsWorkspace: View {
                 }
 
                 // Presence check
-                let exists = HuggingFaceHub.modelExists(repo: model.repoPath, filename: model.modelFilename)
+                let exists = currentModelExists
                 let canDownload = HuggingFaceDownloadPolicy.downloadURL(repo: model.repoPath, filename: model.modelFilename) != nil
                 HStack(spacing: 6) {
                     Circle().fill(exists ? Color.green : Color.secondary).frame(width: 8, height: 8)

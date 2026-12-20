@@ -10,12 +10,15 @@ private struct ReadableContentTarget: NSViewRepresentable {
 
     func makeNSView(context: Context) -> ReadableContentView { ReadableContentView() }
     func updateNSView(_ view: ReadableContentView, context: Context) {
+        let wasEnabled = view.isEnabled
         view.isEnabled = isEnabled
         view.setAccessibilityElement(true)
         view.setAccessibilityRole(.staticText)
         view.setAccessibilityLabel("\(title): \(text.isEmpty ? "未設定" : text)")
         view.setAccessibilityValue(text.isEmpty ? "未設定" : text)
-        KeyboardNavigation.schedule(in: view.window)
+        if wasEnabled != isEnabled {
+            KeyboardNavigation.schedule(in: view.window)
+        }
     }
 }
 

@@ -61,15 +61,13 @@ pub(super) fn read_agent_audit(task_id: uuid::Uuid) -> Result<Option<PersistedAg
 fn agent_records(
     service: &crate::MikomaiService,
 ) -> Result<serde_json::Map<String, serde_json::Value>, String> {
-    let value = service
+    let mut value = service
         .load_document("tasks")?
         .unwrap_or(serde_json::json!({}));
-    let tasks = value.as_object().ok_or("invalid tasks schema")?;
-    match tasks.get("agent") {
-        Some(records) => records
-            .as_object()
-            .cloned()
-            .ok_or_else(|| "invalid agent audit schema".into()),
+    let tasks = value.as_object_mut().ok_or("invalid tasks schema")?;
+    match tasks.remove("agent") {
+        Some(serde_json::Value::Object(records)) => Ok(records),
+        Some(_) => Err("invalid agent audit schema".into()),
         None => Ok(Default::default()),
     }
 }
@@ -77,9 +75,9 @@ fn read_agent_audit_for(
     service: &crate::MikomaiService,
     task_id: uuid::Uuid,
 ) -> Result<Option<PersistedAgentAudit>, String> {
-    agent_records(service)?
-        .get(&task_id.to_string())
-        .cloned()
+    let mut records = agent_records(service)?;
+    records
+        .remove(&task_id.to_string())
         .map(serde_json::from_value)
         .transpose()
         .map_err(|e| e.to_string())

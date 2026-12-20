@@ -50,6 +50,7 @@ struct AccessibleButton<Label: View>: NSViewRepresentable {
 
     func updateNSView(_ button: KeyboardActionButton, context: Context) {
         context.coordinator.action = action
+        let wasEnabled = button.isEnabled
         button.isEnabled = isEnabled
         button.appearanceKind = appearance
         button.showsHoverHighlight = hoverHighlight
@@ -81,9 +82,11 @@ struct AccessibleButton<Label: View>: NSViewRepresentable {
             button.labelView = hosting
             button.addSubview(hosting)
         }
-        button.invalidateIntrinsicContentSize()
+        button.invalidateLabelSize()
         button.needsLayout = true
-        KeyboardNavigation.schedule(in: button.window)
+        if wasEnabled != isEnabled {
+            KeyboardNavigation.schedule(in: button.window)
+        }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: KeyboardActionButton, context: Context) -> CGSize? {
@@ -164,6 +167,11 @@ final class ButtonLabelHostingView: NSHostingView<AnyView> {
 final class KeyboardActionButton: NSButton {
     var onRename: (() -> Void)?
     var labelView: ButtonLabelHostingView?
+    private var cachedLabelSize: NSSize?
+    func invalidateLabelSize() {
+        cachedLabelSize = nil
+        invalidateIntrinsicContentSize()
+    }
     var showsHoverHighlight = false {
         didSet {
             if showsHoverHighlight != oldValue {
@@ -262,7 +270,13 @@ final class KeyboardActionButton: NSButton {
     override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
     override func accessibilityChildren() -> [Any]? { [] }
     override var intrinsicContentSize: NSSize {
-        let size = labelView?.fittingSize ?? NSSize(width: 24, height: 24)
+        let size: NSSize
+        if let cached = cachedLabelSize {
+            size = cached
+        } else {
+            size = labelView?.fittingSize ?? NSSize(width: 24, height: 24)
+            cachedLabelSize = size
+        }
         let inset: CGFloat = appearanceKind == .plain ? 0 : 16
         return NSSize(width: max(24, size.width + inset), height: max(24, size.height + (inset == 0 ? 0 : 8)))
     }

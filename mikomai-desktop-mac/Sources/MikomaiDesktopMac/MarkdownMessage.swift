@@ -5,9 +5,18 @@ import MikomaiDesktopCore
 // MARK: - Markdown Message View
 
 struct MarkdownMessage: View {
-    let text: String
+    let blocks: [ChatMarkdownBlock]
     var onSelectConfig: (String) -> Void = { _ in }
-    private var blocks: [ChatMarkdownBlock] { ChatMarkdownParser.parse(text) }
+
+    init(text: String, onSelectConfig: @escaping (String) -> Void = { _ in }) {
+        self.blocks = ChatMarkdownParser.parse(text)
+        self.onSelectConfig = onSelectConfig
+    }
+
+    init(blocks: [ChatMarkdownBlock], onSelectConfig: @escaping (String) -> Void = { _ in }) {
+        self.blocks = blocks
+        self.onSelectConfig = onSelectConfig
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {

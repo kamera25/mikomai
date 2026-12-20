@@ -9,17 +9,7 @@ private func sessionUUID(_ value: String) throws -> UUID {
 }
 extension ChatSessionState {
     var nativeRecord: SessionStateRecord {
-        SessionStateRecord(sessions: sessions.map { session in
-            SessionRecord(id: session.id.uuidString, title: session.title, messages: session.messages.map { message in
-                SessionMessageRecord(id: message.id.uuidString, role: message.role == .user ? .user : .assistant,
-                    text: message.text, agentGoal: message.agentGoal, agentProgress: message.agentProgress?.map {
-                        SessionProgressRecord(id: $0.id.uuidString, phase: $0.phase, nextAction: $0.nextAction, detail: $0.detail)
-                    }, attachments: message.attachments, probeResults: message.probeResults?.map {
-                        SessionToolRecord(id: $0.id.uuidString, tool: $0.tool, output: $0.output, succeeded: $0.succeeded,
-                            command: $0.command, sessionId: $0.sessionID?.uuidString, messageId: $0.messageID?.uuidString, isHistorical: $0.isHistorical)
-                    })
-            }, updatedAt: session.updatedAt.timeIntervalSinceReferenceDate)
-        }, activeSessionId: activeSessionID?.uuidString)
+        NativeSessions.makeRecord(sessions: sessions, activeSessionID: activeSessionID)
     }
     init(record: SessionStateRecord) throws {
         sessions = try record.sessions.map { session in
@@ -54,7 +44,26 @@ public enum NativeSessions {
         return try record.map { try ChatSessionState(record: $0) }
     }
     public static func save(_ state: ChatSessionState) throws {
-        let taskId = try desktopService.submit(command: .saveSessions(state: state.nativeRecord))
+        try save(record: state.nativeRecord)
+    }
+    public static func save(sessions: [ChatSession], activeSessionID: UUID?) throws {
+        try save(record: makeRecord(sessions: sessions, activeSessionID: activeSessionID))
+    }
+    public static func makeRecord(sessions: [ChatSession], activeSessionID: UUID?) -> SessionStateRecord {
+        SessionStateRecord(sessions: sessions.map { session in
+            SessionRecord(id: session.id.uuidString, title: session.title, messages: session.messages.map { message in
+                SessionMessageRecord(id: message.id.uuidString, role: message.role == .user ? .user : .assistant,
+                    text: message.text, agentGoal: message.agentGoal, agentProgress: message.agentProgress?.map {
+                        SessionProgressRecord(id: $0.id.uuidString, phase: $0.phase, nextAction: $0.nextAction, detail: $0.detail)
+                    }, attachments: message.attachments, probeResults: message.probeResults?.map {
+                        SessionToolRecord(id: $0.id.uuidString, tool: $0.tool, output: $0.output, succeeded: $0.succeeded,
+                            command: $0.command, sessionId: $0.sessionID?.uuidString, messageId: $0.messageID?.uuidString, isHistorical: $0.isHistorical)
+                    })
+            }, updatedAt: session.updatedAt.timeIntervalSinceReferenceDate)
+        }, activeSessionId: activeSessionID?.uuidString)
+    }
+    public static func save(record: SessionStateRecord) throws {
+        let taskId = try desktopService.submit(command: .saveSessions(state: record))
         try NativeTaskCompletion.waitForStore(taskId: taskId)
     }
 }
