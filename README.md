@@ -121,7 +121,7 @@ flowchart TD
 ## クイックスタート
 
 ### 1. 開発環境の準備
-- **Rust**: 1.99.0 (stable、`rust-toolchain.toml` で固定)
+- **Rust**: 1.100.1 (stable、`rust-toolchain.toml` で固定)
 - **macOS SDK & Swift Toolchain**: Xcode または Command Line Tools
 - **Node.js**: npm (CLI 呼び出し用ラッパー)
 

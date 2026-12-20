@@ -23,10 +23,11 @@ pub fn socket_path(database: &Path) -> Result<PathBuf, String> {
         return Err("canonical store socket directory has unsafe ownership/permissions".into());
     }
     let database = database.canonicalize().map_err(|e| e.to_string())?;
-    Ok(root.join(format!(
-        "{:x}.sock",
-        Sha256::digest(database.as_os_str().as_encoded_bytes())
-    )))
+    let hash: String = Sha256::digest(database.as_os_str().as_encoded_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    Ok(root.join(format!("{hash}.sock")))
 }
 async fn read_frame(stream: &mut tokio::net::UnixStream) -> Result<Value, String> {
     let count = stream

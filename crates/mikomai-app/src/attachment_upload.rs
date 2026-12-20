@@ -93,7 +93,10 @@ pub(super) fn prepare(
             .map_err(|e| format!("添付保存に失敗しました: {e}"))?;
         file.sync_all()
             .map_err(|e| format!("添付保存に失敗しました: {e}"))?;
-        let digest = format!("{:x}", Sha256::digest(&bytes));
+        let digest: String = Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
         let args = serde_json::json!({"local_path":path, "remote_path":name, "port":port, "mode":"octet", "attachment_sha256":digest, "attachment_bytes":bytes.len()});
         debug_trace::emit(
             "attachment_transfer",
@@ -131,7 +134,11 @@ pub(super) fn read_verified(path: &str, expected: &str) -> Result<Vec<u8>, Strin
     file.take(16 * 1024 * 1024 + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
-    if bytes.len() > 16 * 1024 * 1024 || format!("{:x}", Sha256::digest(&bytes)) != expected {
+    let actual: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    if bytes.len() > 16 * 1024 * 1024 || actual != expected {
         return Err(
             "承認計画の作成後に添付ファイルが変わりました。計画を作り直してください。".into(),
         );

@@ -1903,7 +1903,11 @@ fn async_upload_worker(ftp: bool) {
     .unwrap();
     let snapshot =
         CString::new(r#"{"id":"loopback","host":"127.0.0.1","username":"worker-user"}"#).unwrap();
-    let args = CString::new(serde_json::json!({"port":port, "remote_path":"config.txt", "local_path":source, "attachment_sha256": format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(UPLOAD))}).to_string()).unwrap();
+    let expected_hash: String = <sha2::Sha256 as sha2::Digest>::digest(UPLOAD)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let args = CString::new(serde_json::json!({"port":port, "remote_path":"config.txt", "local_path":source, "attachment_sha256": expected_hash}).to_string()).unwrap();
     let reason = CString::new("worker acceptance check").unwrap();
     let created = crate::operations::create_generic_plan(target.to_str().unwrap(), tool.to_str().unwrap(), serde_json::from_str(snapshot.to_str().unwrap()).unwrap(), serde_json::from_str(args.to_str().unwrap()).unwrap(), reason.to_str().unwrap()).unwrap();
     let plan = serde_json::to_value(created).unwrap();

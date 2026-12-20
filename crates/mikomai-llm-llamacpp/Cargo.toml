@@ -7,5 +7,5 @@ rust-version.workspace = true
 [dependencies]
 mikomai-core = { path = "../../mikomai-core" }
 mikomai-llm = { path = "../mikomai-llm" }
-llama-cpp-2 = { version = "0.1.159", features = ["mtmd"] }
-llama-cpp-sys-2 = "0.1.159"
+llama-cpp-2 = { version = "0.1.161", features = ["mtmd"] }
+llama-cpp-sys-2 = "0.1.161"

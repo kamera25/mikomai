@@ -39,6 +39,52 @@ fileprivate extension ForeignBytes {
     init(bufferPointer: UnsafeBufferPointer<UInt8>) {
         self.init(len: Int32(bufferPointer.count), data: bufferPointer.baseAddress)
     }
+
+    init(rawBufferPointer: UnsafeRawBufferPointer) {
+        self.init(
+            len: Int32(rawBufferPointer.count),
+            data: rawBufferPointer.baseAddress?.assumingMemoryBound(to: UInt8.self)
+        )
+    }
+}
+
+// Converter for `&[u8]` / `[ByRef] bytes` arguments.
+//
+// Conforms to `FfiConverter` so the compiler enforces the full converter
+// method set. Only the scope-bound `lower(_:_body:)` overload is sound —
+// zero-copy byte buffers only flow foreign -> Rust, and only in argument
+// position. The four protocol-witness methods (`lift`, `lower`, `read`,
+// `write`) `fatalError` at runtime if anyone reaches them.
+//
+// The scope-bound `lower` takes a closure because the `ForeignBytes`
+// pointer is only guaranteed valid for the duration of
+// `Data.withUnsafeBytes`. Callers must run the full FFI call inside
+// the closure body.
+fileprivate enum FfiConverterByRefBytes: FfiConverter {
+    typealias SwiftType = Data
+    typealias FfiType = ForeignBytes
+
+    static func lower<R>(_ value: Data, _ body: (ForeignBytes) throws -> R) rethrows -> R {
+        return try value.withUnsafeBytes { rawBuf in
+            try body(ForeignBytes(rawBufferPointer: rawBuf))
+        }
+    }
+
+    static func lower(_ value: Data) -> ForeignBytes {
+        fatalError("ByRef bytes cannot use the plain lower: returning ForeignBytes escapes the Data.withUnsafeBytes scope. Use the scope-bound lower(_:_body:) overload instead.")
+    }
+
+    static func lift(_ value: ForeignBytes) throws -> Data {
+        fatalError("ByRef bytes cannot be lifted: zero-copy &[u8] only flows foreign->Rust")
+    }
+
+    static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Data {
+        fatalError("ByRef bytes cannot be read from a buffer: zero-copy &[u8] is only supported in argument position, not nested in records/options/etc.")
+    }
+
+    static func write(_ value: Data, into buf: inout [UInt8]) {
+        fatalError("ByRef bytes cannot be written to a buffer: zero-copy &[u8] is only supported in argument position, not nested in records/options/etc.")
+    }
 }
 
 // For every type used in the interface, we provide helper methods for conveniently
@@ -573,7 +619,11 @@ fileprivate struct FfiConverterString: FfiConverter {
             return String()
         }
         let bytes = UnsafeBufferPointer<UInt8>(start: value.data!, count: Int(value.len))
-        return String(bytes: bytes, encoding: String.Encoding.utf8)!
+        // Use Swift's native UTF-8 decoder; `String(bytes:encoding:.utf8)` goes
+        // through Foundation's NSString and silently strips a leading U+FEFF BOM.
+        // Invalid UTF-8 substitutes U+FFFD instead of trapping (unreachable
+        // given Rust's `String` invariant).
+        return String(decoding: bytes, as: UTF8.self)
     }
 
     public static func lower(_ value: String) -> RustBuffer {
@@ -589,7 +639,8 @@ fileprivate struct FfiConverterString: FfiConverter {
 
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> String {
         let len: Int32 = try readInt(&buf)
-        return String(bytes: try readBytes(&buf, count: Int(len)), encoding: String.Encoding.utf8)!
+        // See `lift` above for why we avoid Foundation's NSString-backed decoder here.
+        return String(decoding: try readBytes(&buf, count: Int(len)), as: UTF8.self)
     }
 
     public static func write(_ value: String, into buf: inout [UInt8]) {
@@ -675,7 +726,8 @@ open class MikomaiService: MikomaiServiceProtocol, @unchecked Sendable {
 public convenience init() {
     let handle =
         try! rustCall() {
-    uniffi_mikomai_bindings_fn_constructor_mikomaiservice_new($0
+        uniffiCallStatus in
+    uniffi_mikomai_bindings_fn_constructor_mikomaiservice_new(uniffiCallStatus
     )
 }
     self.init(unsafeFromHandle: handle)
@@ -694,43 +746,48 @@ public convenience init() {
 
 
 open func cancel(taskId: String)throws   {try rustCallWithError(FfiConverterTypeAppError_lift) {
+        uniffiCallStatus in
     uniffi_mikomai_bindings_fn_method_mikomaiservice_cancel(
             self.uniffiCloneHandle(),
-        FfiConverterString.lower(taskId),$0
+        FfiConverterString.lower(taskId),uniffiCallStatus
     )
 }
 }
 
 open func query(query: Query)throws  -> QueryResponse  {
     return try  FfiConverterTypeQueryResponse_lift(try rustCallWithError(FfiConverterTypeAppError_lift) {
+        uniffiCallStatus in
     uniffi_mikomai_bindings_fn_method_mikomaiservice_query(
             self.uniffiCloneHandle(),
-        FfiConverterTypeQuery_lower(query),$0
+        FfiConverterTypeQuery_lower(query),uniffiCallStatus
     )
 })
 }
 
 open func resume(taskId: String)throws   {try rustCallWithError(FfiConverterTypeAppError_lift) {
+        uniffiCallStatus in
     uniffi_mikomai_bindings_fn_method_mikomaiservice_resume(
             self.uniffiCloneHandle(),
-        FfiConverterString.lower(taskId),$0
+        FfiConverterString.lower(taskId),uniffiCallStatus
     )
 }
 }
 
 open func submit(command: Command)throws  -> String  {
     return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeAppError_lift) {
+        uniffiCallStatus in
     uniffi_mikomai_bindings_fn_method_mikomaiservice_submit(
             self.uniffiCloneHandle(),
-        FfiConverterTypeCommand_lower(command),$0
+        FfiConverterTypeCommand_lower(command),uniffiCallStatus
     )
 })
 }
 
 open func subscribe(listener: EventListener)  {try! rustCall() {
+        uniffiCallStatus in
     uniffi_mikomai_bindings_fn_method_mikomaiservice_subscribe(
             self.uniffiCloneHandle(),
-        FfiConverterCallbackInterfaceEventListener_lower(listener),$0
+        FfiConverterCallbackInterfaceEventListener_lower(listener),uniffiCallStatus
     )
 }
 }
@@ -3986,8 +4043,7 @@ public func FfiConverterTypeWatchWhenStep_lower(_ value: WatchWhenStep) -> RustB
     return FfiConverterTypeWatchWhenStep.lower(value)
 }
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 
 public enum AgentHistoryPayload: Equatable, Hashable {
 
@@ -4155,8 +4211,7 @@ public func FfiConverterTypeAgentHistoryPayload_lower(_ value: AgentHistoryPaylo
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 
 public enum AgentTaskStatus: Equatable, Hashable {
 
@@ -4258,7 +4313,8 @@ public func FfiConverterTypeAgentTaskStatus_lower(_ value: AgentTaskStatus) -> R
 
 
 
-public enum AppError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
+public
+enum AppError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
 
 
 
@@ -4335,8 +4391,7 @@ public func FfiConverterTypeAppError_lower(_ value: AppError) -> RustBuffer {
     return FfiConverterTypeAppError.lower(value)
 }
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 
 public enum ChatAttachment: Equatable, Hashable {
 
@@ -4411,8 +4466,7 @@ public func FfiConverterTypeChatAttachment_lower(_ value: ChatAttachment) -> Rus
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 
 public enum ChatRole: Equatable, Hashable {
 
@@ -4478,8 +4532,7 @@ public func FfiConverterTypeChatRole_lower(_ value: ChatRole) -> RustBuffer {
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 
 public enum Command: Equatable, Hashable {
 
@@ -4698,8 +4751,7 @@ public func FfiConverterTypeCommand_lower(_ value: Command) -> RustBuffer {
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 
 public enum ConnectionIssueCode: Equatable, Hashable {
 
@@ -4786,8 +4838,7 @@ public func FfiConverterTypeConnectionIssueCode_lower(_ value: ConnectionIssueCo
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 
 public enum DeviceOutputErrorKind: Equatable, Hashable {
 
@@ -4881,8 +4932,7 @@ public func FfiConverterTypeDeviceOutputErrorKind_lower(_ value: DeviceOutputErr
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 
 public enum DispatchMode: Equatable, Hashable {
 
@@ -4955,8 +5005,7 @@ public func FfiConverterTypeDispatchMode_lower(_ value: DispatchMode) -> RustBuf
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 
 public enum ErrorCode: Equatable, Hashable {
 
@@ -5064,8 +5113,7 @@ public func FfiConverterTypeErrorCode_lower(_ value: ErrorCode) -> RustBuffer {
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 
 public enum HostNetworkRequest: Equatable, Hashable {
 
@@ -5135,8 +5183,7 @@ public func FfiConverterTypeHostNetworkRequest_lower(_ value: HostNetworkRequest
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 
 public enum HostResolution: Equatable, Hashable {
 
@@ -5219,8 +5266,7 @@ public func FfiConverterTypeHostResolution_lower(_ value: HostResolution) -> Rus
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 
 public enum ModelReadiness: Equatable, Hashable {
 
@@ -5300,8 +5346,7 @@ public func FfiConverterTypeModelReadiness_lower(_ value: ModelReadiness) -> Rus
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 
 public enum OperationClass: Equatable, Hashable {
 
@@ -5367,8 +5412,7 @@ public func FfiConverterTypeOperationClass_lower(_ value: OperationClass) -> Rus
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 
 public enum OperationOutcome: Equatable, Hashable {
 
@@ -5448,8 +5492,7 @@ public func FfiConverterTypeOperationOutcome_lower(_ value: OperationOutcome) ->
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 
 public enum OperationStatus: Equatable, Hashable {
 
@@ -5550,8 +5593,7 @@ public func FfiConverterTypeOperationStatus_lower(_ value: OperationStatus) -> R
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 
 public enum OperationVerification: Equatable, Hashable {
 
@@ -5624,8 +5666,7 @@ public func FfiConverterTypeOperationVerification_lower(_ value: OperationVerifi
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 
 public enum Query: Equatable, Hashable {
 
@@ -5979,8 +6020,7 @@ public func FfiConverterTypeQuery_lower(_ value: Query) -> RustBuffer {
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 
 public enum QueryResponse: Equatable, Hashable {
 
@@ -6312,8 +6352,7 @@ public func FfiConverterTypeQueryResponse_lower(_ value: QueryResponse) -> RustB
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 
 public enum RouteScope: Equatable, Hashable {
 
@@ -6386,8 +6425,7 @@ public func FfiConverterTypeRouteScope_lower(_ value: RouteScope) -> RustBuffer 
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 
 public enum RuntimeLlmBackend: Equatable, Hashable {
 
@@ -6453,8 +6491,7 @@ public func FfiConverterTypeRuntimeLlmBackend_lower(_ value: RuntimeLlmBackend) 
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 
 public enum SessionEdit: Equatable, Hashable {
 
@@ -6554,10 +6591,9 @@ public func FfiConverterTypeSessionEdit_lower(_ value: SessionEdit) -> RustBuffe
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 
-public enum StructuredValue: Equatable, Hashable {
+
+public indirect enum StructuredValue: Equatable, Hashable {
 
     case null
     case boolean(value: Bool
@@ -6684,8 +6720,7 @@ public func FfiConverterTypeStructuredValue_lower(_ value: StructuredValue) -> R
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 
 public enum TaskEventKind: Equatable, Hashable {
 
@@ -7052,8 +7087,7 @@ public func FfiConverterTypeTaskEventKind_lower(_ value: TaskEventKind) -> RustB
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 
 public enum TaskEventPayload: Equatable, Hashable {
 
@@ -7217,8 +7251,7 @@ public func FfiConverterTypeTaskEventPayload_lower(_ value: TaskEventPayload) ->
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 
 public enum TaskState: Equatable, Hashable {
 
@@ -7333,8 +7366,7 @@ public func FfiConverterTypeTaskState_lower(_ value: TaskState) -> RustBuffer {
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 
 public enum WatchComparisonOperator: Equatable, Hashable {
 
@@ -7428,8 +7460,7 @@ public func FfiConverterTypeWatchComparisonOperator_lower(_ value: WatchComparis
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 
 public enum WatchMutation: Equatable, Hashable {
 
@@ -7523,8 +7554,7 @@ public func FfiConverterTypeWatchMutation_lower(_ value: WatchMutation) -> RustB
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 
 public enum WatchPrimitive: Equatable, Hashable {
 
@@ -7583,8 +7613,7 @@ public func FfiConverterTypeWatchPrimitive_lower(_ value: WatchPrimitive) -> Rus
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 
 public enum WatchResource: Equatable, Hashable {
 
@@ -7643,8 +7672,7 @@ public func FfiConverterTypeWatchResource_lower(_ value: WatchResource) -> RustB
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 
 public enum WatchRunOutcome: Equatable, Hashable {
 
@@ -7724,8 +7752,7 @@ public func FfiConverterTypeWatchRunOutcome_lower(_ value: WatchRunOutcome) -> R
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 
 public enum WatchStatus: Equatable, Hashable {
 
@@ -7791,8 +7818,7 @@ public func FfiConverterTypeWatchStatus_lower(_ value: WatchStatus) -> RustBuffe
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 
 public enum WatchStep: Equatable, Hashable {
 
@@ -7880,9 +7906,8 @@ fileprivate struct UniffiCallbackInterfaceEventListener {
     // Create the VTable using a series of closures.
     // Swift automatically converts these into C callback functions.
     //
-    // This creates 1-element array, since this seems to be the only way to construct a const
-    // pointer that we can pass to the Rust code.
-    static let vtable: [UniffiVTableCallbackInterfaceEventListener] = [UniffiVTableCallbackInterfaceEventListener(
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceEventListener = UniffiVTableCallbackInterfaceEventListener(
         uniffiFree: { (uniffiHandle: UInt64) -> () in
             do {
                 try FfiConverterCallbackInterfaceEventListener.handleMap.remove(handle: uniffiHandle)
@@ -7921,11 +7946,23 @@ fileprivate struct UniffiCallbackInterfaceEventListener {
                 writeReturn: writeReturn
             )
         }
-    )]
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceEventListener> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceEventListener>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
 }
 
 private func uniffiCallbackInitEventListener() {
-    uniffi_mikomai_bindings_fn_init_callback_vtable_eventlistener(UniffiCallbackInterfaceEventListener.vtable)
+    uniffi_mikomai_bindings_fn_init_callback_vtable_eventlistener(UniffiCallbackInterfaceEventListener.vtablePtr)
 }
 
 // FfiConverter protocol for callback interfaces
@@ -9012,25 +9049,25 @@ private let initializationResult: InitializationResult = {
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
-    if (uniffi_mikomai_bindings_checksum_method_mikomaiservice_cancel() != 27694) {
+    if (uniffi_mikomai_bindings_checksum_method_mikomaiservice_cancel() != 3550) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_mikomai_bindings_checksum_method_mikomaiservice_query() != 64363) {
+    if (uniffi_mikomai_bindings_checksum_method_mikomaiservice_query() != 27371) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_mikomai_bindings_checksum_method_mikomaiservice_resume() != 4507) {
+    if (uniffi_mikomai_bindings_checksum_method_mikomaiservice_resume() != 6048) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_mikomai_bindings_checksum_method_mikomaiservice_submit() != 55264) {
+    if (uniffi_mikomai_bindings_checksum_method_mikomaiservice_submit() != 45117) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_mikomai_bindings_checksum_method_mikomaiservice_subscribe() != 37708) {
+    if (uniffi_mikomai_bindings_checksum_method_mikomaiservice_subscribe() != 15819) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_mikomai_bindings_checksum_constructor_mikomaiservice_new() != 45161) {
+    if (uniffi_mikomai_bindings_checksum_constructor_mikomaiservice_new() != 33126) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_mikomai_bindings_checksum_method_eventlistener_on_event() != 17869) {
+    if (uniffi_mikomai_bindings_checksum_method_eventlistener_on_event() != 40186) {
         return InitializationResult.apiChecksumMismatch
     }
 

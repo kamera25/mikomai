@@ -50,7 +50,10 @@ pub fn fingerprint(id: &str) -> Result<String, String> {
         secrets["password"].as_str().unwrap_or(""),
         secrets["enablePassword"].as_str().unwrap_or("")
     ));
-    let fingerprint = format!("{:x}", Sha256::digest(material.as_bytes()));
+    let fingerprint: String = Sha256::digest(material.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
     wipe(&mut secrets);
     Ok(fingerprint)
 }

@@ -1,6 +1,6 @@
 //! Lazy portable multilingual E5-Large embedding adapter used by vector RAG.
 
-use fastembed::{EmbeddingModel, InitOptions, TextEmbedding};
+use fastembed::{EmbeddingModel, TextEmbedding, TextInitOptions};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -56,7 +56,7 @@ impl crate::portable_rag::RagEmbedder for FastEmbedE5 {
             let cache = Self::cache_path();
             std::fs::create_dir_all(&cache)
                 .map_err(|e| format!("could not create E5 cache {}: {e}", cache.display()))?;
-            let options = InitOptions::new(EmbeddingModel::MultilingualE5Large)
+            let options = TextInitOptions::new(EmbeddingModel::MultilingualE5Large)
                 .with_cache_dir(cache)
                 .with_show_download_progress(true);
             *slot = Some(
@@ -64,7 +64,7 @@ impl crate::portable_rag::RagEmbedder for FastEmbedE5 {
                     .map_err(|e| format!("could not load multilingual E5-Large: {e}"))?,
             );
         }
-        slot.as_ref()
+        slot.as_mut()
             .expect("model initialized")
             .embed(inputs.to_vec(), Some(16))
             .map(|embeddings| {

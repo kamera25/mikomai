@@ -150,7 +150,10 @@ fn hash_plan(
     rationale: &str,
 ) -> String {
     let bytes = serde_json::to_vec(&serde_json::json!({"id": id, "toolId": tool, "target": target, "args": args, "rationale": rationale})).unwrap_or_default();
-    format!("{:x}", Sha256::digest(bytes))
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 #[cfg(test)]

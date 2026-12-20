@@ -200,7 +200,11 @@ impl DeviceLockManager {
         };
         let file = if exclusive {
             std::fs::create_dir_all(&lock_root).map_err(|e| e.to_string())?;
-            let path = lock_root.join(format!("{:x}.lock", Sha256::digest(key.as_bytes())));
+            let hash: String = Sha256::digest(key.as_bytes())
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            let path = lock_root.join(format!("{hash}.lock"));
             let file = OpenOptions::new()
                 .create(true)
                 .truncate(false)

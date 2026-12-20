@@ -155,20 +155,29 @@ impl MikomaiService {
                 None => future.await,
             }
         };
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            let run = || {
-                std::thread::scope(|scope| scope.spawn(|| runtime.block_on(future)).join())
+        let run_scoped = || {
+            std::thread::scope(|scope| {
+                std::thread::Builder::new()
+                    .name("mikomai-service-run".into())
+                    .stack_size(8 * 1024 * 1024)
+                    .spawn_scoped(scope, || runtime.block_on(future))
+                    .map_err(|e| format!("failed to spawn application job thread: {e}"))?
+                    .join()
                     .map_err(|_| "application job panicked".to_string())
-            };
+            })
+        };
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
             // Return this runtime worker to Tokio while synchronous callers wait
             // for database work. Otherwise a one-worker runtime deadlocks itself.
             if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread {
-                tokio::task::block_in_place(run)
+                tokio::task::block_in_place(run_scoped)
             } else {
-                run()
+                run_scoped()
             }
         } else {
-            Ok(runtime.block_on(future))
+            // Foreign callers (e.g. Swift GCD / cooperative threads on macOS) may
+            // have small stacks (512 KiB) that SurrealDB/RocksDB inline commits exceed.
+            run_scoped()
         }
     }
 
