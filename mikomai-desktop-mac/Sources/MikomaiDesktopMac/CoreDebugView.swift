@@ -8,6 +8,8 @@ struct CoreDebugView: View {
     @State private var search = ""
     @State private var saveError: String?
     @State private var followsOutput = true
+    @State private var isAtBottom = true
+    @State private var scrollToBottomRequest = 0
     private var matches: [CoreDebugRecord] {
         model.debugRecords.filter { $0.matches(search) }
     }
@@ -25,8 +27,27 @@ struct CoreDebugView: View {
                 text: model.debugRecords.isEmpty
                     ? "チャットを送信するとcoreとの送受信を表示します。\nログはアプリ終了時に消去されます。"
                     : matches.map(\.formatted).joined(separator: "\n\n"),
-                followsOutput: followsOutput && search.isEmpty
+                followsOutput: followsOutput && search.isEmpty,
+                scrollToBottomRequest: scrollToBottomRequest,
+                onAtBottomChange: { isAtBottom = $0 }
             )
+            .overlay(alignment: .bottom) {
+                if !isAtBottom {
+                    AccessibleButton("一番下に移動") {
+                        scrollToBottomRequest += 1
+                    } label: {
+                        Label("一番下に移動", systemImage: "arrow.down")
+                            .font(.system(size: 13, weight: .medium))
+                            .padding(.horizontal, 12).padding(.vertical, 6)
+                            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(nsColor: .separatorColor), lineWidth: 0.7))
+                    }
+                    .accessibilityIdentifier("debug-scroll-to-bottom")
+                    .accessibilityLabel("一番下に移動")
+                    .accessibleButtonStyle(.plain)
+                    .padding(.bottom, 12)
+                }
+            }
 
         }.padding(10)
         .alert("保存できませんでした", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {

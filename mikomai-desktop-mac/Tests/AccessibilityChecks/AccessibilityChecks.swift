@@ -136,9 +136,15 @@ import MikomaiDesktopCore
     let deviceType = button("機器タイプを選択", in: editorHost)
     let cancel = button("キャンセル", in: editorHost)
     let save = button("保存", in: editorHost)
-    let picker = descendants(editorHost).compactMap { $0 as? KeyboardPopUpButton }.first!
-    precondition(picker.accessibilityLabel() == "接続方式" && picker.canBecomeKeyView)
-    for control in [deviceType, cancel, save] { precondition(control.canBecomeKeyView && !control.isHiddenOrHasHiddenAncestor) }
+    let sshTab = button("SSH", in: editorHost)
+    let telnetTab = button("Telnet", in: editorHost)
+    let consoleTab = button("Console", in: editorHost)
+    precondition(sshTab.accessibilityValue() as? String == "選択中")
+    precondition(telnetTab.accessibilityValue() as? String == "未選択")
+    precondition(consoleTab.accessibilityValue() as? String == "未選択")
+    for control in [sshTab, telnetTab, consoleTab, deviceType, cancel, save] {
+        precondition(control.canBecomeKeyView && !control.isHiddenOrHasHiddenAncestor)
+    }
     KeyboardNavigation.rebuild(in: window)
     let fields = descendants(editorHost).compactMap { $0 as? NSTextField }.filter { $0.isEditable }
     let fieldNames = ["名前（必須）", "ホスト名またはIPアドレス（必須）", "ポート", "ユーザー名", "パスワード", "Enable パスワード"]
@@ -169,8 +175,19 @@ import MikomaiDesktopCore
     window.makeFirstResponder(save)
     precondition(KeyboardNavigation.handleTab(key(48, modifiers: .shift), in: window))
     precondition(window.firstResponder === cancel, "Shift+Tab returns from Save to Cancel")
-    window.makeFirstResponder(picker)
-    precondition(!save.performKeyEquivalent(with: key(36)), "Picker Return opens the choices, not default Save")
+    window.makeFirstResponder(sshTab)
+    precondition(!save.performKeyEquivalent(with: key(36)), "Focused protocol tab switches tabs, not default Save")
+    telnetTab.performClick(nil)
+    pump()
+    precondition(button("Telnet", in: editorHost).accessibilityValue() as? String == "選択中")
+    precondition(fields.first { $0.accessibilityLabel() == "ポート" }?.stringValue == "23", "Telnet tab selects default port 23")
+    consoleTab.performClick(nil)
+    pump()
+    precondition(button("Console", in: editorHost).accessibilityValue() as? String == "選択中")
+    precondition(descendants(editorHost).compactMap { $0 as? NSTextField }.contains { $0.accessibilityLabel() == "シリアルデバイス（必須）" })
+    sshTab.performClick(nil)
+    pump()
+    precondition(button("SSH", in: editorHost).accessibilityValue() as? String == "選択中")
     window.makeFirstResponder(cancel)
     precondition(!save.performKeyEquivalent(with: key(36)), "Focused Cancel cannot invoke default Save")
     precondition(saves == 0)

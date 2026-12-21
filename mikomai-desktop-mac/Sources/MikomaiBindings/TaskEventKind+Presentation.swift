@@ -16,6 +16,7 @@ public extension TaskEventKind {
         case .operationPlan: "operation_plan"
         case .watchRun: "watch_run"
         case .watchChanged: "watch_changed"
+        case .taskProposal: "task_proposal"
         case .operationExecution: "operation_execution"
         case .cliRequest: "cli_request"
         case .coreStream: "core_stream"

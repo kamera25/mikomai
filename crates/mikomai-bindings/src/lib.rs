@@ -678,6 +678,7 @@ pub enum TaskEventKind {
     OperationExecution,
     WatchChanged,
     WatchRun,
+    TaskProposal,
     CliRequest,
     CoreStream,
     CoreResponse,
@@ -727,6 +728,7 @@ impl From<mikomai_app::api::TaskEventKind> for TaskEventKind {
             K::OperationPlan => Self::OperationPlan,
             K::WatchRun => Self::WatchRun,
             K::WatchChanged => Self::WatchChanged,
+            K::TaskProposal => Self::TaskProposal,
             K::OperationExecution => Self::OperationExecution,
             K::CliRequest => Self::CliRequest,
             K::CoreStream => Self::CoreStream,
@@ -946,6 +948,7 @@ impl From<mikomai_app::operation_result::OperationExecutionRecord> for Operation
 pub enum TaskEventPayload {
     WatchRun { result: WatchRunResult },
     WatchChange { change: WatchChangeRecord },
+    TaskProposal { proposal: TaskProposal },
     Lifecycle { text: String },
     Stream { text: String, done: bool },
     LockWait { wait: DeviceLockWait },
@@ -977,6 +980,9 @@ impl From<mikomai_app::event_payload::TaskEventPayload> for TaskEventPayload {
             },
             P::WatchChange { change } => Self::WatchChange {
                 change: change.into(),
+            },
+            P::TaskProposal { proposal } => Self::TaskProposal {
+                proposal: proposal.into(),
             },
             P::OperationExecution { result } => Self::OperationExecution {
                 result: result.into(),

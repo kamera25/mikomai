@@ -477,7 +477,33 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            ErrorBanner = $"監視削除エラー: {ex.Message}";
+            ErrorBanner = $"タスク削除エラー: {ex.Message}";
+        }
+    }
+
+    public void DeleteWatchRun(string watchId, string runId)
+    {
+        try
+        {
+            _client.SubmitDeleteWatchRun(watchId, runId);
+            ReplaceAll(Watches, _client.LoadWatches());
+        }
+        catch (Exception ex)
+        {
+            ErrorBanner = $"実行ログ削除エラー: {ex.Message}";
+        }
+    }
+
+    public void ClearWatchUnread(string watchId)
+    {
+        try
+        {
+            _client.SubmitClearWatchUnread(watchId);
+            ReplaceAll(Watches, _client.LoadWatches());
+        }
+        catch (Exception ex)
+        {
+            ErrorBanner = $"既読更新エラー: {ex.Message}";
         }
     }
 

@@ -1,16 +1,18 @@
-//! Typed watch programs, commands and query/event records.
+//! Typed scheduled task programs, execution records, proposals, commands, and queries.
 use mikomai_app::watch::domain;
 
-#[derive(uniffi::Enum, Clone)]
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WatchStatus {
     Enabled,
-    Disabled,
+    Paused,
+    Completed,
 }
 impl From<domain::WatchStatus> for WatchStatus {
     fn from(v: domain::WatchStatus) -> Self {
         match v {
             domain::WatchStatus::Enabled => Self::Enabled,
-            domain::WatchStatus::Disabled => Self::Disabled,
+            domain::WatchStatus::Paused => Self::Paused,
+            domain::WatchStatus::Completed => Self::Completed,
         }
     }
 }
@@ -18,47 +20,62 @@ impl From<WatchStatus> for domain::WatchStatus {
     fn from(v: WatchStatus) -> Self {
         match v {
             WatchStatus::Enabled => Self::Enabled,
-            WatchStatus::Disabled => Self::Disabled,
+            WatchStatus::Paused => Self::Paused,
+            WatchStatus::Completed => Self::Completed,
         }
     }
 }
-#[derive(uniffi::Enum, Clone)]
-pub enum WatchPrimitive {
+
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskTool {
+    NetworkShow,
     GetState,
+    FetchConfig,
+    FetchRouting,
+    FetchArp,
+    SelfNetworkPing,
+    SelfNetworkTraceroute,
+    SelfNetworkRoute,
+    SelfNetworkNdp,
+    NetworkGetIpInfo,
+    NetworkListSerialPorts,
 }
-impl From<domain::PrimitiveName> for WatchPrimitive {
-    fn from(v: domain::PrimitiveName) -> Self {
+impl From<domain::TaskTool> for TaskTool {
+    fn from(v: domain::TaskTool) -> Self {
         match v {
-            domain::PrimitiveName::GetState => Self::GetState,
+            domain::TaskTool::NetworkShow => Self::NetworkShow,
+            domain::TaskTool::GetState => Self::GetState,
+            domain::TaskTool::FetchConfig => Self::FetchConfig,
+            domain::TaskTool::FetchRouting => Self::FetchRouting,
+            domain::TaskTool::FetchArp => Self::FetchArp,
+            domain::TaskTool::SelfNetworkPing => Self::SelfNetworkPing,
+            domain::TaskTool::SelfNetworkTraceroute => Self::SelfNetworkTraceroute,
+            domain::TaskTool::SelfNetworkRoute => Self::SelfNetworkRoute,
+            domain::TaskTool::SelfNetworkNdp => Self::SelfNetworkNdp,
+            domain::TaskTool::NetworkGetIpInfo => Self::NetworkGetIpInfo,
+            domain::TaskTool::NetworkListSerialPorts => Self::NetworkListSerialPorts,
         }
     }
 }
-impl From<WatchPrimitive> for domain::PrimitiveName {
-    fn from(v: WatchPrimitive) -> Self {
+impl From<TaskTool> for domain::TaskTool {
+    fn from(v: TaskTool) -> Self {
         match v {
-            WatchPrimitive::GetState => Self::GetState,
+            TaskTool::NetworkShow => Self::NetworkShow,
+            TaskTool::GetState => Self::GetState,
+            TaskTool::FetchConfig => Self::FetchConfig,
+            TaskTool::FetchRouting => Self::FetchRouting,
+            TaskTool::FetchArp => Self::FetchArp,
+            TaskTool::SelfNetworkPing => Self::SelfNetworkPing,
+            TaskTool::SelfNetworkTraceroute => Self::SelfNetworkTraceroute,
+            TaskTool::SelfNetworkRoute => Self::SelfNetworkRoute,
+            TaskTool::SelfNetworkNdp => Self::SelfNetworkNdp,
+            TaskTool::NetworkGetIpInfo => Self::NetworkGetIpInfo,
+            TaskTool::NetworkListSerialPorts => Self::NetworkListSerialPorts,
         }
     }
 }
-#[derive(uniffi::Enum, Clone)]
-pub enum WatchResource {
-    Cpu,
-}
-impl From<domain::WatchResource> for WatchResource {
-    fn from(v: domain::WatchResource) -> Self {
-        match v {
-            domain::WatchResource::Cpu => Self::Cpu,
-        }
-    }
-}
-impl From<WatchResource> for domain::WatchResource {
-    fn from(v: WatchResource) -> Self {
-        match v {
-            WatchResource::Cpu => Self::Cpu,
-        }
-    }
-}
-#[derive(uniffi::Enum, Clone)]
+
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WatchComparisonOperator {
     Eq,
     Ne,
@@ -91,164 +108,244 @@ impl From<WatchComparisonOperator> for domain::ComparisonOperator {
         }
     }
 }
-#[derive(uniffi::Record, Clone)]
-pub struct WatchStateArgs {
-    pub device: String,
-    pub resource: WatchResource,
+
+#[derive(uniffi::Enum, Clone, Debug)]
+pub enum TaskSchedule {
+    Interval {
+        every_seconds: u64,
+    },
+    Daily {
+        hour: u8,
+        minute: u8,
+    },
+    Weekly {
+        weekdays: Vec<u8>,
+        hour: u8,
+        minute: u8,
+    },
+    Once {
+        run_at: String,
+    },
 }
-impl From<domain::GetStateArgs> for WatchStateArgs {
-    fn from(v: domain::GetStateArgs) -> Self {
-        Self {
-            device: v.device,
-            resource: v.resource.into(),
+impl From<domain::TaskSchedule> for TaskSchedule {
+    fn from(v: domain::TaskSchedule) -> Self {
+        match v {
+            domain::TaskSchedule::Interval { every_seconds } => Self::Interval { every_seconds },
+            domain::TaskSchedule::Daily { hour, minute } => Self::Daily { hour, minute },
+            domain::TaskSchedule::Weekly {
+                weekdays,
+                hour,
+                minute,
+            } => Self::Weekly {
+                weekdays,
+                hour,
+                minute,
+            },
+            domain::TaskSchedule::Once { run_at } => Self::Once {
+                run_at: run_at.to_rfc3339(),
+            },
         }
     }
 }
-impl From<WatchStateArgs> for domain::GetStateArgs {
-    fn from(v: WatchStateArgs) -> Self {
-        Self {
-            device: v.device,
-            resource: v.resource.into(),
+impl From<TaskSchedule> for domain::TaskSchedule {
+    fn from(v: TaskSchedule) -> Self {
+        match v {
+            TaskSchedule::Interval { every_seconds } => Self::Interval { every_seconds },
+            TaskSchedule::Daily { hour, minute } => Self::Daily { hour, minute },
+            TaskSchedule::Weekly {
+                weekdays,
+                hour,
+                minute,
+            } => Self::Weekly {
+                weekdays,
+                hour,
+                minute,
+            },
+            TaskSchedule::Once { run_at } => Self::Once {
+                run_at: domain::parse_rfc3339_utc(&run_at),
+            },
         }
     }
 }
-#[derive(uniffi::Record, Clone)]
-pub struct WatchCallStep {
+
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct TaskStep {
     pub id: String,
-    pub call: WatchPrimitive,
-    pub args: WatchStateArgs,
+    pub tool: TaskTool,
+    pub device: Option<String>,
+    pub command: Option<String>,
+    pub resource: Option<String>,
+    pub host: Option<String>,
+    pub destination: Option<String>,
+    pub scope: Option<String>,
+    pub count: Option<u32>,
+    pub size: Option<u32>,
+    pub df: Option<bool>,
 }
-impl From<domain::CallStep> for WatchCallStep {
-    fn from(v: domain::CallStep) -> Self {
+impl From<domain::TaskStep> for TaskStep {
+    fn from(v: domain::TaskStep) -> Self {
         Self {
             id: v.id,
-            call: v.call.into(),
-            args: v.args.into(),
+            tool: v.tool.into(),
+            device: v.device,
+            command: v.command,
+            resource: v.resource,
+            host: v.host,
+            destination: v.destination,
+            scope: v.scope,
+            count: v.count,
+            size: v.size,
+            df: v.df,
         }
     }
 }
-impl From<WatchCallStep> for domain::CallStep {
-    fn from(v: WatchCallStep) -> Self {
+impl From<TaskStep> for domain::TaskStep {
+    fn from(v: TaskStep) -> Self {
         Self {
             id: v.id,
-            call: v.call.into(),
-            args: v.args.into(),
+            tool: v.tool.into(),
+            device: v.device,
+            command: v.command,
+            resource: v.resource,
+            host: v.host,
+            destination: v.destination,
+            scope: v.scope,
+            count: v.count,
+            size: v.size,
+            df: v.df,
         }
     }
 }
-#[derive(uniffi::Record, Clone)]
-pub struct WatchReference {
-    pub path: String,
+
+#[derive(uniffi::Enum, Clone, Debug)]
+pub enum SuccessRule {
+    NoError,
+    Contains {
+        step_id: Option<String>,
+        pattern: String,
+        case_sensitive: bool,
+    },
+    NotContains {
+        step_id: Option<String>,
+        pattern: String,
+        case_sensitive: bool,
+    },
+    NumericCompare {
+        step_id: String,
+        field: String,
+        operator: WatchComparisonOperator,
+        right: f64,
+    },
 }
-impl From<domain::Reference> for WatchReference {
-    fn from(v: domain::Reference) -> Self {
-        Self { path: v.path }
+impl From<domain::SuccessRule> for SuccessRule {
+    fn from(v: domain::SuccessRule) -> Self {
+        match v {
+            domain::SuccessRule::NoError => Self::NoError,
+            domain::SuccessRule::Contains {
+                step_id,
+                pattern,
+                case_sensitive,
+            } => Self::Contains {
+                step_id,
+                pattern,
+                case_sensitive,
+            },
+            domain::SuccessRule::NotContains {
+                step_id,
+                pattern,
+                case_sensitive,
+            } => Self::NotContains {
+                step_id,
+                pattern,
+                case_sensitive,
+            },
+            domain::SuccessRule::NumericCompare {
+                step_id,
+                field,
+                operator,
+                right,
+            } => Self::NumericCompare {
+                step_id,
+                field,
+                operator: operator.into(),
+                right,
+            },
+        }
     }
 }
-impl From<WatchReference> for domain::Reference {
-    fn from(v: WatchReference) -> Self {
-        Self { path: v.path }
+impl From<SuccessRule> for domain::SuccessRule {
+    fn from(v: SuccessRule) -> Self {
+        match v {
+            SuccessRule::NoError => Self::NoError,
+            SuccessRule::Contains {
+                step_id,
+                pattern,
+                case_sensitive,
+            } => Self::Contains {
+                step_id,
+                pattern,
+                case_sensitive,
+            },
+            SuccessRule::NotContains {
+                step_id,
+                pattern,
+                case_sensitive,
+            } => Self::NotContains {
+                step_id,
+                pattern,
+                case_sensitive,
+            },
+            SuccessRule::NumericCompare {
+                step_id,
+                field,
+                operator,
+                right,
+            } => Self::NumericCompare {
+                step_id,
+                field,
+                operator: operator.into(),
+                right,
+            },
+        }
     }
 }
-#[derive(uniffi::Record, Clone)]
-pub struct WatchNotificationArgs {
+
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct NotificationPolicy {
+    pub enabled: bool,
+    pub on_failure: bool,
+    pub on_condition_match: bool,
     pub message: String,
 }
-impl From<domain::NotificationArgs> for WatchNotificationArgs {
-    fn from(v: domain::NotificationArgs) -> Self {
-        Self { message: v.message }
-    }
-}
-impl From<WatchNotificationArgs> for domain::NotificationArgs {
-    fn from(v: WatchNotificationArgs) -> Self {
-        Self { message: v.message }
-    }
-}
-#[derive(uniffi::Record, Clone)]
-pub struct WatchNotificationAction {
-    pub call: String,
-    pub args: WatchNotificationArgs,
-}
-impl From<domain::NotificationAction> for WatchNotificationAction {
-    fn from(v: domain::NotificationAction) -> Self {
+impl From<domain::NotificationPolicy> for NotificationPolicy {
+    fn from(v: domain::NotificationPolicy) -> Self {
         Self {
-            call: v.call,
-            args: v.args.into(),
+            enabled: v.enabled,
+            on_failure: v.on_failure,
+            on_condition_match: v.on_condition_match,
+            message: v.message,
         }
     }
 }
-impl From<WatchNotificationAction> for domain::NotificationAction {
-    fn from(v: WatchNotificationAction) -> Self {
+impl From<NotificationPolicy> for domain::NotificationPolicy {
+    fn from(v: NotificationPolicy) -> Self {
         Self {
-            call: v.call,
-            args: v.args.into(),
+            enabled: v.enabled,
+            on_failure: v.on_failure,
+            on_condition_match: v.on_condition_match,
+            message: v.message,
         }
     }
 }
-#[derive(uniffi::Record, Clone)]
-pub struct WatchComparison {
-    pub left: WatchReference,
-    pub operator: WatchComparisonOperator,
-    pub right: f64,
-}
-impl From<domain::Comparison> for WatchComparison {
-    fn from(v: domain::Comparison) -> Self {
-        Self {
-            left: v.left.into(),
-            operator: v.operator.into(),
-            right: v.right,
-        }
-    }
-}
-impl From<WatchComparison> for domain::Comparison {
-    fn from(v: WatchComparison) -> Self {
-        Self {
-            left: v.left.into(),
-            operator: v.operator.into(),
-            right: v.right,
-        }
-    }
-}
-#[derive(uniffi::Record, Clone)]
-pub struct WatchWhenStep {
-    pub when: WatchComparison,
-    pub then_actions: Vec<WatchNotificationAction>,
-}
-impl From<domain::WhenStep> for WatchWhenStep {
-    fn from(v: domain::WhenStep) -> Self {
-        Self {
-            when: v.when.into(),
-            then_actions: v.then_actions.into_iter().map(Into::into).collect(),
-        }
-    }
-}
-impl From<WatchWhenStep> for domain::WhenStep {
-    fn from(v: WatchWhenStep) -> Self {
-        Self {
-            when: v.when.into(),
-            then_actions: v.then_actions.into_iter().map(Into::into).collect(),
-        }
-    }
-}
-#[derive(uniffi::Record, Clone)]
-pub struct WatchSchedule {
-    pub every: String,
-}
-impl From<domain::EverySchedule> for WatchSchedule {
-    fn from(v: domain::EverySchedule) -> Self {
-        Self { every: v.every }
-    }
-}
-impl From<WatchSchedule> for domain::EverySchedule {
-    fn from(v: WatchSchedule) -> Self {
-        Self { every: v.every }
-    }
-}
-#[derive(uniffi::Record, Clone)]
+
+#[derive(uniffi::Record, Clone, Debug)]
 pub struct WatchProgram {
     pub version: u8,
-    pub schedule: WatchSchedule,
-    pub steps: Vec<WatchStep>,
+    pub schedule: TaskSchedule,
+    pub steps: Vec<TaskStep>,
+    pub success_rules: Vec<SuccessRule>,
+    pub semantic_criterion: Option<String>,
+    pub notification: NotificationPolicy,
 }
 impl From<domain::ExecutionIr> for WatchProgram {
     fn from(v: domain::ExecutionIr) -> Self {
@@ -256,6 +353,9 @@ impl From<domain::ExecutionIr> for WatchProgram {
             version: v.version,
             schedule: v.schedule.into(),
             steps: v.steps.into_iter().map(Into::into).collect(),
+            success_rules: v.success_rules.into_iter().map(Into::into).collect(),
+            semantic_criterion: v.semantic_criterion,
+            notification: v.notification.into(),
         }
     }
 }
@@ -265,10 +365,14 @@ impl From<WatchProgram> for domain::ExecutionIr {
             version: v.version,
             schedule: v.schedule.into(),
             steps: v.steps.into_iter().map(Into::into).collect(),
+            success_rules: v.success_rules.into_iter().map(Into::into).collect(),
+            semantic_criterion: v.semantic_criterion,
+            notification: v.notification.into(),
         }
     }
 }
-#[derive(uniffi::Record, Clone)]
+
+#[derive(uniffi::Record, Clone, Debug)]
 pub struct WatchCreateRequest {
     pub name: String,
     pub ir: WatchProgram,
@@ -289,7 +393,8 @@ impl From<WatchCreateRequest> for domain::CreateWatchRequest {
         }
     }
 }
-#[derive(uniffi::Record, Clone)]
+
+#[derive(uniffi::Record, Clone, Debug)]
 pub struct WatchUpdateRequest {
     pub name: String,
     pub ir: WatchProgram,
@@ -310,7 +415,64 @@ impl From<WatchUpdateRequest> for domain::UpdateWatchRequest {
         }
     }
 }
-#[derive(uniffi::Record, Clone)]
+
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunOutcome {
+    Succeeded,
+    Failed,
+    Indeterminate,
+    Cancelled,
+}
+impl From<domain::RunOutcome> for RunOutcome {
+    fn from(v: domain::RunOutcome) -> Self {
+        match v {
+            domain::RunOutcome::Succeeded => Self::Succeeded,
+            domain::RunOutcome::Failed => Self::Failed,
+            domain::RunOutcome::Indeterminate => Self::Indeterminate,
+            domain::RunOutcome::Cancelled => Self::Cancelled,
+        }
+    }
+}
+
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JudgmentSource {
+    Deterministic,
+    Nev,
+}
+impl From<domain::JudgmentSource> for JudgmentSource {
+    fn from(v: domain::JudgmentSource) -> Self {
+        match v {
+            domain::JudgmentSource::Deterministic => Self::Deterministic,
+            domain::JudgmentSource::Nev => Self::Nev,
+        }
+    }
+}
+
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct StepRunRecord {
+    pub step_id: String,
+    pub tool: TaskTool,
+    pub target: String,
+    pub command: String,
+    pub output: String,
+    pub error: Option<String>,
+    pub duration_ms: u64,
+}
+impl From<domain::StepRunRecord> for StepRunRecord {
+    fn from(v: domain::StepRunRecord) -> Self {
+        Self {
+            step_id: v.step_id,
+            tool: v.tool.into(),
+            target: v.target,
+            command: v.command,
+            output: v.output,
+            error: v.error,
+            duration_ms: v.duration_ms,
+        }
+    }
+}
+
+#[derive(uniffi::Record, Clone, Debug)]
 pub struct WatchNotification {
     pub watch_id: String,
     pub message: String,
@@ -325,11 +487,17 @@ impl From<domain::WatchNotification> for WatchNotification {
         }
     }
 }
-#[derive(uniffi::Record, Clone)]
+
+#[derive(uniffi::Record, Clone, Debug)]
 pub struct WatchRunRecord {
     pub run_id: String,
     pub started_at: String,
     pub completed_at: String,
+    pub outcome: RunOutcome,
+    pub judgment_source: JudgmentSource,
+    pub confidence: Option<f32>,
+    pub judgment_reason: String,
+    pub steps: Vec<StepRunRecord>,
     pub notifications: Vec<WatchNotification>,
     pub error: Option<String>,
 }
@@ -339,12 +507,18 @@ impl From<domain::WatchRunRecord> for WatchRunRecord {
             run_id: v.run_id.to_string(),
             started_at: v.started_at.to_rfc3339(),
             completed_at: v.completed_at.to_rfc3339(),
+            outcome: v.outcome.into(),
+            judgment_source: v.judgment_source.into(),
+            confidence: v.confidence,
+            judgment_reason: v.judgment_reason,
+            steps: v.steps.into_iter().map(Into::into).collect(),
             notifications: v.notifications.into_iter().map(Into::into).collect(),
             error: v.error,
         }
     }
 }
-#[derive(uniffi::Record, Clone)]
+
+#[derive(uniffi::Record, Clone, Debug)]
 pub struct WatchDefinition {
     pub id: String,
     pub name: String,
@@ -353,6 +527,7 @@ pub struct WatchDefinition {
     pub created_at: String,
     pub last_run_at: Option<String>,
     pub last_error: Option<String>,
+    pub unread_notifications: u32,
     pub history: Vec<WatchRunRecord>,
 }
 impl From<domain::WatchDefinition> for WatchDefinition {
@@ -365,32 +540,13 @@ impl From<domain::WatchDefinition> for WatchDefinition {
             created_at: v.created_at.to_rfc3339(),
             last_run_at: v.last_run_at.map(|t| t.to_rfc3339()),
             last_error: v.last_error,
+            unread_notifications: v.unread_notifications,
             history: v.history.into_iter().map(Into::into).collect(),
         }
     }
 }
-#[derive(uniffi::Enum, Clone)]
-pub enum WatchStep {
-    Probe { record: WatchCallStep },
-    Condition { record: WatchWhenStep },
-}
-impl From<domain::ExecutionStep> for WatchStep {
-    fn from(v: domain::ExecutionStep) -> Self {
-        match v {
-            domain::ExecutionStep::Call(v) => Self::Probe { record: v.into() },
-            domain::ExecutionStep::When(v) => Self::Condition { record: v.into() },
-        }
-    }
-}
-impl From<WatchStep> for domain::ExecutionStep {
-    fn from(v: WatchStep) -> Self {
-        match v {
-            WatchStep::Probe { record } => Self::Call(record.into()),
-            WatchStep::Condition { record } => Self::When(record.into()),
-        }
-    }
-}
-#[derive(uniffi::Enum, Clone)]
+
+#[derive(uniffi::Enum, Clone, Debug)]
 pub enum WatchMutation {
     Create {
         request: WatchCreateRequest,
@@ -406,6 +562,13 @@ pub enum WatchMutation {
     Delete {
         id: String,
     },
+    DeleteRun {
+        id: String,
+        run_id: String,
+    },
+    ClearUnread {
+        id: String,
+    },
 }
 impl From<WatchMutation> for mikomai_app::watch::WatchMutation {
     fn from(v: WatchMutation) -> Self {
@@ -419,10 +582,13 @@ impl From<WatchMutation> for mikomai_app::watch::WatchMutation {
             },
             WatchMutation::SetEnabled { id, enabled } => Self::SetEnabled { id, enabled },
             WatchMutation::Delete { id } => Self::Delete { id },
+            WatchMutation::DeleteRun { id, run_id } => Self::DeleteRun { id, run_id },
+            WatchMutation::ClearUnread { id } => Self::ClearUnread { id },
         }
     }
 }
-#[derive(uniffi::Record, Clone)]
+
+#[derive(uniffi::Record, Clone, Debug)]
 pub struct WatchChangeRecord {
     pub id: String,
     pub definition: Option<WatchDefinition>,
@@ -436,7 +602,7 @@ impl From<mikomai_app::watch::WatchChangeRecord> for WatchChangeRecord {
     }
 }
 
-#[derive(uniffi::Enum, Clone)]
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WatchRunOutcome {
     Completed,
     Failed,
@@ -454,7 +620,8 @@ impl From<mikomai_app::watch::WatchRunOutcome> for WatchRunOutcome {
         }
     }
 }
-#[derive(uniffi::Record, Clone)]
+
+#[derive(uniffi::Record, Clone, Debug)]
 pub struct WatchRunResult {
     pub watch_id: String,
     pub outcome: WatchRunOutcome,
@@ -466,6 +633,48 @@ impl From<mikomai_app::watch::WatchRunResult> for WatchRunResult {
             watch_id: v.watch_id,
             outcome: v.outcome.into(),
             record: v.record.map(Into::into),
+        }
+    }
+}
+
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskProposalAction {
+    Create,
+    Update,
+    Pause,
+    Resume,
+    Delete,
+}
+impl From<domain::TaskProposalAction> for TaskProposalAction {
+    fn from(v: domain::TaskProposalAction) -> Self {
+        match v {
+            domain::TaskProposalAction::Create => Self::Create,
+            domain::TaskProposalAction::Update => Self::Update,
+            domain::TaskProposalAction::Pause => Self::Pause,
+            domain::TaskProposalAction::Resume => Self::Resume,
+            domain::TaskProposalAction::Delete => Self::Delete,
+        }
+    }
+}
+
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct TaskProposal {
+    pub proposal_id: String,
+    pub action: TaskProposalAction,
+    pub task_id: Option<String>,
+    pub name: String,
+    pub ir: Option<WatchProgram>,
+    pub summary: String,
+}
+impl From<domain::TaskProposal> for TaskProposal {
+    fn from(v: domain::TaskProposal) -> Self {
+        Self {
+            proposal_id: v.proposal_id.to_string(),
+            action: v.action.into(),
+            task_id: v.task_id.map(|id| id.to_string()),
+            name: v.name,
+            ir: v.ir.map(Into::into),
+            summary: v.summary,
         }
     }
 }

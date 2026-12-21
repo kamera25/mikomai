@@ -7,65 +7,85 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <Grid Grid.Row="0">
-            <TextBlock Text="定期監視 (Watch)" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" />
-            <Button x:Name="SchedulerButton" Content="スケジューラ開始" HorizontalAlignment="Right" Click="OnToggleSchedulerClick" />
+        <Grid Grid.Row="0" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="タスク" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" />
+            <TextBlock Grid.Column="1" Text="起票・編集はチャット画面から行ってください" FontSize="12" Opacity="0.7" VerticalAlignment="Center" />
+            <Button Grid.Column="2" x:Name="SchedulerButton" Content="スケジューラ開始" Click="OnToggleSchedulerClick" />
         </Grid>
 
-        <ScrollViewer Grid.Row="1">
-            <ItemsControl x:Name="WatchList">
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                        <Border Margin="0,0,0,8" Padding="12" CornerRadius="8" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
-                            <Grid ColumnSpacing="12">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" Spacing="2">
-                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
-                                    <TextBlock Text="{Binding Target}" FontSize="12" Opacity="0.75" />
-                                    <TextBlock Text="{Binding Schedule}" FontSize="11" Opacity="0.65" />
-                                </StackPanel>
-                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                    <Button Content="今すぐ実行" Tag="{Binding Id}" Click="OnRunNowClick" />
-                                    <Button Content="切替" Tag="{Binding}" Click="OnToggleEnabledClick" />
-                                    <Button Content="削除" Tag="{Binding Id}" Click="OnDeleteClick" />
-                                </StackPanel>
-                            </Grid>
-                        </Border>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-        </ScrollViewer>
+        <Grid Grid.Row="1" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="280" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
 
-        <Border Grid.Row="2" Padding="12" CornerRadius="8" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
-            <StackPanel Spacing="8">
-                <TextBlock Text="新規監視ルール" FontWeight="SemiBold" />
-                <Grid ColumnSpacing="8">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="100" />
-                    </Grid.ColumnDefinitions>
-                    <TextBox x:Name="WatchNameBox" Grid.Column="0" PlaceholderText="監視名" />
-                    <TextBox x:Name="WatchTargetBox" Grid.Column="1" PlaceholderText="対象機器名" />
-                    <TextBox x:Name="WatchScheduleBox" Grid.Column="2" Text="60s" PlaceholderText="60s" />
-                </Grid>
-                <Grid ColumnSpacing="8">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="100" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <TextBox x:Name="ThresholdBox" Grid.Column="0" Text="80" PlaceholderText="閾値(%)" />
-                    <TextBox x:Name="NotifyBox" Grid.Column="1" Text="CPU使用率が閾値を超えました" PlaceholderText="通知メッセージ" />
-                    <Button Grid.Column="2" Content="追加" Style="{StaticResource AccentButtonStyle}" Click="OnCreateWatchClick" />
-                </Grid>
-            </StackPanel>
-        </Border>
+            <ListView x:Name="WatchList" Grid.Column="0" SelectionChanged="OnTaskSelectionChanged">
+                <ListView.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel Padding="4,6" Spacing="2">
+                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                            <TextBlock FontSize="12" Opacity="0.75">
+                                <Run Text="{Binding StatusLabel}" />
+                                <Run Text=" · " />
+                                <Run Text="{Binding Schedule}" />
+                            </TextBlock>
+                        </StackPanel>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+
+            <ScrollViewer Grid.Column="1">
+                <StackPanel x:Name="DetailPanel" Spacing="10">
+                    <Border Padding="12" CornerRadius="8" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Spacing="4">
+                                <TextBlock x:Name="DetailTitle" Text="左の一覧からタスクを選択してください" FontSize="16" FontWeight="SemiBold" />
+                                <TextBlock x:Name="DetailSubtitle" FontSize="12" Opacity="0.75" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <Button x:Name="ToggleButton" Content="一時停止" Click="OnToggleEnabledClick" Visibility="Collapsed" />
+                                <Button x:Name="DeleteTaskButton" Content="削除" Click="OnDeleteClick" Visibility="Collapsed" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                    <ItemsControl x:Name="HistoryList">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Margin="0,0,0,8" Padding="10" CornerRadius="6" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Spacing="2">
+                                            <TextBlock FontWeight="SemiBold">
+                                                <Run Text="{Binding Outcome}" />
+                                                <Run Text=" · " />
+                                                <Run Text="{Binding CompletedAt}" />
+                                                <Run Text=" · " />
+                                                <Run Text="{Binding JudgmentSource}" />
+                                            </TextBlock>
+                                            <TextBlock Text="{Binding JudgmentReason}" FontSize="12" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <Button Grid.Column="1" Content="ログ削除" Tag="{Binding RunId}" Click="OnDeleteRunClick" VerticalAlignment="Center" />
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
     </Grid>
 </UserControl>

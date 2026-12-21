@@ -153,6 +153,8 @@ public sealed class CorePoliciesAndViewModelTests
         public string SubmitUpdateWatch(string watchId, WatchDraft draft) => "update-watch";
         public string SubmitSetWatchEnabled(string watchId, bool enabled) => "toggle-watch";
         public string SubmitDeleteWatch(string watchId) => "delete-watch";
+        public string SubmitDeleteWatchRun(string watchId, string runId) => "delete-watch-run";
+        public string SubmitClearWatchUnread(string watchId) => "clear-watch-unread";
         public IReadOnlyList<WatchItem> LoadWatches() => Array.Empty<WatchItem>();
         public IReadOnlyList<AgentTaskSummaryItem> LoadAgentTasks() => Array.Empty<AgentTaskSummaryItem>();
         public string SubmitDeleteAgentTask(string taskId) => "del-task";

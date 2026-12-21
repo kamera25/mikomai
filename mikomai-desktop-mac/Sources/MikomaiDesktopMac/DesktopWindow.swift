@@ -314,7 +314,7 @@ struct DesktopWindow: View {
             set: { if !$0 { model.persistenceError = "" } }
         )) { Button("OK", role: .cancel) {} } message: { Text(model.persistenceError) }
         .alert(item: $model.watchAlert) { alert in
-            Alert(title: Text("ネットワーク監視"), message: Text(alert.message), dismissButton: .default(Text("閉じる")))
+            Alert(title: Text("タスク通知"), message: Text(alert.message), dismissButton: .default(Text("閉じる")))
         }
     }
 
@@ -367,6 +367,11 @@ struct DesktopWindow: View {
                 .foregroundStyle(model.workspace == item ? .primary : .secondary)
                 .frame(width: 34, height: 34)
                 .background(model.workspace == item ? Color(nsColor: .selectedContentBackgroundColor).opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                .overlay(alignment: .topTrailing) {
+                    if item == .monitoring && model.totalUnreadTaskNotifications > 0 {
+                        Circle().fill(Color.red).frame(width: 8, height: 8).offset(x: -4, y: 4)
+                    }
+                }
                 .contentShape(Rectangle())
         }
         .accessibleButtonStyle(.plain)
@@ -379,23 +384,7 @@ struct DesktopWindow: View {
             HStack {
                 if model.workspace == .agentHistory {
                     Text("エージェント履歴").font(.system(size: 14, weight: .semibold))
-                } else {
-                    AccessibleButton("新規チャット") { model.createSession() } label: {
-                        HStack(spacing: 6) {
-                            Text("新規チャット")
-                            Image(systemName: "square.and.pencil")
-                        }
-                        .frame(minHeight: 36)
-                        .padding(.horizontal, 6)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibleButtonStyle(.plain)
-                    .accessibleButtonHoverHighlight(cornerRadius: 6)
-                    .help("新規チャット")
-                    .accessibilityLabel("新規チャット")
-                }
-                Spacer()
-                if model.workspace == .agentHistory {
+                    Spacer()
                     AccessibleButton("エージェント履歴を更新") { model.refreshAgentTasks() } label: {
                         Image(systemName: "arrow.clockwise")
                             .frame(width: 28, height: 28)
@@ -405,6 +394,31 @@ struct DesktopWindow: View {
                     .accessibleButtonHoverHighlight(cornerRadius: 6)
                     .help("エージェント履歴を更新")
                     .accessibilityLabel("エージェント履歴を更新")
+                } else {
+                    AccessibleButton("新しいチャット", fillsWidth: true) { model.createSession() } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: "plus.bubble")
+                                .font(.system(size: 14, weight: .medium))
+                            Text("新しいチャット")
+                                .font(.system(size: 14, weight: .medium))
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 38)
+                        .background(
+                            colorScheme == .dark
+                                ? Color.white.opacity(0.08)
+                                : Color(nsColor: .textBackgroundColor),
+                            in: Capsule()
+                        )
+                        .overlay(
+                            Capsule()
+                                .stroke(Color(nsColor: .separatorColor).opacity(colorScheme == .dark ? 0.65 : 0.9), lineWidth: 1)
+                        )
+                        .contentShape(Capsule())
+                    }
+                    .accessibleButtonStyle(.plain)
+                    .accessibleButtonHoverHighlight(cornerRadius: 19)
+                    .help("新しいチャット")
+                    .accessibilityLabel("新しいチャット")
                 }
             }
             .padding(.horizontal, 14).padding(.vertical, 12)
@@ -743,11 +757,21 @@ struct DesktopWindow: View {
     }
 
 
+    private var modelStatusColor: Color {
+        if model.isLoadingModel || model.modelStatus.hasPrefix("読み込み中") || model.modelStatus.hasPrefix("モデルを読み込み中") {
+            return .blue
+        }
+        if model.modelStatus.hasPrefix("読み込み済み") || model.modelStatus.hasPrefix("利用可能") {
+            return .green
+        }
+        return .orange
+    }
+
     private var statusBar: some View {
         HStack(spacing: 14) {
             HStack(spacing: 5) {
                 Circle()
-                    .fill(model.modelStatus.hasPrefix("読み込み済み") || model.modelStatus.hasPrefix("利用可能") ? Color.green : Color.orange)
+                    .fill(modelStatusColor)
                     .frame(width: 7, height: 7)
                 Text(model.modelStatus)
                     .font(.system(size: 13))
@@ -1026,6 +1050,13 @@ struct DesktopWindow: View {
             }
             if !model.attachmentError.isEmpty {
                 Text(model.attachmentError).font(.system(size: 13)).foregroundStyle(.red)
+            }
+            if let proposal = model.pendingTaskProposal {
+                TaskProposalCard(
+                    proposal: proposal,
+                    onApprove: { model.approvePendingTaskProposal() },
+                    onDismiss: { model.dismissPendingTaskProposal() }
+                )
             }
             HStack(alignment: .bottom, spacing: 10) {
                 AccessibleButton("ファイルを添付", action: model.selectAttachments) {

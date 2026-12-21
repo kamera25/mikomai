@@ -1,16 +1,17 @@
-//! Watch schedule calculation and CPU evaluation.
+//! Scheduled task execution, schedule calculation, deterministic + Nev evaluation, and persistence.
 //!
-//! The host owns the Tokio runtime and supplies the device probe and
-//! notification adapters. This module persists watch definitions and run
+//! The host owns the Tokio runtime and supplies step execution and optional
+//! Nev decision adapters. This module persists task definitions and run
 //! history through the host's canonical store and never creates a runtime.
 
-use chrono::{DateTime, TimeZone, Utc};
-use serde_json::{json, Value};
+use chrono::{DateTime, Datelike, Local, NaiveTime, TimeZone, Utc};
+use mikomai_core::nev::DecisionPort;
 use std::{
     collections::{HashMap, HashSet},
     future::Future,
     pin::Pin,
     sync::{Arc, Mutex},
+    time::Instant,
 };
 use uuid::Uuid;
 
@@ -20,8 +21,21 @@ pub type WatchFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 pub use mikomai_core::watch::*;
 
+pub struct StepExecutionOutput {
+    pub command: String,
+    pub target: String,
+    pub output: String,
+}
+
 pub trait WatchPrimitiveExecutor: Send + Sync {
-    fn execute<'a>(&'a self, call: &'a CallStep) -> WatchFuture<'a, Result<Value, String>>;
+    fn execute<'a>(
+        &'a self,
+        step: &'a TaskStep,
+    ) -> WatchFuture<'a, Result<StepExecutionOutput, String>>;
+
+    fn decision_port(&self) -> Option<&dyn DecisionPort> {
+        None
+    }
 }
 
 #[derive(Default)]
@@ -39,8 +53,7 @@ pub struct PortableWatchService {
 }
 
 impl PortableWatchService {
-    /// Load validated definitions from the host's canonical store. Every
-    /// mutation must persist there; there is no alternate file backend.
+    /// Load validated definitions from the host's canonical store.
     pub fn with_store(
         watches: Vec<WatchDefinition>,
         persist: Arc<WatchPersistence>,
@@ -67,12 +80,12 @@ impl PortableWatchService {
             .iter()
             .find(|watch| watch.id == id)
             .cloned()
-            .ok_or_else(|| "Watch was not found".into())
+            .ok_or_else(|| "Task was not found".into())
     }
 
     pub fn create(&self, request: CreateWatchRequest) -> Result<WatchDefinition, String> {
         if request.name.trim().is_empty() {
-            return Err("Watch name is required".into());
+            return Err("Task name is required".into());
         }
         request.ir.validate()?;
         let watch = WatchDefinition {
@@ -83,6 +96,7 @@ impl PortableWatchService {
             created_at: Utc::now(),
             last_run_at: None,
             last_error: None,
+            unread_notifications: 0,
             history: Vec::new(),
         };
         self.mutate(|store| store.watches.push(watch.clone()))?;
@@ -91,7 +105,7 @@ impl PortableWatchService {
 
     pub fn update(&self, id: Uuid, request: UpdateWatchRequest) -> Result<WatchDefinition, String> {
         if request.name.trim().is_empty() {
-            return Err("Watch name is required".into());
+            return Err("Task name is required".into());
         }
         request.ir.validate()?;
         let mut updated = None;
@@ -103,7 +117,7 @@ impl PortableWatchService {
                 store.next_due.remove(&id);
             }
         })?;
-        updated.ok_or_else(|| "Watch was not found".into())
+        updated.ok_or_else(|| "Task was not found".into())
     }
 
     pub fn enable(&self, id: Uuid) -> Result<WatchDefinition, String> {
@@ -111,7 +125,7 @@ impl PortableWatchService {
     }
 
     pub fn disable(&self, id: Uuid) -> Result<WatchDefinition, String> {
-        self.set_status(id, WatchStatus::Disabled)
+        self.set_status(id, WatchStatus::Paused)
     }
 
     pub fn delete(&self, id: Uuid) -> Result<(), String> {
@@ -125,12 +139,44 @@ impl PortableWatchService {
         if removed {
             Ok(())
         } else {
-            Err("Watch was not found".into())
+            Err("Task was not found".into())
         }
     }
 
-    /// Run one enabled watch immediately. Disabled watches are an intentional
-    /// no-op, preserving the retired command's behavior.
+    pub fn delete_run(&self, task_id: Uuid, run_id: Uuid) -> Result<WatchDefinition, String> {
+        let mut updated = None;
+        let mut found_run = false;
+        self.mutate(|store| {
+            if let Some(watch) = store.watches.iter_mut().find(|watch| watch.id == task_id) {
+                let before = watch.history.len();
+                watch.history.retain(|r| r.run_id != run_id);
+                found_run = watch.history.len() != before;
+                watch.last_run_at = watch.history.last().map(|r| r.completed_at);
+                watch.last_error = watch.history.last().and_then(|r| r.error.clone());
+                updated = Some(watch.clone());
+            }
+        })?;
+        let Some(def) = updated else {
+            return Err("Task was not found".into());
+        };
+        if !found_run {
+            return Err("Task run record was not found".into());
+        }
+        Ok(def)
+    }
+
+    pub fn clear_unread(&self, task_id: Uuid) -> Result<WatchDefinition, String> {
+        let mut updated = None;
+        self.mutate(|store| {
+            if let Some(watch) = store.watches.iter_mut().find(|watch| watch.id == task_id) {
+                watch.unread_notifications = 0;
+                updated = Some(watch.clone());
+            }
+        })?;
+        updated.ok_or_else(|| "Task was not found".into())
+    }
+
+    /// Run one enabled task immediately (used by the scheduler and tests).
     pub async fn run_now(
         &self,
         id: Uuid,
@@ -141,33 +187,43 @@ impl PortableWatchService {
 
     /// Arm and advance due times; the application submits each run as a task.
     pub fn due_at(&self, now: DateTime<Utc>) -> Result<Vec<Uuid>, String> {
-        let due = {
-            let mut store = self.lock()?;
-            let enabled = store
-                .watches
-                .iter()
-                .filter(|watch| watch.status == WatchStatus::Enabled)
-                .map(|watch| {
-                    watch
-                        .ir
-                        .interval_seconds()
-                        .map(|seconds| (watch.id, seconds))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let mut due = Vec::new();
-            for (id, seconds) in enabled {
-                let next = store
-                    .next_due
-                    .entry(id)
-                    .or_insert_with(|| next_boundary_after(now, seconds));
-                if *next <= now {
-                    due.push(id);
-                    *next = next_boundary_after(now, seconds);
+        let mut store = self.lock()?;
+        let enabled: Vec<(Uuid, TaskSchedule)> = store
+            .watches
+            .iter()
+            .filter(|watch| watch.status == WatchStatus::Enabled)
+            .map(|watch| (watch.id, watch.ir.schedule.clone()))
+            .collect();
+        let mut due = Vec::new();
+        for (id, schedule) in enabled {
+            if let TaskSchedule::Once { run_at } = schedule {
+                if store.next_due.get(&id).is_none() {
+                    if run_at <= now {
+                        // Missed one-shot runs while app was closed are skipped
+                        // only if far in the past? Keep strict policy: if already
+                        // armed or within current run window, schedule next check.
+                        store.next_due.insert(id, run_at);
+                    } else {
+                        store.next_due.insert(id, run_at);
+                    }
                 }
+                if let Some(&next) = store.next_due.get(&id) {
+                    if next <= now {
+                        due.push(id);
+                        store.next_due.remove(&id);
+                    }
+                }
+                continue;
             }
-            due
-        };
-
+            let next = store
+                .next_due
+                .entry(id)
+                .or_insert_with(|| next_occurrence_after(&schedule, now));
+            if *next <= now {
+                due.push(id);
+                *next = next_occurrence_after(&schedule, now);
+            }
+        }
         Ok(due)
     }
 
@@ -180,7 +236,7 @@ impl PortableWatchService {
                 store.next_due.remove(&id);
             }
         })?;
-        updated.ok_or_else(|| "Watch was not found".into())
+        updated.ok_or_else(|| "Task was not found".into())
     }
 
     async fn run_one(
@@ -191,7 +247,7 @@ impl PortableWatchService {
         let watch = {
             let mut store = self.lock()?;
             let Some(watch) = store.watches.iter().find(|watch| watch.id == id).cloned() else {
-                return Err("Watch was not found".into());
+                return Err("Task was not found".into());
             };
             if watch.status != WatchStatus::Enabled || !store.running.insert(id) {
                 return Ok(None);
@@ -200,23 +256,22 @@ impl PortableWatchService {
         };
 
         let started_at = Utc::now();
-        let mut notifications = Vec::new();
-        let error = execute_watch(&watch, executor, &mut notifications)
-            .await
-            .err();
-        let completed_at = Utc::now();
-        let record = WatchRunRecord {
-            run_id: Uuid::new_v4(),
-            started_at,
-            completed_at,
-            notifications,
-            error,
-        };
+        let record = execute_task(&watch, executor, started_at).await;
+        let is_one_shot = watch.ir.schedule.is_one_shot();
+        let notification_count = record.notifications.len() as u32;
+
         let save_result = self.mutate(|store| {
             store.running.remove(&id);
             if let Some(saved) = store.watches.iter_mut().find(|saved| saved.id == id) {
                 saved.last_run_at = Some(record.completed_at);
                 saved.last_error = record.error.clone();
+                saved.unread_notifications = saved
+                    .unread_notifications
+                    .saturating_add(notification_count);
+                if is_one_shot {
+                    saved.status = WatchStatus::Completed;
+                    store.next_due.remove(&id);
+                }
                 saved.history.push(record.clone());
                 if saved.history.len() > MAX_RUN_HISTORY {
                     let remove = saved.history.len() - MAX_RUN_HISTORY;
@@ -244,7 +299,20 @@ impl PortableWatchService {
     fn lock(&self) -> Result<std::sync::MutexGuard<'_, WatchStore>, String> {
         self.store
             .lock()
-            .map_err(|_| "Watch service state is unavailable".to_owned())
+            .map_err(|_| "Task service state is unavailable".to_owned())
+    }
+}
+
+pub fn next_occurrence_after(schedule: &TaskSchedule, now: DateTime<Utc>) -> DateTime<Utc> {
+    match schedule {
+        TaskSchedule::Interval { every_seconds } => next_boundary_after(now, (*every_seconds).max(1)),
+        TaskSchedule::Daily { hour, minute } => next_daily_after(now, *hour, *minute),
+        TaskSchedule::Weekly {
+            weekdays,
+            hour,
+            minute,
+        } => next_weekly_after(now, weekdays, *hour, *minute),
+        TaskSchedule::Once { run_at } => *run_at,
     }
 }
 
@@ -260,117 +328,227 @@ fn next_boundary_after(now: DateTime<Utc>, seconds: u64) -> DateTime<Utc> {
         .unwrap_or(now + chrono::Duration::seconds(interval))
 }
 
-async fn execute_watch(
+fn next_daily_after(now: DateTime<Utc>, hour: u8, minute: u8) -> DateTime<Utc> {
+    let local_now = now.with_timezone(&Local);
+    let time = NaiveTime::from_hms_opt(hour as u32, minute as u32, 0).unwrap_or(NaiveTime::MIN);
+    let mut date = local_now.date_naive();
+    for _ in 0..8 {
+        if let Some(candidate) = local_datetime_utc(date, time) {
+            if candidate > now {
+                return candidate;
+            }
+        }
+        date = date.succ_opt().unwrap_or(date);
+    }
+    now + chrono::Duration::days(1)
+}
+
+fn next_weekly_after(
+    now: DateTime<Utc>,
+    weekdays: &[u8],
+    hour: u8,
+    minute: u8,
+) -> DateTime<Utc> {
+    let local_now = now.with_timezone(&Local);
+    let time = NaiveTime::from_hms_opt(hour as u32, minute as u32, 0).unwrap_or(NaiveTime::MIN);
+    let mut date = local_now.date_naive();
+    for _ in 0..14 {
+        let wd = date.weekday().num_days_from_sunday() as u8;
+        if weekdays.contains(&wd) {
+            if let Some(candidate) = local_datetime_utc(date, time) {
+                if candidate > now {
+                    return candidate;
+                }
+            }
+        }
+        date = date.succ_opt().unwrap_or(date);
+    }
+    now + chrono::Duration::days(7)
+}
+
+fn local_datetime_utc(date: chrono::NaiveDate, time: NaiveTime) -> Option<DateTime<Utc>> {
+    let naive = date.and_time(time);
+    Local
+        .from_local_datetime(&naive)
+        .earliest()
+        .map(|dt| dt.with_timezone(&Utc))
+}
+
+async fn execute_task(
     watch: &WatchDefinition,
     executor: &dyn WatchPrimitiveExecutor,
-    notifications: &mut Vec<WatchNotification>,
-) -> Result<(), String> {
-    let mut values = HashMap::new();
+    started_at: DateTime<Utc>,
+) -> WatchRunRecord {
+    let mut step_records = Vec::with_capacity(watch.ir.steps.len());
     for step in &watch.ir.steps {
-        match step {
-            ExecutionStep::Call(call) => {
-                let value = executor.execute(call).await?;
-                let usage = value
-                    .get("usage")
-                    .and_then(Value::as_f64)
-                    .filter(|usage| usage.is_finite() && (0.0..=100.0).contains(usage))
-                    .ok_or_else(|| {
-                        format!(
-                            "CPU probe '{}' must return numeric usage in the range 0..=100",
-                            call.id
-                        )
-                    })?;
-                values.insert(call.id.clone(), json!({"usage": usage}));
+        let t0 = Instant::now();
+        let default_target = step
+            .device
+            .clone()
+            .or_else(|| step.host.clone())
+            .unwrap_or_else(|| "localhost".into());
+        let default_cmd = step.display_command();
+        match executor.execute(step).await {
+            Ok(out) => {
+                step_records.push(StepRunRecord {
+                    step_id: step.id.clone(),
+                    tool: step.tool,
+                    target: out.target,
+                    command: out.command,
+                    output: out.output,
+                    error: None,
+                    duration_ms: t0.elapsed().as_millis() as u64,
+                });
             }
-            ExecutionStep::When(condition) => {
-                let value = resolve_number(&values, &condition.when.left)?;
-                if matches(&condition.when.operator, value, condition.when.right) {
-                    for action in &condition.then_actions {
-                        let notification = WatchNotification {
-                            watch_id: watch.id,
-                            message: action.args.message.clone(),
-                            emitted_at: Utc::now(),
-                        };
-                        notifications.push(notification);
-                    }
+            Err(err) => {
+                let is_cancelled = err.eq_ignore_ascii_case("cancelled")
+                    || err.contains("中止しました");
+                step_records.push(StepRunRecord {
+                    step_id: step.id.clone(),
+                    tool: step.tool,
+                    target: default_target,
+                    command: default_cmd,
+                    output: String::new(),
+                    error: Some(err.clone()),
+                    duration_ms: t0.elapsed().as_millis() as u64,
+                });
+                if is_cancelled {
+                    let completed_at = Utc::now();
+                    return WatchRunRecord {
+                        run_id: Uuid::new_v4(),
+                        started_at,
+                        completed_at,
+                        outcome: RunOutcome::Cancelled,
+                        judgment_source: JudgmentSource::Deterministic,
+                        confidence: None,
+                        judgment_reason: "実行がキャンセルされました".into(),
+                        steps: step_records,
+                        notifications: Vec::new(),
+                        error: Some(err),
+                    };
                 }
             }
         }
     }
-    Ok(())
-}
 
-fn resolve_number(values: &HashMap<String, Value>, reference: &Reference) -> Result<f64, String> {
-    let (step, field) = reference
-        .path
-        .split_once('.')
-        .ok_or("ref must have the form <step_id>.<field>")?;
-    values
-        .get(step)
-        .and_then(|value| value.get(field))
-        .and_then(Value::as_f64)
-        .filter(|value| value.is_finite() && (0.0..=100.0).contains(value))
-        .ok_or_else(|| {
-            format!(
-                "No valid CPU usage in range 0..=100 exists for ref '{}'",
-                reference.path
-            )
-        })
-}
+    let (outcome, judgment_source, confidence, judgment_reason, condition_matched) =
+        match evaluate_deterministic(&watch.ir, &step_records) {
+            DeterministicEvaluation::Decided {
+                outcome,
+                condition_matched,
+                reason,
+            } => (
+                outcome,
+                JudgmentSource::Deterministic,
+                None,
+                reason,
+                condition_matched,
+            ),
+            DeterministicEvaluation::NeedsNev { reason: fallback_reason } => {
+                let criterion = watch
+                    .ir
+                    .semantic_criterion
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or(&fallback_reason);
+                if let Some(port) = executor.decision_port() {
+                    let threshold = nev_task_threshold();
+                    let question = task_judgment_question(criterion, &step_records);
+                    match port.score_choice(&question, threshold) {
+                        Ok(decision) => {
+                            let (outcome, matched) = if decision.meets(threshold) {
+                                match decision.selected_label.as_str() {
+                                    "succeeded" => (RunOutcome::Succeeded, true),
+                                    "failed" => (RunOutcome::Failed, false),
+                                    _ => (RunOutcome::Indeterminate, false),
+                                }
+                            } else {
+                                (RunOutcome::Indeterminate, false)
+                            };
+                            let msg = format!(
+                                "Nev判定: {} (信頼度 {:.0}% / しきい値 {:.0}%)",
+                                decision.selected_label,
+                                decision.confidence * 100.0,
+                                threshold * 100.0
+                            );
+                            (
+                                outcome,
+                                JudgmentSource::Nev,
+                                Some(decision.confidence),
+                                msg,
+                                matched,
+                            )
+                        }
+                        Err(e) => (
+                            RunOutcome::Indeterminate,
+                            JudgmentSource::Nev,
+                            None,
+                            format!("Nev判定を実行できませんでした: {e}"),
+                            false,
+                        ),
+                    }
+                } else {
+                    (
+                        RunOutcome::Indeterminate,
+                        JudgmentSource::Nev,
+                        None,
+                        format!("Nev判定が利用できないため要確認 ({fallback_reason})"),
+                        false,
+                    )
+                }
+            }
+        };
 
-fn matches(operator: &ComparisonOperator, left: f64, right: f64) -> bool {
-    match operator {
-        ComparisonOperator::Eq => left == right,
-        ComparisonOperator::Ne => left != right,
-        ComparisonOperator::Gt => left > right,
-        ComparisonOperator::Gte => left >= right,
-        ComparisonOperator::Lt => left < right,
-        ComparisonOperator::Lte => left <= right,
+    let mut notifications = Vec::new();
+    let policy = &watch.ir.notification;
+    if policy.enabled {
+        let should_notify = (policy.on_failure
+            && matches!(outcome, RunOutcome::Failed | RunOutcome::Indeterminate))
+            || (policy.on_condition_match && condition_matched);
+        if should_notify {
+            let msg = if policy.message.trim().is_empty() {
+                format!("{}: {}", watch.name, judgment_reason)
+            } else {
+                policy.message.clone()
+            };
+            notifications.push(WatchNotification {
+                watch_id: watch.id,
+                message: msg,
+                emitted_at: Utc::now(),
+            });
+        }
+    }
+
+    let error = match outcome {
+        RunOutcome::Failed => Some(
+            step_records
+                .iter()
+                .find_map(|s| s.error.clone())
+                .unwrap_or_else(|| judgment_reason.clone()),
+        ),
+        RunOutcome::Cancelled => Some(judgment_reason.clone()),
+        RunOutcome::Succeeded | RunOutcome::Indeterminate => None,
+    };
+
+    WatchRunRecord {
+        run_id: Uuid::new_v4(),
+        started_at,
+        completed_at: Utc::now(),
+        outcome,
+        judgment_source,
+        confidence,
+        judgment_reason,
+        steps: step_records,
+        notifications,
+        error,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    fn request() -> CreateWatchRequest {
-        serde_json::from_value(json!({
-            "name": "CPU threshold",
-            "ir": {
-                "version": 1,
-                "schedule": { "every": "60s" },
-                "steps": [
-                    { "id": "cpu", "call": "get_state", "args": { "device": "rt01", "resource": "cpu" } },
-                    { "when": { "left": { "ref": "cpu.usage" }, "operator": "gt", "right": 80 },
-                      "then": [{ "call": "notify", "args": { "message": "CPU high" } }] }
-                ]
-            }
-        }))
-        .unwrap()
-    }
-
-    struct FakeProbe(AtomicU64);
-
-    impl WatchPrimitiveExecutor for FakeProbe {
-        fn execute<'a>(&'a self, _call: &'a CallStep) -> WatchFuture<'a, Result<Value, String>> {
-            Box::pin(async move { Ok(json!({"usage": self.0.load(Ordering::SeqCst) as f64})) })
-        }
-    }
-
-    async fn run_due(
-        service: &PortableWatchService,
-        now: DateTime<Utc>,
-        probe: &dyn WatchPrimitiveExecutor,
-    ) -> Vec<WatchRunRecord> {
-        let mut records = vec![];
-        for id in service.due_at(now).unwrap() {
-            if let Some(record) = service.run_now(id, probe).await.unwrap() {
-                records.push(record);
-            }
-        }
-        records
-    }
+    use mikomai_core::nev::{ChoiceDecision, ChoiceQuestion, ChoiceScore};
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[derive(Clone, Default)]
     struct TestStore(Arc<Mutex<Vec<WatchDefinition>>>);
@@ -390,181 +568,217 @@ mod tests {
         }
     }
 
+    struct MockExecutor {
+        outputs: Vec<Result<String, String>>,
+        calls: AtomicUsize,
+        nev_label: Option<&'static str>,
+        nev_confidence: f32,
+    }
+
+    struct MockNev {
+        label: &'static str,
+        confidence: f32,
+    }
+
+    impl DecisionPort for MockNev {
+        fn score_choice(
+            &self,
+            question: &ChoiceQuestion,
+            _threshold: f32,
+        ) -> Result<ChoiceDecision, String> {
+            Ok(ChoiceDecision {
+                task: question.task.into(),
+                selected_key: "A".into(),
+                selected_label: self.label.into(),
+                confidence: self.confidence,
+                scores: vec![ChoiceScore {
+                    key: "A".into(),
+                    label: self.label.into(),
+                    probability: self.confidence,
+                    raw_logit: None,
+                }],
+                backend: "mock".into(),
+                elapsed_ms: 1,
+            })
+        }
+
+        fn extract_structured(
+            &self,
+            _task: &str,
+            _prompt: &str,
+            _grammar: &str,
+            _schema: &serde_json::Value,
+        ) -> Result<String, String> {
+            Err("unused".into())
+        }
+    }
+
+    impl WatchPrimitiveExecutor for MockExecutor {
+        fn execute<'a>(
+            &'a self,
+            step: &'a TaskStep,
+        ) -> WatchFuture<'a, Result<StepExecutionOutput, String>> {
+            let idx = self.calls.fetch_add(1, Ordering::SeqCst);
+            let result = self.outputs.get(idx).cloned().unwrap_or(Ok(String::new()));
+            let command = step.display_command();
+            let target = step.device.clone().unwrap_or_else(|| "localhost".into());
+            Box::pin(async move {
+                result.map(|output| StepExecutionOutput {
+                    command,
+                    target,
+                    output,
+                })
+            })
+        }
+
+        fn decision_port(&self) -> Option<&dyn DecisionPort> {
+            self.nev_label.map(|label| {
+                Box::leak(Box::new(MockNev {
+                    label,
+                    confidence: self.nev_confidence,
+                })) as &dyn DecisionPort
+            })
+        }
+    }
+
+    fn base_request(schedule: TaskSchedule) -> CreateWatchRequest {
+        CreateWatchRequest {
+            name: "インターフェース確認".into(),
+            ir: ExecutionIr {
+                version: 1,
+                schedule,
+                steps: vec![TaskStep {
+                    id: "s1".into(),
+                    tool: TaskTool::NetworkShow,
+                    device: Some("rt01".into()),
+                    command: Some("show interfaces".into()),
+                    resource: None,
+                    host: None,
+                    destination: None,
+                    scope: None,
+                    count: None,
+                    size: None,
+                    df: None,
+                }],
+                success_rules: vec![SuccessRule::Contains {
+                    step_id: Some("s1".into()),
+                    pattern: "up".into(),
+                    case_sensitive: false,
+                }],
+                semantic_criterion: None,
+                notification: NotificationPolicy {
+                    enabled: true,
+                    on_failure: true,
+                    on_condition_match: false,
+                    message: "インターフェース異常".into(),
+                },
+            },
+        }
+    }
+
     #[test]
-    fn validates_legacy_schedule_boundaries_and_watch_ir() {
-        let mut watch = request().ir;
-        assert!(watch.validate().is_ok());
-        for (every, allowed) in [
-            ("1s", true),
-            ("59s", true),
-            ("60s", true),
-            ("3540s", true),
-            ("3600s", true),
-            ("7200s", true),
-            ("43200s", true),
-            ("86400s", true),
-            ("0s", false),
-            ("61s", false),
-            ("18000s", false),
-            ("172800s", false),
-        ] {
-            watch.schedule.every = every.into();
-            assert_eq!(watch.validate().is_ok(), allowed, "schedule {every}");
-        }
-        watch.schedule.every = "60s".into();
-        if let ExecutionStep::When(condition) = &mut watch.steps[1] {
-            condition.when.left.path = "future.usage".into();
-        }
-        assert!(watch.validate().is_err());
-        if let ExecutionStep::When(condition) = &mut watch.steps[1] {
-            condition.when.left.path = "cpu.usage".into();
-            condition.then_actions[0].call = "network_config".into();
-        }
-        assert!(watch.validate().is_err());
-    }
-
-    #[tokio::test]
-    async fn fake_clock_polls_only_when_due_notifies_on_change_and_persists_history() {
+    fn runs_deterministic_and_deletes_individual_run_records() {
         let store = TestStore::default();
         let service = store.service();
-        let watch = service.create(request()).unwrap();
-        let probe = FakeProbe(AtomicU64::new(90));
-        let start = Utc.with_ymd_and_hms(2026, 9, 30, 0, 0, 1).unwrap();
+        let created = service
+            .create(base_request(TaskSchedule::Interval { every_seconds: 60 }))
+            .unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let ok_exec = MockExecutor {
+            outputs: vec![Ok("Gi0/1 is up".into())],
+            calls: AtomicUsize::new(0),
+            nev_label: None,
+            nev_confidence: 0.0,
+        };
+        let r1 = rt.block_on(service.run_now(created.id, &ok_exec)).unwrap().unwrap();
+        assert_eq!(r1.outcome, RunOutcome::Succeeded);
+        assert_eq!(r1.judgment_source, JudgmentSource::Deterministic);
+        assert!(r1.notifications.is_empty());
 
-        assert!(run_due(&service, start, &probe).await.is_empty());
-        let first = run_due(&service, start + chrono::Duration::seconds(60), &probe).await;
-        assert_eq!(first.len(), 1);
-        assert_eq!(first[0].notifications.len(), 1);
-        assert_eq!(first[0].notifications[0].message, "CPU high");
+        let fail_exec = MockExecutor {
+            outputs: vec![Ok("Gi0/1 is down".into())],
+            calls: AtomicUsize::new(0),
+            nev_label: None,
+            nev_confidence: 0.0,
+        };
+        let r2 = rt.block_on(service.run_now(created.id, &fail_exec)).unwrap().unwrap();
+        assert_eq!(r2.outcome, RunOutcome::Failed);
+        assert_eq!(r2.notifications.len(), 1);
+        assert_eq!(service.get(created.id).unwrap().unread_notifications, 1);
 
-        probe.0.store(50, Ordering::SeqCst);
-        let second = run_due(&service, start + chrono::Duration::seconds(120), &probe).await;
-        assert_eq!(second.len(), 1);
-        assert!(second[0].notifications.is_empty());
+        let after_delete = service.delete_run(created.id, r1.run_id).unwrap();
+        assert_eq!(after_delete.history.len(), 1);
+        assert_eq!(after_delete.history[0].run_id, r2.run_id);
 
-        let restored = store.service();
-        let saved = restored.get(watch.id).unwrap();
-        assert!(saved.last_run_at.is_some());
-        assert_eq!(saved.history.len(), 2);
-        assert_eq!(saved.history[0].notifications.len(), 1);
-        assert!(saved.last_error.is_none());
+        let cleared = service.clear_unread(created.id).unwrap();
+        assert_eq!(cleared.unread_notifications, 0);
     }
 
-    #[tokio::test]
-    async fn probe_error_is_recorded_and_disabled_watch_does_not_run() {
-        struct FailingProbe;
-        impl WatchPrimitiveExecutor for FailingProbe {
-            fn execute<'a>(
-                &'a self,
-                _call: &'a CallStep,
-            ) -> WatchFuture<'a, Result<Value, String>> {
-                Box::pin(async { Err("device unavailable".into()) })
-            }
-        }
-
+    #[test]
+    fn falls_back_to_nev_and_marks_low_confidence_indeterminate() {
         let store = TestStore::default();
         let service = store.service();
-        let watch = service.create(request()).unwrap();
-        let failed = service
-            .run_now(watch.id, &FailingProbe)
-            .await
+        let mut req = base_request(TaskSchedule::Interval { every_seconds: 60 });
+        req.ir.success_rules.clear();
+        req.ir.semantic_criterion = Some("リンクが安定していること".into());
+        let created = service.create(req).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+
+        let confident_exec = MockExecutor {
+            outputs: vec![Ok("Gi0/1 flaps: 0, crc: 0".into())],
+            calls: AtomicUsize::new(0),
+            nev_label: Some("succeeded"),
+            nev_confidence: 0.91,
+        };
+        let r1 = rt
+            .block_on(service.run_now(created.id, &confident_exec))
             .unwrap()
             .unwrap();
-        assert_eq!(failed.error.as_deref(), Some("device unavailable"));
-        assert_eq!(
-            service.get(watch.id).unwrap().last_error.as_deref(),
-            Some("device unavailable")
-        );
+        assert_eq!(r1.outcome, RunOutcome::Succeeded);
+        assert_eq!(r1.judgment_source, JudgmentSource::Nev);
+        assert_eq!(r1.confidence, Some(0.91));
 
-        service.disable(watch.id).unwrap();
-        assert!(service
-            .run_now(watch.id, &FailingProbe)
-            .await
+        let low_exec = MockExecutor {
+            outputs: vec![Ok("ambiguous".into())],
+            calls: AtomicUsize::new(0),
+            nev_label: Some("failed"),
+            nev_confidence: 0.42,
+        };
+        let r2 = rt
+            .block_on(service.run_now(created.id, &low_exec))
             .unwrap()
-            .is_none());
-    }
-
-    #[tokio::test]
-    async fn missing_and_out_of_range_usage_are_recorded_as_probe_errors() {
-        struct InvalidProbe(Value);
-        impl WatchPrimitiveExecutor for InvalidProbe {
-            fn execute<'a>(
-                &'a self,
-                _call: &'a CallStep,
-            ) -> WatchFuture<'a, Result<Value, String>> {
-                let value = self.0.clone();
-                Box::pin(async move { Ok(value) })
-            }
-        }
-
-        for value in [json!({"usage": null}), json!({"usage": 101.0})] {
-            let store = TestStore::default();
-            let service = store.service();
-            let watch = service.create(request()).unwrap();
-            let record = service
-                .run_now(watch.id, &InvalidProbe(value))
-                .await
-                .unwrap()
-                .unwrap();
-            assert!(record
-                .error
-                .as_deref()
-                .is_some_and(|error| error.contains("0..=100")));
-        }
+            .unwrap();
+        assert_eq!(r2.outcome, RunOutcome::Indeterminate);
+        assert_eq!(r2.judgment_source, JudgmentSource::Nev);
     }
 
     #[test]
-    fn canonical_definitions_without_history_load_but_invalid_ir_is_rejected() {
-        let definition = json!({
-            "id": Uuid::new_v4(), "name": "saved watch", "status": "enabled",
-            "ir": request().ir, "createdAt": Utc::now(),
-            "lastRunAt": null, "lastError": null
-        });
-        let mut watch: WatchDefinition = serde_json::from_value(definition).unwrap();
-        let restored =
-            PortableWatchService::with_store(vec![watch.clone()], Arc::new(|_| Ok(()))).unwrap();
-        assert!(restored.list().unwrap()[0].history.is_empty());
-        watch.ir.schedule.every = "0s".into();
-        assert!(PortableWatchService::with_store(vec![watch], Arc::new(|_| Ok(()))).is_err());
-    }
+    fn one_shot_task_transitions_to_completed_after_run() {
+        let store = TestStore::default();
+        let service = store.service();
+        let run_at = Utc::now() - chrono::Duration::seconds(5);
+        let created = service
+            .create(base_request(TaskSchedule::Once { run_at }))
+            .unwrap();
+        let due = service.due_at(Utc::now()).unwrap();
+        assert_eq!(due, vec![created.id]);
 
-    #[tokio::test]
-    async fn canonical_save_failure_rolls_back_definition_and_run_history() {
-        use std::sync::atomic::AtomicBool;
-        let saved = TestStore::default();
-        let failed = Arc::new(AtomicBool::new(false));
-        let persist_saved = saved.clone();
-        let persist_failed = failed.clone();
-        let service = PortableWatchService::with_store(
-            vec![],
-            Arc::new(move |watches| {
-                if persist_failed.load(Ordering::SeqCst) {
-                    return Err("store unavailable".into());
-                }
-                *persist_saved.0.lock().unwrap() = watches.to_vec();
-                Ok(())
-            }),
-        )
-        .unwrap();
-        let watch = service.create(request()).unwrap();
-        failed.store(true, Ordering::SeqCst);
-        assert_eq!(service.disable(watch.id).unwrap_err(), "store unavailable");
-        assert_eq!(service.get(watch.id).unwrap().status, WatchStatus::Enabled);
-        let probe = FakeProbe(AtomicU64::new(50));
-        assert_eq!(
-            service.run_now(watch.id, &probe).await.unwrap_err(),
-            "store unavailable"
-        );
-        assert!(service.get(watch.id).unwrap().history.is_empty());
-        assert!(saved.service().get(watch.id).unwrap().history.is_empty());
-        failed.store(false, Ordering::SeqCst);
-        // The failed save must release the run reservation so retry can poll.
-        assert!(service.run_now(watch.id, &probe).await.unwrap().is_some());
-        assert_eq!(saved.service().get(watch.id).unwrap().history.len(), 1);
-        service.disable(watch.id).unwrap();
-        assert_eq!(
-            saved.service().get(watch.id).unwrap().status,
-            WatchStatus::Disabled
-        );
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let exec = MockExecutor {
+            outputs: vec![Ok("Gi0/1 is up".into())],
+            calls: AtomicUsize::new(0),
+            nev_label: None,
+            nev_confidence: 0.0,
+        };
+        let record = rt.block_on(service.run_now(created.id, &exec)).unwrap();
+        assert!(record.is_some());
+        assert_eq!(service.get(created.id).unwrap().status, WatchStatus::Completed);
+        assert!(service.due_at(Utc::now()).unwrap().is_empty());
     }
 }

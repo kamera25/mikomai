@@ -69,7 +69,9 @@ extension DesktopModel {
             }
         }
 
-        applyInferenceParams()
+        if !isLoadingModel {
+            applyInferenceParams()
+        }
     }
 
     func persistSettingsPaths() {
@@ -118,7 +120,10 @@ extension DesktopModel {
         Task.detached(priority: .userInitiated) {
             do {
                 let status = try await NativeModel.wait(taskId: taskID)
-                await MainActor.run { self.modelStatus = NativeModel.displayStatus(status) }
+                await MainActor.run {
+                    guard !self.isLoadingModel else { return }
+                    self.modelStatus = NativeModel.displayStatus(status)
+                }
             } catch {
                 let message = NativeModel.errorMessage(error)
                 await MainActor.run { self.settingsStatusMessage = "モデル設定エラー: \(message)" }
@@ -187,7 +192,7 @@ extension DesktopModel {
         do { taskID = try NativeModel.submit(configuration) }
         catch { modelStatus = NativeModel.errorMessage(error); return }
         isLoadingModel = true
-        modelStatus = isAppleModelSelected ? "AFM 3 Core の利用可否を確認中…" : "モデルを読み込み中…"
+        modelStatus = isAppleModelSelected ? "AFM 3 Core の利用可否を確認中…" : "読み込み中"
         Task.detached(priority: .userInitiated) {
             let display: String
             do { display = NativeModel.displayStatus(try await NativeModel.wait(taskId: taskID)) }
@@ -200,6 +205,7 @@ extension DesktopModel {
     }
 
     func refreshModelStatus() {
+        guard !isLoadingModel else { return }
         do { modelStatus = NativeModel.displayStatus(try NativeModel.status()) }
         catch { modelStatus = "モデル状態エラー: \(NativeModel.errorMessage(error))" }
     }

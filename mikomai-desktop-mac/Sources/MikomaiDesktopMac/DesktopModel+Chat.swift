@@ -197,6 +197,12 @@ extension DesktopModel {
                         self.operationLogs = []
                     }
                 },
+                onTaskProposal: { proposal in
+                    DispatchQueue.main.async {
+                        guard self.chatResponse.acceptsChunk(for: requestID) else { return }
+                        self.pendingTaskProposal = proposal
+                    }
+                },
                 onProgress: { progress in
                     DispatchQueue.main.async {
                         guard self.chatResponse.acceptsChunk(for: requestID),

@@ -933,6 +933,19 @@ impl Engine {
                 Ok((kind, text))
             }
             Command::Chat { request } => {
+                if let Some(proposal) = crate::watch::maybe_propose_from_chat(
+                    &self.service,
+                    &request.message,
+                    &request.devices,
+                ) {
+                    let summary = proposal.summary.clone();
+                    self.event_payload(
+                        id,
+                        TaskEventKind::TaskProposal,
+                        TaskEventPayload::TaskProposal { proposal },
+                    )?;
+                    return Ok((TaskEventKind::AwaitingApproval, summary));
+                }
                 let agent = request.agent;
                 permit.take();
                 permit = Some(self.scheduler.acquire(&mut cancel).await?);

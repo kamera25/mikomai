@@ -13,7 +13,7 @@ enum Workspace: String, CaseIterable, Identifiable {
     case chat = "チャット"
     case connections = "機器情報一覧"
     case agentHistory = "エージェント履歴"
-    case monitoring = "CPU監視"
+    case monitoring = "タスク"
     case settings = "設定"
 
     var id: String { rawValue }
@@ -22,7 +22,7 @@ enum Workspace: String, CaseIterable, Identifiable {
         case .chat: "bubble.left.and.bubble.right"
         case .connections: "point.3.connected.trianglepath.dotted"
         case .agentHistory: "clock.arrow.circlepath"
-        case .monitoring: "waveform.path.ecg"
+        case .monitoring: "checklist"
         case .settings: "gearshape"
         }
     }

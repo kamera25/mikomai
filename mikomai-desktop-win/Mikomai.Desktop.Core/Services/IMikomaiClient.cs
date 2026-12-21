@@ -30,6 +30,8 @@ public interface IMikomaiClient : IDisposable
     string SubmitUpdateWatch(string watchId, WatchDraft draft);
     string SubmitSetWatchEnabled(string watchId, bool enabled);
     string SubmitDeleteWatch(string watchId);
+    string SubmitDeleteWatchRun(string watchId, string runId);
+    string SubmitClearWatchUnread(string watchId);
     IReadOnlyList<WatchItem> LoadWatches();
 
     IReadOnlyList<AgentTaskSummaryItem> LoadAgentTasks();

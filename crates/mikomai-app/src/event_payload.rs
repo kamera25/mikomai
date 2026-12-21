@@ -126,6 +126,9 @@ pub enum TaskEventPayload {
     WatchChange {
         change: crate::watch::WatchChangeRecord,
     },
+    TaskProposal {
+        proposal: crate::watch::domain::TaskProposal,
+    },
     Lifecycle {
         text: String,
     },
@@ -179,6 +182,12 @@ impl TaskEventPayload {
             return Ok(Self::WatchChange {
                 change: serde_json::from_str(&payload)
                     .map_err(|e| format!("invalid watch change: {e}"))?,
+            });
+        }
+        if kind == K::TaskProposal {
+            return Ok(Self::TaskProposal {
+                proposal: serde_json::from_str(&payload)
+                    .map_err(|e| format!("invalid task proposal: {e}"))?,
             });
         }
         if kind == K::OperationExecution {
@@ -296,6 +305,7 @@ impl TaskEventPayload {
             Self::Approval { .. } => kind == K::OperationPlan,
             Self::WatchRun { .. } => kind == K::WatchRun,
             Self::WatchChange { .. } => kind == K::WatchChanged,
+            Self::TaskProposal { .. } => kind == K::TaskProposal,
             Self::OperationExecution { .. } => kind == K::OperationExecution,
             Self::Response { .. } => kind == K::CoreResponse,
             Self::Data { .. } => {
@@ -307,6 +317,7 @@ impl TaskEventPayload {
                             | K::OperationPlan
                             | K::WatchRun
                             | K::WatchChanged
+                            | K::TaskProposal
                             | K::OperationExecution
                             | K::CoreResponse
                     )
@@ -336,6 +347,9 @@ impl TaskEventPayload {
             Self::WatchRun { result } => serde_json::to_value(result).expect("typed watch run"),
             Self::WatchChange { change } => {
                 serde_json::to_value(change).expect("typed watch change")
+            }
+            Self::TaskProposal { proposal } => {
+                serde_json::to_value(proposal).expect("typed task proposal")
             }
             Self::OperationExecution { result } => {
                 serde_json::to_value(result).expect("typed operation result")

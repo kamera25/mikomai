@@ -93,7 +93,7 @@
                 <StackPanel Grid.Row="3" Spacing="2" Margin="0,8,0,0" BorderThickness="0,1,0,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" Padding="0,6,0,0">
                     <controls:HistorySelectionRow Title="エージェント履歴" Glyph="&#xE81C;" Tag="AgentTasks" Invoked="OnNavRowInvoked" />
                     <controls:HistorySelectionRow Title="機器接続" Glyph="&#xE839;" Tag="Connections" Invoked="OnNavRowInvoked" />
-                    <controls:HistorySelectionRow Title="定期監視 (Watch)" Glyph="&#xE9D9;" Tag="Monitoring" Invoked="OnNavRowInvoked" />
+                    <controls:HistorySelectionRow Title="タスク" Glyph="&#xE9D9;" Tag="Monitoring" Invoked="OnNavRowInvoked" />
                     <controls:HistorySelectionRow Title="設定" Glyph="&#xE713;" Tag="Settings" Invoked="OnNavRowInvoked" />
                 </StackPanel>
             </Grid>

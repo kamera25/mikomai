@@ -38,10 +38,18 @@ struct ConnectionsWorkspace: View {
                             .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
                             .keyboardReadable("\(connection.name)のホスト", text: connection.host)
                     }
-                    TableColumn("ポート") { connection in
-                        Text(connection.port.isEmpty ? "未設定" : connection.port)
+                    TableColumn("接続方式") { connection in
+                        let protocolName = ConnectionEditor.normalizedProtocol(for: connection.connectionType)
+                        Text(protocolName)
                             .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
-                            .keyboardReadable("\(connection.name)のポート", text: connection.port)
+                            .keyboardReadable("\(connection.name)の接続方式", text: protocolName)
+                    }.width(72)
+                    TableColumn("ポート") { connection in
+                        let isConsole = ConnectionEditor.normalizedProtocol(for: connection.connectionType) == "Console"
+                        let portText = isConsole ? "—" : (connection.port.isEmpty ? "未設定" : connection.port)
+                        Text(portText)
+                            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                            .keyboardReadable("\(connection.name)のポート", text: portText)
                     }.width(50)
                     TableColumn("ユーザー") { connection in
                         Text(connection.username.isEmpty ? "未設定" : connection.username)
@@ -130,6 +138,18 @@ struct ConnectionEditor: View {
         self._enablePassword = State(initialValue: "")
     }
 
+    static func normalizedProtocol(for connectionType: String?) -> String {
+        switch (connectionType ?? "SSH").lowercased() {
+        case "telnet": return "Telnet"
+        case "console", "serial": return "Console"
+        default: return "SSH"
+        }
+    }
+
+    private var selectedProtocol: String {
+        Self.normalizedProtocol(for: connection.connectionType)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(isNewConnection ? "機器を追加" : "機器情報を編集").font(.system(size: 18, weight: .semibold))
@@ -137,13 +157,32 @@ struct ConnectionEditor: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     AccessibleTextField(title: "名前（必須）", text: $connection.name, help: inputHelp("必須項目。機器を識別する名前を、文字・数字と . - _ で入力してください。", field: "名前"))
-                    AccessibleTextField(title: "ホスト名またはIPアドレス（必須）", text: $connection.host, help: inputHelp("必須項目。接続先のホスト名、IPv4またはIPv6アドレスを入力してください。", field: "ホスト"))
-                    AccessibleTextField(title: "ポート", text: $connection.port, help: inputHelp("1から65535の数値。空欄の場合は接続方式の既定値、\(connection.defaultPort)を使用します。", field: "ポート"))
-                    AccessibleTextField(title: "ユーザー名", text: $connection.username, help: inputHelp("接続時のユーザー名。省略可能です。128文字以内で入力してください。", field: "ユーザー名"))
-                    AccessiblePicker("接続方式", selection: Binding(
-                        get: { connection.connectionType ?? "SSH" },
-                        set: { connection.selectConnectionType($0) }
-                    ), options: ["SSH", "Telnet", "Console"].map { ($0, $0) })
+                    ConnectionProtocolTabBox(
+                        options: ["SSH", "Telnet", "Console"],
+                        selection: Binding(
+                            get: { selectedProtocol },
+                            set: { connection.selectConnectionType($0) }
+                        )
+                    ) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            if selectedProtocol == "Console" {
+                                AccessibleTextField(
+                                    title: "シリアルデバイス（必須）",
+                                    text: $connection.host,
+                                    help: inputHelp("必須項目。シリアルポートのパス（例: /dev/tty.usbserial-0001）またはホスト名を入力してください。", field: "ホスト"),
+                                    placeholder: "/dev/tty.usbserial-..."
+                                )
+                                AccessibleTextField(title: "ユーザー名", text: $connection.username, help: inputHelp("接続時のユーザー名。省略可能です。128文字以内で入力してください。", field: "ユーザー名"))
+                                Text("Console 接続では TCP ポートは使用しません。")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                AccessibleTextField(title: "ホスト名またはIPアドレス（必須）", text: $connection.host, help: inputHelp("必須項目。接続先のホスト名、IPv4またはIPv6アドレスを入力してください。", field: "ホスト"))
+                                AccessibleTextField(title: "ポート", text: $connection.port, help: inputHelp("1から65535の数値。空欄の場合は接続方式の既定値、\(connection.defaultPort)を使用します。", field: "ポート"))
+                                AccessibleTextField(title: "ユーザー名", text: $connection.username, help: inputHelp("接続時のユーザー名。省略可能です。128文字以内で入力してください。", field: "ユーザー名"))
+                            }
+                        }
+                    }
                     LabeledContent("機器タイプ") {
                         AccessibleButton("機器タイプを選択", value: DeviceTypeCatalog.displayName(for: connection.deviceType)) {
                             deviceTypeQuery = ""
@@ -213,8 +252,10 @@ struct ConnectionEditor: View {
                 Spacer()
                 AccessibleButton("キャンセル") { dismiss() }.accessibleCancelAction()
                 AccessibleButton("保存") {
-                    guard connection.validationError == nil else { return }
-                    onSave(connection, password.isEmpty ? nil : password, enablePassword.isEmpty ? nil : enablePassword)
+                    var toSave = connection
+                    toSave.connectionType = selectedProtocol
+                    guard toSave.validationError == nil else { return }
+                    onSave(toSave, password.isEmpty ? nil : password, enablePassword.isEmpty ? nil : enablePassword)
                     dismiss()
                 }
                 .accessibleDefaultAction()
@@ -228,4 +269,71 @@ struct ConnectionEditor: View {
         return description + " 入力エラー: " + error
     }
 
+}
+
+private struct ConnectionProtocolTabBox<Content: View>: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let options: [String]
+    @Binding var selection: String
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            content()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 14)
+                .padding(.top, 22)
+                .padding(.bottom, 14)
+                .background(
+                    colorScheme == .dark
+                        ? Color.white.opacity(0.04)
+                        : Color(nsColor: .controlBackgroundColor).opacity(0.45),
+                    in: RoundedRectangle(cornerRadius: 6)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .stroke(Color(nsColor: .separatorColor).opacity(colorScheme == .dark ? 0.65 : 0.75), lineWidth: 1)
+                )
+                .padding(.top, 13)
+
+            HStack(spacing: 1) {
+                ForEach(options, id: \.self) { option in
+                    let isSelected = selection == option
+                    AccessibleButton(option, value: isSelected ? "選択中" : "未選択") {
+                        selection = option
+                    } label: {
+                        Text(option)
+                            .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 4)
+                            .frame(minHeight: 22)
+                            .background(
+                                isSelected
+                                    ? (colorScheme == .dark ? Color.white.opacity(0.22) : Color.white)
+                                    : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 5)
+                            )
+                            .shadow(color: isSelected && colorScheme == .light ? Color.black.opacity(0.10) : .clear, radius: 1, y: 0.5)
+                            .contentShape(RoundedRectangle(cornerRadius: 5))
+                    }
+                    .accessibleButtonStyle(.plain)
+                    .accessibleButtonHoverHighlight(cornerRadius: 5)
+                    .help("接続方式: \(option)")
+                    .accessibilityLabel(option)
+                }
+            }
+            .padding(2)
+            .background(
+                colorScheme == .dark
+                    ? Color(nsColor: .windowBackgroundColor)
+                    : Color(nsColor: .controlBackgroundColor),
+                in: RoundedRectangle(cornerRadius: 6)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(Color(nsColor: .separatorColor).opacity(colorScheme == .dark ? 0.65 : 0.75), lineWidth: 0.8)
+            )
+        }
+    }
 }

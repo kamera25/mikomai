@@ -207,53 +207,66 @@
           "id": "00000000-0000-4000-8000-000000000091",
           "definition": {
             "id": "00000000-0000-4000-8000-000000000091",
-            "name": "監視の記録",
-            "status": "disabled",
+            "name": "タスクの記録",
+            "status": "paused",
             "ir": {
               "version": 1,
               "schedule": {
-                "every": "60s"
+                "kind": "interval",
+                "every_seconds": 60
               },
               "steps": [
                 {
-                  "id": "cpu",
-                  "call": "get_state",
-                  "args": {
-                    "device": "router-a",
-                    "resource": "cpu"
-                  }
-                },
-                {
-                  "when": {
-                    "left": {
-                      "ref": "cpu.usage"
-                    },
-                    "operator": "gte",
-                    "right": 80
-                  },
-                  "then": [
-                    {
-                      "call": "notify",
-                      "args": {
-                        "message": "CPU警告\n確認してください"
-                      }
-                    }
-                  ]
+                  "id": "s1",
+                  "tool": "network_show",
+                  "device": "router-a",
+                  "command": "show interfaces"
                 }
-              ]
+              ],
+              "successRules": [
+                {
+                  "kind": "contains",
+                  "step_id": "s1",
+                  "pattern": "up",
+                  "case_sensitive": false
+                }
+              ],
+              "semanticCriterion": null,
+              "notification": {
+                "enabled": true,
+                "onFailure": true,
+                "onConditionMatch": false,
+                "message": "異常検知\n確認してください"
+              }
             },
             "createdAt": "2026-10-11T00:00:00Z",
             "lastRunAt": "2026-10-11T00:00:00Z",
             "lastError": "機器に接続できませんでした",
+            "unreadNotifications": 1,
             "history": [
               {
                 "runId": "00000000-0000-4000-8000-000000000092",
                 "startedAt": "2026-10-11T00:00:00Z",
                 "completedAt": "2026-10-11T00:00:00Z",
+                "outcome": "succeeded",
+                "judgmentSource": "deterministic",
+                "confidence": null,
+                "judgmentReason": "すべての決定論的成功条件を満たしました",
+                "steps": [
+                  {
+                    "stepId": "s1",
+                    "tool": "network_show",
+                    "target": "router-a",
+                    "command": "show interfaces",
+                    "output": "Gi0/1 is up",
+                    "error": null,
+                    "durationMs": 120
+                  }
+                ],
                 "notifications": [
                   {
                     "watchId": "00000000-0000-4000-8000-000000000091",
-                    "message": "CPU警告\n確認してください",
+                    "message": "異常検知\n確認してください",
                     "emittedAt": "2026-10-11T00:00:00Z"
                   }
                 ],
@@ -263,6 +276,11 @@
                 "runId": "00000000-0000-4000-8000-000000000093",
                 "startedAt": "2026-10-11T00:00:00Z",
                 "completedAt": "2026-10-11T00:00:00Z",
+                "outcome": "failed",
+                "judgmentSource": "deterministic",
+                "confidence": null,
+                "judgmentReason": "機器に接続できませんでした",
+                "steps": [],
                 "notifications": [],
                 "error": "機器に接続できませんでした"
               }
@@ -292,10 +310,15 @@
             "runId": "00000000-0000-4000-8000-000000000092",
             "startedAt": "2026-10-11T00:00:00Z",
             "completedAt": "2026-10-11T00:00:00Z",
+            "outcome": "succeeded",
+            "judgmentSource": "deterministic",
+            "confidence": null,
+            "judgmentReason": "すべての決定論的成功条件を満たしました",
+            "steps": [],
             "notifications": [
               {
                 "watchId": "00000000-0000-4000-8000-000000000091",
-                "message": "CPU警告\n確認してください",
+                "message": "異常検知\n確認してください",
                 "emittedAt": "2026-10-11T00:00:00Z"
               }
             ],
@@ -315,8 +338,13 @@
             "runId": "00000000-0000-4000-8000-000000000092",
             "startedAt": "2026-10-11T00:00:00Z",
             "completedAt": "2026-10-11T00:00:00Z",
+            "outcome": "failed",
+            "judgmentSource": "deterministic",
+            "confidence": null,
+            "judgmentReason": "タスクエラー",
+            "steps": [],
             "notifications": [],
-            "error": "監視エラー"
+            "error": "タスクエラー"
           }
         }
       }
@@ -332,8 +360,13 @@
             "runId": "00000000-0000-4000-8000-000000000092",
             "startedAt": "2026-10-11T00:00:00Z",
             "completedAt": "2026-10-11T00:00:00Z",
+            "outcome": "cancelled",
+            "judgmentSource": "deterministic",
+            "confidence": null,
+            "judgmentReason": "タスクを中止しました",
+            "steps": [],
             "notifications": [],
-            "error": "監視を中止しました"
+            "error": "タスクを中止しました"
           }
         }
       }

@@ -6,8 +6,17 @@ import AppKit
 struct CoreDebugTerminal: NSViewRepresentable {
     let text: String
     let followsOutput: Bool
+    var scrollToBottomRequest: Int = 0
+    var onAtBottomChange: ((Bool) -> Void)? = nil
 
-    func makeNSView(context: Context) -> NSScrollView { Self.makeEditor() }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = Self.makeEditor()
+        context.coordinator.onAtBottomChange = onAtBottomChange
+        context.coordinator.observe(scroll)
+        return scroll
+    }
 
     static func makeEditor() -> NSScrollView {
         let scroll = NSScrollView()
@@ -35,7 +44,35 @@ struct CoreDebugTerminal: NSViewRepresentable {
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.onAtBottomChange = onAtBottomChange
+        context.coordinator.observe(scroll)
         Self.update(scroll, text: text, followsOutput: followsOutput)
+        if context.coordinator.lastScrollToBottomRequest != scrollToBottomRequest {
+            context.coordinator.lastScrollToBottomRequest = scrollToBottomRequest
+            Self.scrollToBottom(scroll)
+        }
+        context.coordinator.scheduleObservation()
+    }
+
+    static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
+        coordinator.stopObserving()
+    }
+
+    static func isAtBottom(_ scroll: NSScrollView, tolerance: CGFloat = 1) -> Bool {
+        guard let document = scroll.documentView else { return true }
+        let visible = scroll.documentVisibleRect
+        let bounds = document.bounds
+        let remaining = document.isFlipped ? bounds.maxY - visible.maxY : visible.minY - bounds.minY
+        return remaining <= tolerance
+    }
+
+    static func scrollToBottom(_ scroll: NSScrollView) {
+        guard let document = scroll.documentView else { return }
+        let visibleHeight = scroll.contentView.bounds.height
+        let maximumY = max(0, document.frame.height - visibleHeight)
+        // Always show the beginning of the line, never center wide JSON records.
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: maximumY))
+        scroll.reflectScrolledClipView(scroll.contentView)
     }
 
     static func update(_ scroll: NSScrollView, text: String, followsOutput: Bool) {
@@ -74,5 +111,63 @@ struct CoreDebugTerminal: NSViewRepresentable {
         // Always show the beginning of the line, never center wide JSON records.
         scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
         scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var onAtBottomChange: ((Bool) -> Void)?
+        var lastScrollToBottomRequest = 0
+        private weak var observedScrollView: NSScrollView?
+        private var observers: [NSObjectProtocol] = []
+        private var updatePending = false
+        private var lastAtBottom: Bool?
+
+        func observe(_ scroll: NSScrollView) {
+            guard observedScrollView !== scroll else { return }
+            stopObserving()
+            observedScrollView = scroll
+            lastAtBottom = nil
+            scroll.contentView.postsBoundsChangedNotifications = true
+            scroll.documentView?.postsFrameChangedNotifications = true
+            var targets: [(Notification.Name, AnyObject)] = [
+                (NSView.boundsDidChangeNotification, scroll.contentView),
+                (NSView.frameDidChangeNotification, scroll.contentView),
+            ]
+            if let document = scroll.documentView {
+                targets.append((NSView.frameDidChangeNotification, document))
+            }
+            for (name, object) in targets {
+                observers.append(NotificationCenter.default.addObserver(
+                    forName: name, object: object, queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.scheduleObservation() }
+                })
+            }
+        }
+
+        func scheduleObservation() {
+            guard !updatePending else { return }
+            updatePending = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.updatePending = false
+                self.reportBottomState()
+            }
+        }
+
+        func reportBottomState() {
+            guard let scroll = observedScrollView else { return }
+            let atBottom = CoreDebugTerminal.isAtBottom(scroll)
+            guard atBottom != lastAtBottom else { return }
+            lastAtBottom = atBottom
+            onAtBottomChange?(atBottom)
+        }
+
+        func stopObserving() {
+            observers.forEach { NotificationCenter.default.removeObserver($0) }
+            observers.removeAll()
+            observedScrollView = nil
+            lastAtBottom = nil
+        }
     }
 }

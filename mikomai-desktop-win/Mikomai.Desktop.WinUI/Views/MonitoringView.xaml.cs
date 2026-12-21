@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Linq;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Mikomai.Desktop.Core.Models;
@@ -9,6 +10,7 @@ namespace Mikomai.Desktop.WinUI.Views;
 public sealed partial class MonitoringView : UserControl
 {
     private MainViewModel? _viewModel;
+    private WatchItem? _selected;
 
     public MonitoringView()
     {
@@ -38,48 +40,51 @@ public sealed partial class MonitoringView : UserControl
 
     private void OnToggleSchedulerClick(object sender, RoutedEventArgs e) => _viewModel?.ToggleWatchScheduler();
 
-    private void OnCreateWatchClick(object sender, RoutedEventArgs e)
+    private void OnTaskSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_viewModel == null || string.IsNullOrWhiteSpace(WatchNameBox.Text) || string.IsNullOrWhiteSpace(WatchTargetBox.Text))
+        _selected = WatchList.SelectedItem as WatchItem;
+        if (_selected == null)
         {
+            DetailTitle.Text = "左の一覧からタスクを選択してください";
+            DetailSubtitle.Text = string.Empty;
+            ToggleButton.Visibility = Visibility.Collapsed;
+            DeleteTaskButton.Visibility = Visibility.Collapsed;
+            HistoryList.ItemsSource = null;
             return;
         }
-        if (!double.TryParse(ThresholdBox.Text, out var threshold))
+        if (_selected.UnreadNotifications > 0)
         {
-            threshold = 80;
+            _viewModel?.ClearWatchUnread(_selected.Id);
         }
-        _viewModel.CreateWatch(new WatchDraft(
-            WatchNameBox.Text.Trim(),
-            string.IsNullOrWhiteSpace(WatchScheduleBox.Text) ? "60s" : WatchScheduleBox.Text.Trim(),
-            WatchTargetBox.Text.Trim(),
-            "cpu",
-            ">",
-            threshold,
-            string.IsNullOrWhiteSpace(NotifyBox.Text) ? "CPU警告" : NotifyBox.Text.Trim()));
-        WatchNameBox.Text = string.Empty;
-    }
-
-    private void OnRunNowClick(object sender, RoutedEventArgs e)
-    {
-        if (sender is FrameworkElement { Tag: string id })
-        {
-            _viewModel?.RunWatchNow(id);
-        }
+        DetailTitle.Text = _selected.Name;
+        DetailSubtitle.Text = $"{_selected.StatusLabel} · {_selected.Schedule}";
+        ToggleButton.Visibility = _selected.CanToggle ? Visibility.Visible : Visibility.Collapsed;
+        ToggleButton.Content = _selected.IsEnabled ? "一時停止" : "再開";
+        DeleteTaskButton.Visibility = Visibility.Visible;
+        HistoryList.ItemsSource = _selected.History.Reverse().ToArray();
     }
 
     private void OnToggleEnabledClick(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { Tag: WatchItem item })
+        if (_selected != null)
         {
-            _viewModel?.SetWatchEnabled(item.Id, !item.IsEnabled);
+            _viewModel?.SetWatchEnabled(_selected.Id, !_selected.IsEnabled);
         }
     }
 
     private void OnDeleteClick(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { Tag: string id })
+        if (_selected != null)
         {
-            _viewModel?.DeleteWatch(id);
+            _viewModel?.DeleteWatch(_selected.Id);
+        }
+    }
+
+    private void OnDeleteRunClick(object sender, RoutedEventArgs e)
+    {
+        if (_selected != null && sender is FrameworkElement { Tag: string runId })
+        {
+            _viewModel?.DeleteWatchRun(_selected.Id, runId);
         }
     }
 }

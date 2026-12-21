@@ -36,14 +36,10 @@ final class DesktopModel: ObservableObject {
     lazy var operationCoordinator: OperationCoordinator = OperationCoordinator(model: self)
     @Published var watches: [NativeWatch] = []
     @Published var updatingWatches = false
-    @Published var watchStatus = "監視サービス未起動"
+    @Published var watchStatus = "スケジューラ未起動"
     @Published var watchAlert: WatchAlert?
-    @Published var watchDevice = ""
-    @Published var watchName = "CPU 使用率"
-    @Published var watchInterval = "60"
-    @Published var watchThreshold = "80"
-    @Published var watchMessage = "CPU 使用率がしきい値を超えました"
-    @Published var watchEditingID: String?
+    @Published var selectedWatchID: String?
+    @Published var pendingTaskProposal: TaskProposal?
     @Published var agentTasks: [NativeAgentTask] = []
     @Published var agentTaskError = ""
     var agentTaskRevision: UInt64 = 0
@@ -383,6 +379,7 @@ final class DesktopModel: ObservableObject {
         onTaskState: @escaping (String) -> Void = { _ in },
         onTaskID: @escaping (String) -> Void = { _ in },
         onOperationPlan: @escaping (ApprovalRequest) -> Void,
+        onTaskProposal: @escaping (TaskProposal) -> Void = { _ in },
         onProgress: @escaping (AgentProgress) -> Void = { _ in },
         onDebug: @escaping (String) -> Void,
         onToolResult: @escaping (AgentToolResult) -> Void,
@@ -410,6 +407,7 @@ final class DesktopModel: ObservableObject {
                             onToolResult(AgentToolResult(tool: result.tool, output: result.output, succeeded: result.succeeded))
                         }
                     case let .approval(request): onOperationPlan(request)
+                    case let .taskProposal(proposal): onTaskProposal(proposal)
                     default: break
                     }
                 }

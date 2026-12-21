@@ -59,7 +59,8 @@ public enum ExecutionOutcomeKind
 public enum WatchStatusKind
 {
     Enabled,
-    Disabled
+    Paused,
+    Completed
 }
 
 public enum TaskStatusKind
@@ -153,10 +154,24 @@ public sealed record ConnectionItem(
         : $"{ConnectionType} · {Host}{(string.IsNullOrWhiteSpace(Port) ? "" : $":{Port}")}";
 }
 
+public sealed record WatchStepRunItem(
+    string StepId,
+    string Tool,
+    string Target,
+    string Command,
+    string Output,
+    string? Error,
+    ulong DurationMs);
+
 public sealed record WatchRunItem(
     string RunId,
     string StartedAt,
     string CompletedAt,
+    string Outcome,
+    string JudgmentSource,
+    float? Confidence,
+    string JudgmentReason,
+    IReadOnlyList<WatchStepRunItem> Steps,
     IReadOnlyList<string> Notifications,
     string? Error);
 
@@ -173,9 +188,19 @@ public sealed record WatchItem(
     string CreatedAt,
     string? LastRunAt,
     string? LastError,
+    uint UnreadNotifications,
+    IReadOnlyList<string> StepSummaries,
     IReadOnlyList<WatchRunItem> History)
 {
     public bool IsEnabled => Status == WatchStatusKind.Enabled;
+    public bool CanToggle => Status != WatchStatusKind.Completed;
+    public string StatusLabel => Status switch
+    {
+        WatchStatusKind.Enabled => "有効",
+        WatchStatusKind.Paused => "一時停止",
+        WatchStatusKind.Completed => "完了",
+        _ => "不明"
+    };
 }
 
 public sealed record AgentTaskSummaryItem(

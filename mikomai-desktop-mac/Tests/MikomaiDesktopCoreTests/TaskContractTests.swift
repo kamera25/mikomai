@@ -98,18 +98,19 @@ struct TaskContractTests {
         }
         #expect(changes.count == 2 && changes[1].definition == nil)
         let savedWatch = try #require(changes[0].definition)
-        #expect(savedWatch.status == .disabled && savedWatch.name == "監視の記録")
+        #expect(savedWatch.status == .paused && savedWatch.name == "タスクの記録")
         #expect(savedWatch.lastRunAt != nil && savedWatch.lastError == "機器に接続できませんでした")
+        #expect(savedWatch.unreadNotifications == 1)
         #expect(savedWatch.history.count == 2 && savedWatch.history[0].error == nil)
-        #expect(savedWatch.history[0].notifications[0].message == "CPU警告\n確認してください")
+        #expect(savedWatch.history[0].notifications[0].message == "異常検知\n確認してください")
         #expect(savedWatch.history[1].notifications.isEmpty && savedWatch.history[1].error == savedWatch.lastError)
-        if case let .condition(condition) = savedWatch.ir.steps[1] { #expect(condition.when.operator == .gte) } else { Issue.record("Missing watch condition") }
+        #expect(savedWatch.ir.steps.first?.tool == .networkShow)
         let watchRuns = payloadSnapshot.events.compactMap { event -> WatchRunResult? in
             if case let .watchRun(result) = event.payload { return result }; return nil
         }
         #expect(watchRuns.map(\.outcome) == [.completed, .failed, .cancelled, .skipped])
-        #expect(watchRuns[0].record?.notifications.first?.message == "CPU警告\n確認してください")
-        #expect(watchRuns[1].record?.error == "監視エラー" && watchRuns[2].record?.error == "監視を中止しました")
+        #expect(watchRuns[0].record?.notifications.first?.message == "異常検知\n確認してください")
+        #expect(watchRuns[1].record?.error == "タスクエラー" && watchRuns[2].record?.error == "タスクを中止しました")
         #expect(watchRuns[3].record == nil)
         let id=try service.submit(command:.contract(fixtureJson:fixture))
         let deadline=Date().addingTimeInterval(20)

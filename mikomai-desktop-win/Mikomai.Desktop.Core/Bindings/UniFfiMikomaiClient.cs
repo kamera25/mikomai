@@ -145,6 +145,12 @@ public sealed class UniFfiMikomaiClient : IMikomaiClient, EventListener
     public string SubmitDeleteWatch(string watchId)
         => _service.Submit(new Command.MutateWatch(new WatchMutation.Delete(watchId)));
 
+    public string SubmitDeleteWatchRun(string watchId, string runId)
+        => _service.Submit(new Command.MutateWatch(new WatchMutation.DeleteRun(watchId, runId)));
+
+    public string SubmitClearWatchUnread(string watchId)
+        => _service.Submit(new Command.MutateWatch(new WatchMutation.ClearUnread(watchId)));
+
     public IReadOnlyList<WatchItem> LoadWatches()
     {
         if (_service.Query(new Query.LoadWatches()) is QueryResponse.Watches response)
@@ -357,6 +363,7 @@ public sealed class UniFfiMikomaiClient : IMikomaiClient, EventListener
 
     private static WatchProgram BuildProgram(WatchDraft draft)
     {
+        var seconds = ulong.TryParse(draft.Schedule.TrimEnd('s'), out var s) && s > 0 ? s : 60UL;
         var op = draft.Operator switch
         {
             "==" or "eq" => WatchComparisonOperator.Eq,
@@ -366,66 +373,79 @@ public sealed class UniFfiMikomaiClient : IMikomaiClient, EventListener
             "<=" or "lte" => WatchComparisonOperator.Lte,
             _ => WatchComparisonOperator.Gt
         };
-        return new WatchProgram(1, new WatchSchedule(draft.Schedule), new WatchStep[]
-        {
-            new WatchStep.Probe(new WatchCallStep("cpu", WatchPrimitive.GetState, new WatchStateArgs(draft.Target, WatchResource.Cpu))),
-            new WatchStep.Condition(new WatchWhenStep(
-                new WatchComparison(new WatchReference("cpu.usage"), op, draft.Threshold),
-                new[] { new WatchNotificationAction("notify", new WatchNotificationArgs(draft.NotificationMessage)) }))
-        });
+        return new WatchProgram(
+            1,
+            new TaskSchedule.Interval(seconds),
+            new[]
+            {
+                new TaskStep("s1", TaskTool.GetState, draft.Target, null, draft.Resource, null, null, null, null, null, null)
+            },
+            new SuccessRule[]
+            {
+                new SuccessRule.NumericCompare("s1", "usage", op, draft.Threshold)
+            },
+            null,
+            new NotificationPolicy(true, true, false, draft.NotificationMessage));
     }
+
+    private static string FormatSchedule(TaskSchedule schedule) => schedule switch
+    {
+        TaskSchedule.Interval i when i.EverySeconds % 86400 == 0 => $"{i.EverySeconds / 86400}日ごと",
+        TaskSchedule.Interval i when i.EverySeconds % 3600 == 0 => $"{i.EverySeconds / 3600}時間ごと",
+        TaskSchedule.Interval i when i.EverySeconds % 60 == 0 => $"{i.EverySeconds / 60}分ごと",
+        TaskSchedule.Interval i => $"{i.EverySeconds}秒ごと",
+        TaskSchedule.Daily d => $"毎日 {d.Hour:D2}:{d.Minute:D2}",
+        TaskSchedule.Weekly w => $"毎週 {w.Hour:D2}:{w.Minute:D2}",
+        TaskSchedule.Once o => $"1回限り ({o.RunAt})",
+        _ => schedule.ToString() ?? string.Empty
+    };
 
     private static WatchItem FromWatchDefinition(WatchDefinition def)
     {
-        var target = string.Empty;
-        var resource = "cpu";
-        var op = ">";
-        var threshold = 80.0;
-        var message = string.Empty;
-
-        foreach (var step in def.Ir.Steps)
+        var firstStep = def.Ir.Steps.FirstOrDefault();
+        var target = firstStep?.Device ?? firstStep?.Host ?? "localhost";
+        var resource = firstStep?.Resource ?? firstStep?.Command ?? string.Empty;
+        var op = string.Empty;
+        var threshold = 0.0;
+        if (def.Ir.SuccessRules.OfType<SuccessRule.NumericCompare>().FirstOrDefault() is { } nc)
         {
-            if (step is WatchStep.Probe probe)
-            {
-                target = probe.Record.Args.Device;
-                resource = probe.Record.Args.Resource.ToString().ToLowerInvariant();
-            }
-            else if (step is WatchStep.Condition cond)
-            {
-                op = cond.Record.When.Operator switch
-                {
-                    WatchComparisonOperator.Eq => "==",
-                    WatchComparisonOperator.Ne => "!=",
-                    WatchComparisonOperator.Gte => ">=",
-                    WatchComparisonOperator.Lt => "<",
-                    WatchComparisonOperator.Lte => "<=",
-                    _ => ">"
-                };
-                threshold = cond.Record.When.Right;
-                if (cond.Record.ThenActions.Length > 0)
-                {
-                    message = cond.Record.ThenActions[0].Args.Message;
-                }
-            }
+            op = nc.Operator.ToString();
+            threshold = nc.Right;
         }
+        var stepSummaries = def.Ir.Steps.Select(s =>
+            $"[{s.Device ?? s.Host ?? "localhost"}] {s.Command ?? s.Tool.ToString()}").ToArray();
+        var status = def.Status switch
+        {
+            WatchStatus.Enabled => WatchStatusKind.Enabled,
+            WatchStatus.Completed => WatchStatusKind.Completed,
+            _ => WatchStatusKind.Paused
+        };
 
         return new WatchItem(
             def.Id,
             def.Name,
-            def.Status == WatchStatus.Enabled ? WatchStatusKind.Enabled : WatchStatusKind.Disabled,
-            def.Ir.Schedule.Every,
+            status,
+            FormatSchedule(def.Ir.Schedule),
             target,
             resource,
             op,
             threshold,
-            message,
+            def.Ir.Notification.Message,
             def.CreatedAt,
             def.LastRunAt,
             def.LastError,
+            def.UnreadNotifications,
+            stepSummaries,
             def.History.Select(h => new WatchRunItem(
                 h.RunId,
                 h.StartedAt,
                 h.CompletedAt,
+                h.Outcome.ToString(),
+                h.JudgmentSource.ToString(),
+                h.Confidence,
+                h.JudgmentReason,
+                h.Steps.Select(st => new WatchStepRunItem(
+                    st.StepId, st.Tool.ToString(), st.Target, st.Command, st.Output, st.Error, st.DurationMs)).ToArray(),
                 h.Notifications.Select(n => n.Message).ToArray(),
                 h.Error)).ToArray());
     }

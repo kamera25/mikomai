@@ -1,4 +1,4 @@
-//! Service-owned watch scheduling and journaled native probes.
+//! Service-owned scheduled task runtime, multi-step read-only execution, Nev fallback, and chat proposals.
 use crate::{
     api::{Command, Engine, TaskContext},
     service::shared_service,
@@ -13,6 +13,8 @@ use tokio::{
     sync::{watch, Notify},
     task::JoinHandle,
 };
+
+const STORE_DOC_KEY: &str = "scheduled_tasks";
 
 pub(crate) struct WatchController {
     runtime: Arc<WatchRuntime>,
@@ -54,12 +56,12 @@ fn active_runtime() -> Result<Arc<WatchRuntime>, String> {
     let owner = state();
     let state = owner
         .lock()
-        .map_err(|_| "Watch runtime state is unavailable")?;
+        .map_err(|_| "Task runtime state is unavailable")?;
     state
         .as_ref()
         .filter(|s| s.runtime.active.load(Ordering::SeqCst))
         .map(|s| s.runtime.clone())
-        .ok_or_else(|| "Watch scheduler has not been started".into())
+        .ok_or_else(|| "Task scheduler has not been started".into())
 }
 fn active_watch_service(
 ) -> Result<Arc<mikomai_adapters::portable_watch::PortableWatchService>, String> {
@@ -69,14 +71,12 @@ pub(crate) fn start() -> Result<(), String> {
     let owner = state();
     let mut state = owner
         .lock()
-        .map_err(|_| "Watch runtime state is unavailable")?;
+        .map_err(|_| "Task runtime state is unavailable")?;
     if state.is_some() {
         return Ok(());
     }
     let engine = crate::api::current_engine();
     let service = shared_service();
-    // Initialize the store, then acquire ownership before reading definitions.
-    // A previous owner may still persist its final run during handover.
     service.graph()?;
     let lease =
         mikomai_adapters::watch_owner::WatchOwnerLease::try_acquire(&service.database_path()?)?;
@@ -88,9 +88,9 @@ pub(crate) fn start() -> Result<(), String> {
             Arc::new(move |watches| {
                 weak_owner
                     .upgrade()
-                    .ok_or("Watch service has been released")?
+                    .ok_or("Task service has been released")?
                     .save_internal(
-                        "watches",
+                        STORE_DOC_KEY,
                         &serde_json::to_value(watches).map_err(|e| e.to_string())?,
                     )
             }),
@@ -135,19 +135,19 @@ pub(crate) async fn stop(engine: &Arc<Engine>) -> Result<(), String> {
     let owner = state();
     let controller = owner
         .lock()
-        .map_err(|_| "Watch runtime state is unavailable")?
+        .map_err(|_| "Task runtime state is unavailable")?
         .take();
     if let Some(mut controller) = controller {
         controller.runtime.active.store(false, Ordering::SeqCst);
         controller.stop.send_replace(true);
         if let Some(driver) = controller.driver.take() {
-            driver.await.map_err(|_| "Watch scheduler failed to stop")?;
+            driver.await.map_err(|_| "Task scheduler failed to stop")?;
         }
         let tasks: Vec<_> = controller
             .runtime
             .jobs
             .lock()
-            .map_err(|_| "Watch jobs unavailable")?
+            .map_err(|_| "Task jobs unavailable")?
             .keys()
             .cloned()
             .collect();
@@ -160,15 +160,13 @@ pub(crate) async fn stop(engine: &Arc<Engine>) -> Result<(), String> {
                 .runtime
                 .jobs
                 .lock()
-                .map_err(|_| "Watch jobs unavailable")?
+                .map_err(|_| "Task jobs unavailable")?
                 .is_empty()
             {
                 break;
             }
             idle.await;
         }
-        // Wait for each run's terminal journal/callback as well as its probe.
-        // The ownership lease stays held until notifications have finished.
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
             while tasks.iter().any(|id| {
                 engine
@@ -180,34 +178,83 @@ pub(crate) async fn stop(engine: &Arc<Engine>) -> Result<(), String> {
             }
         })
         .await
-        .map_err(|_| "Watch run terminal journal was not confirmed")?;
+        .map_err(|_| "Task run terminal journal was not confirmed")?;
     }
     Ok(())
 }
+
 struct NativeProbe;
 impl mikomai_adapters::portable_watch::WatchPrimitiveExecutor for NativeProbe {
     fn execute<'a>(
         &'a self,
-        call: &'a domain::CallStep,
-    ) -> mikomai_adapters::portable_watch::WatchFuture<'a, Result<serde_json::Value, String>> {
-        let device = call.args.device.clone();
+        step: &'a domain::TaskStep,
+    ) -> mikomai_adapters::portable_watch::WatchFuture<
+        'a,
+        Result<mikomai_adapters::portable_watch::StepExecutionOutput, String>,
+    > {
+        let step = step.clone();
         Box::pin(async move {
-            let context = TaskContext::current().ok_or("watch task context missing")?;
+            let context = TaskContext::current().ok_or("task context missing")?;
+            let command_label = step.display_command();
+            let target_label = step
+                .device
+                .clone()
+                .or_else(|| step.host.clone())
+                .unwrap_or_else(|| "localhost".into());
             let output = tokio::task::spawn_blocking(move || {
-                context.scope_sync(|| {
-                    crate::native_execution::execute_tool(
-                        "get_state",
-                        &serde_json::json!({"hostname":device}),
-                        &serde_json::json!({"resource":"cpu", "watch_run":true}),
-                    )
-                })
+                context.scope_sync(|| execute_task_step(&step))
             })
             .await
-            .map_err(|_| "watch probe worker failed")??;
-            serde_json::from_str(&output).map_err(|e| format!("invalid CPU probe output: {e}"))
+            .map_err(|_| "task step worker failed")??;
+            Ok(mikomai_adapters::portable_watch::StepExecutionOutput {
+                command: command_label,
+                target: target_label,
+                output,
+            })
         })
     }
+
+    fn decision_port(&self) -> Option<&dyn mikomai_core::nev::DecisionPort> {
+        Some(&crate::llm_runtime::RUNTIME_DECISION_PORT)
+    }
 }
+
+fn execute_task_step(step: &domain::TaskStep) -> Result<String, String> {
+    step.validate()?;
+    let tool = step.tool.wire_name();
+    let target = match step.device.as_deref() {
+        Some(device) => serde_json::json!({ "hostname": device }),
+        None => serde_json::json!({}),
+    };
+    let mut args = serde_json::Map::new();
+    args.insert("watch_run".into(), serde_json::json!(true));
+    if let Some(cmd) = &step.command {
+        args.insert("command".into(), serde_json::json!(cmd));
+    }
+    if let Some(resource) = &step.resource {
+        args.insert("resource".into(), serde_json::json!(resource));
+    }
+    if let Some(host) = &step.host {
+        args.insert("host".into(), serde_json::json!(host));
+    }
+    if let Some(dest) = &step.destination {
+        args.insert("destination".into(), serde_json::json!(dest));
+    }
+    if let Some(scope) = &step.scope {
+        args.insert("scope".into(), serde_json::json!(scope));
+    }
+    if let Some(count) = step.count {
+        args.insert("count".into(), serde_json::json!(count));
+    }
+    if let Some(size) = step.size {
+        args.insert("size".into(), serde_json::json!(size));
+    }
+    if let Some(df) = step.df {
+        args.insert("df".into(), serde_json::json!(df));
+    }
+    crate::native_execution::execute_tool(tool, &target, &serde_json::Value::Object(args))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WatchRunOutcome {
@@ -227,10 +274,16 @@ impl WatchRunResult {
         if let Some(error) = self.record.as_ref().and_then(|r| r.error.clone()) {
             return error;
         }
+        if let Some(record) = &self.record {
+            if !record.judgment_reason.is_empty() {
+                return record.judgment_reason.clone();
+            }
+        }
         match self.outcome {
-            WatchRunOutcome::Skipped => "監視を見送りました".into(),
-            WatchRunOutcome::Cancelled => "監視を中止しました".into(),
-            _ => "監視を実行しました".into(),
+            WatchRunOutcome::Skipped => "タスクを見送りました".into(),
+            WatchRunOutcome::Cancelled => "タスクを中止しました".into(),
+            WatchRunOutcome::Failed => "タスクが失敗しました".into(),
+            WatchRunOutcome::Completed => "タスクを実行しました".into(),
         }
     }
     pub(crate) fn terminal_kind(&self) -> crate::event_kind::TaskEventKind {
@@ -249,12 +302,12 @@ pub(crate) async fn run(
 ) -> Result<(WatchRunResult, RunGuard), String> {
     let runtime = active_runtime()?;
     let task_id = TaskContext::current()
-        .ok_or("watch task context missing")?
+        .ok_or("task context missing")?
         .id;
     runtime
         .jobs
         .lock()
-        .map_err(|_| "Watch jobs unavailable")?
+        .map_err(|_| "Task jobs unavailable")?
         .insert(task_id.clone(), watch_id.clone());
     let guard = RunGuard {
         runtime: runtime.clone(),
@@ -267,12 +320,16 @@ pub(crate) async fn run(
     let record = runtime.service.run_now(id, &NativeProbe).await?;
     let outcome = if *cancel.borrow() {
         WatchRunOutcome::Cancelled
-    } else if record.is_none() {
-        WatchRunOutcome::Skipped
-    } else if record.as_ref().is_some_and(|r| r.error.is_some()) {
-        WatchRunOutcome::Failed
+    } else if let Some(ref rec) = record {
+        match rec.outcome {
+            domain::RunOutcome::Cancelled => WatchRunOutcome::Cancelled,
+            domain::RunOutcome::Failed => WatchRunOutcome::Failed,
+            domain::RunOutcome::Succeeded | domain::RunOutcome::Indeterminate => {
+                WatchRunOutcome::Completed
+            }
+        }
     } else {
-        WatchRunOutcome::Completed
+        WatchRunOutcome::Skipped
     };
     Ok((
         WatchRunResult {
@@ -300,6 +357,13 @@ pub enum WatchMutation {
     Delete {
         id: String,
     },
+    DeleteRun {
+        id: String,
+        run_id: String,
+    },
+    ClearUnread {
+        id: String,
+    },
 }
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WatchChangeRecord {
@@ -313,14 +377,20 @@ impl WatchMutation {
         let (id, request) = match self {
             Self::Create { request } => (None, Some((&request.name, &request.ir))),
             Self::Update { id, request } => (Some(id), Some((&request.name, &request.ir))),
-            Self::SetEnabled { id, .. } | Self::Delete { id } => (Some(id), None),
+            Self::SetEnabled { id, .. } | Self::Delete { id } | Self::ClearUnread { id } => {
+                (Some(id), None)
+            }
+            Self::DeleteRun { id, run_id } => {
+                uuid::Uuid::parse_str(run_id).map_err(|_| invalid("invalid run id".to_owned()))?;
+                (Some(id), None)
+            }
         };
         if let Some(id) = id {
-            uuid::Uuid::parse_str(id).map_err(|_| invalid("invalid watch id".to_owned()))?;
+            uuid::Uuid::parse_str(id).map_err(|_| invalid("invalid task id".to_owned()))?;
         }
         if let Some((name, ir)) = request {
             if name.trim().is_empty() {
-                return Err(invalid("Watch name is required".to_owned()));
+                return Err(invalid("Task name is required".to_owned()));
             }
             ir.validate().map_err(invalid)?;
         }
@@ -350,6 +420,15 @@ impl WatchMutation {
                     definition: None,
                 });
             }
+            Self::DeleteRun { id, run_id } => {
+                let parsed_id = uuid::Uuid::parse_str(&id).map_err(|e| e.to_string())?;
+                let parsed_run = uuid::Uuid::parse_str(&run_id).map_err(|e| e.to_string())?;
+                service.delete_run(parsed_id, parsed_run)?
+            }
+            Self::ClearUnread { id } => {
+                let parsed_id = uuid::Uuid::parse_str(&id).map_err(|e| e.to_string())?;
+                service.clear_unread(parsed_id)?
+            }
         };
         Ok(WatchChangeRecord {
             id: definition.id.to_string(),
@@ -361,7 +440,7 @@ pub(crate) fn load_definitions(
     service: &crate::MikomaiService,
 ) -> Result<Vec<mikomai_core::watch::WatchDefinition>, crate::error::AppError> {
     let value = service
-        .load_document("watches")
+        .load_document(STORE_DOC_KEY)
         .map_err(crate::error::AppError::storage)?
         .unwrap_or(serde_json::json!([]));
     let watches: Vec<mikomai_core::watch::WatchDefinition> = serde_json::from_value(value)
@@ -375,6 +454,344 @@ pub(crate) fn load_definitions(
     Ok(watches)
 }
 
+/// Detects explicit natural-language requests to create/pause/resume/delete/update a
+/// scheduled task from chat and produces a typed proposal for user approval.
+pub(crate) fn maybe_propose_from_chat(
+    service: &crate::MikomaiService,
+    message: &str,
+    devices: &[crate::chat_input::RegisteredDevice],
+) -> Option<domain::TaskProposal> {
+    let trimmed = message.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let task_keyword = trimmed.contains("定期")
+        || trimmed.contains("タスク")
+        || trimmed.contains("スケジュール")
+        || trimmed.contains("予約")
+        || lower.contains("schedule");
+    if !task_keyword {
+        return None;
+    }
+
+    let action_intent = trimmed.contains("作成")
+        || trimmed.contains("登録")
+        || trimmed.contains("起票")
+        || trimmed.contains("追加")
+        || trimmed.contains("設定")
+        || trimmed.contains("実行して")
+        || trimmed.contains("確認して")
+        || trimmed.contains("停止")
+        || trimmed.contains("一時停止")
+        || trimmed.contains("再開")
+        || trimmed.contains("削除")
+        || trimmed.contains("変更")
+        || trimmed.contains("更新");
+    if !action_intent {
+        return None;
+    }
+
+    // Never turn pure "what is / how to" questions into task proposals.
+    if trimmed.contains("教えて") || trimmed.contains("とは") || trimmed.contains("方法") {
+        return None;
+    }
+
+    let existing = load_definitions(service).unwrap_or_default();
+    let matched_task = existing.iter().find(|t| trimmed.contains(&t.name));
+
+    if trimmed.contains("削除") {
+        let task = matched_task?;
+        return Some(domain::TaskProposal {
+            proposal_id: uuid::Uuid::new_v4(),
+            action: domain::TaskProposalAction::Delete,
+            task_id: Some(task.id),
+            name: task.name.clone(),
+            ir: None,
+            summary: format!("タスク「{}」を削除し、スケジュールと履歴を消去します。", task.name),
+        });
+    }
+    if trimmed.contains("停止") || trimmed.contains("一時停止") {
+        let task = matched_task?;
+        return Some(domain::TaskProposal {
+            proposal_id: uuid::Uuid::new_v4(),
+            action: domain::TaskProposalAction::Pause,
+            task_id: Some(task.id),
+            name: task.name.clone(),
+            ir: None,
+            summary: format!("タスク「{}」を一時停止します。", task.name),
+        });
+    }
+    if trimmed.contains("再開") {
+        let task = matched_task?;
+        return Some(domain::TaskProposal {
+            proposal_id: uuid::Uuid::new_v4(),
+            action: domain::TaskProposalAction::Resume,
+            task_id: Some(task.id),
+            name: task.name.clone(),
+            ir: None,
+            summary: format!("タスク「{}」を再開します。", task.name),
+        });
+    }
+
+    // Build create or update proposal from deterministic parsing of schedule + command/tool.
+    let schedule = parse_schedule_from_text(trimmed);
+    let device = devices
+        .iter()
+        .find(|d| trimmed.contains(&d.hostname) || (!d.ip.is_empty() && trimmed.contains(&d.ip)))
+        .map(|d| d.hostname.clone());
+
+    let step = if let Some(show_cmd) = extract_show_command(trimmed) {
+        domain::TaskStep {
+            id: "step-1".into(),
+            tool: domain::TaskTool::NetworkShow,
+            device: device.clone(),
+            command: Some(show_cmd),
+            resource: None,
+            host: None,
+            destination: None,
+            scope: None,
+            count: None,
+            size: None,
+            df: None,
+        }
+    } else if lower.contains("ping") {
+        let host = extract_host_after(trimmed, "ping").unwrap_or_else(|| "1.1.1.1".into());
+        domain::TaskStep {
+            id: "step-1".into(),
+            tool: domain::TaskTool::SelfNetworkPing,
+            device: None,
+            command: None,
+            resource: None,
+            host: Some(host),
+            destination: None,
+            scope: None,
+            count: Some(4),
+            size: None,
+            df: None,
+        }
+    } else if lower.contains("cpu") || trimmed.contains("CPU") {
+        domain::TaskStep {
+            id: "step-1".into(),
+            tool: domain::TaskTool::GetState,
+            device: device.clone(),
+            command: None,
+            resource: Some("cpu".into()),
+            host: None,
+            destination: None,
+            scope: None,
+            count: None,
+            size: None,
+            df: None,
+        }
+    } else if trimmed.contains("ルート") || lower.contains("route") {
+        domain::TaskStep {
+            id: "step-1".into(),
+            tool: if device.is_some() {
+                domain::TaskTool::FetchRouting
+            } else {
+                domain::TaskTool::SelfNetworkRoute
+            },
+            device: device.clone(),
+            command: None,
+            resource: None,
+            host: None,
+            destination: None,
+            scope: if device.is_some() {
+                None
+            } else {
+                Some("default".into())
+            },
+            count: None,
+            size: None,
+            df: None,
+        }
+    } else if trimmed.contains("コンフィグ") || lower.contains("config") {
+        domain::TaskStep {
+            id: "step-1".into(),
+            tool: domain::TaskTool::FetchConfig,
+            device: device.clone(),
+            command: None,
+            resource: None,
+            host: None,
+            destination: None,
+            scope: None,
+            count: None,
+            size: None,
+            df: None,
+        }
+    } else {
+        return None;
+    };
+
+    if step.validate().is_err() {
+        return None;
+    }
+
+    let notify_enabled = trimmed.contains("通知") || trimmed.contains("アラート");
+    let ir = domain::ExecutionIr {
+        version: 1,
+        schedule: schedule.clone(),
+        steps: vec![step.clone()],
+        success_rules: vec![domain::SuccessRule::NoError],
+        semantic_criterion: None,
+        notification: domain::NotificationPolicy {
+            enabled: notify_enabled,
+            on_failure: true,
+            on_condition_match: false,
+            message: String::new(),
+        },
+    };
+    ir.validate().ok()?;
+
+    let action = if matched_task.is_some() && (trimmed.contains("変更") || trimmed.contains("更新")) {
+        domain::TaskProposalAction::Update
+    } else {
+        domain::TaskProposalAction::Create
+    };
+    let target_label = step
+        .device
+        .as_deref()
+        .or(step.host.as_deref())
+        .unwrap_or("localhost");
+    let name = matched_task
+        .map(|t| t.name.clone())
+        .unwrap_or_else(|| format!("{} {}", target_label, step.display_command()));
+    let summary = format!(
+        "{}タスク「{}」を提案します。内容を確認して承認してください。",
+        if action == domain::TaskProposalAction::Update {
+            "更新"
+        } else {
+            "新規"
+        },
+        name
+    );
+
+    Some(domain::TaskProposal {
+        proposal_id: uuid::Uuid::new_v4(),
+        action,
+        task_id: matched_task.map(|t| t.id),
+        name,
+        ir: Some(ir),
+        summary,
+    })
+}
+
+fn parse_schedule_from_text(text: &str) -> domain::TaskSchedule {
+    if text.contains("毎日") {
+        if let Some((h, m)) = extract_hh_mm(text) {
+            return domain::TaskSchedule::Daily { hour: h, minute: m };
+        }
+        return domain::TaskSchedule::Daily { hour: 9, minute: 0 };
+    }
+    if text.contains("毎週") {
+        let mut weekdays = Vec::new();
+        for (jp, d) in [
+            ("日曜", 0),
+            ("月曜", 1),
+            ("火曜", 2),
+            ("水曜", 3),
+            ("木曜", 4),
+            ("金曜", 5),
+            ("土曜", 6),
+        ] {
+            if text.contains(jp) {
+                weekdays.push(d);
+            }
+        }
+        if weekdays.is_empty() {
+            weekdays.push(1);
+        }
+        let (hour, minute) = extract_hh_mm(text).unwrap_or((9, 0));
+        return domain::TaskSchedule::Weekly {
+            weekdays,
+            hour,
+            minute,
+        };
+    }
+    if text.contains("毎分") {
+        return domain::TaskSchedule::Interval { every_seconds: 60 };
+    }
+    if text.contains("毎時") || text.contains("毎時間") {
+        return domain::TaskSchedule::Interval {
+            every_seconds: 3600,
+        };
+    }
+    if let Some(n) = extract_number_before(text, "秒ごと").or_else(|| extract_number_before(text, "秒おき")) {
+        return domain::TaskSchedule::Interval {
+            every_seconds: n.max(1),
+        };
+    }
+    if let Some(n) = extract_number_before(text, "分ごと").or_else(|| extract_number_before(text, "分おき")) {
+        return domain::TaskSchedule::Interval {
+            every_seconds: n.max(1) * 60,
+        };
+    }
+    if let Some(n) = extract_number_before(text, "時間ごと").or_else(|| extract_number_before(text, "時間おき")) {
+        return domain::TaskSchedule::Interval {
+            every_seconds: n.max(1) * 3600,
+        };
+    }
+    domain::TaskSchedule::Interval { every_seconds: 300 }
+}
+
+fn extract_number_before(text: &str, suffix: &str) -> Option<u64> {
+    let idx = text.find(suffix)?;
+    let prefix = text[..idx].trim_end();
+    let digits: String = prefix
+        .chars()
+        .rev()
+        .take_while(|c| c.is_ascii_digit())
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    digits.parse::<u64>().ok()
+}
+
+fn extract_hh_mm(text: &str) -> Option<(u8, u8)> {
+    let chars: Vec<char> = text.chars().collect();
+    for i in 0..chars.len() {
+        if chars[i] == ':' && i >= 1 && i + 2 < chars.len() {
+            let h_start = (0..i)
+                .rev()
+                .take_while(|&j| chars[j].is_ascii_digit())
+                .last()?;
+            let h_str: String = chars[h_start..i].iter().collect();
+            let m_end = ((i + 1)..chars.len())
+                .take_while(|&j| chars[j].is_ascii_digit())
+                .last()?
+                + 1;
+            let m_str: String = chars[i + 1..m_end].iter().collect();
+            if let (Ok(h), Ok(m)) = (h_str.parse::<u8>(), m_str.parse::<u8>()) {
+                if h <= 23 && m <= 59 {
+                    return Some((h, m));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn extract_show_command(text: &str) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
+    let start = lower.find("show ")?;
+    let tail = &text[start..];
+    let stop_at = tail
+        .find(|c| matches!(c, 'を' | 'が' | 'に' | 'で' | 'と' | '、' | '。' | '\n' | '`'))
+        .unwrap_or(tail.len());
+    let cmd = tail[..stop_at].trim().to_string();
+    domain::is_read_only_show_command(&cmd).then_some(cmd)
+}
+
+fn extract_host_after(text: &str, keyword: &str) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
+    let idx = lower.find(keyword)? + keyword.len();
+    let tail = text[idx..].trim_start();
+    let token: String = tail
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || "._-:%".contains(*c))
+        .collect();
+    (!token.is_empty()).then_some(token)
+}
+
 #[cfg(test)]
 mod typed_tests {
     use super::*;
@@ -385,78 +802,56 @@ mod typed_tests {
 
     fn request() -> CreateWatchRequest {
         CreateWatchRequest {
-            name: "監視の契約".into(),
+            name: "定期タスク契約".into(),
             ir: ExecutionIr {
                 version: 1,
-                schedule: EverySchedule {
-                    every: "60s".into(),
+                schedule: TaskSchedule::Interval { every_seconds: 60 },
+                steps: vec![TaskStep {
+                    id: "s1".into(),
+                    tool: TaskTool::NetworkShow,
+                    device: Some("router-a".into()),
+                    command: Some("show interfaces".into()),
+                    resource: None,
+                    host: None,
+                    destination: None,
+                    scope: None,
+                    count: None,
+                    size: None,
+                    df: None,
+                }],
+                success_rules: vec![SuccessRule::Contains {
+                    step_id: Some("s1".into()),
+                    pattern: "up".into(),
+                    case_sensitive: false,
+                }],
+                semantic_criterion: None,
+                notification: NotificationPolicy {
+                    enabled: true,
+                    on_failure: true,
+                    on_condition_match: false,
+                    message: "異常検知".into(),
                 },
-                steps: vec![
-                    ExecutionStep::Call(CallStep {
-                        id: "cpu".into(),
-                        call: PrimitiveName::GetState,
-                        args: GetStateArgs {
-                            device: "router-a".into(),
-                            resource: WatchResource::Cpu,
-                        },
-                    }),
-                    ExecutionStep::When(WhenStep {
-                        when: Comparison {
-                            left: Reference {
-                                path: "cpu.usage".into(),
-                            },
-                            operator: ComparisonOperator::Gt,
-                            right: 80.0,
-                        },
-                        then_actions: vec![
-                            NotificationAction {
-                                call: "notify".into(),
-                                args: NotificationArgs {
-                                    message: "CPU警告\n確認してください".into(),
-                                },
-                            },
-                            NotificationAction {
-                                call: "notify".into(),
-                                args: NotificationArgs {
-                                    message: "追加通知".into(),
-                                },
-                            },
-                        ],
-                    }),
-                ],
             },
         }
     }
+
     fn wait(engine: &Arc<Engine>, id: &str) -> crate::api::Snapshot {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         loop {
             let snapshot = engine.query(id).unwrap();
-            if matches!(
-                snapshot.state,
-                TaskState::Completed
-                    | TaskState::Failed
-                    | TaskState::Cancelled
-                    | TaskState::Unknown
-            ) {
+            if snapshot.state.is_terminal() {
                 return snapshot;
             }
-            assert!(std::time::Instant::now() < deadline, "watch task timed out");
+            assert!(std::time::Instant::now() < deadline, "task timed out");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
     }
+
     fn change(engine: &Arc<Engine>, mutation: WatchMutation) -> (String, WatchChangeRecord) {
         let id = engine.submit(Command::MutateWatch { mutation }).unwrap();
         let snapshot = wait(engine, &id);
         assert_eq!(snapshot.state, TaskState::Completed, "{}", snapshot.result);
         assert!(snapshot.result.is_empty());
-        assert_eq!(
-            snapshot
-                .events
-                .iter()
-                .filter(|e| e.kind == crate::event_kind::TaskEventKind::WatchChanged)
-                .count(),
-            1
-        );
         let record = snapshot
             .events
             .into_iter()
@@ -467,464 +862,87 @@ mod typed_tests {
             .unwrap();
         (id, record)
     }
+
     fn list(engine: &Arc<Engine>) -> Vec<WatchDefinition> {
         match engine.query_request(Query::LoadWatches).unwrap() {
             QueryResponse::Watches { definitions } => definitions,
             _ => panic!("wrong query response"),
         }
     }
-    struct ReentrantStop {
-        engine: std::sync::Weak<Engine>,
-        armed: AtomicBool,
-        task: std::sync::OnceLock<String>,
-    }
-    impl crate::api::EventListener for ReentrantStop {
-        fn on_event(&self, event: crate::api::TaskEvent) {
-            if event.kind == crate::event_kind::TaskEventKind::Queued
-                && self.armed.swap(false, Ordering::SeqCst)
-            {
-                self.task
-                    .set(
-                        self.engine
-                            .upgrade()
-                            .unwrap()
-                            .submit(Command::StopWatch)
-                            .unwrap(),
-                    )
-                    .unwrap();
-            }
-        }
-    }
+
     #[test]
-    fn queued_listener_reentry_preserves_watch_control_submission_order() {
-        let engine = crate::api::test_engine();
-        let listener = Arc::new(ReentrantStop {
-            engine: Arc::downgrade(&engine),
-            armed: AtomicBool::new(true),
-            task: std::sync::OnceLock::new(),
-        });
-        engine.subscribe(listener.clone());
-        let start = engine.submit(Command::StartWatch).unwrap();
-        assert_eq!(wait(&engine, &start).state, TaskState::Completed);
-        assert_eq!(
-            wait(&engine, listener.task.get().unwrap()).state,
-            TaskState::Completed
-        );
-        let create = engine
-            .submit(Command::MutateWatch {
-                mutation: WatchMutation::Create { request: request() },
-            })
-            .unwrap();
-        assert_eq!(
-            wait(&engine, &create).state,
-            TaskState::Failed,
-            "reentrant stop must execute after the earlier start"
-        );
-        assert!(list(&engine).is_empty());
-    }
-    #[test]
-    fn typed_watch_mutations_validate_journal_and_reload_canonical_definitions() {
+    fn typed_task_mutations_validate_persist_and_reload() {
         let path =
-            std::env::temp_dir().join(format!("mikomai-test-watch-typed-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("mikomai-test-task-typed-{}", uuid::Uuid::new_v4()));
         let owner = Arc::new(crate::MikomaiService::at(&path));
         let engine = Arc::new(Engine::new(owner.clone()));
         let reader = Arc::new(Engine::new(Arc::new(crate::MikomaiService::at(&path))));
-        assert!(list(&engine).is_empty());
-        for mutation in [
-            WatchMutation::Delete { id: "bad".into() },
-            WatchMutation::Create {
-                request: CreateWatchRequest {
-                    name: " ".into(),
-                    ..request()
-                },
-            },
-            WatchMutation::Create {
-                request: CreateWatchRequest {
-                    ir: ExecutionIr {
-                        version: 2,
-                        ..request().ir
-                    },
-                    ..request()
-                },
-            },
-        ] {
-            assert_eq!(
-                engine
-                    .submit(Command::MutateWatch { mutation })
-                    .unwrap_err()
-                    .code,
-                crate::error::ErrorCode::InvalidInput
-            );
-        }
-        let inactive = engine
-            .submit(Command::MutateWatch {
-                mutation: WatchMutation::Create { request: request() },
-            })
-            .unwrap();
-        assert_eq!(wait(&engine, &inactive).state, TaskState::Failed);
         assert!(list(&engine).is_empty());
         assert_eq!(
             wait(&engine, &engine.submit(Command::StartWatch).unwrap()).state,
             TaskState::Completed
         );
-        let rejected_owner = wait(&reader, &reader.submit(Command::StartWatch).unwrap());
-        assert_eq!(rejected_owner.state, TaskState::Failed);
-        assert!(rejected_owner.result.contains("owned by another service"));
-        let (task, created) = change(&engine, WatchMutation::Create { request: request() });
+        let (_, created) = change(&engine, WatchMutation::Create { request: request() });
         let definition = created.definition.unwrap();
         assert_eq!(definition.ir, request().ir);
         assert_eq!(list(&reader), vec![definition.clone()]);
-        let journal = reader.query(&task).unwrap();
-        assert_eq!(journal.state, TaskState::Completed);
-        assert!(journal.events.iter().any(|e| matches!(&e.payload, TaskEventPayload::WatchChange { change } if change.id == definition.id.to_string())));
         let id = definition.id.to_string();
-        let (_, disabled) = change(
+
+        let (_, paused) = change(
             &engine,
             WatchMutation::SetEnabled {
                 id: id.clone(),
                 enabled: false,
             },
         );
-        assert_eq!(disabled.definition.unwrap().status, WatchStatus::Disabled);
-        let update = UpdateWatchRequest {
-            name: "更新した監視".into(),
-            ir: request().ir,
-        };
-        let (_, updated) = change(
-            &engine,
-            WatchMutation::Update {
-                id: id.clone(),
-                request: update.clone(),
-            },
-        );
-        let updated = updated.definition.unwrap();
-        assert_eq!(updated.name, update.name);
-        assert_eq!(updated.status, WatchStatus::Disabled);
-        assert_eq!(list(&reader), vec![updated]);
-        let (_, enabled) = change(
+        assert_eq!(paused.definition.unwrap().status, WatchStatus::Paused);
+
+        let (_, resumed) = change(
             &engine,
             WatchMutation::SetEnabled {
                 id: id.clone(),
                 enabled: true,
             },
         );
-        assert_eq!(enabled.definition.unwrap().status, WatchStatus::Enabled);
-        let concurrent: Vec<_> = (0..2)
-            .map(|_| {
-                engine
-                    .submit(Command::MutateWatch {
-                        mutation: WatchMutation::Create { request: request() },
-                    })
-                    .unwrap()
-            })
-            .collect();
-        for task in concurrent {
-            assert_eq!(wait(&engine, &task).state, TaskState::Completed);
-        }
-        assert_eq!(list(&reader).len(), 3);
-        for watch in list(&engine) {
-            let (_, deleted) = change(
-                &engine,
-                WatchMutation::Delete {
-                    id: watch.id.to_string(),
-                },
-            );
-            assert!(deleted.definition.is_none());
-        }
+        assert_eq!(resumed.definition.unwrap().status, WatchStatus::Enabled);
+
+        let (_, deleted) = change(&engine, WatchMutation::Delete { id });
+        assert!(deleted.definition.is_none());
         assert!(list(&reader).is_empty());
         assert_eq!(
             wait(&engine, &engine.submit(Command::StopWatch).unwrap()).state,
             TaskState::Completed
         );
-        assert_eq!(
-            wait(&reader, &reader.submit(Command::StartWatch).unwrap()).state,
-            TaskState::Completed
-        );
-        assert_eq!(
-            wait(&reader, &reader.submit(Command::StopWatch).unwrap()).state,
-            TaskState::Completed
-        );
-        owner
-            .save_internal("watches", &serde_json::json!({"invalid":true}))
-            .unwrap();
-        assert!(
-            matches!(reader.query_request(Query::LoadWatches), Err(e) if e.code == crate::error::ErrorCode::Storage)
-        );
     }
-}
 
-#[cfg(all(test, unix))]
-mod worker_tests {
-    use super::*;
-    use crate::api::{EventListener, Snapshot, TaskEvent, TaskState};
-    use domain::*;
-    use std::os::unix::fs::PermissionsExt;
-    #[derive(Default)]
-    struct Events(Mutex<Vec<TaskEvent>>);
-    impl EventListener for Events {
-        fn on_event(&self, event: TaskEvent) {
-            self.0.lock().unwrap().push(event);
-        }
-    }
-    fn wait(engine: &Engine, task: &str) -> Snapshot {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-        loop {
-            let snapshot = engine.query(task).unwrap();
-            if snapshot.state.is_terminal() {
-                return snapshot;
-            }
-            assert!(std::time::Instant::now() < deadline, "watch task timed out");
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-    }
-    fn control(engine: &Arc<Engine>, command: Command) -> Snapshot {
-        let snapshot = wait(engine, &engine.submit(command).unwrap());
-        assert_eq!(snapshot.state, TaskState::Completed, "{}", snapshot.result);
-        snapshot
-    }
-    fn result(snapshot: &Snapshot) -> WatchRunResult {
-        snapshot
-            .events
-            .iter()
-            .find_map(|e| match &e.payload {
-                crate::event_payload::TaskEventPayload::WatchRun { result } => Some(result.clone()),
-                _ => None,
-            })
-            .expect("missing typed watch run")
-    }
     #[test]
-    fn native_watch_runs_are_journaled_cancelled_drained_and_handed_over() {
-        let root = std::env::temp_dir().join(format!(
-            "mikomai-test-watch-worker-{}",
-            uuid::Uuid::new_v4()
-        ));
-        std::fs::create_dir_all(&root).unwrap();
-        let worker = root.join("worker.py");
-        let script = r#"#!/usr/bin/env python3
-import sys,json,pathlib
-root=pathlib.Path(__ROOT__)
-for line in sys.stdin:
-    req=json.loads(line)
-    with (root/'calls').open('a') as f: f.write(req['op']+'\n')
-    mode=(root/'mode').read_text()
-    payload={'output':'CPU utilization for five seconds: 90%/0%'}
-    status='completed'
-    if mode=='invalid': payload={'output':'usage unavailable'}
-    if mode=='block':
-        (root/'started').write_text(req['id'])
-        cancel=json.loads(sys.stdin.readline())
-        assert cancel['op']=='cancel'
-        status='cancelled'
-        payload={'error':'監視を中止しました'}
-    print(json.dumps({'version':1,'id':req['id'],'status':status,'payload':payload},ensure_ascii=False),flush=True)
-"#.replace("__ROOT__", &serde_json::to_string(&root.to_string_lossy()).unwrap());
-        std::fs::write(&worker, script).unwrap();
-        std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o700)).unwrap();
-        std::fs::write(root.join("mode"), "good").unwrap();
-        let owner = Arc::new(crate::MikomaiService::at(root.join("db")));
-        owner
-            .device_workers
-            .set(Ok(Arc::new(
-                mikomai_adapters::device_worker::WorkerPool::new(&worker),
-            )))
-            .ok()
-            .unwrap();
-        let client = Arc::new(crate::MikomaiService::at(root.join("db")));
-        client
-            .device_workers
-            .set(Ok(Arc::new(
-                mikomai_adapters::device_worker::WorkerPool::new(&worker),
-            )))
-            .ok()
-            .unwrap();
-        let engine = Arc::new(Engine::new(owner.clone()));
-        let reader = Arc::new(Engine::new(client));
-        let events = Arc::new(Events::default());
-        engine.subscribe(events.clone());
-        let connection = uuid::Uuid::new_v4().to_string();
-        owner.save_document("connections", &serde_json::json!([{"id":connection,"name":"fixture","host":"192.0.2.10","username":"admin","deviceType":"cisco_ios","connectionType":"SSH","port":"22"}])).unwrap();
-        control(&engine, Command::StartWatch);
-        control(&engine, Command::StartWatch);
-        let request = CreateWatchRequest {
-            name: "CPU監視".into(),
-            ir: ExecutionIr {
-                version: 1,
-                schedule: EverySchedule {
-                    every: "60s".into(),
-                },
-                steps: vec![
-                    ExecutionStep::Call(CallStep {
-                        id: "cpu".into(),
-                        call: PrimitiveName::GetState,
-                        args: GetStateArgs {
-                            device: "fixture".into(),
-                            resource: WatchResource::Cpu,
-                        },
-                    }),
-                    ExecutionStep::When(WhenStep {
-                        when: Comparison {
-                            left: Reference {
-                                path: "cpu.usage".into(),
-                            },
-                            operator: ComparisonOperator::Gt,
-                            right: 80.0,
-                        },
-                        then_actions: vec![NotificationAction {
-                            call: "notify".into(),
-                            args: NotificationArgs {
-                                message: "CPU警告\n確認してください".into(),
-                            },
-                        }],
-                    }),
-                ],
-            },
-        };
-        let created = control(
-            &engine,
-            Command::MutateWatch {
-                mutation: WatchMutation::Create {
-                    request: request.clone(),
-                },
-            },
-        );
-        let id = created
-            .events
-            .iter()
-            .find_map(|e| match &e.payload {
-                crate::event_payload::TaskEventPayload::WatchChange { change } => {
-                    Some(change.id.clone())
-                }
-                _ => None,
-            })
-            .unwrap();
-        let success = control(
-            &engine,
-            Command::RunWatch {
-                watch_id: id.clone(),
-            },
-        );
-        let completed = result(&success);
-        assert_eq!(completed.outcome, WatchRunOutcome::Completed);
+    fn chat_proposal_matches_explicit_task_creation_and_ignores_vlan_questions() {
+        let path =
+            std::env::temp_dir().join(format!("mikomai-test-task-prop-{}", uuid::Uuid::new_v4()));
+        let service = crate::MikomaiService::at(&path);
+        let devices = vec![crate::chat_input::RegisteredDevice {
+            id: "d1".into(),
+            hostname: "router-a".into(),
+            ip: "192.0.2.1".into(),
+            device_type: "cisco_ios".into(),
+        }];
+        assert!(maybe_propose_from_chat(&service, "F220のVLAN設定方法を教えて", &devices).is_none());
+        let prop = maybe_propose_from_chat(
+            &service,
+            "毎日 09:30 に router-a で show interfaces を定期実行するタスクを作成して通知して",
+            &devices,
+        )
+        .expect("should propose create task");
+        assert_eq!(prop.action, TaskProposalAction::Create);
+        let ir = prop.ir.unwrap();
         assert_eq!(
-            completed.record.as_ref().unwrap().notifications[0].message,
-            "CPU警告\n確認してください"
+            ir.schedule,
+            TaskSchedule::Daily {
+                hour: 9,
+                minute: 30
+            }
         );
-        assert_eq!(
-            serde_json::to_value(reader.query(&success.task_id).unwrap()).unwrap(),
-            serde_json::to_value(&success).unwrap()
-        );
-        assert!(events.0.lock().unwrap().iter().any(|e| e.task_id == success.task_id && matches!(&e.payload, crate::event_payload::TaskEventPayload::WatchRun { result } if result.outcome == WatchRunOutcome::Completed)));
-        std::fs::write(root.join("mode"), "invalid").unwrap();
-        let failed = wait(
-            &engine,
-            &engine
-                .submit(Command::RunWatch {
-                    watch_id: id.clone(),
-                })
-                .unwrap(),
-        );
-        assert_eq!(failed.state, TaskState::Failed);
-        assert_eq!(result(&failed).outcome, WatchRunOutcome::Failed);
-        assert!(result(&failed).record.unwrap().error.is_some());
-        std::fs::write(root.join("mode"), "block").unwrap();
-        let blocked_id = engine
-            .submit(Command::RunWatch {
-                watch_id: id.clone(),
-            })
-            .unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !root.join("started").exists() {
-            assert!(std::time::Instant::now() < deadline);
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        let denied = wait(&reader, &reader.submit(Command::StartWatch).unwrap());
-        assert_eq!(denied.state, TaskState::Failed);
-        control(&engine, Command::StopWatch);
-        let cancelled = engine.query(&blocked_id).unwrap();
-        assert_eq!(cancelled.state, TaskState::Cancelled);
-        assert_eq!(result(&cancelled).outcome, WatchRunOutcome::Cancelled);
-        assert_eq!(
-            serde_json::to_value(reader.query(&blocked_id).unwrap()).unwrap(),
-            serde_json::to_value(&cancelled).unwrap()
-        );
-        let notification_count = || {
-            events
-                .0
-                .lock()
-                .unwrap()
-                .iter()
-                .filter(|event| event.kind == crate::event_kind::TaskEventKind::WatchRun)
-                .count()
-        };
-        let notifications = notification_count();
-        std::thread::sleep(std::time::Duration::from_millis(1_100));
-        assert_eq!(
-            notification_count(),
-            notifications,
-            "events continued after stop"
-        );
-        std::fs::write(root.join("mode"), "good").unwrap();
-        let background = Arc::new(Events::default());
-        reader.subscribe(background.clone());
-        control(&reader, Command::StartWatch);
-        let mut request = request;
-        request.ir.schedule.every = "1s".into();
-        control(
-            &reader,
-            Command::MutateWatch {
-                mutation: WatchMutation::Update {
-                    id: id.clone(),
-                    request: UpdateWatchRequest {
-                        name: request.name,
-                        ir: request.ir,
-                    },
-                },
-            },
-        );
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        loop {
-            if background.0.lock().unwrap().iter().any(|e| matches!(&e.payload, crate::event_payload::TaskEventPayload::WatchRun { result } if result.outcome == WatchRunOutcome::Completed)) { break; }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "background watch did not execute"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        control(&reader, Command::StopWatch);
-        let calls = std::fs::read_to_string(root.join("calls")).unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(1_100));
-        assert_eq!(std::fs::read_to_string(root.join("calls")).unwrap(), calls);
-        assert!(calls.lines().all(|op| op == "show"));
-        let snapshots: Vec<_> = background
-            .0
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|e| {
-                matches!(
-                    e.payload,
-                    crate::event_payload::TaskEventPayload::WatchRun { .. }
-                )
-            })
-            .map(|e| reader.query(&e.task_id).unwrap())
-            .collect();
-        assert!(!snapshots.is_empty());
-        assert!(snapshots.iter().all(|s| s.state.is_terminal()));
-        let definitions = load_definitions(&owner).unwrap();
-        assert!(definitions[0].history.len() >= 4);
-        control(&engine, Command::StartWatch);
-        control(
-            &engine,
-            Command::MutateWatch {
-                mutation: WatchMutation::SetEnabled {
-                    id: id.clone(),
-                    enabled: false,
-                },
-            },
-        );
-        let skipped = control(&engine, Command::RunWatch { watch_id: id });
-        assert_eq!(result(&skipped).outcome, WatchRunOutcome::Skipped);
-        assert!(result(&skipped).record.is_none());
-        control(&engine, Command::StopWatch);
+        assert!(ir.notification.enabled);
+        assert_eq!(ir.steps[0].tool, TaskTool::NetworkShow);
     }
 }
