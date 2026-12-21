@@ -480,6 +480,7 @@ struct DesktopWindow: View {
         AgentTaskWorkspace(
             tasks: model.agentTasks,
             errorMessage: model.agentTaskError,
+            statusMessage: model.agentTaskStatusMessage,
             selectedTaskID: $model.selectedAgentTaskID,
             selectedHistory: model.selectedTaskHistory,
             onRefresh: { model.refreshAgentTasks() },
@@ -487,6 +488,10 @@ struct DesktopWindow: View {
                 model.rerunAgentTask(task)
             },
             canRerunTask: !model.isLoadingModel,
+            canRegisterTask: model.selectedAgentHistoryCanRegisterTask,
+            onRegisterTask: { task, scheduleText in
+                model.enqueueTaskRegistration(from: task, scheduleText: scheduleText)
+            },
             onResumeTask: { task in
                 model.workspace = .chat
                 model.resumeAgentTask(task)

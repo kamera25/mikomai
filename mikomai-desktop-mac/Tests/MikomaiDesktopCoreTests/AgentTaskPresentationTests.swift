@@ -7,7 +7,7 @@ import MikomaiBindings
 struct AgentTaskPresentationTests {
     private func history(_ payloads: [AgentHistoryPayload]) -> AgentHistory {
         AgentHistory(summary: AgentTaskSummary(taskId: "task", startedAt: "", goal: "fallback", lastEventAt: "", eventCount: UInt64(payloads.count), status: .completed),
-            initialPrompt: "最初の依頼", events: payloads.map { AgentHistoryEvent(timestamp: nil, payload: $0) })
+            initialPrompt: "最初の依頼", events: payloads.map { AgentHistoryEvent(timestamp: nil, payload: $0) }, deterministicSteps: [], canRegisterTask: false)
     }
     @Test func typedPayloadsKeepLabelsIconsAndMeasuredOutput() {
         let record = history([

@@ -1,6 +1,18 @@
 import Foundation
 import MikomaiBindings
 
+public struct ConnectionTestResult: Equatable, Sendable {
+    public let succeeded: Bool
+    public let cancelled: Bool
+    public let message: String
+
+    public init(succeeded: Bool, cancelled: Bool = false, message: String) {
+        self.succeeded = succeeded
+        self.cancelled = cancelled
+        self.message = message
+    }
+}
+
 public enum NativeConnections {
     public static func load() throws -> [SavedConnection] {
         guard case let .connections(records) = try desktopService.query(query: .loadConnections) else {
@@ -11,6 +23,69 @@ public enum NativeConnections {
     public static func save(_ connections: [SavedConnection]) throws {
         let taskId = try desktopService.submit(command: .saveConnections(connections: connections.map(\.nativeRecord)))
         try NativeTaskCompletion.waitForStore(taskId: taskId)
+    }
+    public static func test(
+        _ connection: SavedConnection,
+        password: String? = nil,
+        enablePassword: String? = nil,
+        timeoutSeconds: UInt32 = 15,
+        onTaskID: (@Sendable (String) -> Void)? = nil,
+        service: MikomaiService = desktopService
+    ) async -> ConnectionTestResult {
+        let request = ConnectionTestRequest(
+            connection: connection.nativeRecord,
+            password: password,
+            enablePassword: enablePassword,
+            timeoutSeconds: timeoutSeconds
+        )
+        let taskID: String
+        do {
+            taskID = try service.submit(command: .testConnection(request: request))
+        } catch {
+            return ConnectionTestResult(succeeded: false, message: error.localizedDescription)
+        }
+        onTaskID?(taskID)
+        while true {
+            if Task.isCancelled {
+                try? service.cancel(taskId: taskID)
+                return ConnectionTestResult(succeeded: false, cancelled: true, message: "接続テストを中止しました。")
+            }
+            let snapshot: Snapshot
+            do {
+                snapshot = try service.taskSnapshot(taskId: taskID)
+            } catch {
+                return ConnectionTestResult(succeeded: false, message: error.localizedDescription)
+            }
+            switch snapshot.state {
+            case .completed:
+                return ConnectionTestResult(
+                    succeeded: true,
+                    message: snapshot.result.isEmpty ? "ログインに成功しました。" : snapshot.result
+                )
+            case .failed:
+                return ConnectionTestResult(
+                    succeeded: false,
+                    message: snapshot.result.isEmpty ? "接続テストに失敗しました。" : snapshot.result
+                )
+            case .cancelled:
+                return ConnectionTestResult(succeeded: false, cancelled: true, message: "接続テストを中止しました。")
+            case .unknown:
+                return ConnectionTestResult(
+                    succeeded: false,
+                    message: snapshot.result.isEmpty ? "接続テストの結果を確認できませんでした。" : snapshot.result
+                )
+            default:
+                do {
+                    try await Task.sleep(nanoseconds: 10_000_000)
+                } catch {
+                    try? service.cancel(taskId: taskID)
+                    return ConnectionTestResult(succeeded: false, cancelled: true, message: "接続テストを中止しました。")
+                }
+            }
+        }
+    }
+    public static func cancelTest(taskID: String, service: MikomaiService = desktopService) {
+        try? service.cancel(taskId: taskID)
     }
 }
 

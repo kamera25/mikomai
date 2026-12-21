@@ -33,7 +33,13 @@
                                     <TextBlock Text="{Binding Goal}" FontWeight="SemiBold" TextWrapping="Wrap" />
                                     <TextBlock Text="{Binding StatusText}" FontSize="12" Opacity="0.7" />
                                 </StackPanel>
-                                <Button Grid.Column="1" Content="削除" Tag="{Binding TaskId}" Click="OnDeleteTaskClick" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <Button Content="再実行" Tag="{Binding TaskId}" Click="OnRerunTaskClick"
+                                            ToolTipService.ToolTip="読み取り専用ステップがある場合はLLMなしで決定的に再実行し、新規チャットに結果を表示します（抽出不可時は通常チャットへフォールバック）" />
+                                    <Button Content="タスクとして登録" Tag="{Binding TaskId}" IsEnabled="{Binding CanRegisterTask}" Click="OnRegisterTaskClick"
+                                            ToolTipService.ToolTip="この履歴の読み取り専用ステップを定期タスクとして登録します（読み取り専用ステップがない場合は無効）" />
+                                    <Button Content="削除" Tag="{Binding TaskId}" Click="OnDeleteTaskClick" />
+                                </StackPanel>
                             </Grid>
                         </Border>
                     </DataTemplate>

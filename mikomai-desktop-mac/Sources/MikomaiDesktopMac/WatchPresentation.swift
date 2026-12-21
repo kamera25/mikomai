@@ -82,6 +82,9 @@ enum ScheduledTaskPresentation {
         case .selfNetworkNdp: cmd = "ndp"
         case .networkGetIpInfo: cmd = "network_get_ip_info"
         case .networkListSerialPorts: cmd = "network_list_serial_ports"
+        case .queryState: cmd = "query_state (\(step.resource ?? ""))"
+        case .diffState: cmd = "diff_state (\(step.resource ?? ""))"
+        case .selfNetworkTestConnection: cmd = "tcp_check \(step.host ?? ""):\(step.port ?? 0)"
         }
         return "[\(target)] \(cmd)"
     }

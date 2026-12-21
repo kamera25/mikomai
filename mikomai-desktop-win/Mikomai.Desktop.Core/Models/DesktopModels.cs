@@ -209,7 +209,15 @@ public sealed record AgentTaskSummaryItem(
     string Goal,
     string LastEventAt,
     ulong EventCount,
-    string StatusText);
+    string StatusText,
+    bool CanRegisterTask = false);
+
+public sealed record AgentHistoryDetailItem(
+    string TaskId,
+    string Goal,
+    string InitialPrompt,
+    bool CanRegisterTask,
+    int DeterministicStepCount);
 
 public sealed record OperationAuditItem(
     string Id,

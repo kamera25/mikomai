@@ -45,8 +45,11 @@ import MikomaiDesktopCore
         pump()
         let buttons = descendants(host).compactMap { $0 as? KeyboardActionButton }
         let rerun = buttons.first { $0.accessibilityLabel() == "再実行" }!
+        let register = buttons.first { $0.accessibilityLabel() == "タスクとして登録" }!
         let resume = buttons.first { $0.accessibilityLabel() == "調査を再開" }!
-        precondition(rerun.convert(rerun.bounds, to: host).midX < resume.convert(resume.bounds, to: host).midX)
+        precondition(rerun.convert(rerun.bounds, to: host).midX < register.convert(register.bounds, to: host).midX)
+        precondition(register.convert(register.bounds, to: host).midX < resume.convert(resume.bounds, to: host).midX)
+        precondition(!register.isEnabled)
         rerun.performClick(nil)
         pump()
         let newSession = model.activeSessionID!
@@ -61,6 +64,6 @@ import MikomaiDesktopCore
         precondition(model.pendingSavedAgentTaskIDs[originalSession] == "saved-task")
         let savedAudit = try Data(contentsOf: auditURL)
         precondition(savedAudit == audit)
-        print("PASS: production rerun button precedes resume and queues the first prompt in a fresh chat without resume state or attachments; original chat and audit preserved")
+        print("PASS: production rerun button precedes register/resume, disables register when no deterministic steps exist, and queues the first prompt fallback in a fresh chat; original chat and audit preserved")
     }
 }

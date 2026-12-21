@@ -164,15 +164,83 @@ public sealed class UniFfiMikomaiClient : IMikomaiClient, EventListener
     {
         if (_service.Query(new Query.AgentTasks()) is QueryResponse.AgentTasks response)
         {
-            return response.Tasks.Select(t => new AgentTaskSummaryItem(
-                t.TaskId,
-                t.StartedAt,
-                t.Goal,
-                t.LastEventAt,
-                t.EventCount,
-                t.Status.ToString())).ToArray();
+            return response.Tasks.Select(t =>
+            {
+                var canRegister = false;
+                if (_service.Query(new Query.AgentHistory(t.TaskId)) is QueryResponse.AgentHistory historyResponse)
+                {
+                    canRegister = historyResponse.History.CanRegisterTask;
+                }
+                return new AgentTaskSummaryItem(
+                    t.TaskId,
+                    t.StartedAt,
+                    t.Goal,
+                    t.LastEventAt,
+                    t.EventCount,
+                    t.Status.ToString(),
+                    canRegister);
+            }).ToArray();
         }
         return Array.Empty<AgentTaskSummaryItem>();
+    }
+
+    public AgentHistoryDetailItem? LoadAgentHistory(string taskId)
+    {
+        if (_service.Query(new Query.AgentHistory(taskId)) is QueryResponse.AgentHistory response)
+        {
+            var h = response.History;
+            return new AgentHistoryDetailItem(
+                h.Summary.TaskId,
+                h.Summary.Goal,
+                h.InitialPrompt,
+                h.CanRegisterTask,
+                h.DeterministicSteps.Length);
+        }
+        return null;
+    }
+
+    public string SubmitRerunAgentTaskDeterministic(string taskId)
+        => _service.Submit(new Command.RerunAgentTaskDeterministic(taskId));
+
+    public string? RegisterTaskFromAgentHistory(string taskId, string scheduleText)
+    {
+        try
+        {
+            var submittedId = _service.Submit(new Command.RegisterTaskFromAgentHistory(taskId, scheduleText));
+            var deadline = DateTime.UtcNow.AddSeconds(30);
+            while (DateTime.UtcNow < deadline)
+            {
+                if (_service.Query(new Query.Task(submittedId)) is not QueryResponse.Task taskResponse)
+                {
+                    Thread.Sleep(20);
+                    continue;
+                }
+                var snapshot = taskResponse.Snapshot;
+                switch (snapshot.State)
+                {
+                    case TaskState.Completed:
+                        return null;
+                    case TaskState.Failed:
+                        return string.IsNullOrWhiteSpace(snapshot.Result)
+                            ? "頻度を解釈できませんでした。例: 5分ごと / 毎日 09:00 / 毎週月曜 10:00"
+                            : snapshot.Result;
+                    case TaskState.Cancelled:
+                        return "タスク登録が中止されました。";
+                    case TaskState.Unknown:
+                        return "タスク登録の結果を確認できませんでした。";
+                }
+                Thread.Sleep(20);
+            }
+            return "タスク登録がタイムアウトしました。";
+        }
+        catch (AppException.Failure ex)
+        {
+            return ex.userMessage;
+        }
+        catch (Exception ex)
+        {
+            return ex.Message;
+        }
     }
 
     public string SubmitDeleteAgentTask(string taskId) => _service.Submit(new Command.DeleteAgentTask(taskId));
@@ -378,7 +446,7 @@ public sealed class UniFfiMikomaiClient : IMikomaiClient, EventListener
             new TaskSchedule.Interval(seconds),
             new[]
             {
-                new TaskStep("s1", TaskTool.GetState, draft.Target, null, draft.Resource, null, null, null, null, null, null)
+                new TaskStep("s1", TaskTool.GetState, draft.Target, null, draft.Resource, null, null, null, null, null, null, null, null, null)
             },
             new SuccessRule[]
             {

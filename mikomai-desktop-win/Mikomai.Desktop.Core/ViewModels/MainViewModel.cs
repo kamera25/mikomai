@@ -550,6 +550,110 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
+    public void RerunAgentTask(string taskId)
+    {
+        try
+        {
+            var history = _client.LoadAgentHistory(taskId);
+            if (history == null)
+            {
+                ErrorBanner = "履歴を読み込めませんでした。";
+                return;
+            }
+            var prompt = string.IsNullOrWhiteSpace(history.InitialPrompt) ? history.Goal : history.InitialPrompt.Trim();
+            if (history.CanRegisterTask)
+            {
+                CreateNewSession();
+                ErrorBanner = null;
+                var userMessage = new ChatMessageItem(Guid.NewGuid().ToString(), MessageRole.User, prompt);
+                var assistantMessage = new ChatMessageItem(Guid.NewGuid().ToString(), MessageRole.Assistant, "決定的な再実行を実行中...");
+                Messages.Add(userMessage);
+                Messages.Add(assistantMessage);
+                var title = prompt.Length > 28 ? prompt[..28] + "…" : prompt;
+                UpdateSession(ActiveSessionId!, s => s with { Title = title });
+                SyncActiveSessionMessages();
+                _streamingMessageId = assistantMessage.Id;
+                _activeChatTaskId = _client.SubmitRerunAgentTaskDeterministic(taskId);
+                IsSending = true;
+                StatusBanner = "決定的な再実行を実行中…";
+                PersistSessions();
+                return;
+            }
+            CreateNewSession();
+            ComposerText = prompt;
+            SendMessage();
+        }
+        catch (Exception ex)
+        {
+            ErrorBanner = $"再実行エラー: {ex.Message}";
+        }
+    }
+
+    private readonly Queue<(string TaskId, string Goal, string ScheduleText)> _taskRegistrationQueue = new();
+    private bool _isProcessingTaskRegistrationQueue;
+    public Task TaskRegistrationDrainTask { get; private set; } = Task.CompletedTask;
+
+    public string? EnqueueTaskRegistration(string taskId, string goal, string scheduleText)
+    {
+        var trimmed = scheduleText.Trim();
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            return "頻度を解釈できませんでした。例: 5分ごと / 毎日 09:00 / 毎週月曜 10:00";
+        }
+        int pendingCount;
+        lock (_taskRegistrationQueue)
+        {
+            _taskRegistrationQueue.Enqueue((taskId, goal, trimmed));
+            pendingCount = _taskRegistrationQueue.Count + (_isProcessingTaskRegistrationQueue ? 1 : 0);
+        }
+        ErrorBanner = null;
+        StatusBanner = $"タスク「{goal}」の登録を受け付けました（キュー処理中: {pendingCount}件）。";
+        StartNextTaskRegistration();
+        return null;
+    }
+
+    private void StartNextTaskRegistration()
+    {
+        (string TaskId, string Goal, string ScheduleText) item;
+        lock (_taskRegistrationQueue)
+        {
+            if (_isProcessingTaskRegistrationQueue || _taskRegistrationQueue.Count == 0)
+            {
+                return;
+            }
+            _isProcessingTaskRegistrationQueue = true;
+            item = _taskRegistrationQueue.Dequeue();
+        }
+        TaskRegistrationDrainTask = Task.Run(() =>
+        {
+            var error = _client.RegisterTaskFromAgentHistory(item.TaskId, item.ScheduleText);
+            _dispatcher.RunOnUIThread(() =>
+            {
+                lock (_taskRegistrationQueue)
+                {
+                    _isProcessingTaskRegistrationQueue = false;
+                }
+                if (error == null)
+                {
+                    var message = $"タスク「{item.Goal}」を登録しました。";
+                    ErrorBanner = null;
+                    StatusBanner = message;
+                    ReplaceAll(Watches, _client.LoadWatches());
+                    _notifications.ShowToast("タスクを登録しました", message);
+                }
+                else
+                {
+                    var message = $"タスク「{item.Goal}」の登録に失敗しました: {error}";
+                    ErrorBanner = message;
+                    StatusBanner = null;
+                    _notifications.ShowToast("タスク登録に失敗しました", error);
+                }
+                StartNextTaskRegistration();
+            });
+        });
+    }
+
+    [RelayCommand]
     public void SaveSettings(SettingsModel updated)
     {
         Settings = updated;
@@ -642,7 +746,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         if (ev.StreamText != null && ev.TaskId == _activeChatTaskId && _streamingMessageId != null)
         {
-            ReplaceMessage(_streamingMessageId, m => m with { Text = m.Text + ev.StreamText });
+            ReplaceMessage(_streamingMessageId, m => m with
+            {
+                Text = m.Text == "決定的な再実行を実行中..." ? ev.StreamText : m.Text + ev.StreamText
+            });
         }
 
         if (ev.ResponseText != null && ev.TaskId == _activeChatTaskId)

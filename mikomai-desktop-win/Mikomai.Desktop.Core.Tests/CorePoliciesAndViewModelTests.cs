@@ -121,6 +121,62 @@ public sealed class CorePoliciesAndViewModelTests
         Assert.Contains(toasts, t => t.Title.Contains("完了"));
     }
 
+    [Fact]
+    public async Task MainViewModel_RerunUsesDeterministicWhenAvailableAndFallsBackToChat()
+    {
+        var fake = new FakeMikomaiClient
+        {
+            Histories =
+            {
+                ["hist-det"] = new AgentHistoryDetailItem("hist-det", "router-a 確認", "router-a を確認して", true, 1),
+                ["hist-llm"] = new AgentHistoryDetailItem("hist-llm", "VLAN 質問", "F220 の VLAN 設定方法は？", false, 0),
+            }
+        };
+        var toasts = new List<(string Title, string Message)>();
+        var vm = new MainViewModel(fake, ImmediateDispatcherService.Instance, new RecordingToast(toasts));
+        vm.Initialize();
+
+        vm.RerunAgentTask("hist-det");
+        Assert.Equal("hist-det", fake.DeterministicRerunTaskId);
+        Assert.Equal(WorkspacePage.Chat, vm.CurrentPage);
+        Assert.Equal(2, vm.Messages.Count);
+        Assert.Equal("router-a を確認して", vm.Messages[0].Text);
+        fake.Emit(new TaskEventModel(fake.LastTaskId!, 1, 1, "Stream", StreamText: "### 決定的な再実行結果"));
+        Assert.Equal("### 決定的な再実行結果", vm.Messages[1].Text);
+        fake.Emit(new TaskEventModel(fake.LastTaskId!, 2, 1, "CoreResponse", ResponseStatus: 0, ResponseText: "### 決定的な再実行結果"));
+        Assert.False(vm.IsSending);
+
+        vm.RerunAgentTask("hist-llm");
+        Assert.Equal("F220 の VLAN 設定方法は？", fake.LastChatMessage);
+
+        Assert.NotNull(vm.EnqueueTaskRegistration("hist-det", "router-a 確認", "   "));
+
+        fake.RegisterError = "頻度を解釈できませんでした";
+        Assert.Null(vm.EnqueueTaskRegistration("hist-det", "router-a 確認", "不明な頻度"));
+        await WaitForRegistrationQueueAsync(vm);
+        Assert.Contains(toasts, t => t.Title == "タスク登録に失敗しました" && t.Message == "頻度を解釈できませんでした");
+
+        fake.RegisterError = null;
+        Assert.Null(vm.EnqueueTaskRegistration("hist-det", "router-a 確認", "5分ごと"));
+        Assert.Null(vm.EnqueueTaskRegistration("hist-det", "router-a 確認2", "毎日 09:00"));
+        await WaitForRegistrationQueueAsync(vm);
+        Assert.Equal(new[] { "不明な頻度", "5分ごと", "毎日 09:00" }, fake.RegisteredSchedules);
+        Assert.Equal(2, toasts.Count(t => t.Title == "タスクを登録しました"));
+    }
+
+    private static async Task WaitForRegistrationQueueAsync(MainViewModel vm)
+    {
+        for (var i = 0; i < 50; i++)
+        {
+            await vm.TaskRegistrationDrainTask;
+            if (vm.TaskRegistrationDrainTask.IsCompleted)
+            {
+                await Task.Delay(10);
+                if (vm.TaskRegistrationDrainTask.IsCompleted) return;
+            }
+        }
+    }
+
     private sealed class RecordingToast(List<(string, string)> items) : INotificationService
     {
         public void ShowToast(string title, string message) => items.Add((title, message));
@@ -132,9 +188,14 @@ public sealed class CorePoliciesAndViewModelTests
         public string? LastTaskId { get; private set; }
         public string? ApprovedPlanId { get; private set; }
         public string? ExecutedPlanId { get; private set; }
+        public string? DeterministicRerunTaskId { get; private set; }
+        public string? LastChatMessage { get; private set; }
+        public List<string> RegisteredSchedules { get; } = new();
+        public string? RegisterError { get; set; }
+        public Dictionary<string, AgentHistoryDetailItem> Histories { get; } = new();
         public void Emit(TaskEventModel ev) => EventReceived?.Invoke(ev);
 
-        public string SubmitChat(ChatSendRequest request) => LastTaskId = "task-1";
+        public string SubmitChat(ChatSendRequest request) { LastChatMessage = request.Message; return LastTaskId = "task-1"; }
         public void CancelTask(string taskId) { }
         public void ResumeTask(string taskId) { }
         public string SubmitSaveSessions(SessionStateModel state) => "save-sessions";
@@ -157,6 +218,9 @@ public sealed class CorePoliciesAndViewModelTests
         public string SubmitClearWatchUnread(string watchId) => "clear-watch-unread";
         public IReadOnlyList<WatchItem> LoadWatches() => Array.Empty<WatchItem>();
         public IReadOnlyList<AgentTaskSummaryItem> LoadAgentTasks() => Array.Empty<AgentTaskSummaryItem>();
+        public AgentHistoryDetailItem? LoadAgentHistory(string taskId) => Histories.GetValueOrDefault(taskId);
+        public string SubmitRerunAgentTaskDeterministic(string taskId) { DeterministicRerunTaskId = taskId; return LastTaskId = "det-task-1"; }
+        public string? RegisterTaskFromAgentHistory(string taskId, string scheduleText) { RegisteredSchedules.Add(scheduleText); return RegisterError; }
         public string SubmitDeleteAgentTask(string taskId) => "del-task";
         public string SubmitDeleteAllAgentTasks() => "del-all";
         public IReadOnlyList<OperationAuditItem> LoadOperationAudit() => Array.Empty<OperationAuditItem>();

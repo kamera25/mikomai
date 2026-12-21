@@ -75,6 +75,158 @@ pub async fn read_task(
     )
     .await
 }
+
+fn normalized_protocol_label(connection_type: Option<&str>) -> &'static str {
+    match connection_type
+        .unwrap_or("SSH")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "console" | "serial" => "Console",
+        "telnet" => "Telnet",
+        _ => "SSH",
+    }
+}
+
+pub(crate) fn format_connection_test_result(
+    connection: &crate::connections::ConnectionRecord,
+    result: &WorkerResult,
+) -> (bool, String) {
+    let protocol = normalized_protocol_label(connection.connection_type.as_deref());
+    let target = if protocol == "Console" {
+        format!("{protocol}・{}", connection.host)
+    } else {
+        let port = connection
+            .port
+            .parse::<u16>()
+            .ok()
+            .filter(|p| *p > 0)
+            .unwrap_or(if protocol == "Telnet" { 23 } else { 22 });
+        format!("{protocol}・{}:{port}", connection.host)
+    };
+    if result.status == "completed" && result.payload["success"].as_bool() == Some(true) {
+        let enable_checked = result.payload["enable_checked"].as_bool() == Some(true);
+        let message = if enable_checked {
+            format!("ログインに成功しました（{target}、Enable確認済み）")
+        } else {
+            format!("ログインに成功しました（{target}）")
+        };
+        return (true, message);
+    }
+    let reason = result.payload["reason"].as_str().unwrap_or("");
+    let stage = result.payload["stage"].as_str().unwrap_or("");
+    let error = result.payload["error"].as_str().unwrap_or("");
+    let message = match (stage, reason) {
+        ("enable", _) | (_, "enable_failed") => {
+            "ログインには成功しましたが、Enable モードへの移行に失敗しました。Enable パスワードを確認してください。".to_string()
+        }
+        (_, "auth_failed") => {
+            "認証に失敗しました。ユーザー名またはパスワードを確認してください。".to_string()
+        }
+        (_, "timeout") => {
+            format!("接続がタイムアウトしました（{target}）。ホスト、ポート、ネットワーク到達性を確認してください。")
+        }
+        (_, "connection_refused") => {
+            format!("接続が拒否されました（{target}）。ポート番号や機器側の {protocol} サービスを確認してください。")
+        }
+        (_, "dns_failed") => {
+            format!("ホスト名を解決できませんでした（{}）。ホスト名または DNS 設定を確認してください。", connection.host)
+        }
+        (_, "ssh_error") => {
+            "SSH 接続のネゴシエーションに失敗しました。機器タイプや SSH 設定を確認してください。".to_string()
+        }
+        (_, "unsupported_device_type") => {
+            "指定された機器タイプはこの接続方式に対応していません。機器タイプを確認してください。".to_string()
+        }
+        (_, "serial_error") => {
+            format!("シリアルデバイスを開けませんでした（{}）。ケーブル接続とポート名を確認してください。", connection.host)
+        }
+        ("login", _) => {
+            "接続後のログイン確認（プロンプト検出）に失敗しました。機器タイプや資格情報を確認してください。".to_string()
+        }
+        _ if error.contains("deadline exceeded") => {
+            format!("接続テストがタイムアウトしました（{target}）。ホスト、ポート、資格情報を確認してください。")
+        }
+        _ => {
+            format!("接続テストに失敗しました（{target}）。接続設定と資格情報を確認してください。")
+        }
+    };
+    (false, message)
+}
+
+pub async fn test_connection_task(
+    task_id: &str,
+    request: crate::connections::ConnectionTestRequest,
+    cancel: &mut watch::Receiver<bool>,
+    scheduler: &crate::scheduling::TaskScheduler,
+) -> Result<(bool, String), String> {
+    let connection = &request.connection;
+    let protocol = normalized_protocol_label(connection.connection_type.as_deref());
+    let transport = match protocol {
+        "Console" => "serial",
+        "Telnet" => "telnet",
+        _ => "ssh",
+    };
+    let key = if transport == "serial" {
+        format!("serial:{}", connection.host)
+    } else {
+        format!(
+            "device:{}",
+            uuid::Uuid::parse_str(&connection.id).map_err(|_| "invalid device ID")?
+        )
+    };
+    let _lease = crate::api::current_engine()
+        .wait_device(task_id, &key, false, transport == "serial", cancel)
+        .await?;
+    let _permit = scheduler.acquire(cancel).await?;
+
+    let mut credentials = mikomai_adapters::secrets::load(&connection.id)?;
+    let mut secret_values = Vec::new();
+    if let Some(value) = credentials["password"].as_str().filter(|s| !s.is_empty()) {
+        secret_values.push(value.to_owned());
+    }
+    if let Some(value) = credentials["enablePassword"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+    {
+        secret_values.push(value.to_owned());
+    }
+    if let Some(override_password) = request.password.as_deref() {
+        if !override_password.is_empty() {
+            secret_values.push(override_password.to_owned());
+        }
+        credentials["password"] = json!(override_password);
+    }
+    if let Some(override_enable) = request.enable_password.as_deref() {
+        if !override_enable.is_empty() {
+            secret_values.push(override_enable.to_owned());
+        }
+        credentials["enablePassword"] = json!(override_enable);
+    }
+    let secrets = zeroize::Zeroizing::new(secret_values);
+    let port = connection
+        .port
+        .parse::<u16>()
+        .ok()
+        .filter(|p| *p > 0)
+        .unwrap_or(if transport == "telnet" { 23 } else { 22 });
+    let worker_request = json!({
+        "op": "test_connection",
+        "transport": transport,
+        "device_type": crate::native_features::canonical_device_id(&connection.device_type),
+        "host": connection.host,
+        "username": connection.username,
+        "port": port,
+        "credentials": credentials,
+        "timeout": request.timeout_seconds as f64
+    });
+    mikomai_adapters::secrets::wipe(&mut credentials);
+    let result = pool()?.next().execute(worker_request, &secrets, cancel.clone()).await?;
+    if result.status == "cancelled" {
+        return Err("cancelled".into());
+    }
+    Ok(format_connection_test_result(connection, &result))
+}
 pub async fn device(
     connection: &Value,
     op: &str,
@@ -916,5 +1068,66 @@ mod tests {
             }
             assert!(validate_show(&json!(["show running-config | section interface"])).is_ok());
         })
+    }
+    #[test]
+    fn connection_test_result_formats_success_and_error_reasons_clearly() {
+        let ssh = crate::connections::ConnectionRecord {
+            id: uuid::Uuid::new_v4().to_string(),
+            source_id: None,
+            name: "r1".into(),
+            host: "192.0.2.1".into(),
+            port: "".into(),
+            connection_type: Some("SSH".into()),
+            username: "admin".into(),
+            device_type: "cisco_ios".into(),
+            has_password: true,
+            has_enable_password: false,
+        };
+        let ok = WorkerResult {
+            status: "completed".into(),
+            payload: json!({"success": true, "transport": "ssh", "enable_checked": false}),
+        };
+        let (succeeded, msg) = format_connection_test_result(&ssh, &ok);
+        assert!(succeeded && msg.contains("SSH・192.0.2.1:22") && !msg.contains("Enable"));
+
+        let ok_enable = WorkerResult {
+            status: "completed".into(),
+            payload: json!({"success": true, "transport": "ssh", "enable_checked": true}),
+        };
+        let (succeeded, msg) = format_connection_test_result(&ssh, &ok_enable);
+        assert!(succeeded && msg.contains("Enable確認済み"));
+
+        let cases = [
+            (json!({"success": false, "stage": "enable", "reason": "enable_failed"}), "Enable"),
+            (json!({"success": false, "stage": "connect", "reason": "auth_failed"}), "認証"),
+            (json!({"success": false, "stage": "connect", "reason": "timeout"}), "タイムアウト"),
+            (json!({"success": false, "stage": "connect", "reason": "connection_refused"}), "拒否"),
+            (json!({"success": false, "stage": "connect", "reason": "dns_failed"}), "解決"),
+            (json!({"success": false, "stage": "connect", "reason": "ssh_error"}), "SSH"),
+            (json!({"success": false, "stage": "connect", "reason": "unsupported_device_type"}), "機器タイプ"),
+            (json!({"success": false, "stage": "connect", "reason": "serial_error"}), "シリアル"),
+            (json!({"success": false, "stage": "login", "reason": "connect_failed"}), "プロンプト"),
+            (json!({"error": "worker deadline exceeded"}), "タイムアウト"),
+        ];
+        for (payload, expected) in cases {
+            let (succeeded, msg) = format_connection_test_result(
+                &ssh,
+                &WorkerResult {
+                    status: "failed".into(),
+                    payload,
+                },
+            );
+            assert!(!succeeded, "expected failure for {expected}");
+            assert!(msg.contains(expected), "expected '{expected}' in '{msg}'");
+        }
+
+        let console = crate::connections::ConnectionRecord {
+            connection_type: Some("Console".into()),
+            host: "/dev/tty.usbserial-0001".into(),
+            port: "22".into(),
+            ..ssh
+        };
+        let (succeeded, msg) = format_connection_test_result(&console, &ok);
+        assert!(succeeded && msg.contains("Console・/dev/tty.usbserial-0001") && !msg.contains(":22"));
     }
 }

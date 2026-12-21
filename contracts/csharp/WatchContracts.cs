@@ -22,7 +22,7 @@ static class WatchContracts {
                 1,
                 new TaskSchedule.Interval(60),
                 new[] {
-                    new TaskStep("s1", TaskTool.NetworkShow, "router-a", "show interfaces", null, null, null, null, null, null, null)
+                    new TaskStep("s1", TaskTool.NetworkShow, "router-a", "show interfaces", null, null, null, null, null, null, null, null, null, null)
                 },
                 new SuccessRule[] {
                     new SuccessRule.Contains("s1", "up", false)

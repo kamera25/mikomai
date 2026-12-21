@@ -126,13 +126,26 @@ struct ConnectionEditor: View {
     @State private var password = ""
     @State private var enablePassword = ""
     let onSave: (SavedConnection, String?, String?) -> Void
+    let onTestConnection: (SavedConnection, String?, String?, @escaping @Sendable (String) -> Void) async -> ConnectionTestResult
     @State private var showsDeviceTypes = false
     @State private var deviceTypeQuery = ""
+    @State private var isTestingConnection = false
+    @State private var activeTestTaskID: String?
+    @State private var testTask: Task<Void, Never>?
+    @State private var testResult: ConnectionTestResult?
+    @State private var testRunID = UUID()
     private let isNewConnection: Bool
 
-    init(connection: SavedConnection, onSave: @escaping (SavedConnection, String?, String?) -> Void) {
+    init(
+        connection: SavedConnection,
+        onTestConnection: @escaping (SavedConnection, String?, String?, @escaping @Sendable (String) -> Void) async -> ConnectionTestResult = { connection, password, enablePassword, onTaskID in
+            await NativeConnections.test(connection, password: password, enablePassword: enablePassword, onTaskID: onTaskID)
+        },
+        onSave: @escaping (SavedConnection, String?, String?) -> Void
+    ) {
         self._connection = State(initialValue: connection)
         self.isNewConnection = connection.name.isEmpty
+        self.onTestConnection = onTestConnection
         self.onSave = onSave
         self._password = State(initialValue: "")
         self._enablePassword = State(initialValue: "")
@@ -248,10 +261,56 @@ struct ConnectionEditor: View {
                 Text(validationError).font(.system(size: 13)).foregroundStyle(.red)
                     .keyboardReadable("入力エラー", text: validationError)
             }
+            if isTestingConnection {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("ログインを確認しています...")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .keyboardReadable("接続テスト状態", text: "ログインを確認しています")
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(Color(nsColor: .controlBackgroundColor).opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
+            } else if let result = testResult {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: result.succeeded ? "checkmark.circle.fill" : (result.cancelled ? "minus.circle.fill" : "xmark.circle.fill"))
+                        .foregroundStyle(result.succeeded ? Color.green : (result.cancelled ? Color.secondary : Color.red))
+                        .padding(.top, 1)
+                    Text(result.message)
+                        .font(.system(size: 12))
+                        .foregroundStyle(result.succeeded ? Color.primary : (result.cancelled ? Color.secondary : Color.red))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .keyboardReadable("接続テスト結果", text: result.message)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(
+                    (result.succeeded ? Color.green : (result.cancelled ? Color.secondary : Color.red)).opacity(0.08),
+                    in: RoundedRectangle(cornerRadius: 6)
+                )
+            }
             HStack {
+                AccessibleButton("テスト接続") {
+                    startConnectionTest()
+                }
+                .disabled(connection.validationError != nil || isTestingConnection)
+                .help("現在の入力内容と登録済みの資格情報を使って、機器へのログインを確認します。")
+                if isTestingConnection {
+                    AccessibleButton("中止") {
+                        cancelConnectionTest()
+                    }
+                    .help("実行中の接続テストを中止します。")
+                }
                 Spacer()
-                AccessibleButton("キャンセル") { dismiss() }.accessibleCancelAction()
+                AccessibleButton("キャンセル") {
+                    cancelConnectionTest()
+                    dismiss()
+                }.accessibleCancelAction()
                 AccessibleButton("保存") {
+                    cancelConnectionTest()
                     var toSave = connection
                     toSave.connectionType = selectedProtocol
                     guard toSave.validationError == nil else { return }
@@ -263,6 +322,57 @@ struct ConnectionEditor: View {
             }
         }.padding(18).frame(width: 480, height: 620)
         .background(KeyboardNavigationScope())
+        .onChange(of: connection) { _ in
+            if !isTestingConnection { testResult = nil }
+        }
+        .onChange(of: password) { _ in
+            if !isTestingConnection { testResult = nil }
+        }
+        .onChange(of: enablePassword) { _ in
+            if !isTestingConnection { testResult = nil }
+        }
+        .onDisappear {
+            cancelConnectionTest()
+        }
+    }
+    private func startConnectionTest() {
+        var toTest = connection
+        toTest.connectionType = selectedProtocol
+        guard toTest.validationError == nil, !isTestingConnection else { return }
+        let pwd = password.isEmpty ? nil : password
+        let enPwd = enablePassword.isEmpty ? nil : enablePassword
+        let runID = UUID()
+        testRunID = runID
+        testResult = nil
+        isTestingConnection = true
+        activeTestTaskID = nil
+        testTask = Task { @MainActor in
+            let result = await onTestConnection(toTest, pwd, enPwd) { taskID in
+                Task { @MainActor in
+                    guard testRunID == runID else {
+                        NativeConnections.cancelTest(taskID: taskID)
+                        return
+                    }
+                    activeTestTaskID = taskID
+                }
+            }
+            guard testRunID == runID else { return }
+            isTestingConnection = false
+            activeTestTaskID = nil
+            testTask = nil
+            testResult = result
+        }
+    }
+    private func cancelConnectionTest() {
+        guard isTestingConnection || activeTestTaskID != nil || testTask != nil else { return }
+        testRunID = UUID()
+        if let taskID = activeTestTaskID {
+            NativeConnections.cancelTest(taskID: taskID)
+        }
+        testTask?.cancel()
+        testTask = nil
+        activeTestTaskID = nil
+        isTestingConnection = false
     }
     private func inputHelp(_ description: String, field: String) -> String {
         guard let error = connection.validationError, error.hasPrefix(field) else { return description }

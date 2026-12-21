@@ -22,6 +22,29 @@ def emit(message):
         sys.__stdout__.flush()
 
 
+def classify_connection_error(error, transport):
+    name = type(error).__name__
+    if name in ('NetmikoAuthenticationException', 'AuthenticationException'):
+        return 'auth_failed'
+    if name in ('NetmikoTimeoutException', 'ReadTimeout', 'TimeoutError', 'timeout'):
+        return 'timeout'
+    if name == 'ConnectionRefusedError':
+        return 'connection_refused'
+    if name == 'gaierror':
+        return 'dns_failed'
+    if name in ('BadHostKeyException', 'SSHException'):
+        return 'ssh_error'
+    if name == 'ValueError':
+        return 'unsupported_device_type'
+    if name == 'ReadException':
+        return 'login_failed'
+    if transport == 'serial' and name in ('FileNotFoundError', 'PermissionError', 'SerialException', 'OSError'):
+        return 'serial_error'
+    if isinstance(error, OSError):
+        return 'network_error'
+    return 'connect_failed'
+
+
 def execute(req):
     op = req['op']
     if op == 'dry_run':
@@ -66,7 +89,7 @@ def execute(req):
             if len(svg.encode()) > 4 * 1024 * 1024:
                 raise RuntimeError('Diagram exceeds 4 MiB')
             return {'success': True, 'svg': svg}
-    if op not in ('show', 'config', 'console'):
+    if op not in ('show', 'config', 'console', 'test_connection'):
         raise ValueError('Unknown worker operation')
     import netmiko_patches
     import netmiko.base_connection
@@ -99,6 +122,59 @@ def execute(req):
         connection.update(host=req['host'], port=req.get('port', 23 if transport == 'telnet' else 22))
     # Library prints go to an in-memory sink, never the protocol stdout.
     with contextlib.redirect_stdout(io.StringIO()):
+        if op == 'test_connection':
+            net = None
+            try:
+                net = ConnectHandler(**connection)
+                if req['id'] in cancelled:
+                    raise RuntimeError('Cancelled before completing login test')
+                try:
+                    prompt = net.find_prompt()
+                except Exception as error:
+                    return {
+                        'success': False,
+                        'stage': 'login',
+                        'error_code': type(error).__name__,
+                        'reason': classify_connection_error(error, transport),
+                        'transport': transport,
+                    }
+                enable_checked = False
+                if connection['secret']:
+                    if req['id'] in cancelled:
+                        raise RuntimeError('Cancelled before enable check')
+                    try:
+                        net.enable()
+                        enable_checked = True
+                    except Exception as error:
+                        return {
+                            'success': False,
+                            'stage': 'enable',
+                            'error_code': type(error).__name__,
+                            'reason': 'enable_failed',
+                            'transport': transport,
+                        }
+                return {
+                    'success': True,
+                    'transport': transport,
+                    'enable_checked': enable_checked,
+                    'prompt_detected': bool(prompt and str(prompt).strip()),
+                }
+            except Exception as error:
+                if req['id'] in cancelled:
+                    raise
+                return {
+                    'success': False,
+                    'stage': 'connect',
+                    'error_code': type(error).__name__,
+                    'reason': classify_connection_error(error, transport),
+                    'transport': transport,
+                }
+            finally:
+                if net is not None:
+                    try:
+                        net.disconnect()
+                    except Exception:
+                        pass
         net = ConnectHandler(**connection)
         try:
             if req['id'] in cancelled:

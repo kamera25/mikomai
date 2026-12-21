@@ -95,5 +95,60 @@ import ObjectiveC
             precondition(saved && receivedPassword == nil && receivedEnable == nil, "Unchanged masks must not overwrite stored credentials")
         }
         print("PASS: editor placeholders reflect all registration states; unchanged Save preserves both credentials")
+
+        // Verify Test Connection button position, unchanged credential pass-through, result banner, and validation disable state.
+        do {
+            var testCalls = 0
+            var testedPassword: String? = "sentinel"
+            var testedEnable: String? = "sentinel"
+            var nextResult = ConnectionTestResult(succeeded: true, message: "ログインに成功しました（SSH・192.0.2.3:22）")
+            var saved = false
+            let connection = SavedConnection(name: "接続テスト検証", host: "192.0.2.3", hasPassword: true, hasEnablePassword: true)
+            let editor = NSHostingView(rootView: ConnectionEditor(
+                connection: connection,
+                onTestConnection: { _, password, enable, _ in
+                    testCalls += 1
+                    testedPassword = password
+                    testedEnable = enable
+                    return nextResult
+                },
+                onSave: { _, _, _ in saved = true }
+            ))
+            window.contentView = editor
+            pump()
+            let allButtons = descendants(editor).compactMap { $0 as? KeyboardActionButton }
+            let testButton = allButtons.first { $0.accessibilityLabel() == "テスト接続" }!
+            let cancelButton = allButtons.first { $0.accessibilityLabel() == "キャンセル" }!
+            let saveButton = allButtons.first { $0.accessibilityLabel() == "保存" }!
+            precondition(testButton.isEnabled, "Test Connection button must be enabled for a valid device")
+            let testFrame = testButton.convert(testButton.bounds, to: editor)
+            let cancelFrame = cancelButton.convert(cancelButton.bounds, to: editor)
+            let saveFrame = saveButton.convert(saveButton.bounds, to: editor)
+            precondition(testFrame.maxX < cancelFrame.minX && testFrame.maxX < saveFrame.minX,
+                         "Test Connection button must sit at the bottom-left before Cancel/Save")
+            testButton.performClick(nil)
+            pump()
+            precondition(testCalls == 1 && !saved, "Test Connection must run without saving")
+            precondition(testedPassword == nil && testedEnable == nil, "Unchanged credential fields must pass nil so saved Keychain credentials are used")
+            let successBanner = descendants(editor).compactMap { $0 as? ReadableContentView }
+                .first { ($0.accessibilityLabel() ?? "").hasPrefix("接続テスト結果:") }!
+            precondition(successBanner.accessibilityValue() as? String == nextResult.message)
+
+            nextResult = ConnectionTestResult(succeeded: false, message: "認証に失敗しました。")
+            testButton.performClick(nil)
+            pump()
+            let failureBanner = descendants(editor).compactMap { $0 as? ReadableContentView }
+                .first { ($0.accessibilityLabel() ?? "").hasPrefix("接続テスト結果:") }!
+            precondition(testCalls == 2 && failureBanner.accessibilityValue() as? String == nextResult.message)
+        }
+        do {
+            let invalidEditor = NSHostingView(rootView: ConnectionEditor(connection: SavedConnection(name: "", host: "")) { _, _, _ in })
+            window.contentView = invalidEditor
+            pump()
+            let testButton = descendants(invalidEditor).compactMap { $0 as? KeyboardActionButton }
+                .first { $0.accessibilityLabel() == "テスト接続" }!
+            precondition(!testButton.isEnabled, "Test Connection button must be disabled when validation fails")
+        }
+        print("PASS: Test Connection button sits at bottom-left, uses saved credentials when fields are empty, displays results, and disables on invalid input")
     }
 }

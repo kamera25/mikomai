@@ -37,6 +37,13 @@ pub enum Command {
         task_id: String,
     },
     DeleteAllAgentTasks,
+    RerunAgentTaskDeterministic {
+        task_id: String,
+    },
+    RegisterTaskFromAgentHistory {
+        task_id: String,
+        schedule_text: String,
+    },
     ConfigureModel {
         configuration: crate::model::ModelConfiguration,
     },
@@ -56,6 +63,9 @@ pub enum Command {
         target: String,
         commands: Vec<String>,
         timeout_seconds: u32,
+    },
+    TestConnection {
+        request: crate::connections::ConnectionTestRequest,
     },
     ExecuteApproved {
         plan_id: String,
@@ -496,7 +506,9 @@ impl Engine {
                 ));
             }
         }
-        if let Command::DeleteAgentTask { task_id } = &command {
+        if let Command::DeleteAgentTask { task_id }
+        | Command::RerunAgentTaskDeterministic { task_id } = &command
+        {
             uuid::Uuid::parse_str(task_id).map_err(|_| {
                 AppError::new(
                     crate::error::ErrorCode::InvalidInput,
@@ -504,6 +516,26 @@ impl Engine {
                     "invalid agent task id",
                 )
             })?;
+        }
+        if let Command::RegisterTaskFromAgentHistory {
+            task_id,
+            schedule_text,
+        } = &command
+        {
+            uuid::Uuid::parse_str(task_id).map_err(|_| {
+                AppError::new(
+                    crate::error::ErrorCode::InvalidInput,
+                    false,
+                    "invalid agent task id",
+                )
+            })?;
+            if schedule_text.trim().is_empty() {
+                return Err(AppError::new(
+                    crate::error::ErrorCode::InvalidInput,
+                    false,
+                    mikomai_core::watch::SCHEDULE_PARSE_ERROR,
+                ));
+            }
         }
         if let Command::ConfigureModel { configuration } = &command {
             configuration.validate()?;
@@ -516,6 +548,9 @@ impl Engine {
         }
         if let Command::SaveConnections { connections } = &command {
             crate::connections::validate_save(connections)?;
+        }
+        if let Command::TestConnection { request } = &command {
+            request.validate()?;
         }
         if let Command::Chat { request } = &command {
             request.validate()?;
@@ -720,6 +755,47 @@ impl Engine {
                 crate::audit::delete_all_agent_audits_for(&self.service)?;
                 Ok((TaskEventKind::Completed, String::new()))
             }
+            Command::RerunAgentTaskDeterministic { task_id } => {
+                let parsed = uuid::Uuid::parse_str(&task_id).map_err(|e| e.to_string())?;
+                let report = crate::watch::rerun_agent_task_deterministic(
+                    &self.service,
+                    parsed,
+                    &cancel,
+                )
+                .await?;
+                self.event(
+                    id,
+                    TaskEventKind::Stream,
+                    json!({"text": report, "done": false}).to_string(),
+                )?;
+                self.event(
+                    id,
+                    TaskEventKind::Stream,
+                    json!({"text": "", "done": true}).to_string(),
+                )?;
+                Ok((TaskEventKind::Completed, report))
+            }
+            Command::RegisterTaskFromAgentHistory {
+                task_id,
+                schedule_text,
+            } => {
+                let parsed = uuid::Uuid::parse_str(&task_id).map_err(|e| e.to_string())?;
+                let service = self.service.clone();
+                let context = TaskContext::current().ok_or("task context missing")?;
+                let change = tokio::task::spawn_blocking(move || {
+                    context.scope_sync(|| {
+                        crate::watch::register_task_from_history(&service, parsed, &schedule_text)
+                    })
+                })
+                .await
+                .map_err(|_| "register task worker failed")??;
+                self.event(
+                    id,
+                    TaskEventKind::WatchChanged,
+                    serde_json::to_string(&change).map_err(|e| e.to_string())?,
+                )?;
+                Ok((TaskEventKind::Completed, String::new()))
+            }
             Command::ConfigureModel { configuration } => {
                 let context = TaskContext::current().ok_or("task context missing")?;
                 let service = self.service.clone();
@@ -816,6 +892,22 @@ impl Engine {
                         TaskEventKind::from_wire(&result.status)?,
                         result.payload.to_string(),
                     ))
+                }
+            }
+            Command::TestConnection { request } => {
+                permit.take();
+                self.event(id, TaskEventKind::WaitingDevice, String::new())?;
+                let (succeeded, message) = crate::native_execution::test_connection_task(
+                    id,
+                    request,
+                    &mut cancel,
+                    &self.scheduler,
+                )
+                .await?;
+                if succeeded {
+                    Ok((TaskEventKind::Completed, message))
+                } else {
+                    Ok((TaskEventKind::Failed, message))
                 }
             }
             Command::StartWatch => {

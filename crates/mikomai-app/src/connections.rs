@@ -162,6 +162,44 @@ pub(crate) fn validate_save(records: &[ConnectionRecord]) -> Result<(), AppError
     Ok(())
 }
 
+/// Ephemeral connection-test request: secret fields are excluded from serialization and zeroized on drop.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ConnectionTestRequest {
+    pub connection: ConnectionRecord,
+    #[serde(skip)]
+    pub password: Option<String>,
+    #[serde(skip)]
+    pub enable_password: Option<String>,
+    pub timeout_seconds: u32,
+}
+impl ConnectionTestRequest {
+    pub(crate) fn validate(&self) -> Result<(), AppError> {
+        let invalid = |message: String| AppError::new(ErrorCode::InvalidInput, false, message);
+        uuid::Uuid::parse_str(&self.connection.id)
+            .map_err(|_| invalid("connection ID must be a UUID".to_string()))?;
+        if let Some(issue) = self.connection.issue() {
+            return Err(invalid(issue.message));
+        }
+        if !(1..=60).contains(&self.timeout_seconds) {
+            return Err(invalid(
+                "接続テストのタイムアウトは 1 から 60 秒で指定してください。".to_string(),
+            ));
+        }
+        Ok(())
+    }
+}
+impl Drop for ConnectionTestRequest {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        if let Some(value) = &mut self.password {
+            value.zeroize();
+        }
+        if let Some(value) = &mut self.enable_password {
+            value.zeroize();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,5 +227,40 @@ mod tests {
         assert_eq!(connections,vec![original.clone()]);
         let mut json=serde_json::to_value(original).unwrap();json["password"]=serde_json::json!("forbidden");
         assert!(serde_json::from_value::<ConnectionRecord>(json).is_err());
+    }
+    #[test]
+    fn test_connection_request_skips_secrets_in_serialization_and_validates_inputs() {
+        let req = ConnectionTestRequest {
+            connection: record(),
+            password: Some("ephemeral-secret".into()),
+            enable_password: Some("ephemeral-enable".into()),
+            timeout_seconds: 15,
+        };
+        let serialized = serde_json::to_string(&Command::TestConnection {
+            request: req.clone(),
+        })
+        .unwrap();
+        assert!(!serialized.contains("ephemeral-") && !serialized.contains("password"));
+        assert!(req.validate().is_ok());
+
+        let mut bad_id = req.clone();
+        bad_id.connection.id = "not-a-uuid".into();
+        assert_eq!(bad_id.validate().unwrap_err().code, ErrorCode::InvalidInput);
+
+        let mut bad_host = req.clone();
+        bad_host.connection.host = "192.0.2.1;id".into();
+        assert_eq!(bad_host.validate().unwrap_err().code, ErrorCode::InvalidInput);
+
+        let mut bad_timeout = req.clone();
+        bad_timeout.timeout_seconds = 0;
+        assert_eq!(
+            bad_timeout.validate().unwrap_err().code,
+            ErrorCode::InvalidInput
+        );
+        bad_timeout.timeout_seconds = 61;
+        assert_eq!(
+            bad_timeout.validate().unwrap_err().code,
+            ErrorCode::InvalidInput
+        );
     }
 }

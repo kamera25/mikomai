@@ -71,7 +71,7 @@ fn agent_records(
         None => Ok(Default::default()),
     }
 }
-fn read_agent_audit_for(
+pub(crate) fn read_agent_audit_for(
     service: &crate::MikomaiService,
     task_id: uuid::Uuid,
 ) -> Result<Option<PersistedAgentAudit>, String> {
@@ -117,7 +117,14 @@ pub(super) fn persist_agent_audit(
     snapshot: &TaskSnapshot,
     event: serde_json::Value,
 ) -> Result<(), String> {
-    shared_service().update_internal("tasks", |value| {
+    persist_agent_audit_for(&shared_service(), snapshot, event)
+}
+pub(crate) fn persist_agent_audit_for(
+    service: &crate::MikomaiService,
+    snapshot: &TaskSnapshot,
+    event: serde_json::Value,
+) -> Result<(), String> {
+    service.update_internal("tasks", |value| {
         if value.get("agent").is_none() {
             value["agent"] = serde_json::json!({});
         }

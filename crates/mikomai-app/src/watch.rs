@@ -202,7 +202,7 @@ impl mikomai_adapters::portable_watch::WatchPrimitiveExecutor for NativeProbe {
                 .or_else(|| step.host.clone())
                 .unwrap_or_else(|| "localhost".into());
             let output = tokio::task::spawn_blocking(move || {
-                context.scope_sync(|| execute_task_step(&step))
+                context.scope_sync(|| execute_task_step(&step, true))
             })
             .await
             .map_err(|_| "task step worker failed")??;
@@ -219,20 +219,26 @@ impl mikomai_adapters::portable_watch::WatchPrimitiveExecutor for NativeProbe {
     }
 }
 
-fn execute_task_step(step: &domain::TaskStep) -> Result<String, String> {
+pub(crate) fn execute_task_step(step: &domain::TaskStep, watch_run: bool) -> Result<String, String> {
     step.validate()?;
     let tool = step.tool.wire_name();
     let target = match step.device.as_deref() {
         Some(device) => serde_json::json!({ "hostname": device }),
         None => serde_json::json!({}),
     };
-    let mut args = serde_json::Map::new();
-    args.insert("watch_run".into(), serde_json::json!(true));
+    let mut args = match &step.params {
+        Some(serde_json::Value::Object(map)) => map.clone(),
+        _ => serde_json::Map::new(),
+    };
+    args.insert("watch_run".into(), serde_json::json!(watch_run));
     if let Some(cmd) = &step.command {
         args.insert("command".into(), serde_json::json!(cmd));
     }
     if let Some(resource) = &step.resource {
         args.insert("resource".into(), serde_json::json!(resource));
+    }
+    if let Some(iface) = &step.interface {
+        args.insert("interface".into(), serde_json::json!(iface));
     }
     if let Some(host) = &step.host {
         args.insert("host".into(), serde_json::json!(host));
@@ -252,7 +258,242 @@ fn execute_task_step(step: &domain::TaskStep) -> Result<String, String> {
     if let Some(df) = step.df {
         args.insert("df".into(), serde_json::json!(df));
     }
+    if let Some(port) = step.port {
+        args.insert("port".into(), serde_json::json!(port));
+    }
     crate::native_execution::execute_tool(tool, &target, &serde_json::Value::Object(args))
+}
+
+pub(crate) fn step_args_json(step: &domain::TaskStep) -> serde_json::Value {
+    let mut args = match &step.params {
+        Some(serde_json::Value::Object(map)) => map.clone(),
+        _ => serde_json::Map::new(),
+    };
+    if let Some(device) = &step.device {
+        args.entry("device")
+            .or_insert_with(|| serde_json::json!(device));
+    }
+    if let Some(cmd) = &step.command {
+        args.insert("command".into(), serde_json::json!(cmd));
+    }
+    if let Some(resource) = &step.resource {
+        args.insert("resource".into(), serde_json::json!(resource));
+    }
+    if let Some(iface) = &step.interface {
+        args.insert("interface".into(), serde_json::json!(iface));
+    }
+    if let Some(host) = &step.host {
+        args.insert("host".into(), serde_json::json!(host));
+    }
+    if let Some(dest) = &step.destination {
+        args.insert("destination".into(), serde_json::json!(dest));
+    }
+    if let Some(scope) = &step.scope {
+        args.insert("scope".into(), serde_json::json!(scope));
+    }
+    if let Some(count) = step.count {
+        args.insert("count".into(), serde_json::json!(count));
+    }
+    if let Some(size) = step.size {
+        args.insert("size".into(), serde_json::json!(size));
+    }
+    if let Some(df) = step.df {
+        args.insert("df".into(), serde_json::json!(df));
+    }
+    if let Some(port) = step.port {
+        args.insert("port".into(), serde_json::json!(port));
+    }
+    serde_json::Value::Object(args)
+}
+
+pub(crate) fn format_deterministic_report(goal: &str, records: &[domain::StepRunRecord]) -> String {
+    let succeeded = records.iter().filter(|r| r.error.is_none()).count();
+    let failed = records.len() - succeeded;
+    let mut lines = vec![format!(
+        "### 決定的な再実行結果（LLM不使用）\n対象: {goal}\n結果: 成功 {succeeded}件 / 失敗 {failed}件"
+    )];
+    for (idx, record) in records.iter().enumerate() {
+        let status = if record.error.is_none() {
+            "成功"
+        } else {
+            "失敗"
+        };
+        let header = format!(
+            "\n#### {}. [{}] `{}` — {} ({}ms)",
+            idx + 1,
+            record.target,
+            record.command,
+            status,
+            record.duration_ms
+        );
+        lines.push(header);
+        if let Some(err) = record.error.as_deref().filter(|s| !s.is_empty()) {
+            lines.push(format!("エラー:\n```\n{err}\n```"));
+        } else {
+            let output = if record.output.trim().is_empty() {
+                "（出力なし）"
+            } else {
+                record.output.trim_end()
+            };
+            lines.push(format!("```\n{output}\n```"));
+        }
+    }
+    lines.join("\n")
+}
+
+pub(crate) async fn rerun_agent_task_deterministic(
+    service: &Arc<crate::MikomaiService>,
+    task_id: uuid::Uuid,
+    cancel: &watch::Receiver<bool>,
+) -> Result<String, String> {
+    let history = crate::audit::agent_history(service, &task_id.to_string())
+        .map_err(|e| e.user_message)?;
+    if history.deterministic_steps.is_empty() {
+        return Err("この履歴からは決定的に再実行できる読み取り専用ステップを抽出できません。".into());
+    }
+    let goal = history.summary.goal.clone();
+    let steps = history.deterministic_steps;
+
+    let mut snapshot = mikomai_core::TaskSnapshot::new(goal.clone())
+        .with_status(mikomai_core::domain::TaskStatus::Running);
+    let new_task_id = snapshot.task.id;
+    let start_event = mikomai_core::audit::redact(&serde_json::json!({
+        "event_type": "task_started",
+        "task_id": new_task_id,
+        "goal": goal,
+        "source_task_id": task_id,
+        "mode": "deterministic_rerun",
+        "timestamp": chrono::Utc::now(),
+    }));
+    let _ = crate::audit::persist_agent_audit_for(service, &snapshot, start_event);
+
+    let mut records = Vec::with_capacity(steps.len());
+    let context = TaskContext::current();
+    for step in steps {
+        if *cancel.borrow() {
+            snapshot.status = mikomai_core::domain::TaskStatus::Failed;
+            let _ = crate::audit::persist_agent_audit_for(
+                service,
+                &snapshot,
+                serde_json::json!({
+                    "event_type": "finished",
+                    "task_id": new_task_id,
+                    "error": "cancelled",
+                    "timestamp": chrono::Utc::now(),
+                }),
+            );
+            return Err("cancelled".into());
+        }
+        let target_label = step
+            .device
+            .clone()
+            .or_else(|| step.host.clone())
+            .unwrap_or_else(|| "localhost".into());
+        let command_label = step.display_command();
+        let args_json = step_args_json(&step);
+        let started = std::time::Instant::now();
+        let step_clone = step.clone();
+        let ctx_clone = context.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            if let Some(ctx) = ctx_clone {
+                ctx.scope_sync(|| execute_task_step(&step_clone, false))
+            } else {
+                execute_task_step(&step_clone, false)
+            }
+        })
+        .await
+        .map_err(|_| "deterministic rerun worker failed".to_owned())?;
+        let duration_ms = started.elapsed().as_millis() as u64;
+        let (output, error, success) = match result {
+            Ok(out) => (out, None, true),
+            Err(err) => (String::new(), Some(err), false),
+        };
+        let mut evidence = mikomai_core::Evidence::from_tool(
+            if success {
+                output.clone()
+            } else {
+                error.clone().unwrap_or_default()
+            },
+            Some(target_label.clone()),
+            Some(step.tool.wire_name().to_owned()),
+        );
+        evidence.source.request = Some(args_json.to_string());
+        evidence.source.success = Some(success);
+        snapshot.evidence.push(evidence.clone());
+        let obs_event = mikomai_core::audit::redact(&serde_json::json!({
+            "event_type": "observation",
+            "task_id": new_task_id,
+            "evidence": evidence,
+            "timestamp": chrono::Utc::now(),
+        }));
+        let _ = crate::audit::persist_agent_audit_for(service, &snapshot, obs_event);
+
+        records.push(domain::StepRunRecord {
+            step_id: step.id,
+            tool: step.tool,
+            target: target_label,
+            command: command_label,
+            output,
+            error,
+            duration_ms,
+        });
+    }
+
+    let report = format_deterministic_report(&goal, &records);
+    let any_failed = records.iter().any(|r| r.error.is_some());
+    snapshot.status = if any_failed {
+        mikomai_core::domain::TaskStatus::Failed
+    } else {
+        mikomai_core::domain::TaskStatus::Completed
+    };
+    let finish_event = mikomai_core::audit::redact(&serde_json::json!({
+        "event_type": "finished",
+        "task_id": new_task_id,
+        "answer": report,
+        "timestamp": chrono::Utc::now(),
+    }));
+    let _ = crate::audit::persist_agent_audit_for(service, &snapshot, finish_event);
+    Ok(report)
+}
+
+pub(crate) fn register_task_from_history(
+    service: &Arc<crate::MikomaiService>,
+    task_id: uuid::Uuid,
+    schedule_text: &str,
+) -> Result<WatchChangeRecord, String> {
+    let history = crate::audit::agent_history(service, &task_id.to_string())
+        .map_err(|e| e.user_message)?;
+    if history.deterministic_steps.is_empty() {
+        return Err("この履歴からは定期実行可能な読み取り専用ステップを抽出できません。".into());
+    }
+    let schedule = domain::resolve_schedule_with_nev(
+        schedule_text,
+        Some(&crate::llm_runtime::RUNTIME_DECISION_PORT),
+    )?;
+    let name = history.summary.goal.trim();
+    let name = if name.is_empty() {
+        history
+            .deterministic_steps
+            .first()
+            .map(domain::TaskStep::display_command)
+            .unwrap_or_else(|| "定期タスク".into())
+    } else {
+        name.to_owned()
+    };
+    let ir = domain::ExecutionIr {
+        version: 1,
+        schedule,
+        steps: history.deterministic_steps,
+        success_rules: vec![domain::SuccessRule::NoError],
+        semantic_criterion: None,
+        notification: domain::NotificationPolicy::default(),
+    };
+    ir.validate()?;
+    let _ = start();
+    WatchMutation::Create {
+        request: domain::CreateWatchRequest { name, ir },
+    }
+    .apply()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -539,84 +780,41 @@ pub(crate) fn maybe_propose_from_chat(
         .map(|d| d.hostname.clone());
 
     let step = if let Some(show_cmd) = extract_show_command(trimmed) {
-        domain::TaskStep {
-            id: "step-1".into(),
-            tool: domain::TaskTool::NetworkShow,
-            device: device.clone(),
-            command: Some(show_cmd),
-            resource: None,
-            host: None,
-            destination: None,
-            scope: None,
-            count: None,
-            size: None,
-            df: None,
-        }
+        let mut s = domain::TaskStep::empty("step-1", domain::TaskTool::NetworkShow);
+        s.device = device.clone();
+        s.command = Some(show_cmd);
+        s
     } else if lower.contains("ping") {
         let host = extract_host_after(trimmed, "ping").unwrap_or_else(|| "1.1.1.1".into());
-        domain::TaskStep {
-            id: "step-1".into(),
-            tool: domain::TaskTool::SelfNetworkPing,
-            device: None,
-            command: None,
-            resource: None,
-            host: Some(host),
-            destination: None,
-            scope: None,
-            count: Some(4),
-            size: None,
-            df: None,
-        }
+        let mut s = domain::TaskStep::empty("step-1", domain::TaskTool::SelfNetworkPing);
+        s.host = Some(host);
+        s.count = Some(4);
+        s
     } else if lower.contains("cpu") || trimmed.contains("CPU") {
-        domain::TaskStep {
-            id: "step-1".into(),
-            tool: domain::TaskTool::GetState,
-            device: device.clone(),
-            command: None,
-            resource: Some("cpu".into()),
-            host: None,
-            destination: None,
-            scope: None,
-            count: None,
-            size: None,
-            df: None,
-        }
+        let mut s = domain::TaskStep::empty("step-1", domain::TaskTool::GetState);
+        s.device = device.clone();
+        s.resource = Some("cpu".into());
+        s
     } else if trimmed.contains("ルート") || lower.contains("route") {
-        domain::TaskStep {
-            id: "step-1".into(),
-            tool: if device.is_some() {
+        let mut s = domain::TaskStep::empty(
+            "step-1",
+            if device.is_some() {
                 domain::TaskTool::FetchRouting
             } else {
                 domain::TaskTool::SelfNetworkRoute
             },
-            device: device.clone(),
-            command: None,
-            resource: None,
-            host: None,
-            destination: None,
-            scope: if device.is_some() {
-                None
-            } else {
-                Some("default".into())
-            },
-            count: None,
-            size: None,
-            df: None,
-        }
+        );
+        s.device = device.clone();
+        s.scope = if device.is_some() {
+            None
+        } else {
+            Some("default".into())
+        };
+        s
     } else if trimmed.contains("コンフィグ") || lower.contains("config") {
-        domain::TaskStep {
-            id: "step-1".into(),
-            tool: domain::TaskTool::FetchConfig,
-            device: device.clone(),
-            command: None,
-            resource: None,
-            host: None,
-            destination: None,
-            scope: None,
-            count: None,
-            size: None,
-            df: None,
-        }
+        let mut s = domain::TaskStep::empty("step-1", domain::TaskTool::FetchConfig);
+        s.device = device.clone();
+        s
     } else {
         return None;
     };
@@ -651,9 +849,16 @@ pub(crate) fn maybe_propose_from_chat(
         .as_deref()
         .or(step.host.as_deref())
         .unwrap_or("localhost");
+    let cmd_label = step.display_command();
     let name = matched_task
         .map(|t| t.name.clone())
-        .unwrap_or_else(|| format!("{} {}", target_label, step.display_command()));
+        .unwrap_or_else(|| {
+            if cmd_label.contains(target_label) {
+                cmd_label
+            } else {
+                format!("{target_label} {cmd_label}")
+            }
+        });
     let summary = format!(
         "{}タスク「{}」を提案します。内容を確認して承認してください。",
         if action == domain::TaskProposalAction::Update {
@@ -675,99 +880,8 @@ pub(crate) fn maybe_propose_from_chat(
 }
 
 fn parse_schedule_from_text(text: &str) -> domain::TaskSchedule {
-    if text.contains("毎日") {
-        if let Some((h, m)) = extract_hh_mm(text) {
-            return domain::TaskSchedule::Daily { hour: h, minute: m };
-        }
-        return domain::TaskSchedule::Daily { hour: 9, minute: 0 };
-    }
-    if text.contains("毎週") {
-        let mut weekdays = Vec::new();
-        for (jp, d) in [
-            ("日曜", 0),
-            ("月曜", 1),
-            ("火曜", 2),
-            ("水曜", 3),
-            ("木曜", 4),
-            ("金曜", 5),
-            ("土曜", 6),
-        ] {
-            if text.contains(jp) {
-                weekdays.push(d);
-            }
-        }
-        if weekdays.is_empty() {
-            weekdays.push(1);
-        }
-        let (hour, minute) = extract_hh_mm(text).unwrap_or((9, 0));
-        return domain::TaskSchedule::Weekly {
-            weekdays,
-            hour,
-            minute,
-        };
-    }
-    if text.contains("毎分") {
-        return domain::TaskSchedule::Interval { every_seconds: 60 };
-    }
-    if text.contains("毎時") || text.contains("毎時間") {
-        return domain::TaskSchedule::Interval {
-            every_seconds: 3600,
-        };
-    }
-    if let Some(n) = extract_number_before(text, "秒ごと").or_else(|| extract_number_before(text, "秒おき")) {
-        return domain::TaskSchedule::Interval {
-            every_seconds: n.max(1),
-        };
-    }
-    if let Some(n) = extract_number_before(text, "分ごと").or_else(|| extract_number_before(text, "分おき")) {
-        return domain::TaskSchedule::Interval {
-            every_seconds: n.max(1) * 60,
-        };
-    }
-    if let Some(n) = extract_number_before(text, "時間ごと").or_else(|| extract_number_before(text, "時間おき")) {
-        return domain::TaskSchedule::Interval {
-            every_seconds: n.max(1) * 3600,
-        };
-    }
-    domain::TaskSchedule::Interval { every_seconds: 300 }
-}
-
-fn extract_number_before(text: &str, suffix: &str) -> Option<u64> {
-    let idx = text.find(suffix)?;
-    let prefix = text[..idx].trim_end();
-    let digits: String = prefix
-        .chars()
-        .rev()
-        .take_while(|c| c.is_ascii_digit())
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
-    digits.parse::<u64>().ok()
-}
-
-fn extract_hh_mm(text: &str) -> Option<(u8, u8)> {
-    let chars: Vec<char> = text.chars().collect();
-    for i in 0..chars.len() {
-        if chars[i] == ':' && i >= 1 && i + 2 < chars.len() {
-            let h_start = (0..i)
-                .rev()
-                .take_while(|&j| chars[j].is_ascii_digit())
-                .last()?;
-            let h_str: String = chars[h_start..i].iter().collect();
-            let m_end = ((i + 1)..chars.len())
-                .take_while(|&j| chars[j].is_ascii_digit())
-                .last()?
-                + 1;
-            let m_str: String = chars[i + 1..m_end].iter().collect();
-            if let (Ok(h), Ok(m)) = (h_str.parse::<u8>(), m_str.parse::<u8>()) {
-                if h <= 23 && m <= 59 {
-                    return Some((h, m));
-                }
-            }
-        }
-    }
-    None
+    domain::parse_schedule_strict(text)
+        .unwrap_or(domain::TaskSchedule::Interval { every_seconds: 300 })
 }
 
 fn extract_show_command(text: &str) -> Option<String> {
@@ -812,12 +926,15 @@ mod typed_tests {
                     device: Some("router-a".into()),
                     command: Some("show interfaces".into()),
                     resource: None,
+                    interface: None,
                     host: None,
                     destination: None,
                     scope: None,
                     count: None,
                     size: None,
                     df: None,
+                    port: None,
+                    params: None,
                 }],
                 success_rules: vec![SuccessRule::Contains {
                     step_id: Some("s1".into()),

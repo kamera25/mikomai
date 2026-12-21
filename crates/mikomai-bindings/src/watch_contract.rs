@@ -39,6 +39,9 @@ pub enum TaskTool {
     SelfNetworkNdp,
     NetworkGetIpInfo,
     NetworkListSerialPorts,
+    QueryState,
+    DiffState,
+    SelfNetworkTestConnection,
 }
 impl From<domain::TaskTool> for TaskTool {
     fn from(v: domain::TaskTool) -> Self {
@@ -54,6 +57,9 @@ impl From<domain::TaskTool> for TaskTool {
             domain::TaskTool::SelfNetworkNdp => Self::SelfNetworkNdp,
             domain::TaskTool::NetworkGetIpInfo => Self::NetworkGetIpInfo,
             domain::TaskTool::NetworkListSerialPorts => Self::NetworkListSerialPorts,
+            domain::TaskTool::QueryState => Self::QueryState,
+            domain::TaskTool::DiffState => Self::DiffState,
+            domain::TaskTool::SelfNetworkTestConnection => Self::SelfNetworkTestConnection,
         }
     }
 }
@@ -71,6 +77,9 @@ impl From<TaskTool> for domain::TaskTool {
             TaskTool::SelfNetworkNdp => Self::SelfNetworkNdp,
             TaskTool::NetworkGetIpInfo => Self::NetworkGetIpInfo,
             TaskTool::NetworkListSerialPorts => Self::NetworkListSerialPorts,
+            TaskTool::QueryState => Self::QueryState,
+            TaskTool::DiffState => Self::DiffState,
+            TaskTool::SelfNetworkTestConnection => Self::SelfNetworkTestConnection,
         }
     }
 }
@@ -175,12 +184,15 @@ pub struct TaskStep {
     pub device: Option<String>,
     pub command: Option<String>,
     pub resource: Option<String>,
+    pub interface: Option<String>,
     pub host: Option<String>,
     pub destination: Option<String>,
     pub scope: Option<String>,
     pub count: Option<u32>,
     pub size: Option<u32>,
     pub df: Option<bool>,
+    pub port: Option<u16>,
+    pub params_json: Option<String>,
 }
 impl From<domain::TaskStep> for TaskStep {
     fn from(v: domain::TaskStep) -> Self {
@@ -190,12 +202,15 @@ impl From<domain::TaskStep> for TaskStep {
             device: v.device,
             command: v.command,
             resource: v.resource,
+            interface: v.interface,
             host: v.host,
             destination: v.destination,
             scope: v.scope,
             count: v.count,
             size: v.size,
             df: v.df,
+            port: v.port,
+            params_json: v.params.map(|p| p.to_string()),
         }
     }
 }
@@ -207,12 +222,15 @@ impl From<TaskStep> for domain::TaskStep {
             device: v.device,
             command: v.command,
             resource: v.resource,
+            interface: v.interface,
             host: v.host,
             destination: v.destination,
             scope: v.scope,
             count: v.count,
             size: v.size,
             df: v.df,
+            port: v.port,
+            params: v.params_json.and_then(|s| serde_json::from_str(&s).ok()),
         }
     }
 }

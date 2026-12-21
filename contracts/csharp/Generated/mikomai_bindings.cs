@@ -1703,6 +1703,32 @@ class FfiConverterUInt8: FfiConverter<byte, byte> {
 
 
 
+class FfiConverterUInt16: FfiConverter<ushort, ushort> {
+    public static FfiConverterUInt16 INSTANCE = new FfiConverterUInt16();
+
+    public override ushort Lift(ushort value) {
+        return value;
+    }
+
+    public override ushort Read(BigEndianStream stream) {
+        return stream.ReadUShort();
+    }
+
+    public override ushort Lower(ushort value) {
+        return value;
+    }
+
+    public override int AllocationSize(ushort value) {
+        return 2;
+    }
+
+    public override void Write(ushort value, BigEndianStream stream) {
+        stream.WriteUShort(value);
+    }
+}
+
+
+
 class FfiConverterUInt32: FfiConverter<uint, uint> {
     public static FfiConverterUInt32 INSTANCE = new FfiConverterUInt32();
 
@@ -2146,7 +2172,9 @@ class FfiConverterTypeMikomaiService: FfiConverter<MikomaiService, ulong> {
 internal record AgentHistory (
     AgentTaskSummary Summary,
     string InitialPrompt,
-    AgentHistoryEvent[] Events
+    AgentHistoryEvent[] Events,
+    TaskStep[] DeterministicSteps,
+    bool CanRegisterTask
 ) {
 }
 
@@ -2157,7 +2185,9 @@ class FfiConverterTypeAgentHistory: FfiConverterRustBuffer<AgentHistory> {
         return new AgentHistory(
             Summary: FfiConverterTypeAgentTaskSummary.INSTANCE.Read(stream),
             InitialPrompt: FfiConverterString.INSTANCE.Read(stream),
-            Events: FfiConverterSequenceTypeAgentHistoryEvent.INSTANCE.Read(stream)
+            Events: FfiConverterSequenceTypeAgentHistoryEvent.INSTANCE.Read(stream),
+            DeterministicSteps: FfiConverterSequenceTypeTaskStep.INSTANCE.Read(stream),
+            CanRegisterTask: FfiConverterBoolean.INSTANCE.Read(stream)
         );
     }
 
@@ -2165,13 +2195,17 @@ class FfiConverterTypeAgentHistory: FfiConverterRustBuffer<AgentHistory> {
         return 0
             + FfiConverterTypeAgentTaskSummary.INSTANCE.AllocationSize(value.Summary)
             + FfiConverterString.INSTANCE.AllocationSize(value.InitialPrompt)
-            + FfiConverterSequenceTypeAgentHistoryEvent.INSTANCE.AllocationSize(value.Events);
+            + FfiConverterSequenceTypeAgentHistoryEvent.INSTANCE.AllocationSize(value.Events)
+            + FfiConverterSequenceTypeTaskStep.INSTANCE.AllocationSize(value.DeterministicSteps)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.CanRegisterTask);
     }
 
     public override void Write(AgentHistory value, BigEndianStream stream) {
             FfiConverterTypeAgentTaskSummary.INSTANCE.Write(value.Summary, stream);
             FfiConverterString.INSTANCE.Write(value.InitialPrompt, stream);
             FfiConverterSequenceTypeAgentHistoryEvent.INSTANCE.Write(value.Events, stream);
+            FfiConverterSequenceTypeTaskStep.INSTANCE.Write(value.DeterministicSteps, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.CanRegisterTask, stream);
     }
 }
 
@@ -2520,6 +2554,44 @@ class FfiConverterTypeConnectionRecord: FfiConverterRustBuffer<ConnectionRecord>
             FfiConverterString.INSTANCE.Write(value.DeviceType, stream);
             FfiConverterBoolean.INSTANCE.Write(value.HasPassword, stream);
             FfiConverterBoolean.INSTANCE.Write(value.HasEnablePassword, stream);
+    }
+}
+
+
+
+internal record ConnectionTestRequest (
+    ConnectionRecord Connection,
+    string? Password,
+    string? EnablePassword,
+    uint TimeoutSeconds
+) {
+}
+
+class FfiConverterTypeConnectionTestRequest: FfiConverterRustBuffer<ConnectionTestRequest> {
+    public static FfiConverterTypeConnectionTestRequest INSTANCE = new FfiConverterTypeConnectionTestRequest();
+
+    public override ConnectionTestRequest Read(BigEndianStream stream) {
+        return new ConnectionTestRequest(
+            Connection: FfiConverterTypeConnectionRecord.INSTANCE.Read(stream),
+            Password: FfiConverterOptionalString.INSTANCE.Read(stream),
+            EnablePassword: FfiConverterOptionalString.INSTANCE.Read(stream),
+            TimeoutSeconds: FfiConverterUInt32.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(ConnectionTestRequest value) {
+        return 0
+            + FfiConverterTypeConnectionRecord.INSTANCE.AllocationSize(value.Connection)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Password)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.EnablePassword)
+            + FfiConverterUInt32.INSTANCE.AllocationSize(value.TimeoutSeconds);
+    }
+
+    public override void Write(ConnectionTestRequest value, BigEndianStream stream) {
+            FfiConverterTypeConnectionRecord.INSTANCE.Write(value.Connection, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.Password, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.EnablePassword, stream);
+            FfiConverterUInt32.INSTANCE.Write(value.TimeoutSeconds, stream);
     }
 }
 
@@ -3749,12 +3821,15 @@ internal record TaskStep (
     string? Device,
     string? Command,
     string? Resource,
+    string? Interface,
     string? Host,
     string? Destination,
     string? Scope,
     uint? Count,
     uint? Size,
-    bool? Df
+    bool? Df,
+    ushort? Port,
+    string? ParamsJson
 ) {
 }
 
@@ -3768,12 +3843,15 @@ class FfiConverterTypeTaskStep: FfiConverterRustBuffer<TaskStep> {
             Device: FfiConverterOptionalString.INSTANCE.Read(stream),
             Command: FfiConverterOptionalString.INSTANCE.Read(stream),
             Resource: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Interface: FfiConverterOptionalString.INSTANCE.Read(stream),
             Host: FfiConverterOptionalString.INSTANCE.Read(stream),
             Destination: FfiConverterOptionalString.INSTANCE.Read(stream),
             Scope: FfiConverterOptionalString.INSTANCE.Read(stream),
             Count: FfiConverterOptionalUInt32.INSTANCE.Read(stream),
             Size: FfiConverterOptionalUInt32.INSTANCE.Read(stream),
-            Df: FfiConverterOptionalBoolean.INSTANCE.Read(stream)
+            Df: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
+            Port: FfiConverterOptionalUInt16.INSTANCE.Read(stream),
+            ParamsJson: FfiConverterOptionalString.INSTANCE.Read(stream)
         );
     }
 
@@ -3784,12 +3862,15 @@ class FfiConverterTypeTaskStep: FfiConverterRustBuffer<TaskStep> {
             + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Device)
             + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Command)
             + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Resource)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Interface)
             + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Host)
             + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Destination)
             + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Scope)
             + FfiConverterOptionalUInt32.INSTANCE.AllocationSize(value.Count)
             + FfiConverterOptionalUInt32.INSTANCE.AllocationSize(value.Size)
-            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.Df);
+            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.Df)
+            + FfiConverterOptionalUInt16.INSTANCE.AllocationSize(value.Port)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.ParamsJson);
     }
 
     public override void Write(TaskStep value, BigEndianStream stream) {
@@ -3798,12 +3879,15 @@ class FfiConverterTypeTaskStep: FfiConverterRustBuffer<TaskStep> {
             FfiConverterOptionalString.INSTANCE.Write(value.Device, stream);
             FfiConverterOptionalString.INSTANCE.Write(value.Command, stream);
             FfiConverterOptionalString.INSTANCE.Write(value.Resource, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.Interface, stream);
             FfiConverterOptionalString.INSTANCE.Write(value.Host, stream);
             FfiConverterOptionalString.INSTANCE.Write(value.Destination, stream);
             FfiConverterOptionalString.INSTANCE.Write(value.Scope, stream);
             FfiConverterOptionalUInt32.INSTANCE.Write(value.Count, stream);
             FfiConverterOptionalUInt32.INSTANCE.Write(value.Size, stream);
             FfiConverterOptionalBoolean.INSTANCE.Write(value.Df, stream);
+            FfiConverterOptionalUInt16.INSTANCE.Write(value.Port, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.ParamsJson, stream);
     }
 }
 
@@ -4707,6 +4791,15 @@ internal record Command {
     public record DeleteAllAgentTasks: Command {}
 
 
+    public record RerunAgentTaskDeterministic (
+        string TaskId
+    ) : Command {}
+
+    public record RegisterTaskFromAgentHistory (
+        string TaskId,
+        string ScheduleText
+    ) : Command {}
+
     public record ConfigureModel (
         ModelConfiguration Configuration
     ) : Command {}
@@ -4731,6 +4824,10 @@ internal record Command {
         string Target,
         string[] Commands,
         uint TimeoutSeconds
+    ) : Command {}
+
+    public record TestConnection (
+        ConnectionTestRequest Request
     ) : Command {}
 
     public record ExecuteApproved (
@@ -4789,37 +4886,50 @@ class FfiConverterTypeCommand : FfiConverterRustBuffer<Command>{
                 return new Command.DeleteAllAgentTasks(
                 );
             case 10:
+                return new Command.RerunAgentTaskDeterministic(
+                    FfiConverterString.INSTANCE.Read(stream)
+                );
+            case 11:
+                return new Command.RegisterTaskFromAgentHistory(
+                    FfiConverterString.INSTANCE.Read(stream),
+                    FfiConverterString.INSTANCE.Read(stream)
+                );
+            case 12:
                 return new Command.ConfigureModel(
                     FfiConverterTypeModelConfiguration.INSTANCE.Read(stream)
                 );
-            case 11:
+            case 13:
                 return new Command.SaveSettings(
                     FfiConverterTypeSettingsRecord.INSTANCE.Read(stream)
                 );
-            case 12:
+            case 14:
                 return new Command.SaveSessions(
                     FfiConverterTypeSessionStateRecord.INSTANCE.Read(stream)
                 );
-            case 13:
+            case 15:
                 return new Command.SaveConnections(
                     FfiConverterSequenceTypeConnectionRecord.INSTANCE.Read(stream)
                 );
-            case 14:
+            case 16:
                 return new Command.Chat(
                     FfiConverterTypeChatRequest.INSTANCE.Read(stream)
                 );
-            case 15:
+            case 17:
                 return new Command.ReadDevice(
                     FfiConverterString.INSTANCE.Read(stream),
                     FfiConverterSequenceString.INSTANCE.Read(stream),
                     FfiConverterUInt32.INSTANCE.Read(stream)
                 );
-            case 16:
+            case 18:
+                return new Command.TestConnection(
+                    FfiConverterTypeConnectionTestRequest.INSTANCE.Read(stream)
+                );
+            case 19:
                 return new Command.ExecuteApproved(
                     FfiConverterString.INSTANCE.Read(stream),
                     FfiConverterString.INSTANCE.Read(stream)
                 );
-            case 17:
+            case 20:
                 return new Command.Contract(
                     FfiConverterString.INSTANCE.Read(stream)
                 );
@@ -4857,6 +4967,13 @@ class FfiConverterTypeCommand : FfiConverterRustBuffer<Command>{
                     + FfiConverterString.INSTANCE.AllocationSize(variant_value.TaskId);
             case Command.DeleteAllAgentTasks variant_value:
                 return 4;
+            case Command.RerunAgentTaskDeterministic variant_value:
+                return 4
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.TaskId);
+            case Command.RegisterTaskFromAgentHistory variant_value:
+                return 4
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.TaskId)
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.ScheduleText);
             case Command.ConfigureModel variant_value:
                 return 4
                     + FfiConverterTypeModelConfiguration.INSTANCE.AllocationSize(variant_value.Configuration);
@@ -4877,6 +4994,9 @@ class FfiConverterTypeCommand : FfiConverterRustBuffer<Command>{
                     + FfiConverterString.INSTANCE.AllocationSize(variant_value.Target)
                     + FfiConverterSequenceString.INSTANCE.AllocationSize(variant_value.Commands)
                     + FfiConverterUInt32.INSTANCE.AllocationSize(variant_value.TimeoutSeconds);
+            case Command.TestConnection variant_value:
+                return 4
+                    + FfiConverterTypeConnectionTestRequest.INSTANCE.AllocationSize(variant_value.Request);
             case Command.ExecuteApproved variant_value:
                 return 4
                     + FfiConverterString.INSTANCE.AllocationSize(variant_value.PlanId)
@@ -4927,39 +5047,52 @@ class FfiConverterTypeCommand : FfiConverterRustBuffer<Command>{
             case Command.DeleteAllAgentTasks variant_value:
                 stream.WriteInt(9);
                 break;
-            case Command.ConfigureModel variant_value:
+            case Command.RerunAgentTaskDeterministic variant_value:
                 stream.WriteInt(10);
+                FfiConverterString.INSTANCE.Write(variant_value.TaskId, stream);
+                break;
+            case Command.RegisterTaskFromAgentHistory variant_value:
+                stream.WriteInt(11);
+                FfiConverterString.INSTANCE.Write(variant_value.TaskId, stream);
+                FfiConverterString.INSTANCE.Write(variant_value.ScheduleText, stream);
+                break;
+            case Command.ConfigureModel variant_value:
+                stream.WriteInt(12);
                 FfiConverterTypeModelConfiguration.INSTANCE.Write(variant_value.Configuration, stream);
                 break;
             case Command.SaveSettings variant_value:
-                stream.WriteInt(11);
+                stream.WriteInt(13);
                 FfiConverterTypeSettingsRecord.INSTANCE.Write(variant_value.Settings, stream);
                 break;
             case Command.SaveSessions variant_value:
-                stream.WriteInt(12);
+                stream.WriteInt(14);
                 FfiConverterTypeSessionStateRecord.INSTANCE.Write(variant_value.State, stream);
                 break;
             case Command.SaveConnections variant_value:
-                stream.WriteInt(13);
+                stream.WriteInt(15);
                 FfiConverterSequenceTypeConnectionRecord.INSTANCE.Write(variant_value.Connections, stream);
                 break;
             case Command.Chat variant_value:
-                stream.WriteInt(14);
+                stream.WriteInt(16);
                 FfiConverterTypeChatRequest.INSTANCE.Write(variant_value.Request, stream);
                 break;
             case Command.ReadDevice variant_value:
-                stream.WriteInt(15);
+                stream.WriteInt(17);
                 FfiConverterString.INSTANCE.Write(variant_value.Target, stream);
                 FfiConverterSequenceString.INSTANCE.Write(variant_value.Commands, stream);
                 FfiConverterUInt32.INSTANCE.Write(variant_value.TimeoutSeconds, stream);
                 break;
+            case Command.TestConnection variant_value:
+                stream.WriteInt(18);
+                FfiConverterTypeConnectionTestRequest.INSTANCE.Write(variant_value.Request, stream);
+                break;
             case Command.ExecuteApproved variant_value:
-                stream.WriteInt(16);
+                stream.WriteInt(19);
                 FfiConverterString.INSTANCE.Write(variant_value.PlanId, stream);
                 FfiConverterString.INSTANCE.Write(variant_value.PlanHash, stream);
                 break;
             case Command.Contract variant_value:
-                stream.WriteInt(17);
+                stream.WriteInt(20);
                 FfiConverterString.INSTANCE.Write(variant_value.FixtureJson, stream);
                 break;
             default:
@@ -7667,7 +7800,10 @@ internal enum TaskTool: int {
     SelfNetworkRoute,
     SelfNetworkNdp,
     NetworkGetIpInfo,
-    NetworkListSerialPorts
+    NetworkListSerialPorts,
+    QueryState,
+    DiffState,
+    SelfNetworkTestConnection
 }
 
 class FfiConverterTypeTaskTool: FfiConverterRustBuffer<TaskTool> {
@@ -7687,6 +7823,9 @@ class FfiConverterTypeTaskTool: FfiConverterRustBuffer<TaskTool> {
             case 9: return TaskTool.SelfNetworkNdp;
             case 10: return TaskTool.NetworkGetIpInfo;
             case 11: return TaskTool.NetworkListSerialPorts;
+            case 12: return TaskTool.QueryState;
+            case 13: return TaskTool.DiffState;
+            case 14: return TaskTool.SelfNetworkTestConnection;
             default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeTaskTool.Read()", value));
         }
     }
@@ -7708,6 +7847,9 @@ class FfiConverterTypeTaskTool: FfiConverterRustBuffer<TaskTool> {
             case TaskTool.SelfNetworkNdp: stream.WriteInt(9); break;
             case TaskTool.NetworkGetIpInfo: stream.WriteInt(10); break;
             case TaskTool.NetworkListSerialPorts: stream.WriteInt(11); break;
+            case TaskTool.QueryState: stream.WriteInt(12); break;
+            case TaskTool.DiffState: stream.WriteInt(13); break;
+            case TaskTool.SelfNetworkTestConnection: stream.WriteInt(14); break;
             default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeTaskTool.Write()", value));
         }
     }
@@ -8121,6 +8263,37 @@ class FfiConverterTypeEventListener: FfiConverter<EventListener, ulong> {
 
     public override void Write(EventListener value, BigEndianStream stream) {
         stream.WriteULong(Lower(value));
+    }
+}
+
+
+
+
+class FfiConverterOptionalUInt16: FfiConverterRustBuffer<ushort?> {
+    public static FfiConverterOptionalUInt16 INSTANCE = new FfiConverterOptionalUInt16();
+
+    public override ushort? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterUInt16.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(ushort? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterUInt16.INSTANCE.AllocationSize((ushort)value);
+        }
+    }
+
+    public override void Write(ushort? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterUInt16.INSTANCE.Write((ushort)value, stream);
+        }
     }
 }
 

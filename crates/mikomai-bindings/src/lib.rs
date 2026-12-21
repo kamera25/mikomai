@@ -607,6 +607,23 @@ impl From<CredentialUpdate> for mikomai_app::credentials::CredentialUpdate {
         }
     }
 }
+#[derive(uniffi::Record)]
+pub struct ConnectionTestRequest {
+    pub connection: ConnectionRecord,
+    pub password: Option<String>,
+    pub enable_password: Option<String>,
+    pub timeout_seconds: u32,
+}
+impl From<ConnectionTestRequest> for mikomai_app::connections::ConnectionTestRequest {
+    fn from(v: ConnectionTestRequest) -> Self {
+        Self {
+            connection: v.connection.into(),
+            password: v.password,
+            enable_password: v.enable_password,
+            timeout_seconds: v.timeout_seconds,
+        }
+    }
+}
 #[derive(uniffi::Enum)]
 pub enum Command {
     StartWatch,
@@ -633,6 +650,13 @@ pub enum Command {
         task_id: String,
     },
     DeleteAllAgentTasks,
+    RerunAgentTaskDeterministic {
+        task_id: String,
+    },
+    RegisterTaskFromAgentHistory {
+        task_id: String,
+        schedule_text: String,
+    },
     ConfigureModel {
         configuration: ModelConfiguration,
     },
@@ -652,6 +676,9 @@ pub enum Command {
         target: String,
         commands: Vec<String>,
         timeout_seconds: u32,
+    },
+    TestConnection {
+        request: ConnectionTestRequest,
     },
     ExecuteApproved {
         plan_id: String,
@@ -1441,6 +1468,8 @@ pub struct AgentHistory {
     pub summary: AgentTaskSummary,
     pub initial_prompt: String,
     pub events: Vec<AgentHistoryEvent>,
+    pub deterministic_steps: Vec<TaskStep>,
+    pub can_register_task: bool,
 }
 impl From<mikomai_app::queries::AgentHistory> for AgentHistory {
     fn from(v: mikomai_app::queries::AgentHistory) -> Self {
@@ -1448,6 +1477,8 @@ impl From<mikomai_app::queries::AgentHistory> for AgentHistory {
             summary: v.summary.into(),
             initial_prompt: v.initial_prompt,
             events: v.events.into_iter().map(Into::into).collect(),
+            deterministic_steps: v.deterministic_steps.into_iter().map(Into::into).collect(),
+            can_register_task: v.can_register_task,
         }
     }
 }
@@ -1944,6 +1975,16 @@ impl MikomaiService {
             }
             Command::DeleteAgentTask { task_id } => C::DeleteAgentTask { task_id },
             Command::DeleteAllAgentTasks => C::DeleteAllAgentTasks,
+            Command::RerunAgentTaskDeterministic { task_id } => {
+                C::RerunAgentTaskDeterministic { task_id }
+            }
+            Command::RegisterTaskFromAgentHistory {
+                task_id,
+                schedule_text,
+            } => C::RegisterTaskFromAgentHistory {
+                task_id,
+                schedule_text,
+            },
             Command::ConfigureModel { configuration } => C::ConfigureModel {
                 configuration: configuration.into(),
             },
@@ -1967,6 +2008,9 @@ impl MikomaiService {
                 target,
                 commands,
                 timeout_seconds,
+            },
+            Command::TestConnection { request } => C::TestConnection {
+                request: request.into(),
             },
             Command::ExecuteApproved { plan_id, plan_hash } => {
                 C::ExecuteApproved { plan_id, plan_hash }

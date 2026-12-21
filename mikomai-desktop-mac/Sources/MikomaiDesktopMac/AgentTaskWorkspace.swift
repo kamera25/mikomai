@@ -97,21 +97,29 @@ struct AgentTaskHistoryList: View {
 struct AgentTaskWorkspace: View {
     let tasks: [NativeAgentTask]
     var errorMessage: String = ""
+    var statusMessage: String = ""
     @Binding var selectedTaskID: String?
     let selectedHistory: [AgentTaskHistoryItem]
     let onRefresh: () -> Void
     let onRerunTask: (NativeAgentTask) -> Void
     let canRerunTask: Bool
+    var canRegisterTask: Bool = false
+    var onRegisterTask: ((NativeAgentTask, String) -> Void)? = nil
     let onResumeTask: (NativeAgentTask) -> Void
     let onDeleteTask: (NativeAgentTask) -> Void
     let onDeleteAllTasks: () -> Void
 
     @State private var showingDeleteAllConfirm = false
+    @State private var showingRegisterSheet = false
+    @State private var registerScheduleText = ""
+    @State private var registerErrorMessage = ""
+    @FocusState private var isRegisterScheduleFocused: Bool
     private var selectedTask: NativeAgentTask? { tasks.first(where: { $0.id == selectedTaskID }) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if !errorMessage.isEmpty { Text(errorMessage).foregroundStyle(.red).textSelection(.enabled) }
+            if !statusMessage.isEmpty { Text(statusMessage).foregroundStyle(.green).textSelection(.enabled) }
             HStack {
                 Text("エージェント実行履歴").font(.system(size: 16, weight: .semibold))
                 Spacer()
@@ -148,8 +156,15 @@ struct AgentTaskWorkspace: View {
                         Spacer()
                         HStack(spacing: 8) {
                             AccessibleButton("再実行") { onRerunTask(selectedTask) }
-                                .disabled(!canRerunTask)
-                                .help("最初のプロンプトを新規チャットで実行")
+                                .disabled(!canRerunTask && !canRegisterTask)
+                                .help(canRegisterTask ? "記録された読み取り専用ステップをLLMなしで決定的に再実行し、新規チャットに結果を表示" : "決定的なステップを抽出できないため、最初のプロンプトを新規チャットで実行")
+                            AccessibleButton("タスクとして登録") {
+                                registerScheduleText = ""
+                                registerErrorMessage = ""
+                                showingRegisterSheet = true
+                            }
+                            .disabled(!canRegisterTask || onRegisterTask == nil)
+                            .help(canRegisterTask ? "この履歴の読み取り専用ステップを定期タスクとして登録" : "読み取り専用の実行ステップがないためタスク登録できません")
                             AccessibleButton("調査を再開") { onResumeTask(selectedTask) }
                                 .accessibleButtonStyle(.prominent)
                             AccessibleButton("エージェント履歴を削除: \(selectedTask.goal)", role: .destructive) {
@@ -172,7 +187,7 @@ struct AgentTaskWorkspace: View {
                             .font(.system(size: 12)).foregroundStyle(.secondary)
                     }
 
-                    Text("再実行は最初のプロンプトを新規チャットで実行します。調査を再開すると、過去の観測結果を引き継ぎます。元の記録は変更しません。")
+                    Text("再実行は読み取り専用ステップがある場合にLLMなしで決定的に再実行し、新規チャットに結果を表示します（抽出不可時は通常チャットへフォールバック）。タスクとして登録すると指定頻度で定期実行できます。")
                         .font(.system(size: 11)).foregroundStyle(.secondary)
                 }
                 .padding(12).frame(maxWidth: .infinity, alignment: .leading)
@@ -217,6 +232,58 @@ struct AgentTaskWorkspace: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .sheet(isPresented: $showingRegisterSheet) {
+            if let selectedTask {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("タスクとして登録")
+                        .font(.system(size: 16, weight: .semibold))
+                    Text("どの頻度で実行しますか？")
+                        .font(.system(size: 13))
+                    TextField("例: 5分ごと / 毎日 09:00 / 毎週月曜 10:00", text: $registerScheduleText)
+                        .textFieldStyle(.roundedBorder)
+                        .focused($isRegisterScheduleFocused)
+                        .onSubmit {
+                            submitRegisterTask(selectedTask)
+                        }
+                    if !registerErrorMessage.isEmpty {
+                        Text(registerErrorMessage)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    HStack {
+                        Spacer()
+                        Button("キャンセル") {
+                            showingRegisterSheet = false
+                        }
+                        .keyboardShortcut(.cancelAction)
+                        Button("登録") {
+                            submitRegisterTask(selectedTask)
+                        }
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(registerScheduleText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+                .padding(20)
+                .frame(width: 420)
+                .onAppear {
+                    isRegisterScheduleFocused = true
+                }
+            }
+        }
+    }
+
+    private func submitRegisterTask(_ task: NativeAgentTask) {
+        guard let onRegisterTask else { return }
+        let input = registerScheduleText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !input.isEmpty else {
+            registerErrorMessage = "頻度を解釈できませんでした。例: 5分ごと / 毎日 09:00 / 毎週月曜 10:00"
+            isRegisterScheduleFocused = true
+            return
+        }
+        registerErrorMessage = ""
+        showingRegisterSheet = false
+        onRegisterTask(task, input)
     }
 
     private func dayDivider(for date: Date) -> some View {

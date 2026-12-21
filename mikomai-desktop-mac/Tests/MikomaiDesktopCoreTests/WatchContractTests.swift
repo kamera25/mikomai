@@ -20,12 +20,15 @@ struct WatchContractTests {
                     device: "router-a",
                     command: "show interfaces",
                     resource: nil,
+                    interface: nil,
                     host: nil,
                     destination: nil,
                     scope: nil,
                     count: nil,
                     size: nil,
-                    df: nil
+                    df: nil,
+                    port: nil,
+                    paramsJson: nil
                 )
             ],
             successRules: [.contains(stepId: "s1", pattern: "up", caseSensitive: false)],

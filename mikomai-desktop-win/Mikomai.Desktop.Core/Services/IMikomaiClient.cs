@@ -35,6 +35,9 @@ public interface IMikomaiClient : IDisposable
     IReadOnlyList<WatchItem> LoadWatches();
 
     IReadOnlyList<AgentTaskSummaryItem> LoadAgentTasks();
+    AgentHistoryDetailItem? LoadAgentHistory(string taskId);
+    string SubmitRerunAgentTaskDeterministic(string taskId);
+    string? RegisterTaskFromAgentHistory(string taskId, string scheduleText);
     string SubmitDeleteAgentTask(string taskId);
     string SubmitDeleteAllAgentTasks();
     IReadOnlyList<OperationAuditItem> LoadOperationAudit();

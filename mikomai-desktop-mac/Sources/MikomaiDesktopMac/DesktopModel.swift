@@ -42,6 +42,11 @@ final class DesktopModel: ObservableObject {
     @Published var pendingTaskProposal: TaskProposal?
     @Published var agentTasks: [NativeAgentTask] = []
     @Published var agentTaskError = ""
+    @Published var agentTaskStatusMessage = ""
+    @Published var selectedAgentHistoryCanRegisterTask = false
+    @Published var selectedAgentHistoryDeterministicSteps: [TaskStep] = []
+    @Published var isProcessingTaskRegistrationQueue = false
+    var taskRegistrationQueue: [(taskID: String, goal: String, scheduleText: String)] = []
     var agentTaskRevision: UInt64 = 0
     var agentHistoryRequestID: UInt64 = 0
     var watchRefreshRevision: UInt64 = 0
@@ -168,21 +173,36 @@ final class DesktopModel: ObservableObject {
             }
             let targetID: String? = selectedID.flatMap { id in tasks.contains(where: { $0.id == id }) ? id : nil }
             var historyItems: [AgentTaskHistoryItem] = []
+            var canRegisterTask = false
+            var deterministicSteps: [TaskStep] = []
             var historyError: String? = nil
             if let targetID {
-                do { historyItems = AgentTaskHistoryPresentation.items(from: try NativeAgentTasks.history(targetID)) }
+                do {
+                    let history = try NativeAgentTasks.history(targetID)
+                    historyItems = AgentTaskHistoryPresentation.items(from: history)
+                    canRegisterTask = history.canRegisterTask
+                    deterministicSteps = history.deterministicSteps
+                }
                 catch { historyError = NativeModel.errorMessage(error) }
             }
             await MainActor.run {
                 guard let self, self.agentTaskRevision == revision else { return }
                 self.agentTasks = tasks
                 self.agentTaskError = ""
-                guard let currentSelectedID = self.selectedAgentTaskID else { return }
+                guard let currentSelectedID = self.selectedAgentTaskID else {
+                    self.selectedAgentHistoryCanRegisterTask = false
+                    self.selectedAgentHistoryDeterministicSteps = []
+                    return
+                }
                 if !tasks.contains(where: { $0.id == currentSelectedID }) {
                     self.selectedAgentTaskID = nil
                     self.selectedTaskHistory = []
+                    self.selectedAgentHistoryCanRegisterTask = false
+                    self.selectedAgentHistoryDeterministicSteps = []
                 } else if currentSelectedID == targetID {
                     self.selectedTaskHistory = historyError == nil ? historyItems : []
+                    self.selectedAgentHistoryCanRegisterTask = historyError == nil ? canRegisterTask : false
+                    self.selectedAgentHistoryDeterministicSteps = historyError == nil ? deterministicSteps : []
                     if let historyError { self.agentTaskError = historyError }
                 } else if let selected = tasks.first(where: { $0.id == currentSelectedID }) {
                     self.loadAgentTaskHistory(selected)
@@ -226,13 +246,16 @@ final class DesktopModel: ObservableObject {
         let taskID = task.id
         Task.detached(priority: .userInitiated) { [weak self] in
             do {
-                let items = AgentTaskHistoryPresentation.items(from: try NativeAgentTasks.history(taskID))
+                let history = try NativeAgentTasks.history(taskID)
+                let items = AgentTaskHistoryPresentation.items(from: history)
                 await MainActor.run {
                     guard let self,
                           self.agentTaskRevision == revision,
                           self.agentHistoryRequestID == requestID,
                           self.selectedAgentTaskID == taskID else { return }
                     self.selectedTaskHistory = items
+                    self.selectedAgentHistoryCanRegisterTask = history.canRegisterTask
+                    self.selectedAgentHistoryDeterministicSteps = history.deterministicSteps
                     self.agentTaskError = ""
                 }
             } catch {
@@ -243,6 +266,8 @@ final class DesktopModel: ObservableObject {
                           self.agentHistoryRequestID == requestID,
                           self.selectedAgentTaskID == taskID else { return }
                     self.selectedTaskHistory = []
+                    self.selectedAgentHistoryCanRegisterTask = false
+                    self.selectedAgentHistoryDeterministicSteps = []
                     self.agentTaskError = message
                 }
             }
@@ -250,16 +275,108 @@ final class DesktopModel: ObservableObject {
     }
 
     func rerunAgentTask(_ task: NativeAgentTask) {
-        guard !isLoadingModel else { return }
-        let prompt: String
-        do { prompt = try NativeAgentTasks.history(task.id).initialPrompt; agentTaskError = "" }
+        let history: AgentHistory
+        do { history = try NativeAgentTasks.history(task.id); agentTaskError = "" }
         catch { agentTaskError = NativeModel.errorMessage(error); return }
-        guard !ChatSubmissionPolicy.normalizedPrompt(prompt).isEmpty else { return }
+        let prompt = ChatSubmissionPolicy.normalizedPrompt(history.initialPrompt)
+        if !history.deterministicSteps.isEmpty {
+            let userText = prompt.isEmpty ? task.goal : prompt
+            createSession()
+            guard let id = activeSessionID,
+                  let index = sessions.firstIndex(where: { $0.id == id }) else { return }
+            let assistantMsg = ChatMessage(role: .assistant, text: "決定的な再実行を実行中...")
+            let assistantID = assistantMsg.id
+            withBatchSessionUpdate {
+                sessions[index].messages.append(ChatMessage(role: .user, text: userText))
+                sessions[index].title = String(userText.prefix(36))
+                sessions[index].messages.append(assistantMsg)
+                sessions[index].updatedAt = Date()
+            }
+            persistSessions()
+            draft = ""
+            let requestID = chatResponse.begin(sessionID: id)
+            let taskID = task.id
+            Task.detached(priority: .userInitiated) { [weak self] in
+                let resultText: String
+                do {
+                    resultText = try await NativeAgentTasks.rerunDeterministic(taskID)
+                } catch {
+                    resultText = "決定的な再実行エラー: \(NativeModel.errorMessage(error))"
+                }
+                await MainActor.run {
+                    guard let self else { return }
+                    if let sIdx = self.sessions.firstIndex(where: { $0.id == id }),
+                       let mIdx = self.sessions[sIdx].messages.firstIndex(where: { $0.id == assistantID }) {
+                        self.withBatchSessionUpdate {
+                            self.sessions[sIdx].messages[mIdx].text = resultText
+                            self.sessions[sIdx].updatedAt = Date()
+                        }
+                        self.persistSessions()
+                    }
+                    if let requestID {
+                        self.chatResponse.finish(requestID)
+                        self.startNextQueuedSubmission()
+                    }
+                    self.refreshAgentTasks()
+                }
+            }
+            return
+        }
+        guard !isLoadingModel else { return }
+        guard !prompt.isEmpty else { return }
         createSession()
         guard let id = activeSessionID else { return }
         chatQueue.enqueue(QueuedChatSubmission(sessionID: id, prompt: prompt, attachments: []))
         draft = ""
         startNextQueuedSubmission()
+    }
+
+    func enqueueTaskRegistration(from task: NativeAgentTask, scheduleText: String) {
+        let trimmed = scheduleText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        taskRegistrationQueue.append((taskID: task.id, goal: task.goal, scheduleText: trimmed))
+        let pendingCount = taskRegistrationQueue.count + (isProcessingTaskRegistrationQueue ? 1 : 0)
+        agentTaskError = ""
+        agentTaskStatusMessage = "タスク「\(task.goal)」の登録を受け付けました（キュー処理中: \(pendingCount)件）。"
+        watchStatus = agentTaskStatusMessage
+        processNextTaskRegistration()
+    }
+
+    private func processNextTaskRegistration() {
+        guard !isProcessingTaskRegistrationQueue, !taskRegistrationQueue.isEmpty else { return }
+        isProcessingTaskRegistrationQueue = true
+        let item = taskRegistrationQueue.removeFirst()
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let outcome: Result<String, Error>
+            do {
+                let change = try await NativeAgentTasks.registerTask(item.taskID, scheduleText: item.scheduleText)
+                outcome = .success(change.definition?.name ?? item.goal)
+            } catch {
+                outcome = .failure(error)
+            }
+            await MainActor.run {
+                guard let self else { return }
+                self.isProcessingTaskRegistrationQueue = false
+                switch outcome {
+                case let .success(registeredName):
+                    let message = "タスク「\(registeredName)」を登録しました。"
+                    self.agentTaskError = ""
+                    self.agentTaskStatusMessage = message
+                    self.watchStatus = message
+                    self.watchAlert = WatchAlert(message: message)
+                    NSSound.beep()
+                    self.refreshWatches()
+                case let .failure(error):
+                    let message = "タスク「\(item.goal)」の登録に失敗しました: \(NativeModel.errorMessage(error))"
+                    self.agentTaskError = message
+                    self.agentTaskStatusMessage = ""
+                    self.watchStatus = message
+                    self.watchAlert = WatchAlert(message: message)
+                    NSSound.beep()
+                }
+                self.processNextTaskRegistration()
+            }
+        }
     }
 
     func resumeAgentTask(_ task: NativeAgentTask) {

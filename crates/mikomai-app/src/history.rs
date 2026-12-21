@@ -62,6 +62,123 @@ pub struct AgentHistory {
     pub summary: AgentTaskSummary,
     pub initial_prompt: String,
     pub events: Vec<AgentHistoryEvent>,
+    #[serde(default)]
+    pub deterministic_steps: Vec<mikomai_core::watch::TaskStep>,
+    #[serde(default)]
+    pub can_register_task: bool,
+}
+
+fn sv_to_json(value: &StructuredValue) -> Value {
+    serde_json::Value::from(value.clone())
+}
+
+fn is_ignored_metadata_tool(tool: &str) -> bool {
+    matches!(
+        tool,
+        "agent_task_resume" | "user_choice" | "query_nw_db" | "rag_search" | "rag"
+    )
+}
+
+fn is_change_tool(tool: &str) -> bool {
+    matches!(
+        tool,
+        "network_config"
+            | "config_apply"
+            | "send_command"
+            | "network_tftp_upload"
+            | "network_ftp_upload"
+            | "rollback"
+    )
+}
+
+pub(crate) fn extract_deterministic_steps(
+    events: &[AgentHistoryEvent],
+) -> Vec<mikomai_core::watch::TaskStep> {
+    use mikomai_core::watch::TaskStep;
+    let mut steps: Vec<TaskStep> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+
+    for event in events {
+        match &event.payload {
+            AgentHistoryPayload::Approval { .. } => {
+                return Vec::new();
+            }
+            AgentHistoryPayload::Action {
+                tool: Some(tool),
+                target,
+                parameters,
+            } => {
+                let name = tool.trim();
+                if is_change_tool(name) {
+                    return Vec::new();
+                }
+                if is_ignored_metadata_tool(name) {
+                    continue;
+                }
+                let args = parameters.as_ref().map(sv_to_json);
+                let step_id = format!("step-{}", steps.len() + 1);
+                let Ok(step) =
+                    TaskStep::from_recorded_call(step_id, name, target.as_deref(), args.as_ref())
+                else {
+                    return Vec::new();
+                };
+                if seen.insert(step.execution_signature()) {
+                    steps.push(step);
+                }
+            }
+            AgentHistoryPayload::Observation { data, .. } => {
+                let raw = sv_to_json(data);
+                let source = raw.get("source");
+                let origin = raw
+                    .get("provenance")
+                    .and_then(|p| p.get("origin"))
+                    .and_then(Value::as_str);
+                if matches!(origin, Some("Inference" | "Human" | "Parser")) {
+                    continue;
+                }
+                let Some(tool_name) = source
+                    .and_then(|s| s.get("tool").or_else(|| s.get("tool_name")))
+                    .and_then(Value::as_str)
+                    .or_else(|| raw.get("tool").and_then(Value::as_str))
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                else {
+                    continue;
+                };
+                if is_change_tool(tool_name) {
+                    return Vec::new();
+                }
+                if is_ignored_metadata_tool(tool_name) {
+                    continue;
+                }
+                let target = source
+                    .and_then(|s| s.get("target"))
+                    .and_then(Value::as_str)
+                    .or_else(|| raw.get("target").and_then(Value::as_str));
+                let parsed_args = source
+                    .and_then(|s| s.get("request"))
+                    .and_then(|req| match req {
+                        Value::String(s) => serde_json::from_str::<Value>(s).ok(),
+                        other if other.is_object() => Some(other.clone()),
+                        _ => None,
+                    })
+                    .or_else(|| raw.get("args").cloned())
+                    .or_else(|| raw.get("parameters").cloned());
+                let step_id = format!("step-{}", steps.len() + 1);
+                let Ok(step) =
+                    TaskStep::from_recorded_call(step_id, tool_name, target, parsed_args.as_ref())
+                else {
+                    return Vec::new();
+                };
+                if seen.insert(step.execution_signature()) {
+                    steps.push(step);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    steps
 }
 fn text(value: &Value, key: &str) -> Option<String> {
     value.get(key).and_then(Value::as_str).map(str::to_owned)
@@ -213,10 +330,14 @@ pub(crate) fn make_history(summary: AgentTaskSummary, events: &[Value]) -> Agent
             _ => None,
         })
         .unwrap_or_else(|| summary.goal.clone());
+    let deterministic_steps = extract_deterministic_steps(&events);
+    let can_register_task = !deterministic_steps.is_empty();
     AgentHistory {
         summary,
         initial_prompt,
         events,
+        deterministic_steps,
+        can_register_task,
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -308,6 +429,79 @@ mod tests {
         assert!(
             matches!(&history.events[10].payload, AgentHistoryPayload::Other { name, .. } if name == "custom_extension_event")
         );
+        assert!(history.deterministic_steps.is_empty());
+        assert!(!history.can_register_task);
+    }
+
+    #[test]
+    fn extracts_deterministic_steps_and_disqualifies_changes_and_approvals() {
+        let events = vec![
+            serde_json::json!({"event_type":"task_started","goal":"router-a の状態確認"}),
+            serde_json::json!({
+                "event_type":"observation",
+                "evidence":{
+                    "content":"doc snippet",
+                    "source":{"tool":"query_nw_db","target":"DB","request":"{\"query\":\"vlan\"}","success":true},
+                    "provenance":{"origin":"Tool","confidence":null}
+                }
+            }),
+            serde_json::json!({
+                "event_type":"observation",
+                "evidence":{
+                    "content":"Gi0/1 is up",
+                    "source":{"tool":"network_show","target":"router-a","request":"{\"command\":\"show interfaces\"}","success":true},
+                    "provenance":{"origin":"Tool","confidence":null}
+                }
+            }),
+            serde_json::json!({
+                "event_type":"observation",
+                "evidence":{
+                    "content":"Gi0/1 is up",
+                    "source":{"tool":"network_show","target":"router-a","request":"{\"command\":\"show interfaces\"}","success":true},
+                    "provenance":{"origin":"Tool","confidence":null}
+                }
+            }),
+            serde_json::json!({
+                "event_type":"observation",
+                "evidence":{
+                    "content":"tcp ok",
+                    "source":{"tool":"self_network_test_connection","target":"localhost","request":"{\"host\":\"router-a\",\"port\":\"ssh\"}","success":true},
+                    "provenance":{"origin":"Tool","confidence":null}
+                }
+            }),
+        ];
+        let history = make_history(summary(), &events);
+        assert!(history.can_register_task);
+        assert_eq!(history.deterministic_steps.len(), 2);
+        assert_eq!(
+            history.deterministic_steps[0].tool,
+            mikomai_core::watch::TaskTool::NetworkShow
+        );
+        assert_eq!(
+            history.deterministic_steps[0].device.as_deref(),
+            Some("router-a")
+        );
+        assert_eq!(
+            history.deterministic_steps[1].tool,
+            mikomai_core::watch::TaskTool::SelfNetworkTestConnection
+        );
+        assert_eq!(history.deterministic_steps[1].port, Some(22));
+
+        let mut with_approval = events.clone();
+        with_approval.push(serde_json::json!({"event_type":"approval_required","message":"approve"}));
+        let h2 = make_history(summary(), &with_approval);
+        assert!(!h2.can_register_task);
+        assert!(h2.deterministic_steps.is_empty());
+
+        let mut with_change = events;
+        with_change.push(serde_json::json!({
+            "event_type":"action",
+            "tool":"network_config",
+            "target":"router-a",
+            "parameters":{"commands":["hostname x"]}
+        }));
+        let h3 = make_history(summary(), &with_change);
+        assert!(!h3.can_register_task);
     }
     #[test]
     fn initial_prompt_ignores_blank_and_later_goals_and_falls_back_when_missing() {

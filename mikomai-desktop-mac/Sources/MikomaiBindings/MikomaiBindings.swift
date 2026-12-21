@@ -487,6 +487,22 @@ fileprivate struct FfiConverterUInt8: FfiConverterPrimitive {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterUInt16: FfiConverterPrimitive {
+    typealias FfiType = UInt16
+    typealias SwiftType = UInt16
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UInt16 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterUInt32: FfiConverterPrimitive {
     typealias FfiType = UInt32
     typealias SwiftType = UInt32
@@ -844,13 +860,17 @@ public struct AgentHistory: Equatable, Hashable {
     public var summary: AgentTaskSummary
     public var initialPrompt: String
     public var events: [AgentHistoryEvent]
+    public var deterministicSteps: [TaskStep]
+    public var canRegisterTask: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(summary: AgentTaskSummary, initialPrompt: String, events: [AgentHistoryEvent]) {
+    public init(summary: AgentTaskSummary, initialPrompt: String, events: [AgentHistoryEvent], deterministicSteps: [TaskStep], canRegisterTask: Bool) {
         self.summary = summary
         self.initialPrompt = initialPrompt
         self.events = events
+        self.deterministicSteps = deterministicSteps
+        self.canRegisterTask = canRegisterTask
     }
 
 
@@ -871,7 +891,9 @@ public struct FfiConverterTypeAgentHistory: FfiConverterRustBuffer {
             try AgentHistory(
                 summary: FfiConverterTypeAgentTaskSummary.read(from: &buf),
                 initialPrompt: FfiConverterString.read(from: &buf),
-                events: FfiConverterSequenceTypeAgentHistoryEvent.read(from: &buf)
+                events: FfiConverterSequenceTypeAgentHistoryEvent.read(from: &buf),
+                deterministicSteps: FfiConverterSequenceTypeTaskStep.read(from: &buf),
+                canRegisterTask: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -879,6 +901,8 @@ public struct FfiConverterTypeAgentHistory: FfiConverterRustBuffer {
         FfiConverterTypeAgentTaskSummary.write(value.summary, into: &buf)
         FfiConverterString.write(value.initialPrompt, into: &buf)
         FfiConverterSequenceTypeAgentHistoryEvent.write(value.events, into: &buf)
+        FfiConverterSequenceTypeTaskStep.write(value.deterministicSteps, into: &buf)
+        FfiConverterBool.write(value.canRegisterTask, into: &buf)
     }
 }
 
@@ -1435,6 +1459,68 @@ public func FfiConverterTypeConnectionRecord_lift(_ buf: RustBuffer) throws -> C
 #endif
 public func FfiConverterTypeConnectionRecord_lower(_ value: ConnectionRecord) -> RustBuffer {
     return FfiConverterTypeConnectionRecord.lower(value)
+}
+
+
+public struct ConnectionTestRequest: Equatable, Hashable {
+    public var connection: ConnectionRecord
+    public var password: String?
+    public var enablePassword: String?
+    public var timeoutSeconds: UInt32
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(connection: ConnectionRecord, password: String?, enablePassword: String?, timeoutSeconds: UInt32) {
+        self.connection = connection
+        self.password = password
+        self.enablePassword = enablePassword
+        self.timeoutSeconds = timeoutSeconds
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ConnectionTestRequest: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeConnectionTestRequest: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ConnectionTestRequest {
+        return
+            try ConnectionTestRequest(
+                connection: FfiConverterTypeConnectionRecord.read(from: &buf),
+                password: FfiConverterOptionString.read(from: &buf),
+                enablePassword: FfiConverterOptionString.read(from: &buf),
+                timeoutSeconds: FfiConverterUInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ConnectionTestRequest, into buf: inout [UInt8]) {
+        FfiConverterTypeConnectionRecord.write(value.connection, into: &buf)
+        FfiConverterOptionString.write(value.password, into: &buf)
+        FfiConverterOptionString.write(value.enablePassword, into: &buf)
+        FfiConverterUInt32.write(value.timeoutSeconds, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeConnectionTestRequest_lift(_ buf: RustBuffer) throws -> ConnectionTestRequest {
+    return try FfiConverterTypeConnectionTestRequest.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeConnectionTestRequest_lower(_ value: ConnectionTestRequest) -> RustBuffer {
+    return FfiConverterTypeConnectionTestRequest.lower(value)
 }
 
 
@@ -3310,27 +3396,33 @@ public struct TaskStep: Equatable, Hashable {
     public var device: String?
     public var command: String?
     public var resource: String?
+    public var interface: String?
     public var host: String?
     public var destination: String?
     public var scope: String?
     public var count: UInt32?
     public var size: UInt32?
     public var df: Bool?
+    public var port: UInt16?
+    public var paramsJson: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, tool: TaskTool, device: String?, command: String?, resource: String?, host: String?, destination: String?, scope: String?, count: UInt32?, size: UInt32?, df: Bool?) {
+    public init(id: String, tool: TaskTool, device: String?, command: String?, resource: String?, interface: String?, host: String?, destination: String?, scope: String?, count: UInt32?, size: UInt32?, df: Bool?, port: UInt16?, paramsJson: String?) {
         self.id = id
         self.tool = tool
         self.device = device
         self.command = command
         self.resource = resource
+        self.interface = interface
         self.host = host
         self.destination = destination
         self.scope = scope
         self.count = count
         self.size = size
         self.df = df
+        self.port = port
+        self.paramsJson = paramsJson
     }
 
 
@@ -3354,12 +3446,15 @@ public struct FfiConverterTypeTaskStep: FfiConverterRustBuffer {
                 device: FfiConverterOptionString.read(from: &buf),
                 command: FfiConverterOptionString.read(from: &buf),
                 resource: FfiConverterOptionString.read(from: &buf),
+                interface: FfiConverterOptionString.read(from: &buf),
                 host: FfiConverterOptionString.read(from: &buf),
                 destination: FfiConverterOptionString.read(from: &buf),
                 scope: FfiConverterOptionString.read(from: &buf),
                 count: FfiConverterOptionUInt32.read(from: &buf),
                 size: FfiConverterOptionUInt32.read(from: &buf),
-                df: FfiConverterOptionBool.read(from: &buf)
+                df: FfiConverterOptionBool.read(from: &buf),
+                port: FfiConverterOptionUInt16.read(from: &buf),
+                paramsJson: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -3369,12 +3464,15 @@ public struct FfiConverterTypeTaskStep: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.device, into: &buf)
         FfiConverterOptionString.write(value.command, into: &buf)
         FfiConverterOptionString.write(value.resource, into: &buf)
+        FfiConverterOptionString.write(value.interface, into: &buf)
         FfiConverterOptionString.write(value.host, into: &buf)
         FfiConverterOptionString.write(value.destination, into: &buf)
         FfiConverterOptionString.write(value.scope, into: &buf)
         FfiConverterOptionUInt32.write(value.count, into: &buf)
         FfiConverterOptionUInt32.write(value.size, into: &buf)
         FfiConverterOptionBool.write(value.df, into: &buf)
+        FfiConverterOptionUInt16.write(value.port, into: &buf)
+        FfiConverterOptionString.write(value.paramsJson, into: &buf)
     }
 }
 
@@ -4475,6 +4573,10 @@ public enum Command: Equatable, Hashable {
     case deleteAgentTask(taskId: String
     )
     case deleteAllAgentTasks
+    case rerunAgentTaskDeterministic(taskId: String
+    )
+    case registerTaskFromAgentHistory(taskId: String, scheduleText: String
+    )
     case configureModel(configuration: ModelConfiguration
     )
     case saveSettings(settings: SettingsRecord
@@ -4486,6 +4588,8 @@ public enum Command: Equatable, Hashable {
     case chat(request: ChatRequest
     )
     case readDevice(target: String, commands: [String], timeoutSeconds: UInt32
+    )
+    case testConnection(request: ConnectionTestRequest
     )
     case executeApproved(planId: String, planHash: String
     )
@@ -4536,28 +4640,37 @@ public struct FfiConverterTypeCommand: FfiConverterRustBuffer {
 
         case 9: return .deleteAllAgentTasks
 
-        case 10: return .configureModel(configuration: try FfiConverterTypeModelConfiguration.read(from: &buf)
+        case 10: return .rerunAgentTaskDeterministic(taskId: try FfiConverterString.read(from: &buf)
         )
 
-        case 11: return .saveSettings(settings: try FfiConverterTypeSettingsRecord.read(from: &buf)
+        case 11: return .registerTaskFromAgentHistory(taskId: try FfiConverterString.read(from: &buf), scheduleText: try FfiConverterString.read(from: &buf)
         )
 
-        case 12: return .saveSessions(state: try FfiConverterTypeSessionStateRecord.read(from: &buf)
+        case 12: return .configureModel(configuration: try FfiConverterTypeModelConfiguration.read(from: &buf)
         )
 
-        case 13: return .saveConnections(connections: try FfiConverterSequenceTypeConnectionRecord.read(from: &buf)
+        case 13: return .saveSettings(settings: try FfiConverterTypeSettingsRecord.read(from: &buf)
         )
 
-        case 14: return .chat(request: try FfiConverterTypeChatRequest.read(from: &buf)
+        case 14: return .saveSessions(state: try FfiConverterTypeSessionStateRecord.read(from: &buf)
         )
 
-        case 15: return .readDevice(target: try FfiConverterString.read(from: &buf), commands: try FfiConverterSequenceString.read(from: &buf), timeoutSeconds: try FfiConverterUInt32.read(from: &buf)
+        case 15: return .saveConnections(connections: try FfiConverterSequenceTypeConnectionRecord.read(from: &buf)
         )
 
-        case 16: return .executeApproved(planId: try FfiConverterString.read(from: &buf), planHash: try FfiConverterString.read(from: &buf)
+        case 16: return .chat(request: try FfiConverterTypeChatRequest.read(from: &buf)
         )
 
-        case 17: return .contract(fixtureJson: try FfiConverterString.read(from: &buf)
+        case 17: return .readDevice(target: try FfiConverterString.read(from: &buf), commands: try FfiConverterSequenceString.read(from: &buf), timeoutSeconds: try FfiConverterUInt32.read(from: &buf)
+        )
+
+        case 18: return .testConnection(request: try FfiConverterTypeConnectionTestRequest.read(from: &buf)
+        )
+
+        case 19: return .executeApproved(planId: try FfiConverterString.read(from: &buf), planHash: try FfiConverterString.read(from: &buf)
+        )
+
+        case 20: return .contract(fixtureJson: try FfiConverterString.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -4613,46 +4726,62 @@ public struct FfiConverterTypeCommand: FfiConverterRustBuffer {
             writeInt(&buf, Int32(9))
 
 
-        case let .configureModel(configuration):
+        case let .rerunAgentTaskDeterministic(taskId):
             writeInt(&buf, Int32(10))
+            FfiConverterString.write(taskId, into: &buf)
+
+
+        case let .registerTaskFromAgentHistory(taskId,scheduleText):
+            writeInt(&buf, Int32(11))
+            FfiConverterString.write(taskId, into: &buf)
+            FfiConverterString.write(scheduleText, into: &buf)
+
+
+        case let .configureModel(configuration):
+            writeInt(&buf, Int32(12))
             FfiConverterTypeModelConfiguration.write(configuration, into: &buf)
 
 
         case let .saveSettings(settings):
-            writeInt(&buf, Int32(11))
+            writeInt(&buf, Int32(13))
             FfiConverterTypeSettingsRecord.write(settings, into: &buf)
 
 
         case let .saveSessions(state):
-            writeInt(&buf, Int32(12))
+            writeInt(&buf, Int32(14))
             FfiConverterTypeSessionStateRecord.write(state, into: &buf)
 
 
         case let .saveConnections(connections):
-            writeInt(&buf, Int32(13))
+            writeInt(&buf, Int32(15))
             FfiConverterSequenceTypeConnectionRecord.write(connections, into: &buf)
 
 
         case let .chat(request):
-            writeInt(&buf, Int32(14))
+            writeInt(&buf, Int32(16))
             FfiConverterTypeChatRequest.write(request, into: &buf)
 
 
         case let .readDevice(target,commands,timeoutSeconds):
-            writeInt(&buf, Int32(15))
+            writeInt(&buf, Int32(17))
             FfiConverterString.write(target, into: &buf)
             FfiConverterSequenceString.write(commands, into: &buf)
             FfiConverterUInt32.write(timeoutSeconds, into: &buf)
 
 
+        case let .testConnection(request):
+            writeInt(&buf, Int32(18))
+            FfiConverterTypeConnectionTestRequest.write(request, into: &buf)
+
+
         case let .executeApproved(planId,planHash):
-            writeInt(&buf, Int32(16))
+            writeInt(&buf, Int32(19))
             FfiConverterString.write(planId, into: &buf)
             FfiConverterString.write(planHash, into: &buf)
 
 
         case let .contract(fixtureJson):
-            writeInt(&buf, Int32(17))
+            writeInt(&buf, Int32(20))
             FfiConverterString.write(fixtureJson, into: &buf)
 
         }
@@ -7746,6 +7875,9 @@ public enum TaskTool: Equatable, Hashable {
     case selfNetworkNdp
     case networkGetIpInfo
     case networkListSerialPorts
+    case queryState
+    case diffState
+    case selfNetworkTestConnection
 
 
 
@@ -7788,6 +7920,12 @@ public struct FfiConverterTypeTaskTool: FfiConverterRustBuffer {
         case 10: return .networkGetIpInfo
 
         case 11: return .networkListSerialPorts
+
+        case 12: return .queryState
+
+        case 13: return .diffState
+
+        case 14: return .selfNetworkTestConnection
 
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -7839,6 +7977,18 @@ public struct FfiConverterTypeTaskTool: FfiConverterRustBuffer {
 
         case .networkListSerialPorts:
             writeInt(&buf, Int32(11))
+
+
+        case .queryState:
+            writeInt(&buf, Int32(12))
+
+
+        case .diffState:
+            writeInt(&buf, Int32(13))
+
+
+        case .selfNetworkTestConnection:
+            writeInt(&buf, Int32(14))
 
         }
     }
@@ -8355,6 +8505,30 @@ public func FfiConverterCallbackInterfaceEventListener_lift(_ handle: UInt64) th
 #endif
 public func FfiConverterCallbackInterfaceEventListener_lower(_ v: EventListener) -> UInt64 {
     return FfiConverterCallbackInterfaceEventListener.lower(v)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionUInt16: FfiConverterRustBuffer {
+    typealias SwiftType = UInt16?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterUInt16.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterUInt16.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
 }
 
 #if swift(>=5.8)

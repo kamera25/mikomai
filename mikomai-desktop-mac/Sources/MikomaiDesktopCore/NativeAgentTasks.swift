@@ -41,4 +41,37 @@ public enum NativeAgentTasks {
             }
         }
     }
+    public static func rerunDeterministic(_ id: String, service: MikomaiService = desktopService) async throws -> String {
+        let taskID = try service.submit(command: .rerunAgentTaskDeterministic(taskId: id))
+        while true {
+            let snapshot = try service.taskSnapshot(taskId: taskID)
+            switch snapshot.state {
+            case .completed: return snapshot.result
+            case .failed: throw AppError.Failure(code: .internal, retryable: false, userMessage: snapshot.result)
+            case .cancelled: throw AppError.Failure(code: .cancelled, retryable: false, userMessage: "再実行を中止しました。")
+            case .unknown: throw AppError.Failure(code: .unknown, retryable: false, userMessage: "再実行の結果を確認できませんでした。")
+            default: try await Task.sleep(nanoseconds: 5_000_000)
+            }
+        }
+    }
+    public static func registerTask(_ id: String, scheduleText: String, service: MikomaiService = desktopService) async throws -> WatchChangeRecord {
+        let taskID = try service.submit(command: .registerTaskFromAgentHistory(taskId: id, scheduleText: scheduleText))
+        while true {
+            let snapshot = try service.taskSnapshot(taskId: taskID)
+            switch snapshot.state {
+            case .completed:
+                if let change = snapshot.events.compactMap({ event -> WatchChangeRecord? in
+                    if case let .watchChange(record) = event.payload { return record }
+                    return nil
+                }).last {
+                    return change
+                }
+                throw AppError.Failure(code: .internal, retryable: false, userMessage: "タスク登録の結果を取得できませんでした。")
+            case .failed: throw AppError.Failure(code: .invalidInput, retryable: false, userMessage: snapshot.result)
+            case .cancelled: throw AppError.Failure(code: .cancelled, retryable: false, userMessage: "タスク登録が中止されました。")
+            case .unknown: throw AppError.Failure(code: .unknown, retryable: false, userMessage: "タスク登録の結果を確認できませんでした。")
+            default: try await Task.sleep(nanoseconds: 5_000_000)
+            }
+        }
+    }
 }
