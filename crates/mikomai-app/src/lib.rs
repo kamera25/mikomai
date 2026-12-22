@@ -31,6 +31,7 @@ mod owned_bridge;
 mod runtime_support;
 pub mod scheduling;
 mod service;
+mod sync;
 pub mod watch;
 
 pub use agent_chat::mikomai_agent_chat_streaming;

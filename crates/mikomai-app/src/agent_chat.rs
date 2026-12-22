@@ -143,7 +143,8 @@ pub unsafe fn mikomai_agent_chat_streaming(
                 &shortcut,
                 &registry,
                 &SwiftCallbackTransport {
-                    callback: tool_callback.unwrap(),
+                    callback: tool_callback
+                        .ok_or_else(|| "tool callback is required".to_string())?,
                     context: context as usize,
                 },
             )
@@ -198,8 +199,7 @@ pub unsafe fn mikomai_agent_chat_streaming(
                 if let Some(cb) = callback {
                     let text = CString::new(answer.replace('\0', "")).map_err(|e| e.to_string())?;
                     cb(text.as_ptr(), 0, context);
-                    let done = CString::new("").unwrap();
-                    cb(done.as_ptr(), 1, context);
+                    cb(c"".as_ptr(), 1, context);
                 }
                 return Ok(answer);
             }
@@ -220,8 +220,7 @@ pub unsafe fn mikomai_agent_chat_streaming(
             if let Some(cb) = callback {
                 let text = CString::new(reply.clone()).map_err(|e| e.to_string())?;
                 cb(text.as_ptr(), 0, context);
-                let done = CString::new("").unwrap();
-                cb(done.as_ptr(), 1, context);
+                cb(c"".as_ptr(), 1, context);
             }
             return Ok(reply);
         }
@@ -352,7 +351,8 @@ pub unsafe fn mikomai_agent_chat_streaming(
         let executor = FfiAgentExecutor {
             registry,
             transport: SwiftCallbackTransport {
-                callback: tool_callback.unwrap(),
+                callback: tool_callback
+                    .ok_or_else(|| "tool callback is required".to_string())?,
                 context: context as usize,
             },
             graph,

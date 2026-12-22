@@ -73,7 +73,9 @@ impl DeviceWorker {
                 output,
             });
         }
-        let process = slot.as_mut().unwrap();
+        let process = slot
+            .as_mut()
+            .ok_or_else(|| "worker process unavailable".to_string())?;
         let mut wire = serde_json::to_vec(&request).map_err(|e| e.to_string())?;
         wire.push(b'\n');
         let change = matches!(request["op"].as_str(), Some("config" | "console"));

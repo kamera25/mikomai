@@ -60,13 +60,14 @@ fn native_backend() -> Result<Arc<LlamaBackend>, String> {
     let mut lifetime = native_lifetime()
         .lock()
         .map_err(|_| "native lifecycle unavailable")?;
-    if lifetime.backend.is_none() {
-        lifetime.backend =
-            Some(Arc::new(LlamaBackend::init().map_err(|e| {
-                format!("llama.cpp backend initialization failed: {e}")
-            })?));
+    if let Some(existing) = &lifetime.backend {
+        return Ok(existing.clone());
     }
-    Ok(lifetime.backend.as_ref().unwrap().clone())
+    let initialized = Arc::new(
+        LlamaBackend::init().map_err(|e| format!("llama.cpp backend initialization failed: {e}"))?,
+    );
+    lifetime.backend = Some(initialized.clone());
+    Ok(initialized)
 }
 fn register_shutdown() -> Result<(), String> {
     let mut lifetime = native_lifetime()
@@ -265,7 +266,7 @@ fn desired_mtp_path(state: &InferenceState, model_path: &Path) -> Option<PathBuf
 }
 
 fn run(rx: Receiver<Request>, state: Arc<InferenceState>) {
-    let mut backend = None;
+    let mut backend: Option<Arc<LlamaBackend>> = None;
     let mut loaded: Option<LoadedModel> = None;
     let mut loaded_mtp: Option<LoadedMtpModel> = None;
     let mut failed_mtp_path: Option<PathBuf> = None;
@@ -277,10 +278,15 @@ fn run(rx: Receiver<Request>, state: Arc<InferenceState>) {
         match request {
             Request::Load(path, reply) => {
                 let result = (|| {
-                    if backend.is_none() {
-                        backend = Some(native_backend()?);
-                    }
-                    let next = load_native(backend.as_ref().unwrap().clone(), path);
+                    let active_backend = match &backend {
+                        Some(existing) => existing.clone(),
+                        None => {
+                            let initialized = native_backend()?;
+                            backend = Some(initialized.clone());
+                            initialized
+                        }
+                    };
+                    let next = load_native(active_backend, path);
                     register_shutdown()?;
                     let next = next?;
                     let label = if next.gpu_layers > 0 {

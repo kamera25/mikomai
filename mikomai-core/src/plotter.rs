@@ -42,7 +42,7 @@ pub async fn plan(
 ) -> Result<PlanDecision, String> {
     let attempts = task.evidence.iter().filter(|item| item.source.tool.as_deref() == Some("self_network_nwdiag")).collect::<Vec<_>>();
     if attempts.len() >= 2 {
-        return Ok(PlanDecision::AskUser { message: format!("NW図を生成できませんでした。構成と図の指定を確認してください。\n{}", attempts.last().unwrap().content) });
+        return Ok(PlanDecision::AskUser { message: format!("NW図を生成できませんでした。構成と図の指定を確認してください。\n{}", attempts.last().map(|a| a.content.as_str()).unwrap_or("")) });
     }
     if attempts.is_empty() {
         if let Some(schema) = extract_schema(&task.task.goal) {

@@ -39,4 +39,5 @@ mikomai-desktop-win/**/obj/
 mikomai-desktop-win/**/AppPackages/
 mikomai-desktop-win/**/BundleArtifacts/
 !mikomai-desktop-win/Mikomai.Desktop.Win.sln
-workers/device-worker/**/__pycache__/
+**/__pycache__/
+*.pyc

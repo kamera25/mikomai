@@ -2,7 +2,7 @@
 
 > [!NOTE]
 > v3 へのコメントを反映し、未決事項がなくなった版です。コードは変更していません。
-> 旧 [refactoring-plan.md §12–13](file:///Users/kamera25/mikomai/doc/refactoring-plan.md#L277-L417) は Tauri 前提のため、この案で置き換える想定です。
+> 旧 [refactoring-plan.md §12–13](archive/refactoring-plan-tauri.md) は Tauri 前提のため、この案で置き換える想定です。
 
 ## 0. 決定事項
 
@@ -22,10 +22,10 @@
 
 | # | 確認したこと | 対応 |
 | --- | --- | --- |
-| P1 | [mikomai-ffi/lib.rs](file:///Users/kamera25/mikomai/crates/mikomai-ffi/src/lib.rs) が 5,576 行・`extern "C"` が 78 個あり、アプリ層の処理を抱え込んでいる | `mikomai-app` に移す |
+| P1 | `crates/mikomai-ffi/src/lib.rs` が 5,576 行・`extern "C"` が 78 個あり、アプリ層の処理を抱え込んでいる | `mikomai-app` に移す |
 | P2 | static な `OnceLock<Mutex<…>>` が多数あり、Runtime が 2 つある。承認待ちの計画はメモリ上にしかない | Service が状態を持ち、承認待ちは保存する |
 | P3 | CLI が `mikomai-ffi` に依存している | CLI は app に直接依存させる |
-| P4 | 会話セッション・接続情報・機器種別・承認の流れが Swift にある（[NativeFeatureLogic.swift](file:///Users/kamera25/mikomai/mikomai-desktop-mac/Sources/MikomaiDesktopCore/NativeFeatureLogic.swift), [OperationWorkflow.swift](file:///Users/kamera25/mikomai/mikomai-desktop-mac/Sources/MikomaiDesktopCore/OperationWorkflow.swift), [DeviceTypeCatalog.swift](file:///Users/kamera25/mikomai/mikomai-desktop-mac/Sources/MikomaiDesktopCore/DeviceTypeCatalog.swift), [ModelPresetCatalog.swift](file:///Users/kamera25/mikomai/mikomai-desktop-mac/Sources/MikomaiDesktopCore/ModelPresetCatalog.swift)） | Rust に移す（C# で書き直すのを避ける） |
+| P4 | 会話セッション・接続情報・機器種別・承認の流れが Swift にある（[NativeFeatureLogic.swift](../mikomai-desktop-mac/Sources/MikomaiDesktopCore/NativeFeatureLogic.swift), [OperationWorkflow.swift](../mikomai-desktop-mac/Sources/MikomaiDesktopCore/OperationWorkflow.swift), [DeviceTypeCatalog.swift](../mikomai-desktop-mac/Sources/MikomaiDesktopCore/DeviceTypeCatalog.swift), [ModelPresetCatalog.swift](../mikomai-desktop-mac/Sources/MikomaiDesktopCore/ModelPresetCatalog.swift)） | Rust に移す（C# で書き直すのを避ける） |
 | P5 | NDP・経路の取得を Swift から `ndp`/`netstat` を起動して行っている | Rust の `HostNetworkPort` を OS ごとに実装する |
 | P6 | Netmiko と Keychain を Swift の callback 経由で呼んでいる。Netmiko は macOS arm64 用のバイナリのみ | Rust から直接ワーカーを管理する。Windows x64 用のバイナリを追加する |
 | P7 | 保存先が分散している | SurrealDB の 1 系統にまとめ直す |

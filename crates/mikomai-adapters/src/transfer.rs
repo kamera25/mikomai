@@ -597,26 +597,28 @@ async fn ftp_reply(control: &mut BufReader<TcpStream>) -> Result<(u16, String), 
         return Err("Malformed FTP response".into());
     }
     let code = std::str::from_utf8(&bytes[..3])
-        .unwrap()
+        .map_err(|_| "Malformed FTP response".to_string())?
         .parse::<u16>()
         .map_err(|_| "Malformed FTP response".to_string())?;
     let multi = line.as_bytes().get(3) == Some(&b'-');
     let mut total = line.len();
-    while multi {
-        line.clear();
-        let n = control
-            .read_line(&mut line)
-            .await
-            .map_err(|_| "Could not read FTP response".to_string())?;
-        if n == 0 {
-            return Err("Truncated FTP response".into());
-        }
-        total += n;
-        if total > 8192 {
-            return Err("FTP response is too large".into());
-        }
-        if line.starts_with(&format!("{code} ")) {
-            break;
+    if multi {
+        loop {
+            line.clear();
+            let n = control
+                .read_line(&mut line)
+                .await
+                .map_err(|_| "Could not read FTP response".to_string())?;
+            if n == 0 {
+                return Err("Truncated FTP response".into());
+            }
+            total += n;
+            if total > 8192 {
+                return Err("FTP response is too large".into());
+            }
+            if line.starts_with(&format!("{code} ")) {
+                break;
+            }
         }
     }
     Ok((code, line.trim().to_owned()))
@@ -784,8 +786,9 @@ async fn tftp_download(
                     return Err("Download exceeds the 16 MiB limit".into());
                 }
                 bytes.extend_from_slice(chunk);
+                let peer = tid.ok_or_else(|| "TFTP transfer ID missing".to_string())?;
                 socket
-                    .send_to(&tftp_ack(expected), tid.unwrap())
+                    .send_to(&tftp_ack(expected), peer)
                     .await
                     .map_err(|_| "Could not acknowledge TFTP data".to_string())?;
                 expected = expected.wrapping_add(1);
@@ -798,8 +801,9 @@ async fn tftp_download(
             }
             Some(5) => return Err(parse_tftp_error(&packet[..n])),
             Some(3) if packet_block(&packet[..n]) == Some(expected.wrapping_sub(1)) => {
+                let peer = tid.ok_or_else(|| "TFTP transfer ID missing".to_string())?;
                 socket
-                    .send_to(&tftp_ack(expected.wrapping_sub(1)), tid.unwrap())
+                    .send_to(&tftp_ack(expected.wrapping_sub(1)), peer)
                     .await
                     .map_err(|_| "Could not acknowledge repeated TFTP data".to_string())?;
             }

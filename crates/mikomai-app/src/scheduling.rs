@@ -69,7 +69,7 @@ impl Drop for InferenceLease {
         if let Some(job) = self.2.take() {
             job.abort();
         }
-        self.0.state.lock().unwrap().active = false;
+        crate::sync::lock_recover(&self.0.state).active = false;
         self.0.changed.notify_waiters();
     }
 }
@@ -81,10 +81,7 @@ struct WaitingInference {
 impl Drop for WaitingInference {
     fn drop(&mut self) {
         if !self.claimed {
-            self.queue
-                .state
-                .lock()
-                .unwrap()
+            crate::sync::lock_recover(&self.queue.state)
                 .queued
                 .retain(|q| q.0 != self.id);
             self.queue.changed.notify_waiters();
@@ -98,7 +95,7 @@ impl InferenceQueue {
         cancel: &mut watch::Receiver<bool>,
     ) -> Result<InferenceLease, String> {
         let id = {
-            let mut s = self.state.lock().unwrap();
+            let mut s = crate::sync::lock_or_err(&self.state, "inference queue")?;
             s.next += 1;
             let id = s.next;
             s.queued.push((id, priority));
@@ -117,7 +114,7 @@ impl InferenceQueue {
                 return Err("cancelled".into());
             }
             {
-                let mut s = self.state.lock().unwrap();
+                let mut s = crate::sync::lock_or_err(&self.state, "inference queue")?;
                 let best = s
                     .queued
                     .iter()
@@ -250,7 +247,7 @@ pub fn inference_lease(priority: Priority) -> Result<InferenceLease, String> {
             .runtime()?
             .spawn(context.scope(async move {
                 if cancel.changed().await.is_ok() && *cancel.borrow() {
-                    let state = observed.state.lock().unwrap();
+                    let state = crate::sync::lock_recover(&observed.state);
                     if state.active && state.active_id == active_id {
                         crate::llm_runtime::cancel();
                     }
@@ -402,5 +399,37 @@ mod tests {
                 std::fs::remove_dir_all(root).unwrap();
             })
             .await
+    }
+    #[tokio::test]
+    async fn inference_queue_handles_poisoned_mutex() {
+        let queue = Arc::new(InferenceQueue::default());
+        {
+            let poisoned = queue.clone();
+            let _ = std::thread::spawn(move || {
+                let _guard = poisoned.state.lock().unwrap();
+                panic!("poison inference queue");
+            })
+            .join();
+        }
+        assert!(queue.state.is_poisoned());
+
+        let (_keep, mut cancel) = watch::channel(false);
+        let err = queue
+            .acquire(Priority::Planner, &mut cancel)
+            .await
+            .err()
+            .expect("poisoned queue must return Err");
+        assert!(err.contains("unavailable"));
+
+        // Dropping InferenceLease and WaitingInference must not panic/abort on poison.
+        let lease = InferenceLease(queue.clone(), 42, None);
+        drop(lease);
+        let waiting = WaitingInference {
+            queue: queue.clone(),
+            id: 99,
+            claimed: false,
+        };
+        drop(waiting);
+        assert!(!crate::sync::lock_recover(&queue.state).active);
     }
 }

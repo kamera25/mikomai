@@ -35,7 +35,7 @@ UI 以外のロジックはすべて Rust で共有し、UniFFI 経由でネイ�
 flowchart TD
   subgraph UI ["フロントエンド"]
     SwiftUI["macOS アプリ (SwiftUI)"]
-    WinUI["Windows アプリ (WinUI 3 予定)"]
+    WinUI["Windows アプリ (WinUI 3)"]
     CLI["mikomai-cli"]
   end
 
@@ -110,11 +110,14 @@ flowchart TD
 
 | ディレクトリ | 役割 | README |
 | --- | --- | --- |
-| [`mikomai-core/`](file:///Users/kamera25/mikomai/mikomai-core) | OS・UI・I/O に依存しない純粋なドメイン層 | [詳細](file:///Users/kamera25/mikomai/mikomai-core/README.md) |
-| [`crates/`](file:///Users/kamera25/mikomai/crates) | アプリケーション、アダプター、UniFFI、CLI、LLM 実装 | [詳細](file:///Users/kamera25/mikomai/crates/README.md) |
-| [`mikomai-desktop-mac/`](file:///Users/kamera25/mikomai/mikomai-desktop-mac) | macOS 向け SwiftUI デスクトップアプリケーション | [詳細](file:///Users/kamera25/mikomai/mikomai-desktop-mac/README.md) |
-| [`mikomai-core/assets/`](file:///Users/kamera25/mikomai/mikomai-core/assets) | Netmiko ワーカー、設定変換、nwdiag 描画等の Python アセット | [詳細](file:///Users/kamera25/mikomai/mikomai-core/assets/README.md) |
-| [`nw-docs/`](file:///Users/kamera25/mikomai/nw-docs) | ネットワーク機器の技術資料（Markdown / テキスト） | - |
+| [`mikomai-core/`](mikomai-core/) | OS・UI・I/O に依存しない純粋なドメイン層 | [詳細](mikomai-core/README.md) |
+| [`crates/`](crates/) | アプリケーション、アダプター、UniFFI、CLI、LLM 実装 | [詳細](crates/README.md) |
+| [`mikomai-desktop-mac/`](mikomai-desktop-mac/) | macOS 向け SwiftUI デスクトップアプリケーション | [詳細](mikomai-desktop-mac/README.md) |
+| [`mikomai-desktop-win/`](mikomai-desktop-win/) | Windows 向け WinUI 3 デスクトップアプリケーション | [詳細](mikomai-desktop-win/README.md) |
+| [`workers/device-worker/`](workers/device-worker/) | SSH / Telnet / Serial・設定変換・nwdiag 描画の Python ワーカー | - |
+| [`contracts/`](contracts/) | Rust / Swift / C# 間の UniFFI 契約テストと生成 C# バインディング | - |
+| [`mikomai-core/assets/`](mikomai-core/assets/) | 設定変換・nwdiag 描画等の Python アセット・テンプレート・フォント | [詳細](mikomai-core/assets/README.md) |
+| [`nw-docs/`](nw-docs/) | ネットワーク機器の技術資料（Markdown / テキスト） | - |
 
 ---
 
@@ -132,7 +135,7 @@ flowchart TD
 | **UniFFI** (`uniffi` / `uniffi-bindgen-cs`) | `0.32.2` / `v0.12.1+v0.32.2` | C# バインディング対応の最新安定版 |
 | **FastEmbed** (`fastembed`) | `8.0.0` | ベクトル RAG（Multilingual E5-Large） |
 | **llama.cpp** (`llama-cpp-2` / `llama-cpp-sys-2`) | `0.1.161` | ローカル GGUF 推論（`mtmd` 有効） |
-| **Keyring** (`keyring`) | `4.2.0` | macOS Keychain（`apple-native-keyring-store`） |
+| **Keyring** (`keyring`) | `4.2.0` | macOS Keychain（`apple-native-keyring-store`）/ Windows Credential Manager |
 | **Netmiko / PyInstaller / fonttools** | `4.8.0` / `6.22.3` / `4.69.1` | `workers/device-worker/requirements-build.txt` |
 | **swift-testing** | `6.2.x` | macOS 26.5 CLT 互換維持のため固定 |
 

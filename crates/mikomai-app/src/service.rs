@@ -249,10 +249,12 @@ impl Drop for MikomaiService {
         let store_lease = graph.as_ref().and_then(|graph| graph.shutdown_lease());
         drop(graph);
         if let Some(Ok(runtime)) = self.runtime.take() {
-            // A service can disappear on its own runtime worker. Drain on a
-            // separate thread so SurrealDB can close channels, cancel its tasks,
-            // and release RocksDB locks before the runtime is shut down.
-            std::thread::spawn(move || {
+            // A service can disappear on its own runtime worker, where blocking or
+            // dropping a Tokio runtime panics/deadlocks. On a synchronous thread
+            // (e.g. CLI exit), join the shutdown thread so SurrealDB/RocksDB finish
+            // closing before C++ static destructors run at process exit.
+            let in_tokio_runtime = tokio::runtime::Handle::try_current().is_ok();
+            let shutdown = std::thread::spawn(move || {
                 let deadline = std::time::Instant::now() + std::time::Duration::from_secs(65);
                 while runtime.metrics().num_alive_tasks() > 0
                     && std::time::Instant::now() < deadline
@@ -262,6 +264,9 @@ impl Drop for MikomaiService {
                 runtime.shutdown_timeout(std::time::Duration::from_secs(1));
                 drop(store_lease);
             });
+            if !in_tokio_runtime {
+                let _ = shutdown.join();
+            }
         }
     }
 }

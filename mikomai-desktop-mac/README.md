@@ -1,6 +1,6 @@
 # Mikomai for macOS (デスクトップアプリ)
 
-macOS 向けのネイティブ SwiftUI デスクトップアプリケーションです。共有 Rust ロジックを UniFFI（[`crates/mikomai-bindings`](file:///Users/kamera25/mikomai/crates/mikomai-bindings)）経由で呼び出し、ローカル LLM による対話、技術ドキュメントのナレッジ検索（RAG）、自律的なネットワーク機器調査および安全な設定変更支援を提供します。
+macOS 向けのネイティブ SwiftUI デスクトップアプリケーションです。共有 Rust ロジックを UniFFI（[`crates/mikomai-bindings`](../crates/mikomai-bindings)）経由で呼び出し、ローカル LLM による対話、技術ドキュメントのナレッジ検索（RAG）、自律的なネットワーク機器調査および安全な設定変更支援を提供します。
 
 ---
 

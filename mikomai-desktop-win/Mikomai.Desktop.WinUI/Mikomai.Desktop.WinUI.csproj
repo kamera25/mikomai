@@ -38,7 +38,12 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>
-  <ItemGroup Condition="Exists('..\..\target\debug\mikomai-device-worker-windows-x64.exe')">
+  <ItemGroup Condition="Exists('..\..\target\release\mikomai-device-worker-windows-x64.exe')">
+    <Content Include="..\..\target\release\mikomai-device-worker-windows-x64.exe" Link="mikomai-device-worker-windows-x64.exe">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+  <ItemGroup Condition="!Exists('..\..\target\release\mikomai-device-worker-windows-x64.exe') and Exists('..\..\target\debug\mikomai-device-worker-windows-x64.exe')">
     <Content Include="..\..\target\debug\mikomai-device-worker-windows-x64.exe" Link="mikomai-device-worker-windows-x64.exe">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>

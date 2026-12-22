@@ -1,296 +1,198 @@
-# 旧Tauri実装のリファクタリング計画（履歴）
+# Mikomai リファクタリング計画書
 
-> この文書は廃止したTauri/React版の調査記録と過去の計画です。現在の実装手順として使わないでください。現行構成はリポジトリのREADMEを参照してください。
+- **作成日**: 2026-12-21
+- **基準コミット**: `adc631b`（作業ツリークリーン）
+- **対象範囲**: `mikomai-core`, `crates/*`, `mikomai-desktop-mac`, `mikomai-desktop-win`, `workers/device-worker`, `scripts/`, `doc/`, `.github/workflows/`
+- **前提**: 旧 Tauri/React 版の計画書は [archive/refactoring-plan-tauri.md](archive/refactoring-plan-tauri.md) へ退避済みであり、本計画は現行の **Rust 共有コア + UniFFI + ネイティブ UI（macOS SwiftUI / Windows WinUI 3）+ Python Worker** 構成を対象とする。
 
-# Mikomai プロジェクト棚卸し・リファクタリング計画書
+---
 
-- 作成日: 2026-09-06（JST）
-- 調査対象: ローカル作業ツリー、基準コミット `034355d`
-- 更新日: 2026-09-06（JST）。再設計検討時の基準コミット: `127e709`
-- 状態: 初期調査に、一から構築する場合の設計案を追加。第12章を今後の設計判断の基準とし、着手前に残作業と見積もりを再確認する。
-- 今回の成果物: 本計画書のみ。アプリケーションコード・設定・依存関係の変更は行っていない。
+## 1. 目的・基本方針・守るべき不変条件
 
-## 1. 目的と基本方針
+### 目的
+機能追加（スケジュールタスク、Nev、Windows 版初期実装など）が急速に進んだ結果として蓄積した **レイヤー飛び越し、レガシー C-ABI ループバック、文字列エラー、肥大化ファイル、OS 間の仕様乖離、CI の検証漏れ** を段階的に解消し、安全かつ変更しやすい構造へ整える。
 
-ネットワーク診断、技術文書検索、機器設定支援という現在の機能を保ちながら、変更箇所を特定しやすく、回帰を検出しやすい構造に整える。まず検証環境と運用上の境界を整え、その後に責務の大きいモジュールを段階的に分割する。
+### 基本方針
+1. **検証基盤と安全性の底上げを先行させる**: 構造分割の前に、本番 `unwrap()` の除去・CI のテスト盲点解消・並列テスト阻害要因の排除を行う。
+2. **境界（Rust 内部・CLI・UniFFI）を純化してから分割する**: レガシー互換経路や文字列プロトコルを撤去してから巨大ファイルを分割し、二重作業を避ける。
+3. **UI 層のロジック重複を Rust 側へ寄せる**: macOS / Windows で重複・乖離しているポリシー（パス解決、ホスト補完、履歴切り詰め、送信前処理等）は可能な限り `mikomai-core` / `mikomai-app` へ集約する。
+4. **小さな PR 単位で進める**: 全面書き換えは行わず、各ステップ完了ごとに既存テストと必須 CLI 検証を通す。
 
-既に `harness` の状態機械、Planner・ToolExecutor・Reporter のポート、承認付き Operation Plan、履歴専用ストア、フェイクを利用するシナリオテストがある。これらを移行の土台として維持する。全面書き換え、別フレームワークへの移行、DB製品の変更、依存関係の一括更新は本計画の初期対象にしない。
+### 変更をまたいで維持する不変条件
+- 設定変更・ファイル転送は必ず SHA-256 ハッシュ付きの承認済み `OperationPlan` を経由し、未承認・内容不一致・期限切れで外部変更を起こさない。
+- 認証情報（パスワード・Enable パスワード等）は OS Keychain / Credential Manager に保持し、LLM プロンプトやログへ露出させない。
+- 既存 SurrealDB 保存データ・履歴・タスク状態の後方互換を維持する。
+- UI の履歴・リスト選択行は全幅・上下余白込み・最低行高 36pt のクリック領域を維持する（既存 `HistorySelectionRow` を再利用）。
 
-優先順序は以下とする。
+---
 
-1. CI・E2E・開発環境の不一致を解消し、改修前の基準を固定する。
-2. エージェントの途中終了・再開と外部プロセスの実行条件を明確にする。
-3. UI、設定支援、履歴、保存処理を責務ごとに分割する。
-4. GUIとCLIの共通処理を整理し、型・エラー・評価手順を統一する。
-5. 配布物、依存関係、ナレッジ、設計文書を継続管理できる状態にする。
+## 2. 現行コードベース棚卸しサマリ
 
-## 2. 調査範囲と確度
+### 規模（基準: `adc631b`）
+| 領域 | ファイル数 | 物理行数 | 主なホットスポット |
+| --- | ---: | ---: | --- |
+| Rust (`mikomai-core`, `crates/*`) | 129 | 44,032 | `mikomai-bindings/src/lib.rs` (2,060), `mikomai-app/src/tests.rs` (2,128), `mikomai-core/src/watch.rs` (1,690), `portable_graph.rs` (1,650), `api.rs` (1,529), `mikomai-llm-llamacpp/src/lib.rs` (1,511) |
+| Swift (`mikomai-desktop-mac`) | 118 | 23,617 | 手書き約 13,923 行（生成 `MikomaiBindings.swift` 9,694 行除く）。`DesktopWindow.swift` (1,134), `SettingsWorkspace.swift` (727), `DesktopModel.swift` (542) |
+| C# / XAML (`mikomai-desktop-win`) | 20+ | 4,557 | `MainViewModel.cs` (852), `UniFfiMikomaiClient.cs` (609), `DesktopModels.cs` (360) |
+| Python (`workers/`, `scripts/`) | 6+ | 569 | `worker.py` (236), `rag_eval.py` (54), `llm_eval.py` (43) + 未使用 15 MB バイナリ残存 |
 
-ソース構成、主要な呼び出し経路、Tauri設定、依存関係の宣言、CI、テスト、既存設計文書、Git追跡対象を確認した。型チェック・フロントエンド単体テスト・lintを実行した。
+### 現状の構造課題（依存・境界の歪み）
+```mermaid
+flowchart TD
+  CLI["mikomai-cli"] -->|迂回・直結| Adapters["mikomai-adapters"]
+  CLI -->|直結| Core["mikomai-core"]
+  CLI -->|logging 1行のみ| Llama["mikomai-llm-llamacpp"]
+  CLI --> App["mikomai-app"]
 
-本書の「確認済み」はコード・設定または実行結果から直接確認できた内容を指す。「リスク」「要確認」は、その事実から考えられる影響や未検証の動作を指す。静的調査だけで不具合の発生や不要コードであることを断定しない。
+  SwiftUI["macOS SwiftUI<br/>(DesktopWindow 1,134行 / global desktopService)"] --> UniFFI["mikomai-bindings<br/>(lib.rs 2,060行 / テスト0件)"]
+  WinUI["Windows WinUI 3<br/>(MainViewModel 852行 / 機能ギャップあり)"] --> UniFFI
+  UniFFI --> App
 
-Rustテスト、ブラウザE2E、製品ビルド、実機接続、LLM推論、RAG評価、配布済みアプリでの動作、脆弱性情報との照合は今回未実施。既存の `coverage/` は今回の測定結果ではないため、カバレッジの根拠にしない。
-
-## 3. プロジェクト棚卸し
-
-### 3.1 技術構成と規模
-
-| 領域 | 現状 | 主な役割 |
-| --- | --- | --- |
-| フロントエンド | React 19、TypeScript、Vite、Tauri API | チャット、タイムライン、接続設定、差分・承認、監査、定期実行 |
-| バックエンド | Rust 2021、Tauri 2、Tokio | コマンド受付、推論、機器操作、状態管理、保存 |
-| 推論 | llama-cpp-2、fastembed | ローカルLLM、埋め込み、Worker、Planner |
-| 保存 | SurrealDB 3.1.0固定、RocksDB機能、JSONファイル | ネットワーク情報、履歴、RAG、イベントログ、操作計画等 |
-| Python補助処理 | Netmiko関連、設定変換、nwdiag等 | 機器接続、設定支援、図生成 |
-| 品質確認 | Vitest、Testing Library、Playwright、Rustテスト、評価スクリプト | UI・コア・検索品質の確認 |
-
-依存バージョンはリポジトリの宣言を根拠とする。最新版・推奨版の調査ではない。
-
-| 集計対象 | ファイル数 | 行数 |
-| --- | ---: | ---: |
-| `src/` 内の `.ts`・`.tsx` | 76 | 12,770 |
-| `mikomai-desktop/src-tauri/src/` 内の `.rs` | 143 | 29,810 |
-| `mikomai-desktop/src-tauri/python/` 内の `.py` | 5 | 770 |
-| `nw-docs/` 内の `.md` | 40 | 979 |
-
-行数は調査時点の物理行数で、コメント・空行・同居するテストを含む。CSS、JSON、YAML、バイナリ、Rustの別ディレクトリの結合テスト、評価スクリプトは上表のコード集計に含めていない。行数だけで分割の必要性を判断しない。
-
-### 3.2 領域別の管理対象
-
-| 管理対象 | 主な場所 | 維持・整理の方針 |
-| --- | --- | --- |
-| UI・状態管理 | `src/components/`、`src/contexts/`、`src/hooks/` | 画面、通信、状態遷移、描画演出を分ける |
-| UIとRustの通信契約 | `src/types/index.ts`、`mikomai-desktop/src-tauri/src/mcp/protocol.rs`、`mikomai-desktop/src-tauri/src/lib.rs` | コマンド名・引数・イベント・エラーを一覧化する |
-| エージェント | `mikomai-desktop/src-tauri/src/harness/`、`planner/`、`state/` | 既存ポートと状態機械を活用し、保存と承認の境界を整える |
-| 機器操作・承認 | `operations.rs`、`validator/`、`mcp/executor/`、`mcp/fetch/` | 読み取りと変更操作の区別、承認内容との一致を維持する |
-| 推論・RAG | `llm/`、`mcp/rag/` | モデル寿命、キャンセル、検索・引用の検証を分離する |
-| 履歴・ネットワーク保存 | `history.rs`、`history_store.rs`、`graph.rs` | 保存先を変える前に責任範囲と互換性を明確化する |
-| 外部プロセス・配布物 | `mikomai-desktop/src-tauri/python/`、各 `binaries/`、`workers/device-worker/worker.spec`、`scripts/build-device-worker.sh` | 再生成手順、配置、対象OS・CPUを明示する |
-| ナレッジ・評価 | `nw-docs/`、`eval/`、`scripts/*_eval.py` | 失敗事例を追加し、検索と回答の評価を区別する |
-| 運用手順 | `README.md`、`doc/`、`clean.sh`、`ingest.sh` | 実装・配布・復旧手順と同期する |
-
-### 3.3 現在の主要な処理経路
-
-```text
-React画面 / Context / Hook
-  -> Tauri invoke / イベント購読
-  -> MCPリクエスト受付
-  -> Dispatcher
-       -> Worker（説明、検索、生成等）
-       -> AgentLoop（複数段階の観測・判断）
-            -> PlannerPort
-            -> スキーマ・ポリシー検証
-            -> ToolExecutorPort -> MCP -> 機器 / Python / RAG
-            -> NetworkState / EventLog
-            -> ReporterPort -> UIイベント
-
-変更操作: Operation Plan作成 -> 内容に紐づく承認 -> 実行
-CLI chat: Tauriアプリ・非表示ウィンドウを起動 -> 共通チャット処理
+  App -->|"CString / extern C / 文字列マーカー<br/>(レガシー C-ABI ループバック)"| App
+  App -->|具象型を直接保持| Adapters
+  Adapters --> Llama
 ```
 
-これは責務の概略であり、すべての実行経路を網羅するコールグラフではない。特にBuilderへの委譲と承認後の実行は、改修前に経路ごとの検証が必要。
+---
 
-## 4. 初期調査で実行した検証
+## 3. 優先課題カタログ
 
-実行環境はmacOS、Node.js `v24.3.0`。下表は本調査時の結果である。
-
-| 検証 | 結果 | 所見 |
-| --- | --- | --- |
-| `npm run check` | 型エラーの出力なし | 現状の型チェック基準として利用する |
-| `npm test -- --reporter=dot` | 24ファイル、98テスト成功、終了コード0 | SettingsPanel、ConnectionSettingsPanel、useHostSuggestionsのテスト等で `act(...)` 警告が出る |
-| `npm run lint` | エラー0、警告5、終了コード0 | Hook依存関係・cleanup時のref参照・React Hook Form互換性に関する警告 |
-| Rust / E2E / CLI chat / RAG評価 | 未実施 | 成功済みとして扱わず、フェーズ0以降で検証する |
-
-lint警告の対象は `AppLayout.tsx`、`ConfigDiffPanel.tsx`、`ConnectionForm.tsx`、`useMcpListeners.ts`（2件）。警告の抑制だけで完了にせず、購読解除や再描画、フォーム監視の意図を確認する。
-
-今回は計画書のみの追加であり、コード・設定変更時に定められているCLI chat検証は実行していない。実装時には [AGENTS.md](../AGENTS.md) と [検証手順](../.agents/skills.md) に従う。
-
-## 5. 初期調査の確認事項と優先課題
-
-以下の表は初期調査の記録であり、現在の未対応一覧ではない。R01はCIのNode 24、R02はE2Eの1420番設定、R09はCIへのlint追加を今回確認した。R03は実行途中の保存と一時ファイルからのrenameが追加されている。R05のPython呼出は現在 `mcp/config_python.rs` に分離されているが、作業ディレクトリ依存と同期終了待機は残る。今回テストは再実行していないため、設定・実装の存在と動作保証を区別する。
-
-優先度P1は「構造変更に先行、または同時に対応」、P2は「基準確立後の段階的改善」、P3は「測定・参照確認後に判断」を意味する。緊急障害の発生を示すものではない。
-
-| ID | 優先度 | 確認済みの事実・根拠 | 影響・対応方針 |
+### P0: 安全性・クラッシュ防止・CI 検証ギャップ（最優先）
+| ID | 領域 | 確認済みの事実・根拠 | 対応方針 |
 | --- | --- | --- | --- |
-| R01 | P1 | `package.json` はNode `>=24.0.0`、`.github/workflows/quality.yml` はNode 22 | ローカルとCIの前提が一致しない。Nodeの基準を揃え、クリーンインストールで確認する。CI失敗そのものは今回未確認 |
-| R02 | P1 | Vite/Tauriは1420番、`e2e/playwright.config.ts` の接続先・待機先は5173番 | E2Eが対象サーバーを正しく待機できないリスク。ポートを統一し、Tauri APIのモックも実際の購読・invoke方式と照合する |
-| R03 | P1 | `AgentLoop` は終了イベントの追加後にログを保存。`EventLog::save_to_path` はJSON全体を直接書き込む | 途中終了や書込中断からの復元が弱い可能性。実行前後の永続化地点、原子的保存、保存失敗の扱いを設計する。クラッシュ時の再現試験は未実施 |
-| R04 | P1 | `ActionResult` は成否とObservation等を持つが、専用の冪等性キー・タイムアウト区分・試行回数を持たない | 再開時の重複操作防止と失敗分類を明文化する。既存Operation Planの実行状態を活用し、変更操作を安易に自動再試行しない |
-| R05 | P1 | `mcp/config_helper.rs::run_config_helper` は作業ディレクトリから `venv/bin/python` とソース内の `.py` を探し、同期的に終了待機する | 配布アプリ・Windows・別作業ディレクトリでの可搬性が要検証。パス解決、依存配布、時間制限、異常終了処理を共通化する |
-| R06 | P2 | `history_store.rs::initialize` はDBレスポンスの `check()` 結果を破棄する | クエリ内のエラーを呼び出し側へ返せない経路がある。初期化失敗時の伝播を実装・試験する |
-| R07 | P2 | UIの5件のlint警告と、成功テスト内の `act(...)` 警告を実測 | UI分割前に非同期処理の完了待ち、購読解除、依存関係を整理する |
-| R08 | P2 | `mikomai-desktop/src-tauri/src/cli.rs::run_chat` は `build_app()` と非表示ウィンドウに依存。ポートの本番アダプターもAppHandle・Windowを持つ | CLIは現時点では完全なヘッドレス構成ではない。共通サービスとUIアダプターを段階的に分離する |
-| R09 | P2 | CIはフロント型チェック・単体テストとRust `--lib` テストを実行。lint・E2E・製品ビルド・評価は含まれない | 軽量CIと環境依存の検証を分けて追加する。`mikomai-desktop/src-tauri/tests/integration_tests.rs` の暗号roundtripという名前のテストは文字列の等値確認のみで、暗号処理を検証していない |
-| R10 | P2 | GitがPythonの `__pycache__/*.pyc` を追跡。複数の `binaries/` に配布物がある。Python依存マニフェストはGit追跡対象から見つからない | キャッシュを追跡対象外にし、バイナリの参照先・生成方法・必要な配置を確定する。重複配置だけを理由に削除しない |
-| R11 | P2 | `doc/agent-architecture.md` は監査・再開UIを次段階と記載するが、`TaskAuditPanel` と `AppLayout` の再開呼び出しが存在する | 実装済み・未検証・未実装を分けて文書を更新する。UIがあることとクラッシュ復旧の保証は区別する |
-| R12 | P2 | RAG評価ケースは5件、LLM評価ケースは3件 | 現在の評価資産を残し、メーカー・機種・無回答・曖昧な依頼・引用の整合性を追加する。件数のみで品質を評価しない |
-| R13 | P2 | `scripts/rag_eval.py` の `search` は `limit` を受け取るがCLIへ渡さず、結果もk件に絞らない。`recall_at_k` は無回答ケースも含むケース合格率として算出される | 指標名と測定内容を一致させる。検索上位k件の評価、ケース合格率、無回答の正否を別々に集計し、修正前後の数値を直接比較しない |
+| **P0-1** | Rust 安全性 | 本番経路に panic しうる `unwrap()` が残存（[callback_transport.rs](../crates/mikomai-app/src/callback_transport.rs#L57-L60) の `CString::new().unwrap()`、[native_execution.rs](../crates/mikomai-app/src/native_execution.rs#L746-L850) の DB フィールド `unwrap()`、[agent_chat.rs](../crates/mikomai-app/src/agent_chat.rs#L146)、[planner.rs](../mikomai-core/src/planner.rs#L55)、[device_worker.rs](../crates/mikomai-adapters/src/device_worker.rs#L76)、[main.rs](../crates/mikomai-cli/src/main.rs#L344-L345)）。 | 本番コードの `unwrap()` を型付きエラー返却または安全なフォールバックへ置換。 |
+| **P0-2** | Rust ロック | `Mutex::lock()` の poison 扱いが `.unwrap()`（[api.rs](../crates/mikomai-app/src/api.rs#L269)、[scheduling.rs](../crates/mikomai-app/src/scheduling.rs#L72)）、`map_err`、`into_inner`、`if let Ok` 黙殺の 4 通りに分裂。 | ロック取得ヘルパーで方針を統一（状態整合が必要な箇所はエラー返却、クリーンアップ・`Drop`・permit 解放等は回復方針を明文化）。 |
+| **P0-3** | CI 盲点 | [quality.yml](../.github/workflows/quality.yml#L13-L33) の `native-contracts` は `TaskContractTests` のみ実行し、`MikomaiDesktopCoreTests` の残り約 30 テストファイルや macOS アプリビルドを実行していない。また `rust` ジョブに `clippy` / `fmt --check` がない。 | CI で `MikomaiDesktopCoreTests` 全件実行、macOS ビルド、`cargo clippy` を有効化。なお `rustfmt.toml` は nightly 限定オプション（`unstable_features = true`, `brace_style = "AlwaysNextLine"`）を使用しており stable 1.100.1 では差分が発生するため、`cargo fmt --check` の CI ゲート化は `rustfmt.toml` 整理と合わせた別 PR で行う。 |
+| **P0-4** | Windows ビルド | [quality.yml](../.github/workflows/quality.yml#L56-L77) と [Mikomai.Desktop.WinUI.csproj](../mikomai-desktop-win/Mikomai.Desktop.WinUI/Mikomai.Desktop.WinUI.csproj#L31-L45) で、WinUI Release ビルド時に `target\debug` の DLL / `mikomai-device-worker-windows-x64.exe` を取り込む構成になっている。 | Release ビルド時は Rust bindings・device-worker ともに release 成果物を参照するよう統一。 |
 
-R02について、E2Eの模擬イベントは `event: "McpInitialStarted"`・`task_id` 等を使う一方、Rustの `ChatEvent` は `type` をタグとし、イベント名・payloadはcamelCaseでシリアライズされる。この契約差も修正対象とする。ブラウザでの失敗箇所は未実行のため未確定。
+### P1: アーキテクチャ境界の純化・型安全性向上
+| ID | 領域 | 確認済みの事実・根拠 | 対応方針 |
+| --- | --- | --- | --- |
+| **P1-1** | Rust 内部 ABI | UniFFI が唯一の公開 ABI なのに、[owned_bridge.rs](../crates/mikomai-app/src/owned_bridge.rs#L3-L54) → [callback_transport.rs](../crates/mikomai-app/src/callback_transport.rs#L6-L87) → [native_execution.rs](../crates/mikomai-app/src/native_execution.rs#L960-L999) で純 Rust 内部が `CString` / `extern "C" fn` / 固定バッファ / `unsafe` を経由。さらに `__MIKOMAI_DEBUG__` 等の文字列プレフィックスを [event_payload.rs](../crates/mikomai-app/src/event_payload.rs#L164-L260) で再パースしている。 | 純 Rust のトレイト・型付きチャネル（`TaskEventPayload` 直送）へ置換し、`callback_transport.rs`・`extern "C"` コールバック・`__MIKOMAI_*` 文字列マーカー・`TaskContext` タスクローカル互換層を撤去。 |
+| **P1-2** | エラー型統一 | [error.rs](../crates/mikomai-app/src/error.rs#L52) に `AppError` があるが、内部の 100 以上の関数（`portable_graph.rs`, `native_execution.rs`, `transfer.rs`, `mikomai-llm-llamacpp` 等）が `Result<T, String>` のまま。 | クレート境界・主要サービスを `AppError` / ドメインエラー型へ統一し、`From<AppError> for String` 依存を段階的に廃止。 |
+| **P1-3** | CLI 層整理 | [mikomai-cli/src/main.rs](../crates/mikomai-cli/src/main.rs#L278-L438) が `mikomai-app` を迂回してチャットルーティング・DB パス解決・`execute_tool` を独自実装し、`mikomai-llm-llamacpp` にも 1 行（[logging.rs](../crates/mikomai-cli/src/logging.rs#L1)）だけのため直依存。5〜10ms スリープのポーリング待機も 3 箇所重複。 | ルーティング・DB パス解決を `mikomai-app` へ一本化し、CLI は `Engine` + `EventListener` 購読のみに簡素化。`mikomai-llm-llamacpp` への直依存を除去。 |
+| **P1-4** | JSON 文字列撤去 & テスト追加 | [watch_contract.rs](../crates/mikomai-bindings/src/watch_contract.rs#L233) の `params_json` がパース失敗を `.ok()` で黙殺。また `mikomai-bindings` のユニットテストが **0 件**。 | 厳密なエラー返却（または型付きレコード化）へ変更し、`mikomai-bindings` に全型ラウンドトリップ・エラーコード変換テストを追加。 |
+| **P1-5** | テスト分離 | [mikomai-app/src/tests.rs](../crates/mikomai-app/src/tests.rs#L7) が `TEST_ENV_LOCK` と `std::env::set_var`（47 箇所）に依存し、CI でも `--test-threads=1` を強制されている。 | `MikomaiService` / 設定・パス解決を DI 可能にし、環境変数ミューテーションを廃止して標準並列テスト化。 |
+| **P1-6** | デッドコード | `mikomai-core/src/schema/ast_validator.rs`（335 行、`#![allow(dead_code)]`）がワークスペース内から一切参照されていない。 | 削除し、`serde_yaml` を `[dev-dependencies]` へ移動。 |
 
-### 5.1 責務が集中している分割候補
+### P2: 肥大化モジュールの責務分割・OS 間パリティ解消
+| ID | 領域 | 確認済みの事実・根拠 | 対応方針 |
+| --- | --- | --- | --- |
+| **P2-1** | Rust FFI 分割 | [mikomai-bindings/src/lib.rs](../crates/mikomai-bindings/src/lib.rs) が 2,060 行の単一ファイルに全ドメイン型・変換・サービスを混載。 | `watch_contract.rs` に倣い `error.rs`, `chat.rs`, `sessions.rs`, `connections.rs`, `settings.rs`, `events.rs`, `queries.rs`, `service.rs` へ分割。 |
+| **P2-2** | Rust 巨大ファイル分割 | 1,000 行超の責務混在ファイルが 9 本存在（`watch.rs` 1,690, `portable_graph.rs` 1,650, `api.rs` 1,529, `mikomai-llm-llamacpp/src/lib.rs` 1,511, `network/arp.rs` 1,271, `transfer.rs` 1,234, `agent.rs` 1,222, `native_execution.rs` 1,133, `mikomai-app/src/watch.rs` 1,065）。`portable_graph.rs` はテスト領域内に本番関数が混在。`mikomai-app/src/tests.rs` も 2,128 行。 | 各ファイルを責務ごとのサブモジュール（ディレクトリモジュール）へ分割し、`tests.rs` をドメイン別の `tests/*.rs` へ分離。 |
+| **P2-3** | macOS SwiftUI 分割 & DI 化 | [DesktopWindow.swift](../mikomai-desktop-mac/Sources/MikomaiDesktopMac/DesktopWindow.swift) (1,134行・`@State` 20+)、[SettingsWorkspace.swift](../mikomai-desktop-mac/Sources/MikomaiDesktopMac/SettingsWorkspace.swift) (727行・`NSOpenPanel` 直生成)、[DesktopModel.swift](../mikomai-desktop-mac/Sources/MikomaiDesktopMac/DesktopModel.swift) (542行・`@Published` 40+・`didSet` 暗黙永続化)、[DesktopModel+Chat.swift](../mikomai-desktop-mac/Sources/MikomaiDesktopMac/DesktopModel+Chat.swift#L36-L332) (`submit` 297行)。また [DesktopService.swift](../mikomai-desktop-mac/Sources/MikomaiBindings/DesktopService.swift#L2) のグローバル `desktopService` を View から直接呼出。 | View をペイン単位へ分割、`FilePanelPresenter` を統一利用。`DesktopModel` を機能別 Store（Chat / Sessions / Connections / Settings / Tasks）へ分離し、`didSet` 暗黙保存を明示コマンド化。プロトコル経由の DI に移行し View からの直接 FFI 呼出を廃止。 |
+| **P2-4** | Windows WinUI 3 分割 & パリティ | [MainViewModel.cs](../mikomai-desktop-win/Mikomai.Desktop.Core/ViewModels/MainViewModel.cs) (852行・`ObservableCollection` 17個) が God ViewModel 化。macOS 版と比べ `ResolveDispatchMode` への `Host` 欠落（[L280](../mikomai-desktop-win/Mikomai.Desktop.Core/ViewModels/MainViewModel.cs#L280)）、`HistoryLimit` 未適用（[L257](../mikomai-desktop-win/Mikomai.Desktop.Core/ViewModels/MainViewModel.cs#L257)）、タイトル切り詰め長差異（28 vs 36）、ホスト補完・送信キュー・自動モデルロード・接続テスト等のギャップが存在。 | `MainViewModel` をドメイン別 ViewModel に分割。まず既存の挙動バグ（`Host` 欠落・`HistoryLimit` 未適用）を修正し、共通化できるポリシー（パス解決・ホスト補完・履歴整形）を Rust 側へ昇格。 |
 
-既存計画では以下を全て対応済みとしている。今回も分割先の存在を確認したが、行数は初期調査時の値であり、責務の依存方向まで解消されたことを意味しない。残る設計課題は第12章に記載する。
+### P3: テスト基盤・Python 資産・評価・ドキュメント整備
+| ID | 領域 | 確認済みの事実・根拠 | 対応方針 |
+| --- | --- | --- | --- |
+| **P3-1** | macOS テスト統合 | `Tests/` 配下に 13 ディレクトリあるが `Package.swift` 登録は 1 つだけ。9 本の `test-*.sh` が `sed` 連結・ハードコード SDK パス（`MacOSX26.5.sdk`）・不整合 modulemap で脆弱に動作し、4 ディレクトリが孤立。 | 可能なチェック群を `Package.swift` の SwiftPM テストターゲットへ統合し、ハードコードされた SDK/出力パスを動的解決する共通ランナー 1 本へ集約。 |
+| **P3-2** | Python 資産 & バイナリ | 未使用の 15 MB バイナリ `mikomai-core/assets/bin/netmiko_wrapper-macos-arm64` が Git 追跡中。[worker.spec](../workers/device-worker/worker.spec#L10-L11) と [fake_devices.py](../workers/device-worker/tests/fake_devices.py#L101) が macOS arm64 決め打ち。[worker.py](../workers/device-worker/worker.py#L61-L218) の暗黙副作用 import と例外握りつぶし。 | 未使用バイナリを Git から削除。`worker.spec` / `fake_devices.py` をプラットフォーム自動判定化。`nwdiag_wrapper` のパッチ適用を明示関数化し、構造化エラー情報を返すよう改善。 |
+| **P3-3** | 評価スクリプト | [rag_eval.py](../scripts/rag_eval.py#L13-L19) が `--limit` を無視し、日本語出力文字列を正規表現パースしている。[llm_eval.py](../scripts/llm_eval.py) が現行 `mikomai-cli chat --debug-jsonl` と未接続。 | `mikomai-cli rag-search --json` の構造化フィールドを直接参照し `--limit` を正しく反映。`llm_eval.py` を `chat --debug-jsonl` ベースに更新。 |
+| **P3-4** | ドキュメント・スクリプト | [README.md](../README.md#L113-L117) 等 6 ファイルに個人絶対パス `file:///Users/kamera25/mikomai/...` が残存。`README.md` が Windows を「予定」と記載。旧 Tauri 計画書が `doc/` 直下に残存。[clean.sh](../clean.sh) に `mikomai-desktop-win/*/bin,obj` や `assets/**/__pycache__` が漏れ。[generate-bindings.sh](../scripts/generate-bindings.sh) / [test-contracts.sh](../scripts/test-contracts.sh) が macOS 決め打ち。 | 相対リンク化・現行構成への更新・旧計画の `doc/archive/` 移動。`clean.sh`・バインディング/契約スクリプトのクロスプラットフォーム対応と `/tmp` trap 掃除を追加。 |
 
-| 対象 | 行数 | 現状・分割案 |
-| --- | ---: | --- |
-| `mikomai-desktop/src-tauri/src/mcp/config_helper.rs` | 1,140 | 差分計算、Python呼出、設定検証・変換、3種類のユーザー選択を分ける |
-| `mikomai-desktop/src-tauri/src/history.rs` | 1,115 | 型・履歴変更・起動時整備・要約保存・添付ファイル処理を分ける。既存 `history_store.rs` を保存処理の境界として維持する |
-| `src/components/SettingsPanel.tsx` | 836 | 設定カテゴリごとの画面と取得・保存処理を分ける |
-| `mikomai-desktop/src-tauri/src/graph.rs` | 842 | DB初期化、取り込み、問い合わせ、読み込み時の正規化を分ける |
-| `mikomai-desktop/src-tauri/src/mcp/executor/tools.rs` | 768 | ツール群ごとの実行処理と共通の承認・結果変換を整理する |
-| `src/components/Chat/TimelineEvent.tsx` | 669 | イベント種別ごとの表示と共通表示部品を分ける |
-| `src/components/ChatInput/ChatInput.tsx` | 621 | 入力、添付、候補表示、送信制御を整理する |
-| `src/components/AppLayout/AppLayout.tsx` | 611 | レイアウトから送信キュー・停止・再開・承認連携を抽出する |
-| `src/components/ConfigDiffPanel/ConfigDiffPanel.tsx` | 604 | 差分表示と承認・実行段階の状態管理を分ける |
-| `src/hooks/useMcp/useMcpListeners.ts` | 548 | イベント購読、タスク別状態更新、文字表示タイマーを分ける |
+---
 
-行数の大きい `Icons.tsx`（767行）など、宣言中心のファイルは優先順位を下げる。`network/mod.rs`、`connections/mod.rs`、`llm/llm.rs`、`llm/request.rs` も次の調査候補とするが、具体的な分割単位は変更頻度と依存関係を確認して決める。
+## 4. 段階的実施フェーズ
 
-## 6. 目標構造と守る契約
+> [!IMPORTANT]
+> 工数は主担当 1 名による実装・テスト・レビュー対応の概算です。Phase 0 完了時に次フェーズの見積もりを再調整してください。
 
-### 6.1 目標構造
-
-フロントエンドは「表示」「機能単位の状態管理」「Tauriとの通信」を分離する。既存Contextを維持しつつ、まずチャットイベントの更新ロジックを純粋関数へ抽出する。型付きの通信窓口を設け、画面ごとに散在するコマンド名やエラー処理を徐々に集約する。新しい状態管理ライブラリの導入は前提にしない。
-
-バックエンドは、Tauriコマンド・CLIを入口、チャット・診断・変更計画を共通サービス、状態遷移・承認規則をコア、LLM・DB・Python・UI通知を外部アダプターとして整理する。既存の `PlannerPort`、`ToolExecutorPort`、`ReporterPort` を活かし、必要な範囲で保存・承認の境界を抽出する。全処理を一度にtrait化しない。
-
-### 6.2 変更をまたいで維持する契約
-
-1. 設定変更・ロールバックは、対象と引数が一致する承認済み計画を経由する。
-2. 未知ツール、不正引数、拒否・取消・期限切れ等では、意図しない外部変更を起こさない。
-3. チャットの最終回答、タスクとイベントの対応、履歴・要約・引用が維持される。
-4. 旧保存データを読み込める。形式変更時はバージョンと移行・復元手順を用意する。
-5. キャンセル・タイムアウト・外部プロセス失敗は識別でき、UIとCLIへ一貫して通知する。
-6. 再開時に結果不明の変更操作を自動で重複実行しない。読み取り操作と変更操作の再試行を分ける。
-
-## 7. 実施フェーズと完了条件
-
-工数は主担当1名による実作業の概算で、実装・レビュー対応・検証・文書更新を含む。レビュー待ち、機器手配、モデル取得、CI用環境構築の待ち時間は含まない。フェーズ0後に再見積もりする。
-
-| フェーズ | 作業・成果物 | 依存関係 | 完了条件 | 概算 |
+| フェーズ | 狙い・主な対象 | 含まれる課題 ID | 完了条件（DoD） | 概算 |
 | --- | --- | --- | --- | ---: |
-| 0: 基準固定 | Node・E2Eポートの整合、既存警告の対応方針、Rust/CLI/E2E/RAGの基準結果、コマンド・イベント・保存先一覧 | なし | 検証を再現でき、未実施・環境要因・既存不具合を記録できる | 2〜3人日 |
-| 1: 実行と保存 | イベントの実行前後保存、原子的書込、復旧方針、結果不明状態、再試行区分、Pythonの配置・時間制限 | 0 | 途中終了・保存失敗・再開・承認拒否をフェイクと一時保存先で検証し、重複変更を防げる | 4〜7人日 |
-| 2: UI分割 | 通信窓口、チャットイベント更新、タイマー分離、設定画面・差分画面の分割 | 0。監査・再開UI変更は1に追従 | 既存テストとイベント重複・順序・購読解除・キャンセルの回帰検証が通る | 3〜5人日 |
-| 3: Rust責務整理 | config_helper、history、graphの分割、型付きエラー、DB初期化エラー伝播 | 1。UI通信契約変更時は2と調整 | 公開コマンドと保存互換性を保ち、対象単体テスト・CLI検証が通る | 4〜6人日 |
-| 4: CLI共通化 | GUI依存の初期化と共通サービスを分離、CLI用Reporterと実行コンテキストの整理 | 3 | GUI/CLIで同じ依頼の主要結果と失敗分類が一致。ヘッドレス化の残課題が明確 | 3〜5人日 |
-| 5: 配布・運用整備 | Python依存とバイナリ再生成手順、不要物の追跡解除、CI・評価拡充、設計文書更新 | 0〜4 | クリーン環境で再生成・対象環境で起動確認でき、文書の実装状況が一致する | 2〜4人日 |
+| **Phase 0: 安全弁と CI 基盤の固定** | 本番 `unwrap()` 除去、ロック poison 方針統一、CI テスト漏れ解消、Windows Release/Debug 混在修正、Windows 先行バグ修正、未使用 15 MB バイナリと明らかなデッドコード整理、ドキュメント個人パス修正 | P0-1, P0-2, P0-3, P0-4, P1-6, P2-4(先行バグ), P3-2(一部), P3-4(一部) | CI で Rust (`test` + `clippy`)、macOS `MikomaiDesktopCoreTests` 全件、Windows Release 一貫ビルドが緑。本番経路の危険 `unwrap()` が 0 件。 | 2〜3 人日 |
+| **Phase 1: 内部 ABI とエラー・CLI 境界の純化** | Rust 内部の C-ABI ループバック (`callback_transport.rs`)・`__MIKOMAI_*` 文字列マーカー・`TaskContext` 互換層の撤去。`AppError` の主要層適用。`mikomai-cli` の `mikomai-app` 一本化と `EventListener` 化。`mikomai-bindings` のテスト追加と `params_json` 厳密化。 | P1-1, P1-2, P1-3, P1-4 | `unsafe` を伴う内部 C-ABI ループバックが消滅。CLI と GUI のチャットルーティングが同一実装を通過。`mikomai-bindings` の変換テストが追加・通過。 | 4〜6 人日 |
+| **Phase 2: テスト分離と Rust 肥大化モジュールの分割** | `MikomaiService` 設定/パスの DI 化による `TEST_ENV_LOCK` 撤去と並列テスト化。`mikomai-bindings/src/lib.rs`, `watch.rs`, `portable_graph.rs`, `api.rs`, `mikomai-llm-llamacpp/src/lib.rs`, `native_execution.rs`, `transfer.rs`, `network/arp.rs`, `agent.rs`, `tests.rs` のモジュール分割。 | P1-5, P2-1, P2-2 | `cargo test --workspace` が `--test-threads=1` なしで安定通過。1,000 行超の責務混在ファイルが論理単位（おおむね 300〜500 行目安）に分割され、公開契約・保存互換を維持。 | 5〜7 人日 |
+| **Phase 3: macOS SwiftUI の構造整理と DI 化** | `DesktopWindow.swift` / `SettingsWorkspace.swift` / `ConnectionsWorkspace.swift` 分割、`DesktopModel` の機能別 Store 分離と `didSet` 暗黙保存の廃止、`desktopService` の DI 化、`test-*.sh` の SwiftPM 統合。 | P2-3, P3-1 | View から直接 FFI / `NSOpenPanel` を呼ばない構造。孤立していた 4 テストを含む macOS テストが単一コマンド＋CI で再現可能。履歴選択行ルール（全幅・36pt 以上）の維持を確認。 | 4〜6 人日 |
+| **Phase 4: Windows WinUI 3 の分割と OS 間パリティ解消** | `MainViewModel.cs` のドメイン別分割。データパス解決・ホスト補完・履歴整形等の共通ポリシーを Rust 側へ集約し、macOS/Windows 間の仕様差を解消。 | P2-4 | `MainViewModel.cs` の責務分離完了。チャット送信・履歴制限・ホスト補完・データパス解決の挙動が macOS / Windows 間で一致（単体テストで検証）。 | 3〜5 人日 |
+| **Phase 5: Python Worker・評価基盤・ドキュメント整備** | `worker.py` / `worker.spec` / `fake_devices.py` のマルチ OS 対応とエラー診断性改善。`rag_eval.py` / `llm_eval.py` の修正。`rustfmt.toml` 整理と `cargo fmt --check` CI ゲート化。`clean.sh` / 契約スクリプト整理。 | P3-2, P3-3, P3-4 | Linux / macOS / Windows 間で Worker ビルド・テスト手順が一貫。評価スクリプトが実測可能。 | 2〜3 人日 |
 
-合計目安は18〜30人日。まずフェーズ0・1の6〜10人日を第一段階とする。複数人で進める場合も、同一のイベント契約や保存形式の変更は主担当を決めて調整する。
+**合計目安**: 20〜30 人日（まず **Phase 0 + Phase 1（6〜9 人日）** を第一マイルストーンとして完了させるのが最も費用対効果が高い）。
 
-### 7.1 初回着手の具体的な順序
+---
 
-- [x] R01・R02: Nodeとポートを整合させ、E2Eが期待するTauriモックを確認する。
-- [x] R07・R09: lintと単体テストの警告を分類し、重要な振る舞いのテストを補う。
-- [x] R03・R04: 途中終了・再開の期待状態を定義し、失敗する再現テストを先に作る。
-- [ ] R05・R10: Python依存とバイナリ参照先を一覧化し、配布方式を確定する。
-- [ ] R06: DB初期化エラーの伝播を独立した小変更で修正する。
-- [ ] R11: 設計文書の進捗を実装に合わせ、残作業を課題IDと結びつける。
+## 5. フェーズ共通の検証ゲート
 
-## 8. 検証計画
+各フェーズおよび各 PR の完了前に、変更領域に応じて以下を実行する。
 
-### 8.1 変更領域別の必須確認
+1. **必須 CLI 検証（コード・設定変更時は例外なく実施）**:
+   ```bash
+   npm run --silent cli -- chat "F220のVLAN設定方法を教えて" --debug-jsonl
+   ```
+   - stdout 全行が有効な JSON であることを確認。
+   - 内部イベント列の整合と、末尾 `core_response` の `payload.status == 0` および期待通りの `payload.text` を確認。
+2. **Rust ワークスペース検証**:
+   ```bash
+   cargo clippy --workspace --all-targets
+   cargo test --workspace
+   ```
+   （`cargo fmt --check` は Phase 5 の `rustfmt.toml` 整理後にゲートへ追加。）
+3. **FFI バインディング・契約テスト（境界変更時）**:
+   ```bash
+   sh scripts/generate-bindings.sh
+   sh scripts/test-contracts.sh
+   ```
+4. **デスクトップクライアント検証**:
+   - macOS: `./mikomai-desktop-mac/test-core.sh` および統合後の UI チェック群（履歴・リスト選択行の全幅・36pt 以上クリック領域を含む）
+   - Windows: `dotnet test mikomai-desktop-win/Mikomai.Desktop.Core.Tests -c Release` および WinUI Release ビルド
+5. **Python Worker 検証（Worker / アセット変更時）**:
+   - `workers/device-worker/tests/bundled_helpers.py` / `fake_devices.py`
 
-| 変更領域 | 検証する振る舞い |
-| --- | --- |
-| UI・イベント | 通常送信、ストリーム完了、イベント重複・順序の乱れ、複数タスク、画面を閉じた後の購読解除、キャンセル、履歴切替 |
-| 承認・機器操作 | 未承認・拒否・承認内容不一致で実行されない、実行済み計画の再利用を拒否する、対象・引数・結果が対応する |
-| イベント保存・再開 | 実行直前・直後の中断、ディスク書込失敗、途中までのログ、旧形式読み込み、結果不明の操作を重複実行しない |
-| 履歴・添付・DB | 旧履歴読込、履歴変更の保存、起動時整備、添付拒否条件、DB初期化失敗の伝播 |
-| Python・配布 | 別作業ディレクトリ、補助実行環境欠落、不正出力、異常終了、タイムアウト、対象OS/CPUでの起動 |
-| RAG・LLM | 正しい資料検索、メーカー・機種違い、該当なし、引用と回答の整合、モデル未設定、推論取消 |
+---
 
-実機を変更しないフェイクテストを基本とする。実機での変更操作は、専用の検証機器とレビュー済みの操作計画を使用する。テストの期待値は内部実装ではなく、利用者への結果と不変条件に置く。
+## 6. 初回着手の推奨バックログ（クイックウィン）
 
-### 8.2 実装時の確認コマンド
+1. **P0-1 / P0-2**: 本番経路の危険 `unwrap()` 除去とロック poison 処理の統一（`mikomai-core`, `mikomai-app`, `mikomai-adapters`, `mikomai-cli`）
+2. **P0-3 / P0-4**: `.github/workflows/quality.yml` に `MikomaiDesktopCoreTests` 全件実行・macOS ビルド・`cargo clippy` を追加し、Windows Release ビルドの debug 成果物混入を修正
+3. **P2-4（バグ先行修正）**: `MainViewModel.cs` の `ResolveDispatchMode` への `Host` 渡し漏れと `HistoryLimit` 未適用を修正
+4. **P3-2 / P1-6**: 未使用の 15 MB バイナリ `netmiko_wrapper-macos-arm64` と未参照 `ast_validator.rs` の削除
+5. **P3-4**: `README.md` 等に残る `file:///Users/kamera25/mikomai/...` 個人パスと古い記述の修正
 
-```bash
-# フロントエンドの変更
-npm run check
-npm run lint
-npm test -- --reporter=dot
-npm run build
+---
 
-# Rust変更（必要な対象から開始）
-cargo test --manifest-path mikomai-desktop/src-tauri/Cargo.toml --lib
+## 7. 実施記録（Phase 0）
 
-# E2Eの設定とモックを整備した後
-npm run test:e2e
+- **実施日**: 2026-12-21
+- **基準コミット**: `adc631b`
+- **状態**: Linux 上で検証可能な範囲の実装・検証を完了
 
-# コード・設定変更後の必須確認
-npm run cli -- chat "F220のVLAN設定方法を教えて"
+### 完了項目
+- **P0-1（本番 `unwrap()` 除去）**: `callback_transport.rs`（`payload_c_string` ヘルパー + NUL 拒否単体テスト追加）, `native_execution.rs`（ID 検証・静的正規表現 `OnceLock` キャッシュ・`tool_callback` の `unsafe` 明示 + `# Safety` doc 追記）, `agent_chat.rs`, `native_features.rs`, `audit.rs`, `mikomai-cli/src/main.rs`, `planner.rs`, `agent.rs`, `plotter.rs`, `device_worker.rs`, `transfer.rs`（FTP UTF-8 検証・TFTP peer 検証）, `mikomai-llm-llamacpp/src/runtime.rs`。
+- **P0-2（ロック poison 方針統一）**: `crates/mikomai-app/src/sync.rs`（`lock_or_err` / `lock_recover`）を新設し、`api.rs` / `scheduling.rs` の非テスト `.lock().unwrap()` を置換。`scheduling.rs` に poison 回復テストを追加。
+- **P0-3 / P0-4（CI & WinUI Release 整合）**: `.github/workflows/quality.yml` の `rust` ジョブへ `cargo clippy --workspace --all-targets` 追加、`native-contracts` へ `sh mikomai-desktop-mac/test-core.sh` 全件と `swift build` 追加、`windows-x64` の bindings / device-worker / C# 契約テストを release 成果物参照へ統一。`Mikomai.Desktop.WinUI.csproj` の device-worker 参照も release 優先＋debug フォールバックへ修正。
+- **Linux CI 互換・既存エラー修正**:
+  - `crates/mikomai-adapters/src/portable_watch.rs:650`: `TaskStep` の不足フィールド（`interface`, `port`, `params`）追加（`E0063` 解消）。
+  - `crates/mikomai-adapters/src/transfer.rs:605`: `while multi` を `if multi { loop { ... } }` へ変更（`clippy::while_immutable_condition` 解消）。
+  - `crates/mikomai-adapters/Cargo.toml` / `crates/mikomai-app/Cargo.toml` / `crates/mikomai-adapters/src/secrets.rs`: `mikomai-app` の `[dev-dependencies]` 限定で `test-memory-secrets` feature を追加（本番 Linux ビルドのエラー返却方針は維持）。
+  - `crates/mikomai-app/src/tests.rs`: TFTP ループバック UDP 受信タイムアウト（L1886）および `agent_completion_returns_after_snapshot_update_and_can_run_again` の `recv_timeout`（L1613）をデバッグ SurrealDB 初回起動に合わせ 60 秒へ延長。
+- **CLI / テスト終了時 SIGABRT 修正**: `crates/mikomai-app/src/service.rs` の `MikomaiService::drop` にて、Tokio ランタイム外の同期スレッドから drop された場合のみシャットダウンスレッドを `.join()` するよう修正し、`crates/mikomai-cli/src/main.rs` の `run()` で `engine.shutdown()` を呼出。
+- **P2-4（Windows 先行バグ修正）**: `DesktopPolicies.cs` に `ChatHistoryPolicy` を追加し、`MainViewModel.cs` の `Settings.HistoryLimit` 適用と `ResolveDispatchMode` への `Name` + `Host` 受け渡しを修正。`CorePoliciesAndViewModelTests.cs` に単体テスト 2 件を追加。
+- **P1-6 / P3-2(一部) / P3-4(一部)**: `mikomai-core/assets/bin/netmiko_wrapper-macos-arm64`（15 MB）、`mikomai-core/src/schema/ast_validator.rs`、`mikomai-core/assets/network/__pycache__/netmiko_patches.cpython-314.pyc` を削除。`serde_yaml` を `[dev-dependencies]` へ移動。`.gitignore` を `**/__pycache__/` と `*.pyc` へ拡張。旧 Tauri 計画を `doc/archive/refactoring-plan-tauri.md` へ退避し、6 ファイルの `file:///Users/kamera25/...` 絶対パスを相対リンクへ置換、`README.md` の最新化を実施。
 
-# RAG変更時（検証用ストアにコーパスを準備した後）
-python scripts/rag_eval.py --cases eval/rag_cases.json --report eval/rag-report.json
-```
+### 検証結果
+- `cargo clippy --workspace --all-targets`: **exit 0**（変更行への警告 0 件）。既存警告ベースライン（重複除く 80 件）:
+  - `mikomai-core`: lib 6 / test 7 (6 dup)
+  - `mikomai-llm-llamacpp`: lib 3 / test 3 (3 dup)
+  - `mikomai-adapters`: lib 8 / test 8 (8 dup) ※`json` / `SERVICE` 整理により 10→8
+  - `mikomai-app`: lib 9 / test 18 (8 dup)
+  - `mikomai-cli`: bin 1 / test 2 (1 dup)
+  - `mikomai-bindings`: lib 41 / test 41 (41 dup)
+- `cargo check --workspace --bins --lib`（dev feature なし本番チェック）: **exit 0**
+- Rust ワークスペーステスト（`--test-threads=1`）:
+  - `mikomai-core`: **161 passed; 0 failed**
+  - `mikomai-llm`: **0 passed; 0 failed**
+  - `mikomai-llm-llamacpp`: **12 passed; 0 failed**
+  - `mikomai-bindings`: **0 passed; 0 failed**（`uniffi_bindgen`: **0 passed; 0 failed**）
+  - `mikomai-adapters`: **46 passed; 0 failed; 5 ignored**（`e5_rag_smoke`: 1 ignored）
+  - `mikomai-app`: **100 passed; 0 failed; 5 ignored**（スライス 1: 61 passed / 5 ignored / exit 0、スライス 2: 39 passed / exit 0。新規 2 テストおよび `drop` / `surviving_services` テスト含む、`SIGABRT` 解消済み）
+  - `mikomai-cli`: **6 passed; 0 failed**
+- C# 単体テスト（`DOTNET_ROLL_FORWARD=Major dotnet test mikomai-desktop-win/Mikomai.Desktop.Core.Tests -c Release --nologo`）: **8 passed; 0 failed**
+- CLI JSONL 検証（`cargo build --workspace --bin mikomai-cli --quiet && ./target/debug/mikomai-cli chat "F220のVLAN設定方法を教えて" --debug-jsonl`）: **exit 0**、stderr 空、全 7 行有効 JSON、`seq=1..7`（`cli_request` → `agent_event` ×4 → `core_stream` → `core_response`）、末尾 `core_response.payload.status == 0`、F220 VLAN 回答テキスト確認（**モデル未設定の Markdown フォールバック経路**）。
+  - 注: `package.json` の `npm run cli`（`cargo run -p mikomai-cli --`）は `--workspace` と別 feature 統合になり RocksDB の長時間再ビルドを誘発したため、`cargo build --workspace --bin mikomai-cli` で生成した同一バイナリで検証。
 
-CLIは終了コード0だけでなく、質問に対応した完結した最終回答が出ることを確認する。必要に応じて `--debug` で内部経路を調べる。GUI初期化、モデル、保存先が必要な現在の制約を記録する。`cargo test --lib` は `mikomai-desktop/src-tauri/tests/` の結合テストを含まないため、実効的な結合テストを整備した際はCIの実行対象にも追加する。
+### 未検証範囲
+- macOS 環境での `swift build` / `MikomaiDesktopCoreTests` / `scripts/test-contracts.sh`（Linux VM には Swift ツールチェーンなし）
+- Windows 環境での WinUI 3 XAML ビルド・Release worker パッケージング・C# 契約テスト
+- 実 GGUF モデル推論および実 E5 RAG 検索（モデル未配置）
+- 実機 SSH / Telnet / Serial 接続および承認後の設定変更
 
-### 8.3 成果の測り方
-
-- 型チェック・単体テストの成功を維持し、lint警告5件と `act(...)` 警告の解消、または具体的な残存理由を記録する。
-- 承認拒否・途中終了・再開・保存失敗に関するシナリオが、自動テストで再現できる。
-- 分割後は、画面変更が機器操作層へ、保存変更が表示層へ不要に波及しないことをレビューする。
-- GUI/CLIの最終回答、引用、失敗分類について代表的な依頼の互換性を確認する。
-- RAGはR13の指標定義を修正した後に基準結果とRecall@kを比較し、根拠のない回答も別途確認する。現在値未測定のため、数値目標はフェーズ0で設定する。
-- 起動時間、初回応答時間、ピークメモリを同一端末・モデル・入力条件で測定する。性能改善の数値は現時点で約束しない。
-
-## 9. 棚卸しでの削除・更新判断
-
-| 区分 | 判断方法 |
-| --- | --- |
-| Pythonキャッシュ | 生成物であることを確認した追跡済み `.pyc` を追跡解除し、再混入を防ぐignore設定を追加する |
-| 複数配置されたバイナリ | Tauriのbundle設定、sidecar起動、ビルドスクリプトの参照を照合し、必要な配置を決定してから整理する |
-| 未使用候補の関数・プロンプト・YAML | 静的参照だけでなく、Tauri登録、文字列ディスパッチ、Python・生成物からの参照を調べる |
-| JavaScript・Rust依存 | 直接依存の利用箇所、機能フラグ、ロックファイル、OS依存を確認する。更新は領域単位の別変更にする |
-| Python依存 | 実際のimportと配布要件を基にバージョン・導入手順・再生成方法を管理する |
-| ナレッジ | 出典、対象メーカー・機種、更新日、取込方法、評価ケースとの対応を管理する |
-| ローカルキャッシュ・データ | ソース管理の整理と利用者データの削除を分ける。履歴・接続情報・モデル・DBを一括削除しない |
-
-## 10. 移行・レビュー・復旧
-
-1つの変更では、機械的なファイル移動と振る舞いの修正をできる限り分ける。最初に既存の公開APIを保った抽出を行い、その後に呼び出し側を切り替える。新旧の実行経路が残る間は、それぞれの承認と結果記録が同じ規則に従うことを確認する。
-
-保存形式を変更する場合は、履歴、要約、操作計画、イベント、ネットワークDB、RAGごとに旧形式・新形式・移行手順を定義する。検証用コピーとバックアップで移行・復元を確認し、復元できない形式変更を通常のファイル分割に混ぜない。
-
-各変更のレビューには、課題ID、変更する契約、検証結果、保存互換性への影響、戻し方を記載する。コードだけの変更はその変更単位で戻せる構成にし、保存形式変更は事前バックアップの復元手順を伴わせる。
-
-対象OS・CPU、CIに使えるモデル・実行環境、実機検証範囲、旧データの互換性維持期間はフェーズ0で確定する。それまでは既存の対象環境と保存互換性を維持する前提で作業する。
-
-## 11. 参照資料
-
-- [README](../README.md)
-- [開発ルール](../AGENTS.md) / [必須検証手順](../.agents/skills.md)
-- [既存のエージェント設計](agent-architecture.md)
-- [CLIマニュアル](mikomai-cli.md) / [CLI chat仕様](mikomai-cli-chat.md)
-- [RAG評価契約](rag-evaluation.md)
-- [JavaScript依存関係・実行コマンド](../package.json)
-- [Rust依存関係](../mikomai-desktop/src-tauri/Cargo.toml)
-- [CI定義](../.github/workflows/quality.yml)
-
-本書の課題一覧は初期調査の結果である。作業開始後は各IDに担当・状態・関連変更・検証結果を追記し、実装の進行に合わせて更新する。
-
-
-## 12. 現行の再設計方針
-
-[greenfield_redesign.md](greenfield_redesign.md) v4を正本とする。SwiftUI/macOS arm64とWinUI 3/Windows x64を対象とし、Rust app・共通UniFFI・Netmikoワーカーを採用する。Python変換・nwdiagのRust移植、Tauri前提、ts-rs、旧データ取込の方針は廃止。
-
-差し替え前の第12・13章は [履歴](archive/refactoring-plan-sections-12-13-before-greenfield.md) に保存した。
-
-## 13. 実施状況
-
-| 段階 | 状況 | 記録・残作業 |
-| --- | --- | --- |
-| 1 | 完了 | [app新設・状態移動](mikomai-app-stage1.md)。FFI static 0、Runtime統合 |
-| 2 | 完了 | [CLI直接依存](mikomai-app-stage2.md)。FFI依存0 |
-| 3 | 完了 | [段階3〜6の実装・検証](mikomai-app-stage3-6.md)。正本をSurrealDBに集約し、操作・資格情報・OS処理をRustへ移動。旧データ取込を廃止 |
-| 4 | 完了 | Rust管理の同梱常駐ワーカー。CLIからSSH/Telnet/serialをフェイク機器で検証 |
-| 5 | 完了 | 5実行枠、推論優先度、機器/ポート排他、プロセス間排他、永続承認ゲート、TaskEvent/snapshot回復 |
-| 6 | 完了 | UniFFI 0.31.0固定、Swift/C#生成、macOS移行、手書き外国語ABI廃止、3言語の共通契約試験 |
-| 7 | 未着手 | Windows platform/Vulkan/CPU退避、x64 worker exe、Windows CLI/CI/MSIX |
-| 8 | 未着手 | WinUI 3、C#契約試験、配布検証 |
-
-CLIのJSONLは正本に保存するTaskEventのtask_id/seq/versionを持ち、`task-query`で再照会できる。UIディレクトリ移設、parser/platform crateの独立化、Windows/Vulkan/WinUIは後続作業。旧ファイルは自動取込・削除しない。実機・GUI画面操作・公証・リモートCIの検証状況は実装記録を参照する。

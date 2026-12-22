@@ -266,7 +266,7 @@ impl Engine {
             .clone())
     }
     pub fn subscribe(&self, listener: Arc<dyn EventListener>) {
-        self.listeners.lock().unwrap().push(listener);
+        crate::sync::lock_recover(&self.listeners).push(listener);
     }
     pub fn query_request(
         &self,
@@ -584,7 +584,7 @@ impl Engine {
             Command::StartWatch | Command::StopWatch | Command::MutateWatch { .. }
         ).then(|| self.service.reserve_watch_control());
         if let Err(error) = self.event(&id, TaskEventKind::Queued, String::new()) {
-            self.tasks.lock().unwrap().remove(&id);
+            crate::sync::lock_recover(&self.tasks).remove(&id);
             return Err(AppError::storage(error));
         }
         let engine = self.clone();
@@ -629,7 +629,7 @@ impl Engine {
                 }
             };
             if let Err(error) = engine.event(&task_id, state, text) {
-                if let Some(task) = engine.tasks.lock().unwrap().get_mut(&task_id) {
+                if let Some(task) = crate::sync::lock_recover(&engine.tasks).get_mut(&task_id) {
                     task.snapshot.state = TaskState::Failed;
                     task.snapshot.result = format!("task result could not be saved: {error}");
                 }
@@ -1067,7 +1067,7 @@ impl Engine {
                 } else {
                     TaskEventKind::Completed
                 };
-                slot.lock().unwrap().take();
+                crate::sync::lock_recover(&slot).take();
                 Ok((state, response))
             }
         }
@@ -1141,7 +1141,7 @@ pub(crate) fn lock_audit(key: &str, phase: &str, waited_ms: u64) -> Result<(), S
 type Slot = Arc<Mutex<Option<tokio::sync::OwnedSemaphorePermit>>>;
 pub(crate) fn release_task_slot() {
     if let Some(slot) = current_task_slot() {
-        slot.lock().unwrap().take();
+        crate::sync::lock_recover(&slot).take();
     }
 }
 pub(crate) async fn reclaim_task_slot(
@@ -1150,7 +1150,7 @@ pub(crate) async fn reclaim_task_slot(
 ) -> Result<(), String> {
     if let Some(slot) = slot {
         let permit = current_engine().scheduler.acquire(cancel).await?;
-        *slot.lock().unwrap() = Some(permit);
+        *crate::sync::lock_recover(&slot) = Some(permit);
     }
     Ok(())
 }

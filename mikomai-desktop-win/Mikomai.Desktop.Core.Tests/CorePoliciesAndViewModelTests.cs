@@ -164,6 +164,61 @@ public sealed class CorePoliciesAndViewModelTests
         Assert.Equal(2, toasts.Count(t => t.Title == "タスクを登録しました"));
     }
 
+    [Fact]
+    public void ChatHistoryPolicy_SelectsCompleteTurnsAndSkipsWhitespace()
+    {
+        var messages = new[]
+        {
+            new ChatMessageItem("1", MessageRole.User, "質問1"),
+            new ChatMessageItem("2", MessageRole.Assistant, "回答1"),
+            new ChatMessageItem("3", MessageRole.User, "質問2"),
+            new ChatMessageItem("4", MessageRole.Assistant, "   "),
+            new ChatMessageItem("5", MessageRole.User, "質問3"),
+            new ChatMessageItem("6", MessageRole.Assistant, "回答3"),
+        };
+
+        Assert.Empty(ChatHistoryPolicy.SelectEntries(messages, 0));
+
+        var lastTwo = ChatHistoryPolicy.SelectEntries(messages, 2);
+        Assert.Equal(new[] { "3", "5", "6" }, lastTwo.Select(m => m.Id));
+
+        var all = ChatHistoryPolicy.SelectEntries(messages, 10);
+        Assert.Equal(new[] { "1", "2", "3", "5", "6" }, all.Select(m => m.Id));
+    }
+
+    [Fact]
+    public void MainViewModel_SendMessageAppliesHistoryLimitAndPassesConnectionHosts()
+    {
+        var fake = new FakeMikomaiClient
+        {
+            InitialSettings = SettingsModel.Default with { HistoryLimit = 1 },
+            InitialConnections =
+            [
+                new ConnectionItem("c1", null, "router-core", "192.0.2.10", "22", "SSH", "admin", "cisco_ios", true, false),
+                new ConnectionItem("c2", null, "switch-edge", "192.0.2.20", "22", "SSH", "admin", "cisco_ios", true, false),
+            ],
+        };
+        var vm = new MainViewModel(fake, ImmediateDispatcherService.Instance, new RecordingToast(new()));
+        vm.Initialize();
+
+        vm.Messages.Add(new ChatMessageItem("u1", MessageRole.User, "最初の質問"));
+        vm.Messages.Add(new ChatMessageItem("a1", MessageRole.Assistant, "最初の回答"));
+        vm.Messages.Add(new ChatMessageItem("u2", MessageRole.User, "直近の質問"));
+        vm.Messages.Add(new ChatMessageItem("a2", MessageRole.Assistant, "直近の回答"));
+
+        vm.ComposerText = "192.0.2.10 の状態を確認して";
+        vm.SendMessage();
+
+        Assert.NotNull(fake.LastDispatchDeviceNames);
+        Assert.Contains("router-core", fake.LastDispatchDeviceNames);
+        Assert.Contains("192.0.2.10", fake.LastDispatchDeviceNames);
+        Assert.Contains("switch-edge", fake.LastDispatchDeviceNames);
+        Assert.Contains("192.0.2.20", fake.LastDispatchDeviceNames);
+
+        Assert.NotNull(fake.LastChatRequest);
+        Assert.Equal(new[] { "u2", "a2" }, fake.LastChatRequest!.History.Select(m => m.Id));
+    }
+
     private static async Task WaitForRegistrationQueueAsync(MainViewModel vm)
     {
         for (var i = 0; i < 50; i++)
@@ -190,18 +245,22 @@ public sealed class CorePoliciesAndViewModelTests
         public string? ExecutedPlanId { get; private set; }
         public string? DeterministicRerunTaskId { get; private set; }
         public string? LastChatMessage { get; private set; }
+        public ChatSendRequest? LastChatRequest { get; private set; }
+        public IReadOnlyList<string>? LastDispatchDeviceNames { get; private set; }
+        public SettingsModel InitialSettings { get; set; } = SettingsModel.Default;
+        public IReadOnlyList<ConnectionItem> InitialConnections { get; set; } = Array.Empty<ConnectionItem>();
         public List<string> RegisteredSchedules { get; } = new();
         public string? RegisterError { get; set; }
         public Dictionary<string, AgentHistoryDetailItem> Histories { get; } = new();
         public void Emit(TaskEventModel ev) => EventReceived?.Invoke(ev);
 
-        public string SubmitChat(ChatSendRequest request) { LastChatMessage = request.Message; return LastTaskId = "task-1"; }
+        public string SubmitChat(ChatSendRequest request) { LastChatRequest = request; LastChatMessage = request.Message; return LastTaskId = "task-1"; }
         public void CancelTask(string taskId) { }
         public void ResumeTask(string taskId) { }
         public string SubmitSaveSessions(SessionStateModel state) => "save-sessions";
         public SessionStateModel LoadSessions() => new(Array.Empty<SessionItem>(), null);
         public string SubmitSaveConnections(IReadOnlyList<ConnectionItem> connections) => "save-conn";
-        public IReadOnlyList<ConnectionItem> LoadConnections() => Array.Empty<ConnectionItem>();
+        public IReadOnlyList<ConnectionItem> LoadConnections() => InitialConnections;
         public string SubmitUpdateCredentials(string connectionId, string? password, string? enablePassword) => "creds";
         public string SubmitCreateOperationPlan(string connectionId, string proposal, string rationale) => "create-plan";
         public string SubmitApproveOperation(string planId, string planHash) => ApprovedPlanId = planId;
@@ -224,14 +283,14 @@ public sealed class CorePoliciesAndViewModelTests
         public string SubmitDeleteAgentTask(string taskId) => "del-task";
         public string SubmitDeleteAllAgentTasks() => "del-all";
         public IReadOnlyList<OperationAuditItem> LoadOperationAudit() => Array.Empty<OperationAuditItem>();
-        public SettingsModel LoadSettings() => SettingsModel.Default;
+        public SettingsModel LoadSettings() => InitialSettings;
         public string SubmitSaveSettings(SettingsModel settings) => "save-settings";
         public string SubmitConfigureModel(SettingsModel settings) => "cfg-model";
         public ModelStatusModel LoadModelStatus() => new(LlmBackendKind.LlamaCpp, ReadinessKind.Available, "model.gguf", null);
         public IReadOnlyList<ModelPresetItem> LoadModelPresets() => Array.Empty<ModelPresetItem>();
         public IReadOnlyList<string> LoadDeviceTypes() => new[] { "cisco_ios", "fitelnet_f220" };
         public IReadOnlyList<string> LoadLegacyLocations() => Array.Empty<string>();
-        public string ResolveDispatchMode(string message, IReadOnlyList<string> deviceNames) => "Agent";
+        public string ResolveDispatchMode(string message, IReadOnlyList<string> deviceNames) { LastDispatchDeviceNames = deviceNames; return "Agent"; }
         public void Dispose() { }
     }
 }

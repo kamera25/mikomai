@@ -54,10 +54,9 @@ impl mikomai_adapters::portable_device::CredentialedReadOnlyTransport for SwiftC
             } else {
                 256 * 1024
             };
-        let tool = CString::new(tool.as_str()).unwrap();
-        let target =
-            CString::new(serde_json::to_string(target).map_err(|e| e.to_string())?).unwrap();
-        let args = CString::new(serde_json::to_string(args).map_err(|e| e.to_string())?).unwrap();
+        let tool = payload_c_string(tool.as_str())?;
+        let target = payload_c_string(serde_json::to_string(target).map_err(|e| e.to_string())?)?;
+        let args = payload_c_string(serde_json::to_string(args).map_err(|e| e.to_string())?)?;
         let mut output = vec![0_i8; capacity];
         let status = unsafe {
             (self.callback)(
@@ -83,5 +82,61 @@ impl mikomai_adapters::portable_device::CredentialedReadOnlyTransport for SwiftC
                 text
             })
         }
+    }
+}
+
+fn payload_c_string(text: impl Into<Vec<u8>>) -> Result<CString, String> {
+    CString::new(text).map_err(|_| "callback payload contains NUL byte".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mikomai_adapters::portable_device::{
+        CredentialedReadOnlyTransport, DeviceCredentials, ReadOnlyDeviceTool, RegisteredDevice,
+    };
+    use std::ffi::{c_char, c_void};
+
+    unsafe extern "C" fn unused_callback(
+        _tool_id: *const c_char,
+        _target_json: *const c_char,
+        _args_json: *const c_char,
+        _output: *mut c_char,
+        _output_capacity: usize,
+        _context: *mut c_void,
+    ) -> i32 {
+        0
+    }
+
+    #[test]
+    fn rejects_nul_byte_in_callback_payload_without_panicking() {
+        let err = payload_c_string("bad\0payload").expect_err("NUL byte must fail");
+        assert!(err.contains("NUL byte"));
+
+        let transport = SwiftCallbackTransport {
+            callback: unused_callback,
+            context: 0,
+        };
+        let credentials = DeviceCredentials {
+            username: String::new(),
+            password: None,
+            enable_password: None,
+            private_key: None,
+            passphrase: None,
+        };
+        let target = RegisteredDevice {
+            id: Some("dev-1".into()),
+            hostname: "r1".into(),
+            ip: Some("192.0.2.1".into()),
+            device_type: Some("cisco_ios".into()),
+        };
+        assert!(transport
+            .execute_read_only(
+                &target,
+                &credentials,
+                ReadOnlyDeviceTool::SelfNetworkPing,
+                &serde_json::json!({"host": "192.0.2.1\0bad"}),
+            )
+            .is_ok());
     }
 }

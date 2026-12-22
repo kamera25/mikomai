@@ -14,16 +14,16 @@ Mikomai のアーキテクチャの中心に位置する、OS・UI・インフ�
 
 | モジュール | 役割と責務 |
 | --- | --- |
-| [`domain`](file:///Users/kamera25/mikomai/mikomai-core/src/domain.rs) | タスク（`Task` / `TaskSnapshot`）、変更計画（`OperationPlan`）、承認ゲート（`OperationGate`）、望ましい状態パッチ（`DesiredStatePatch`）、エビデンス（`Evidence`）などのドメインエンティティ。 |
-| [`port`](file:///Users/kamera25/mikomai/mikomai-core/src/port.rs) | 外部インフラと接続するための抽象インターフェース群（`InferencePort`、`SearchPort`、`ToolExecutorPort`、`ReporterPort`、`TaskRepository` 等）。 |
-| [`application`](file:///Users/kamera25/mikomai/mikomai-core/src/application.rs) | ユースケースサービス層（`ChatService`、`TaskManager`、`DiagnoseService`、`ChangeService`）。 |
-| [`agent`](file:///Users/kamera25/mikomai/mikomai-core/src/agent.rs) | 自律調査エージェントのループ処理、ツール呼び出し判断、マルチステップ観測・思考・行動の制御。 |
-| [`dispatch`](file:///Users/kamera25/mikomai/mikomai-core/src/dispatch.rs) | ユーザーの問い合わせ意図を判定し、ドキュメント解説応答（Worker）か実機調査（Agent）かを振り分けるディスパッチロジック。 |
-| [`schema`](file:///Users/kamera25/mikomai/mikomai-core/src/schema) | ARP テーブル、ルーティングテーブル、インターフェース状態、パケット情報の正規化共通スキーマとバリデーション。 |
-| [`nwdiag`](file:///Users/kamera25/mikomai/mikomai-core/src/nwdiag.rs) / [`plotter`](file:///Users/kamera25/mikomai/mikomai-core/src/plotter.rs) | ネットワーク構成図（nwdiag DSL）の構文検証、生成、AST 操作。 |
-| [`redaction`](file:///Users/kamera25/mikomai/mikomai-core/src/redaction.rs) | パスワード、コミュニティ名、秘密鍵などの機密情報を LLM プロンプトやログから自動除去するマスキング処理。 |
-| [`vision`](file:///Users/kamera25/mikomai/mikomai-core/src/vision.rs) | 添付画像（トポロジ図や画面キャプチャ）の安全制限検証（解像度・ファイルサイズ）とマルチモーダル解析契約。 |
-| [`audit`](file:///Users/kamera25/mikomai/mikomai-core/src/audit.rs) | 不正改ざんを防止する監査ログレコード生成とハッシュ検証。 |
+| [`domain`](src/domain.rs) | タスク（`Task` / `TaskSnapshot`）、変更計画（`OperationPlan`）、承認ゲート（`OperationGate`）、望ましい状態パッチ（`DesiredStatePatch`）、エビデンス（`Evidence`）などのドメインエンティティ。 |
+| [`port`](src/port.rs) | 外部インフラと接続するための抽象インターフェース群（`InferencePort`、`SearchPort`、`ToolExecutorPort`、`ReporterPort`、`TaskRepository` 等）。 |
+| [`application`](src/application.rs) | ユースケースサービス層（`ChatService`、`TaskManager`、`DiagnoseService`、`ChangeService`）。 |
+| [`agent`](src/agent.rs) | 自律調査エージェントのループ処理、ツール呼び出し判断、マルチステップ観測・思考・行動の制御。 |
+| [`dispatch`](src/dispatch.rs) | ユーザーの問い合わせ意図を判定し、ドキュメント解説応答（Worker）か実機調査（Agent）かを振り分けるディスパッチロジック。 |
+| [`schema`](src/schema) | ARP テーブル、ルーティングテーブル、インターフェース状態、パケット情報の正規化共通スキーマとバリデーション。 |
+| [`nwdiag`](src/nwdiag.rs) / [`plotter`](src/plotter.rs) | ネットワーク構成図（nwdiag DSL）の構文検証、生成、AST 操作。 |
+| [`redaction`](src/redaction.rs) | パスワード、コミュニティ名、秘密鍵などの機密情報を LLM プロンプトやログから自動除去するマスキング処理。 |
+| [`vision`](src/vision.rs) | 添付画像（トポロジ図や画面キャプチャ）の安全制限検証（解像度・ファイルサイズ）とマルチモーダル解析契約。 |
+| [`audit`](src/audit.rs) | 不正改ざんを防止する監査ログレコード生成とハッシュ検証。 |
 
 ---
 

@@ -254,7 +254,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         ErrorBanner = null;
-        var historySnapshot = Messages.ToArray();
+        var historySnapshot = ChatHistoryPolicy.SelectEntries(Messages, Settings.HistoryLimit);
         var attachments = PendingAttachments.ToArray();
         var userMessage = new ChatMessageItem(
             Guid.NewGuid().ToString(),
@@ -277,7 +277,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var useAgent = false;
         try
         {
-            var mode = _client.ResolveDispatchMode(message, Connections.Select(c => c.Name).ToArray());
+            var deviceNames = Connections
+                .SelectMany(c => new[] { c.Name, c.Host })
+                .Where(v => !string.IsNullOrWhiteSpace(v))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            var mode = _client.ResolveDispatchMode(message, deviceNames);
             useAgent = string.Equals(mode, "Agent", StringComparison.OrdinalIgnoreCase);
         }
         catch

@@ -1,7 +1,14 @@
 //! OS credential ownership. Secrets are not exposed through queries or events.
-use serde_json::{json, Value};
+#[cfg(any(
+    target_os = "macos",
+    target_os = "windows",
+    feature = "test-memory-secrets"
+))]
+use serde_json::json;
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, Zeroizing};
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 const SERVICE: &str = "com.mikomai.native.v1";
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn update(id: &str, password: Option<&str>, enable: Option<&str>) -> Result<(), String> {
@@ -58,11 +65,66 @@ pub fn fingerprint(id: &str) -> Result<String, String> {
     Ok(fingerprint)
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(all(
+    feature = "test-memory-secrets",
+    not(any(target_os = "macos", target_os = "windows"))
+))]
+fn memory_store() -> &'static std::sync::Mutex<std::collections::HashMap<String, (String, String)>> {
+    static STORE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, (String, String)>>,
+    > = std::sync::OnceLock::new();
+    STORE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+#[cfg(all(
+    feature = "test-memory-secrets",
+    not(any(target_os = "macos", target_os = "windows"))
+))]
+pub fn update(id: &str, password: Option<&str>, enable: Option<&str>) -> Result<(), String> {
+    let id = uuid::Uuid::parse_str(id)
+        .map_err(|_| "invalid credential reference")?
+        .to_string();
+    let mut store = memory_store()
+        .lock()
+        .map_err(|_| "credential store unavailable")?;
+    let entry = store.entry(id).or_default();
+    if let Some(value) = password {
+        entry.0 = value.to_owned();
+    }
+    if let Some(value) = enable {
+        entry.1 = value.to_owned();
+    }
+    Ok(())
+}
+
+#[cfg(all(
+    feature = "test-memory-secrets",
+    not(any(target_os = "macos", target_os = "windows"))
+))]
+pub fn load(id: &str) -> Result<Value, String> {
+    let id = uuid::Uuid::parse_str(id)
+        .map_err(|_| "invalid credential reference")?
+        .to_string();
+    let store = memory_store()
+        .lock()
+        .map_err(|_| "credential store unavailable")?;
+    let (password, enable) = store.get(&id).cloned().unwrap_or_default();
+    Ok(json!({"password": password, "enablePassword": enable}))
+}
+
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "windows",
+    feature = "test-memory-secrets"
+)))]
 pub fn update(_: &str, _: Option<&str>, _: Option<&str>) -> Result<(), String> {
     Err("OS credential provider is not implemented on this platform".into())
 }
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "windows",
+    feature = "test-memory-secrets"
+)))]
 pub fn load(_: &str) -> Result<Value, String> {
     Err("OS credential provider is not implemented on this platform".into())
 }

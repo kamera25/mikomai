@@ -1,6 +1,6 @@
 # Mikomai workspace crates
 
-Mikomai はオニオンアーキテクチャを採用しており、リポジトリ直下のドメイン層 [`mikomai-core`](file:///Users/kamera25/mikomai/mikomai-core) を中心に、外側のアダプター層・アプリケーション層・バインディング層が内向きに依存する構造をとっています。`core` は OS 固有 UI、DB、LLM 実装、外部プロセス等の I/O を参照しません。
+Mikomai はオニオンアーキテクチャを採用しており、リポジトリ直下のドメイン層 [`mikomai-core`](../mikomai-core) を中心に、外側のアダプター層・アプリケーション層・バインディング層が内向きに依存する構造をとっています。`core` は OS 固有 UI、DB、LLM 実装、外部プロセス等の I/O を参照しません。
 
 ## Crate 構成と役割
 
@@ -50,14 +50,14 @@ flowchart TD
 
 | Crate | パス | 役割と責務 |
 | --- | --- | --- |
-| [`mikomai-core`](file:///Users/kamera25/mikomai/mikomai-core) | `mikomai-core/` | ドメインロジック、ポリシー、自律エージェント、ポート定義（`InferencePort`、`SearchPort`、`ReporterPort` 等）。I/O や具象インフラに依存しない。 |
-| [`mikomai-llm`](file:///Users/kamera25/mikomai/crates/mikomai-llm) | `crates/mikomai-llm/` | LLM 推論契約の共通インターフェース。core の `InferencePort`、`StreamingInferencePort`、`VisionPort`、`InferenceCapabilities`、`ModelAvailability` などを再公開。 |
-| [`mikomai-llm-llamacpp`](file:///Users/kamera25/mikomai/crates/mikomai-llm-llamacpp) | `crates/mikomai-llm-llamacpp/` | `llama.cpp`（GGUF）による推論バックエンド。マルチスレッド、Metal / Vulkan / CPU 推論、ストリーミング、Vision、推論キャンセル制御を担当。 |
-| [`mikomai-llm-apple`](file:///Users/kamera25/mikomai/crates/mikomai-llm-apple) | `crates/mikomai-llm-apple/` | macOS 専用 Apple Foundation Models（`/usr/bin/fm` CLI）推論バックエンド。非 macOS の `--workspace` ビルドを阻害しないよう workspace member から除外（`exclude`）され、macOS target 依存でのみビルド。 |
-| [`mikomai-adapters`](file:///Users/kamera25/mikomai/crates/mikomai-adapters) | `crates/mikomai-adapters/` | インフラストラクチャアダプター。SurrealDB（RocksDB 組み込み）による永続化・グラフDB、FastEmbed（E5）による RAG、Python Netmiko ワーカープロセス連携、OS 資格情報（`keyring`）、シリアルポート制御、監査ログ、ルーター状態正規化など。 |
-| [`mikomai-app`](file:///Users/kamera25/mikomai/crates/mikomai-app) | `crates/mikomai-app/` | アプリケーションオーケストレーション。`MikomaiService` がアプリ全体の状態（セッション、タスク、承認計画、排他制御等）と単一 Tokio Runtime を所有。`api` モジュール（`Command` / `Query` / `TaskEvent` / `Snapshot`）および所有型ブリッジを提供。 |
-| [`mikomai-bindings`](file:///Users/kamera25/mikomai/crates/mikomai-bindings) | `crates/mikomai-bindings/` | UniFFI によるネイティブ UI 向けバインディング。旧手書き C ABI（`mikomai-ffi`）を置き換え、1 つの定義から Swift / C# 向けの型安全な FFI コードを生成（`uniffi-bindgen` / `uniffi-bindgen-cs`）。 |
-| [`mikomai-cli`](file:///Users/kamera25/mikomai/crates/mikomai-cli) | `crates/mikomai-cli/` | コマンドラインツール。`chat`、`serve` などのサブコマンドを提供。`mikomai-app` や `mikomai-adapters` に直接依存し、`--debug-jsonl` による詳細トレース出力に対応。 |
+| [`mikomai-core`](../mikomai-core) | `mikomai-core/` | ドメインロジック、ポリシー、自律エージェント、ポート定義（`InferencePort`、`SearchPort`、`ReporterPort` 等）。I/O や具象インフラに依存しない。 |
+| [`mikomai-llm`](mikomai-llm/) | `crates/mikomai-llm/` | LLM 推論契約の共通インターフェース。core の `InferencePort`、`StreamingInferencePort`、`VisionPort`、`InferenceCapabilities`、`ModelAvailability` などを再公開。 |
+| [`mikomai-llm-llamacpp`](mikomai-llm-llamacpp/) | `crates/mikomai-llm-llamacpp/` | `llama.cpp`（GGUF）による推論バックエンド。マルチスレッド、Metal / Vulkan / CPU 推論、ストリーミング、Vision、推論キャンセル制御を担当。 |
+| [`mikomai-llm-apple`](mikomai-llm-apple/) | `crates/mikomai-llm-apple/` | macOS 専用 Apple Foundation Models（`/usr/bin/fm` CLI）推論バックエンド。非 macOS の `--workspace` ビルドを阻害しないよう workspace member から除外（`exclude`）され、macOS target 依存でのみビルド。 |
+| [`mikomai-adapters`](mikomai-adapters/) | `crates/mikomai-adapters/` | インフラストラクチャアダプター。SurrealDB（RocksDB 組み込み）による永続化・グラフDB、FastEmbed（E5）による RAG、Python Netmiko ワーカープロセス連携、OS 資格情報（`keyring`）、シリアルポート制御、監査ログ、ルーター状態正規化など。 |
+| [`mikomai-app`](mikomai-app/) | `crates/mikomai-app/` | アプリケーションオーケストレーション。`MikomaiService` がアプリ全体の状態（セッション、タスク、承認計画、排他制御等）と単一 Tokio Runtime を所有。`api` モジュール（`Command` / `Query` / `TaskEvent` / `Snapshot`）および所有型ブリッジを提供。 |
+| [`mikomai-bindings`](mikomai-bindings/) | `crates/mikomai-bindings/` | UniFFI によるネイティブ UI 向けバインディング。旧手書き C ABI（`mikomai-ffi`）を置き換え、1 つの定義から Swift / C# 向けの型安全な FFI コードを生成（`uniffi-bindgen` / `uniffi-bindgen-cs`）。 |
+| [`mikomai-cli`](mikomai-cli/) | `crates/mikomai-cli/` | コマンドラインツール。`chat`、`serve` などのサブコマンドを提供。`mikomai-app` や `mikomai-adapters` に直接依存し、`--debug-jsonl` による詳細トレース出力に対応。 |
 
 ---
 

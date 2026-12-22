@@ -24,3 +24,4 @@ chrono = { version = "0.4.46", features = ["serde"] }
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "rt", "time", "net", "fs", "io-util", "sync", "process", "macros"] }
 
 [dev-dependencies]
+mikomai-adapters = { path = "../mikomai-adapters", features = ["test-memory-secrets"] }

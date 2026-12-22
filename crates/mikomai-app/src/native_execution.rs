@@ -330,11 +330,13 @@ async fn device_locked(
     let secrets = zeroize::Zeroizing::new(
         credentials
             .as_object()
-            .unwrap()
-            .values()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect::<Vec<_>>(),
+            .map(|obj| {
+                obj.values()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default(),
     );
     let transport = match connection["connectionType"]
         .as_str()
@@ -743,7 +745,7 @@ pub fn execute_approved_with_cancel(
     } else {
         format!(
             "device:{}",
-            uuid::Uuid::parse_str(connection["id"].as_str().unwrap())
+            uuid::Uuid::parse_str(connection["id"].as_str().ok_or("device ID missing")?)
                 .map_err(|_| "invalid device ID")?
         )
     };
@@ -771,7 +773,9 @@ pub fn execute_approved_with_cancel(
     };
     let _permit = crate::shared_service()
         .run(crate::api::current_engine().scheduler.acquire(&mut cancel))??;
-    let refreshed = crate::native_execution::connection(approved["id"].as_str().unwrap())?;
+    let refreshed = crate::native_execution::connection(
+        approved["id"].as_str().ok_or("approved device ID missing")?,
+    )?;
     let refreshed_snapshot = snapshot(&refreshed)?;
     for key in [
         "id",
@@ -847,7 +851,9 @@ pub fn execute_approved_with_cancel(
             ))
             .and_then(|result| result)
     } else {
-        let secrets = mikomai_adapters::secrets::load(connection["id"].as_str().unwrap())?;
+        let secrets = mikomai_adapters::secrets::load(
+            connection["id"].as_str().ok_or("device ID missing")?,
+        )?;
         crate::shared_service()
             .run(crate::operations::execute_approved_operation(
                 id.into(),
@@ -863,11 +869,15 @@ pub fn execute_approved_with_cancel(
         if let Ok(result) = &mut outcome {
             if result.status == "completed" {
                 let output = result.payload["output"].as_str().unwrap_or("").to_owned();
-                let rejected = regex::Regex::new(
-                    r"(?im)^\s*%\s*(invalid|incomplete|ambiguous|error)|syntax error",
-                )
-                .unwrap()
-                .is_match(&output);
+                static REJECTED_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+                let rejected = REJECTED_RE
+                    .get_or_init(|| {
+                        regex::Regex::new(
+                            r"(?im)^\s*%\s*(invalid|incomplete|ambiguous|error)|syntax error",
+                        )
+                        .expect("valid static config rejection regex")
+                    })
+                    .is_match(&output);
                 let after = crate::shared_service()
                     .run(device_locked(
                         &connection,
@@ -957,7 +967,12 @@ pub fn execute_approved_with_cancel(
         },
     })
 }
-pub extern "C" fn tool_callback(
+/// Executes a read-only native tool via the legacy C callback ABI.
+///
+/// # Safety
+/// `tool`, `target`, and `args` must be valid NUL-terminated C strings, and `output`
+/// must point to a writable buffer of at least `capacity` bytes (or be null).
+pub unsafe extern "C" fn tool_callback(
     tool: *const c_char,
     target: *const c_char,
     args: *const c_char,

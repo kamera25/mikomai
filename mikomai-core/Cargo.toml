@@ -11,9 +11,9 @@ uuid = { version = "1", features = ["v4", "serde"] }
 sha2 = "0.11"
 chrono = { version = "0.4", features = ["serde"] }
 regex = "1"
-serde_yaml = "0.9"
 validator = { version = "0.21", features = ["derive"] }
 etherparse = "0.21.1"
 
 [dev-dependencies]
 futures-lite = "2"
+serde_yaml = "0.9"

@@ -1610,7 +1610,7 @@ fn agent_completion_returns_after_snapshot_update_and_can_run_again() {
         });
         for _ in 0..2 {
             let (status, answer) = receiver
-                .recv_timeout(std::time::Duration::from_secs(15))
+                .recv_timeout(std::time::Duration::from_secs(60))
                 .expect("agent completion must release its snapshot lock and return");
             assert_eq!(status, 0, "{answer}");
             assert!(answer.contains("登録機器がありません"), "{answer}");
@@ -1883,7 +1883,7 @@ fn async_upload_worker(ftp: bool) {
     } else {
         let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         socket
-            .set_read_timeout(Some(Duration::from_secs(5)))
+            .set_read_timeout(Some(Duration::from_secs(60)))
             .unwrap();
         let port = socket.local_addr().unwrap().port();
         let server = std::thread::spawn(move || {

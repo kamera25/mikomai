@@ -370,10 +370,11 @@ impl AgentPlanner<'_> {
                         && item.source.request.as_deref() == Some(route.args.to_string().as_str())
                 }) {
                     return Ok(PlanDecision::Complete { brief: crate::network::route::local_route_answer(
-                        route.args["destination"].as_str().unwrap(), &observation.content,
+                        route.args["destination"].as_str().unwrap_or("default"), &observation.content,
                     ) });
                 }
-                return Ok(PlanDecision::Observe { tool: route.tool.unwrap(), target: route.target, args: route.args });
+                let tool = route.tool.ok_or_else(|| "local route shortcut missing tool".to_string())?;
+                return Ok(PlanDecision::Observe { tool, target: route.target, args: route.args });
             }
             if self.attachments.is_empty() {
                 if let Some(shortcut) = single_ping_request(&task.task.goal) {

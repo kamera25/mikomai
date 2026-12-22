@@ -122,7 +122,9 @@ mod graph_path_tests {
 
 pub fn run(args: Vec<String>, json: bool) -> Result<String, String> {
     let engine = std::sync::Arc::new(mikomai_app::api::Engine::default());
-    engine.with_scope(|| run_scoped(args, json))
+    let outcome = engine.with_scope(|| run_scoped(args, json));
+    engine.shutdown();
+    outcome
 }
 fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
     logging::configure(
@@ -340,11 +342,14 @@ fn chat(goal: String, json: bool, debug_jsonl: bool) -> Result<String, String> {
             answer
         } else if let Some(check) = port_check {
             trace.emit("fast_route", serde_json::json!({"event_type":"tool_call","tool":check.tool,"target":"localhost","args":check.args}));
-            let result = mikomai_app::test_tcp_connection_core(
-                check.args["host"].as_str().unwrap(),
-                check.args["port"].as_u64().unwrap() as u16,
-                3000,
-            );
+            let host = check.args["host"]
+                .as_str()
+                .ok_or("TCP接続確認のホストが不足しています")?;
+            let port = check.args["port"]
+                .as_u64()
+                .and_then(|p| u16::try_from(p).ok())
+                .ok_or("TCP接続確認のポートが不正です")?;
+            let result = mikomai_app::test_tcp_connection_core(host, port, 3000);
             let success = result.is_ok();
             let answer = result.unwrap_or_else(|error| format!("TCP接続を確認できませんでした。{error}\n接続失敗だけではポート閉鎖と経路・フィルタによる遮断を区別できません。"));
             trace.emit("fast_route_result", serde_json::json!({"event_type":"observation","tool":check.tool,"target":"localhost","success":success,"output":answer}));

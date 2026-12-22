@@ -21,7 +21,7 @@ impl CanonicalAudit {
             }
             value
                 .as_array_mut()
-                .unwrap()
+                .ok_or_else(|| "invalid audit schema".to_string())?
                 .push(serde_json::to_value(record).map_err(|e| e.to_string())?);
             Ok(())
         })

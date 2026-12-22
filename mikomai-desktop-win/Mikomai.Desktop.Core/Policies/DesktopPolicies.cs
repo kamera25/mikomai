@@ -274,3 +274,39 @@ public static class PaneLayoutPolicy
         return (Math.Clamp(requestedWidth, MinRightPaneWidth, MaxRightPaneWidth), false);
     }
 }
+
+public static class ChatHistoryPolicy
+{
+    public static IReadOnlyList<ChatMessageItem> SelectEntries(
+        IReadOnlyList<ChatMessageItem> messages,
+        long turnLimit)
+    {
+        if (turnLimit <= 0 || messages.Count == 0)
+        {
+            return Array.Empty<ChatMessageItem>();
+        }
+        var userStarts = new List<int>();
+        for (var i = 0; i < messages.Count; i++)
+        {
+            if (messages[i].Role == MessageRole.User)
+            {
+                userStarts.Add(i);
+            }
+        }
+        if (userStarts.Count == 0)
+        {
+            return Array.Empty<ChatMessageItem>();
+        }
+        var keep = turnLimit >= userStarts.Count ? userStarts.Count : (int)turnLimit;
+        var startIndex = userStarts[userStarts.Count - keep];
+        var selected = new List<ChatMessageItem>();
+        for (var i = startIndex; i < messages.Count; i++)
+        {
+            if (!string.IsNullOrWhiteSpace(messages[i].Text))
+            {
+                selected.Add(messages[i]);
+            }
+        }
+        return selected;
+    }
+}

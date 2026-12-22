@@ -10,6 +10,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.100.1
       - run: cargo test --workspace -- --test-threads=1
+      - run: cargo clippy --workspace --all-targets
   native-contracts:
     runs-on: macos-26
     steps:
@@ -29,6 +30,16 @@ jobs:
           MIKOMAI_CSHARP_BINDGEN="$PWD/target/bindgen/bin/uniffi-bindgen-cs" sh scripts/generate-bindings.sh
           git diff --exit-code -- mikomai-desktop-mac/Sources/MikomaiBindings/MikomaiBindings.swift mikomai-desktop-mac/Sources/MikomaiGeneratedFFI contracts/csharp/Generated
           sh scripts/test-contracts.sh
+          sh mikomai-desktop-mac/test-core.sh
+          SDK="${MIKOMAI_MACOS_SDK:-/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk}"
+          if [ ! -d "$SDK" ]; then SDK="$(xcrun --sdk macosx --show-sdk-path)"; fi
+          SCRATCH="${MIKOMAI_SWIFT_SCRATCH_PATH:-/private/tmp/mikomai-swift-app-build}"
+          CLANG_CACHE="${MIKOMAI_CLANG_MODULE_CACHE:-/private/tmp/mikomai-clang-cache}"
+          SWIFTPM_CACHE="${MIKOMAI_SWIFTPM_MODULE_CACHE:-/private/tmp/mikomai-swiftpm-cache}"
+          mkdir -p "$SCRATCH" "$CLANG_CACHE" "$SWIFTPM_CACHE"
+          SDKROOT="$SDK" CLANG_MODULE_CACHE_PATH="$CLANG_CACHE" SWIFTPM_MODULECACHE_OVERRIDE="$SWIFTPM_CACHE" \
+            swift build --disable-sandbox --disable-experimental-prebuilts \
+              --package-path mikomai-desktop-mac --scratch-path "$SCRATCH"
           venv/bin/python workers/device-worker/tests/bundled_helpers.py
           venv/bin/python workers/device-worker/tests/fake_devices.py
   windows-x64:
@@ -52,19 +63,21 @@ jobs:
           echo "C:\VulkanSDK\1.4.304.0\Bin" | Out-File -FilePath $env:GITHUB_PATH -Append
       - name: Rust tests (Windows x64)
         run: cargo test --workspace -- --test-threads=1
-      - name: Build Rust bindings (Vulkan + CPU fallback)
-        run: cargo build -p mikomai-bindings --features vulkan
-      - name: Build Windows device worker
+      - name: Build Rust bindings (Release, Vulkan + CPU fallback)
+        run: cargo build --release -p mikomai-bindings --features vulkan
+      - name: Build Windows device worker (Release)
         shell: pwsh
         run: |
           python -m venv venv
           venv\Scripts\pip install -r workers\device-worker\requirements-build.txt
+          $env:MIKOMAI_WORKER_DIST_DIR = "$PWD\target\release"
           pwsh scripts/build-device-worker.ps1
+          $env:MIKOMAI_DEVICE_WORKER = "$PWD\target\release\mikomai-device-worker-windows-x64.exe"
           venv\Scripts\python workers\device-worker\tests\bundled_helpers.py
       - name: Verify C# contract tests
         shell: pwsh
         run: |
-          $env:PATH = "$PWD\target\debug;$env:PATH"
+          $env:PATH = "$PWD\target\release;$env:PATH"
           $tmp = Join-Path $env:TEMP "mikomai-win-contract"
           New-Item -ItemType Directory -Force -Path $tmp | Out-Null
           $env:MIKOMAI_GRAPH_DB_PATH = "$tmp\csharp-db"

@@ -22,18 +22,16 @@ pub fn canonical_device_id(value: &str) -> String {
         serde_json::from_str(include_str!("device_catalog.json")).expect("bundled catalog");
     if catalog["deviceTypes"]
         .as_array()
-        .unwrap()
-        .iter()
-        .any(|id| id == value)
+        .is_some_and(|types| types.iter().any(|id| id == value))
     {
         return value.to_owned();
     }
-    if let Some((id, _)) = catalog["aliases"]
-        .as_object()
-        .unwrap()
-        .iter()
-        .find(|(_, name)| name.as_str().unwrap().to_lowercase() == value.to_lowercase())
-    {
+    if let Some((id, _)) = catalog["aliases"].as_object().and_then(|aliases| {
+        aliases.iter().find(|(_, name)| {
+            name.as_str()
+                .is_some_and(|n| n.to_lowercase() == value.to_lowercase())
+        })
+    }) {
         return id.clone();
     }
     match value.to_lowercase().as_str() {

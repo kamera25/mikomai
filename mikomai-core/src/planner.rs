@@ -52,7 +52,9 @@ impl PlannerDecision {
             let nested = decision.parameters.get("tool").and_then(serde_json::Value::as_str);
             if decision.tool.is_none() && matches!(nested, Some("self_network_test_connection" | "self_network_test_net_connection" | "self_network_ping" | "self_network_traceroute" | "get_state")) {
                 decision.tool = nested.map(str::to_owned);
-                decision.parameters.as_object_mut().unwrap().remove("tool");
+                if let Some(map) = decision.parameters.as_object_mut() {
+                    map.remove("tool");
+                }
             }
             if decision.tool.as_deref() == Some("get_state") && decision.target.is_none() && decision.parameters.get("device").is_none() {
                 if let Some(device) = top_device {
@@ -71,7 +73,9 @@ impl PlannerDecision {
             if decision.tool.as_deref() == Some("get_state") && decision.target.is_none() {
                 if let Some(target) = decision.parameters["target"].as_str().map(str::to_owned) {
                     decision.target = Some(target);
-                    decision.parameters.as_object_mut().unwrap().remove("target");
+                    if let Some(map) = decision.parameters.as_object_mut() {
+                        map.remove("target");
+                    }
                 }
             }
             if matches!(decision.tool.as_deref(), Some("self_network_ping" | "self_network_traceroute")) && decision.parameters.get("host").is_none() {
@@ -232,7 +236,12 @@ pub fn build_decision_schema(devices: &[String], tools: &[String]) -> String {
         "fields":{"type":"array","items":{"type":"string"}},
         "filter":{"type":"object","additionalProperties":{"type":["string","number","boolean","null"]}}
     });
-    schema["properties"]["parameters"]["properties"].as_object_mut().unwrap().extend(state_properties.as_object().unwrap().clone());
+    if let (Some(dst), Some(src)) = (
+        schema["properties"]["parameters"]["properties"].as_object_mut(),
+        state_properties.as_object(),
+    ) {
+        dst.extend(src.clone());
+    }
     schema.to_string()
 }
 

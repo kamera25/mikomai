@@ -7,6 +7,7 @@ rust-version.workspace = true
 [features]
 default = []
 vulkan = ["mikomai-llm-llamacpp/vulkan"]
+test-memory-secrets = []
 
 [dependencies]
 mikomai-core = { path = "../../mikomai-core" }
