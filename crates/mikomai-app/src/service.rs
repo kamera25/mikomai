@@ -31,6 +31,7 @@ pub struct MikomaiService {
     pub(crate) apple_cancellation: std::sync::Arc<AtomicBool>,
     runtime: OnceLock<Result<tokio::runtime::Runtime, String>>,
     database_path: Option<PathBuf>,
+    data_dir: Option<PathBuf>,
     pub(crate) document_lock: Mutex<()>,
 }
 
@@ -104,9 +105,20 @@ impl MikomaiService {
     }
 
     pub fn at(path: impl Into<PathBuf>) -> Self {
+        let path = path.into();
         let mut service = Self::default();
-        service.database_path = Some(path.into());
+        service.database_path = Some(path.clone());
+        service.data_dir = Some(path);
         service
+    }
+
+    pub fn with_data_dir(mut self, path: impl Into<PathBuf>) -> Self {
+        self.data_dir = Some(path.into());
+        self
+    }
+
+    pub(crate) fn data_dir(&self) -> Option<&std::path::Path> {
+        self.data_dir.as_deref()
     }
 
     pub(crate) fn graph(&self) -> Result<mikomai_adapters::portable_graph::PortableGraph, String> {
@@ -271,6 +283,56 @@ impl Drop for MikomaiService {
     }
 }
 
+pub(crate) fn validate_document(collection: &str, value: &serde_json::Value) -> Result<(), String> {
+    fn contains_secret(value: &serde_json::Value) -> bool {
+        match value {
+            serde_json::Value::Object(object) => object.iter().any(|(key, value)| {
+                let normalized = key.to_ascii_lowercase().replace(['_', '-'], "");
+                [
+                    "password",
+                    "enablepassword",
+                    "secret",
+                    "passphrase",
+                    "privatekey",
+                    "token",
+                ]
+                .contains(&normalized.as_str())
+                    || contains_secret(value)
+            }),
+            serde_json::Value::Array(array) => array.iter().any(contains_secret),
+            _ => false,
+        }
+    }
+    if contains_secret(value) {
+        return Err("credentials must be stored in the OS credential store".into());
+    }
+    match collection {
+        "connections" => {
+            for connection in value.as_array().ok_or("connections must be an array")? {
+                if let Some(error) = crate::native_features::validate_connection(connection) {
+                    return Err(error);
+                }
+                connection["id"]
+                    .as_str()
+                    .and_then(|id| uuid::Uuid::parse_str(id).ok())
+                    .ok_or("connection ID must be a UUID")?;
+            }
+        }
+        "sessions" => {
+            if !value["sessions"].is_array() {
+                return Err("invalid session snapshot".into());
+            }
+        }
+        "settings" => {
+            if !value.is_object() {
+                return Err("settings must be an object".into());
+            }
+        }
+        _ => return Err("unsupported application collection".into()),
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -398,54 +460,4 @@ mod tests {
             });
         })
     }
-}
-
-pub(crate) fn validate_document(collection: &str, value: &serde_json::Value) -> Result<(), String> {
-    fn contains_secret(value: &serde_json::Value) -> bool {
-        match value {
-            serde_json::Value::Object(object) => object.iter().any(|(key, value)| {
-                let normalized = key.to_ascii_lowercase().replace(['_', '-'], "");
-                [
-                    "password",
-                    "enablepassword",
-                    "secret",
-                    "passphrase",
-                    "privatekey",
-                    "token",
-                ]
-                .contains(&normalized.as_str())
-                    || contains_secret(value)
-            }),
-            serde_json::Value::Array(array) => array.iter().any(contains_secret),
-            _ => false,
-        }
-    }
-    if contains_secret(value) {
-        return Err("credentials must be stored in the OS credential store".into());
-    }
-    match collection {
-        "connections" => {
-            for connection in value.as_array().ok_or("connections must be an array")? {
-                if let Some(error) = crate::native_features::validate_connection(connection) {
-                    return Err(error);
-                }
-                connection["id"]
-                    .as_str()
-                    .and_then(|id| uuid::Uuid::parse_str(id).ok())
-                    .ok_or("connection ID must be a UUID")?;
-            }
-        }
-        "sessions" => {
-            if !value["sessions"].is_array() {
-                return Err("invalid session snapshot".into());
-            }
-        }
-        "settings" => {
-            if !value.is_object() {
-                return Err("settings must be an object".into());
-            }
-        }
-        _ => return Err("unsupported application collection".into()),
-    }
-    Ok(())
 }

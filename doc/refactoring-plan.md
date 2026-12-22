@@ -253,4 +253,41 @@ flowchart TD
 - 実 GGUF モデル推論および実 E5 RAG 検索（モデル未配置）
 - 実機 SSH / Telnet / Serial 接続および承認後の設定変更
 
+---
 
+## 9. 実施記録（Phase 2A）
+
+Phase 2A として、`P1-5`（`MikomaiService` の `data_dir` 注入とテスト並列化）、`P2-1`（`mikomai-bindings` のドメイン別ファイル分割と警告解消）、および `P2-2` 第1弾（`mikomai-app` の `api/`・`tests/` 分割）を実施した。
+
+### 完了項目
+1. **P1-5: `data_dir` 注入と `TEST_ENV_LOCK` / プロセス環境変数書き換えの完全撤去**
+   - [crates/mikomai-app/src/service.rs](../crates/mikomai-app/src/service.rs): `MikomaiService` に `data_dir: Option<PathBuf>` と `with_data_dir` / `data_dir()` を追加し、`MikomaiService::at(path)` が DB とデータディレクトリを分離保持するよう変更（あわせて `validate_document` を `#[cfg(test)]` より前へ移動し `clippy::items_after_test_module` を解消）。
+   - [crates/mikomai-app/src/runtime_support.rs](../crates/mikomai-app/src/runtime_support.rs): `portable_app_data_dir()` が `TaskContext::current()` の `service.data_dir()` を環境変数より先に参照するよう変更。
+   - [crates/mikomai-app/src/operation_proposal.rs](../crates/mikomai-app/src/operation_proposal.rs)・[crates/mikomai-app/src/api/tests.rs](../crates/mikomai-app/src/api/tests.rs)・[crates/mikomai-app/src/tests/](../crates/mikomai-app/src/tests/): `TEST_ENV_LOCK`・`restore_env`・全 `std::env::set_var` / `remove_var` 呼び出しを削除（`crates/mikomai-app/src/` 内 0 件）。
+   - [.github/workflows/quality.yml](../.github/workflows/quality.yml): `rust`・`windows-x64` 両ジョブの `cargo test --workspace -- --test-threads=1` を並列実行 `cargo test --workspace` へ更新。
+2. **P2-1: `mikomai-bindings` 分割（UniFFI ABI バイト完全一致維持）**
+   - [crates/mikomai-bindings/src/lib.rs](../crates/mikomai-bindings/src/lib.rs)（2,320行 → 279行）を 8 ドメインファイル（`error.rs` 48行、`chat.rs` 110行、`connections.rs` 130行、`sessions.rs` 178行、`settings.rs` 177行、`events.rs` 400行、`queries.rs` 840行、`service.rs` 180行）へ分割。
+   - UniFFI が `module_path!()` をチェックサムに含める仕様のため、`lib.rs` から `include!()` で読み込む構成とし、チェックイン済み Swift / C# バインディングとチェックサム含めバイト完全一致を維持。あわせて `clippy::redundant_field_names` 等を解消し、`mikomai-bindings` の clippy 警告を 0 件に削減。
+3. **P2-2 第1弾: `mikomai-app` の `api/`・`tests/` 分割**
+   - `crates/mikomai-app/src/api.rs`（1,596行）を削除し、[crates/mikomai-app/src/api/](../crates/mikomai-app/src/api/)（`mod.rs` 28行、`types.rs` 152行、`engine.rs` 587行、`run.rs` 444行、`context.rs` 67行、`tests.rs` 363行）へ分割。
+   - `crates/mikomai-app/src/tests.rs`（1,940行）を削除し、[crates/mikomai-app/src/tests/](../crates/mikomai-app/src/tests/)（`mod.rs` 195行、`assistant_chat.rs` 256行、`agent_chat.rs` 556行、`executors.rs` 507行、`operations.rs` 370行）へ分割。
+
+### 検証結果
+- **静的検証**: `rg -n "TEST_ENV_LOCK|std::env::set_var|std::env::remove_var" crates/mikomai-app/src/` → 0 件。
+- **Clippy / Check**: `cargo clippy --workspace --all-targets` exit 0（ユニーク警告箇所 **75 → 30**、`mikomai-bindings` は 0 件）、`cargo check --workspace --bins --lib` exit 0。
+- **UniFFI バイト一致検証**: `target/debug/uniffi-bindgen generate --library target/debug/libmikomai_bindings.so --language swift` の出力とリポジトリ内 `MikomaiBindings.swift` / `MikomaiGeneratedFFI.h` / `module.modulemap` が **差分 0 行**。`mikomai-desktop-mac/`・`mikomai-desktop-win/`・`contracts/` 無変更。
+- **並列ワークスペーステスト（`--test-threads=1` なし）**: 全 337 件合格（失敗 0、ignored 11）
+  - `mikomai-core`: 161/161（2.09s）
+  - `mikomai-adapters`: 46/46（5 ignored、81.18s）+ `e5_rag_smoke`（1 ignored）
+  - `mikomai-llm-llamacpp`: 12/12（0.00s）
+  - `mikomai-cli`: 7/7（16.34s）
+  - `mikomai-bindings`: 8/8（0.00s）
+  - `mikomai-app`: 103/103（5 ignored、229.44s）
+- **必須 CLI 検証（`AGENTS.md`）**: `./target/debug/mikomai-cli chat "F220のVLAN設定方法を教えて" --debug-jsonl`（feature unification 回避のため `--workspace --bin mikomai-cli` でビルドしたバイナリを実行）→ exit 0、stderr 0 bytes、全 7 行が有効な JSON（`seq=1..7`、`cli_request` → `agent_event`×4 → `core_stream` → `core_response`）、`core_response.payload.status == 0`、`payload.text` は 1,992 文字（GGUF 未配置環境のため Markdown フォールバック応答）。
+
+### 未検証範囲
+- macOS 環境での `swift build` / `MikomaiDesktopCoreTests` / `scripts/test-contracts.sh`（Linux VM には Swift ツールチェーンなし）
+- Windows 環境での WinUI 3 XAML ビルド・C# 単体／契約テスト（C# 側は未変更のため再実行なし）
+- 実 GGUF モデル推論および実 E5 RAG 検索（モデル未配置）
+- 実機 SSH / Telnet / Serial 接続および承認後の設定変更
+- **Phase 2B 残課題**: 残りの 1,000 行超 Rust ファイル（`mikomai-core/src/watch.rs`, `crates/mikomai-adapters/src/portable_graph.rs`, `mikomai-core/src/network/arp.rs`, `crates/mikomai-adapters/src/transfer.rs`, `mikomai-core/src/agent.rs`, `crates/mikomai-app/src/native_execution.rs`, `crates/mikomai-app/src/watch.rs` 等）

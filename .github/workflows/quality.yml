@@ -9,7 +9,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.100.1
-      - run: cargo test --workspace -- --test-threads=1
+      - run: cargo test --workspace
       - run: cargo clippy --workspace --all-targets
   native-contracts:
     runs-on: macos-26
@@ -62,7 +62,7 @@ jobs:
           echo "VULKAN_SDK=C:\VulkanSDK\1.4.304.0" | Out-File -FilePath $env:GITHUB_ENV -Append
           echo "C:\VulkanSDK\1.4.304.0\Bin" | Out-File -FilePath $env:GITHUB_PATH -Append
       - name: Rust tests (Windows x64)
-        run: cargo test --workspace -- --test-threads=1
+        run: cargo test --workspace
       - name: Build Rust bindings (Release, Vulkan + CPU fallback)
         run: cargo build --release -p mikomai-bindings --features vulkan
       - name: Build Windows device worker (Release)

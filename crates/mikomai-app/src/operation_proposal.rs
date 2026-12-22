@@ -51,25 +51,14 @@ mod tests {
     fn typed_agent_upload_uses_native_proposal_and_retains_pending_plan() {
         use crate::api::{Command, TaskEventKind, TaskState};
         use crate::event_payload::TaskEventPayload;
-        let _environment = crate::tests::TEST_ENV_LOCK.lock().unwrap();
-        struct UploadDirectory(std::path::PathBuf, Option<std::ffi::OsString>);
+        let engine = crate::api::test_engine();
+        struct UploadDirectory(std::path::PathBuf);
         impl Drop for UploadDirectory {
             fn drop(&mut self) {
-                if let Some(previous) = &self.1 {
-                    std::env::set_var("MIKOMAI_DATA_DIR", previous);
-                } else {
-                    std::env::remove_var("MIKOMAI_DATA_DIR");
-                }
                 let _ = std::fs::remove_dir_all(&self.0);
             }
         }
-        let root = std::env::temp_dir().join(format!(
-            "mikomai-test-native-proposal-{}",
-            uuid::Uuid::new_v4()
-        ));
-        let _uploads = UploadDirectory(root.clone(), std::env::var_os("MIKOMAI_DATA_DIR"));
-        std::env::set_var("MIKOMAI_DATA_DIR", root);
-        let engine = crate::api::test_engine();
+        let _uploads = UploadDirectory(engine.service.data_dir().unwrap().to_path_buf());
         let connection_id = uuid::Uuid::new_v4().to_string();
         engine.service.save_document("connections", &serde_json::json!([{
             "id":connection_id, "name":"upload-server", "host":"192.0.2.10",
@@ -136,5 +125,6 @@ mod tests {
             )
             .is_err());
         });
+        drop(engine);
     }
 }

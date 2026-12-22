@@ -47,6 +47,11 @@ pub(super) fn home_dir() -> Option<PathBuf> {
 }
 
 pub(super) fn portable_app_data_dir() -> Result<PathBuf, String> {
+    if let Some(dir) = crate::api::TaskContext::current()
+        .and_then(|context| context.engine.service.data_dir().map(Path::to_path_buf))
+    {
+        return Ok(dir);
+    }
     if let Some(path) = std::env::var_os("MIKOMAI_DATA_DIR") {
         return Ok(PathBuf::from(path));
     }
@@ -94,7 +99,7 @@ pub(super) fn resolve_portable_graph_path() -> Result<PathBuf, String> {
     }
     #[cfg(test)]
     {
-        return Ok(std::env::temp_dir().join(format!("mikomai-graph-test-{}", std::process::id())));
+        Ok(std::env::temp_dir().join(format!("mikomai-graph-test-{}", std::process::id())))
     }
     #[cfg(not(test))]
     {
