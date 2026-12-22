@@ -73,6 +73,13 @@ pub(crate) fn assistant_chat(
 }
 
 pub(crate) fn prepare_typed_attachments(request: &ChatRequest) -> Result<String, String> {
+    prepare_typed_attachments_for(&request.message, request)
+}
+
+pub(crate) fn prepare_typed_attachments_for(
+    question: &str,
+    request: &ChatRequest,
+) -> Result<String, String> {
     use crate::chat_input::ChatAttachment;
     let text = request.attachment_text();
     let images = request
@@ -95,7 +102,7 @@ pub(crate) fn prepare_typed_attachments(request: &ChatRequest) -> Result<String,
         return Err("AFM 3 Core は現在、画像添付に対応していません。Gemma の Vision モデルを選択してください。".into());
     }
     futures_lite::future::block_on(mikomai_core::vision::analyze_attachments(
-        &request.message,
+        question,
         &text,
         images,
         &crate::shared_service().llama,
@@ -213,17 +220,4 @@ pub(super) fn infer_rag_brand(query: &str) -> Option<&'static str> {
     } else {
         None
     }
-}
-
-pub(super) fn prepare_attachments(question: &str, payload: &str) -> Result<String, String> {
-    let (text, images) = mikomai_adapters::attachments::decode(payload)?;
-    if llm_runtime::apple_selected() && !images.is_empty() {
-        return Err("AFM 3 Core は現在、画像添付に対応していません。Gemma の Vision モデルを選択してください。".into());
-    }
-    futures_lite::future::block_on(mikomai_core::vision::analyze_attachments(
-        question,
-        &text,
-        images,
-        &crate::shared_service().llama,
-    ))
 }

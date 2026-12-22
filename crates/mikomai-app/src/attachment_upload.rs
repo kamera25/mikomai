@@ -14,7 +14,7 @@ pub(super) enum Outcome {
 
 pub(super) fn prepare(
     goal: &str,
-    payload: &str,
+    attachments: &[crate::chat_input::ChatAttachment],
     proposal: &dyn OperationProposalPort,
 ) -> Result<Option<Outcome>, String> {
     let Some(protocol) = mikomai_core::attachment_transfer::upload_protocol(goal) else {
@@ -31,28 +31,17 @@ pub(super) fn prepare(
             format!("### ❓ 確認要求\n{label}の送信先を1つ指定してください。添付画像の解析は行っていません。"),
         )));
     };
-    let (text, images) = mikomai_adapters::attachments::decode(payload)?;
-    let mut files: Vec<(String, Vec<u8>)> = images
-        .into_iter()
-        .map(|image| (image.name, image.data))
+    let mut files: Vec<(String, Vec<u8>)> = attachments
+        .iter()
+        .map(|attachment| match attachment {
+            crate::chat_input::ChatAttachment::Image { name, data, .. } => {
+                (name.clone(), data.clone())
+            }
+            crate::chat_input::ChatAttachment::Text { name, text } => {
+                (name.clone(), text.as_bytes().to_vec())
+            }
+        })
         .collect();
-    if !text.is_empty() {
-        // Legacy UTF-8 attachment framing is unambiguous for a single file.
-        if !text.starts_with("[添付ファイル ") || text.matches("[添付ファイル ").count() != 1
-        {
-            return Ok(Some(Outcome::Ask(
-                "### ❓ 確認要求\n転送対象のファイルを1つだけ添付して再送してください。".into(),
-            )));
-        }
-        let (header, body) = text
-            .split_once('\n')
-            .ok_or("添付ファイルの形式が不正です")?;
-        let name = header
-            .split_once(": ")
-            .and_then(|(_, name)| name.strip_suffix(']'))
-            .ok_or("添付ファイル名が不正です")?;
-        files.push((name.into(), body.as_bytes().to_vec()));
-    }
     let selected = if files.len() == 1 {
         Some(0)
     } else {

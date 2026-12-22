@@ -463,9 +463,8 @@ impl Engine {
     }
     pub fn submit(self: &Arc<Self>, command: Command) -> Result<String, AppError> {
         if let Command::RunWatch { watch_id } = &command {
-            uuid::Uuid::parse_str(watch_id).map_err(|_| {
-                AppError::new(crate::error::ErrorCode::InvalidInput, false, "invalid watch id")
-            })?;
+            uuid::Uuid::parse_str(watch_id)
+                .map_err(|_| AppError::invalid_input("invalid watch id"))?;
         }
         if let Command::MutateWatch { mutation } = &command {
             mutation.validate()?;
@@ -479,60 +478,34 @@ impl Engine {
             rationale,
         } = &command
         {
-            uuid::Uuid::parse_str(connection_id).map_err(|_| {
-                AppError::new(
-                    crate::error::ErrorCode::InvalidInput,
-                    false,
-                    "invalid connection id",
-                )
-            })?;
-            crate::operations::config_commands(proposal)
-                .map_err(|e| AppError::new(crate::error::ErrorCode::InvalidInput, false, e))?;
+            uuid::Uuid::parse_str(connection_id)
+                .map_err(|_| AppError::invalid_input("invalid connection id"))?;
+            crate::operations::config_commands(proposal).map_err(AppError::invalid_input)?;
             if rationale.trim().is_empty() {
-                return Err(AppError::new(
-                    crate::error::ErrorCode::InvalidInput,
-                    false,
-                    "operation rationale is required",
-                ));
+                return Err(AppError::invalid_input("operation rationale is required"));
             }
         }
         if let Command::ApproveOperation { plan_id, plan_hash } = &command {
             crate::operations::validate_plan_id(plan_id)?;
             if plan_hash.len() != 64 || !plan_hash.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return Err(AppError::new(
-                    crate::error::ErrorCode::InvalidInput,
-                    false,
-                    "invalid operation plan hash",
-                ));
+                return Err(AppError::invalid_input("invalid operation plan hash"));
             }
         }
         if let Command::DeleteAgentTask { task_id }
         | Command::RerunAgentTaskDeterministic { task_id } = &command
         {
-            uuid::Uuid::parse_str(task_id).map_err(|_| {
-                AppError::new(
-                    crate::error::ErrorCode::InvalidInput,
-                    false,
-                    "invalid agent task id",
-                )
-            })?;
+            uuid::Uuid::parse_str(task_id)
+                .map_err(|_| AppError::invalid_input("invalid agent task id"))?;
         }
         if let Command::RegisterTaskFromAgentHistory {
             task_id,
             schedule_text,
         } = &command
         {
-            uuid::Uuid::parse_str(task_id).map_err(|_| {
-                AppError::new(
-                    crate::error::ErrorCode::InvalidInput,
-                    false,
-                    "invalid agent task id",
-                )
-            })?;
+            uuid::Uuid::parse_str(task_id)
+                .map_err(|_| AppError::invalid_input("invalid agent task id"))?;
             if schedule_text.trim().is_empty() {
-                return Err(AppError::new(
-                    crate::error::ErrorCode::InvalidInput,
-                    false,
+                return Err(AppError::invalid_input(
                     mikomai_core::watch::SCHEDULE_PARSE_ERROR,
                 ));
             }
@@ -602,15 +575,15 @@ impl Engine {
                     let mut model_cancel = receiver.clone();
                     let _model_permit = if let Some(reservation) = model_reservation {
                         Some(tokio::select! {
-                            permit = reservation => permit.map_err(|_| "model configuration queue closed")?,
-                            _ = model_cancel.changed() => return Err("cancelled".into()),
+                            permit = reservation => permit.map_err(|_| AppError::internal("model configuration queue closed"))?,
+                            _ = model_cancel.changed() => return Err(AppError::cancelled("cancelled")),
                         })
                     } else { None };
                     let mut watch_cancel = receiver.clone();
                     let _watch_permit = if let Some(reservation) = watch_reservation {
                         Some(tokio::select! {
-                            permit = reservation => permit.map_err(|_| "watch control queue closed")?,
-                            _ = watch_cancel.changed() => return Err("cancelled".into()),
+                            permit = reservation => permit.map_err(|_| AppError::internal("watch control queue closed"))?,
+                            _ = watch_cancel.changed() => return Err(AppError::cancelled("cancelled")),
                         })
                     } else { None };
                     engine.run(&task_id, command, receiver.clone()).await
@@ -619,12 +592,12 @@ impl Engine {
             let (state, text) = match result {
                 Ok((state, text)) => (state, text),
                 Err(error) => {
-                    if error.starts_with("unknown:") {
-                        (TaskEventKind::Unknown, error)
-                    } else if *receiver.borrow() {
-                        (TaskEventKind::Cancelled, String::new())
-                    } else {
-                        (TaskEventKind::Failed, error)
+                    use crate::error::ErrorCode;
+                    match error.code {
+                        ErrorCode::Unknown => (TaskEventKind::Unknown, error.user_message),
+                        ErrorCode::Cancelled => (TaskEventKind::Cancelled, String::new()),
+                        _ if *receiver.borrow() => (TaskEventKind::Cancelled, String::new()),
+                        _ => (TaskEventKind::Failed, error.user_message),
                     }
                 }
             };
@@ -740,127 +713,179 @@ impl Engine {
         id: &str,
         command: Command,
         mut cancel: watch::Receiver<bool>,
-    ) -> Result<(TaskEventKind, String), String> {
-        let mut permit = Some(self.scheduler.acquire(&mut cancel).await?);
-        self.event(id, TaskEventKind::Running, String::new())?;
+    ) -> Result<(TaskEventKind, String), AppError> {
+        let mut permit = Some(
+            self.scheduler
+                .acquire(&mut cancel)
+                .await
+                .map_err(AppError::from_legacy_message)?,
+        );
+        self.event(id, TaskEventKind::Running, String::new())
+            .map_err(AppError::storage)?;
         match command {
             Command::DeleteAgentTask { task_id } => {
                 crate::audit::delete_agent_audit_for(
                     &self.service,
-                    uuid::Uuid::parse_str(&task_id).map_err(|e| e.to_string())?,
-                )?;
+                    uuid::Uuid::parse_str(&task_id)
+                        .map_err(|e| AppError::invalid_input(e.to_string()))?,
+                )
+                .map_err(AppError::storage)?;
                 Ok((TaskEventKind::Completed, String::new()))
             }
             Command::DeleteAllAgentTasks => {
-                crate::audit::delete_all_agent_audits_for(&self.service)?;
+                crate::audit::delete_all_agent_audits_for(&self.service)
+                    .map_err(AppError::storage)?;
                 Ok((TaskEventKind::Completed, String::new()))
             }
             Command::RerunAgentTaskDeterministic { task_id } => {
-                let parsed = uuid::Uuid::parse_str(&task_id).map_err(|e| e.to_string())?;
+                let parsed = uuid::Uuid::parse_str(&task_id)
+                    .map_err(|e| AppError::invalid_input(e.to_string()))?;
                 let report = crate::watch::rerun_agent_task_deterministic(
                     &self.service,
                     parsed,
                     &cancel,
                 )
-                .await?;
-                self.event(
+                .await
+                .map_err(AppError::from_legacy_message)?;
+                self.event_payload(
                     id,
                     TaskEventKind::Stream,
-                    json!({"text": report, "done": false}).to_string(),
-                )?;
-                self.event(
+                    TaskEventPayload::Stream {
+                        text: report.clone(),
+                        done: false,
+                    },
+                )
+                .map_err(AppError::storage)?;
+                self.event_payload(
                     id,
                     TaskEventKind::Stream,
-                    json!({"text": "", "done": true}).to_string(),
-                )?;
+                    TaskEventPayload::Stream {
+                        text: String::new(),
+                        done: true,
+                    },
+                )
+                .map_err(AppError::storage)?;
                 Ok((TaskEventKind::Completed, report))
             }
             Command::RegisterTaskFromAgentHistory {
                 task_id,
                 schedule_text,
             } => {
-                let parsed = uuid::Uuid::parse_str(&task_id).map_err(|e| e.to_string())?;
+                let parsed = uuid::Uuid::parse_str(&task_id)
+                    .map_err(|e| AppError::invalid_input(e.to_string()))?;
                 let service = self.service.clone();
-                let context = TaskContext::current().ok_or("task context missing")?;
+                let context = TaskContext::current()
+                    .ok_or_else(|| AppError::internal("task context missing"))?;
                 let change = tokio::task::spawn_blocking(move || {
                     context.scope_sync(|| {
                         crate::watch::register_task_from_history(&service, parsed, &schedule_text)
                     })
                 })
                 .await
-                .map_err(|_| "register task worker failed")??;
-                self.event(
+                .map_err(|_| AppError::internal("register task worker failed"))?
+                .map_err(AppError::from_legacy_message)?;
+                self.event_payload(
                     id,
                     TaskEventKind::WatchChanged,
-                    serde_json::to_string(&change).map_err(|e| e.to_string())?,
-                )?;
+                    TaskEventPayload::WatchChange { change },
+                )
+                .map_err(AppError::storage)?;
                 Ok((TaskEventKind::Completed, String::new()))
             }
             Command::ConfigureModel { configuration } => {
-                let context = TaskContext::current().ok_or("task context missing")?;
+                let context = TaskContext::current()
+                    .ok_or_else(|| AppError::internal("task context missing"))?;
                 let service = self.service.clone();
                 tokio::task::spawn_blocking(move || {
                     context.scope_sync(|| crate::model::configure(&service, configuration))
                 })
                 .await
-                .map_err(|_| "model configuration worker failed")??;
+                .map_err(|_| AppError::internal("model configuration worker failed"))?
+                .map_err(AppError::from_legacy_message)?;
                 if *cancel.borrow() {
-                    return Err("cancelled".into());
+                    return Err(AppError::cancelled("cancelled"));
                 }
                 Ok((TaskEventKind::Completed, String::new()))
             }
             Command::SaveSettings { settings } => {
-                self.service.save_document(
-                    "settings",
-                    &serde_json::to_value(settings).map_err(|e| e.to_string())?,
-                )?;
+                self.service
+                    .save_document(
+                        "settings",
+                        &serde_json::to_value(settings)
+                            .map_err(|e| AppError::internal(e.to_string()))?,
+                    )
+                    .map_err(AppError::storage)?;
                 Ok((TaskEventKind::Completed, String::new()))
             }
             Command::SaveSessions { state } => {
-                self.service.save_document(
-                    "sessions",
-                    &serde_json::to_value(state).map_err(|e| e.to_string())?,
-                )?;
+                self.service
+                    .save_document(
+                        "sessions",
+                        &serde_json::to_value(state)
+                            .map_err(|e| AppError::internal(e.to_string()))?,
+                    )
+                    .map_err(AppError::storage)?;
                 Ok((TaskEventKind::Completed, String::new()))
             }
             Command::SaveConnections { connections } => {
-                self.service.save_document(
-                    "connections",
-                    &serde_json::to_value(connections).map_err(|e| e.to_string())?,
-                )?;
+                self.service
+                    .save_document(
+                        "connections",
+                        &serde_json::to_value(connections)
+                            .map_err(|e| AppError::internal(e.to_string()))?,
+                    )
+                    .map_err(AppError::storage)?;
                 Ok((TaskEventKind::Completed, String::new()))
             }
             Command::Contract { fixture_json } => {
-                let fixture: Value =
-                    serde_json::from_str(&fixture_json).map_err(|e| e.to_string())?;
+                let fixture: Value = serde_json::from_str(&fixture_json)
+                    .map_err(|e| AppError::invalid_input(e.to_string()))?;
                 for state in fixture["states"]
                     .as_array()
-                    .ok_or("contract states missing")?
+                    .ok_or_else(|| AppError::invalid_input("contract states missing"))?
                 {
-                    let state = state.as_str().ok_or("invalid contract state")?;
+                    let state = state
+                        .as_str()
+                        .ok_or_else(|| AppError::invalid_input("invalid contract state"))?;
                     if matches!(
                         state,
                         "awaiting_user" | "awaiting_approval" | "waiting_device"
                     ) {
                         permit.take();
-                        self.event(id, TaskEventKind::from_wire(state)?, String::new())?;
+                        self.event(
+                            id,
+                            TaskEventKind::from_wire(state).map_err(AppError::invalid_input)?,
+                            String::new(),
+                        )
+                        .map_err(AppError::storage)?;
                     } else if state == "running" {
                         if permit.is_none() {
-                            permit = Some(self.scheduler.acquire(&mut cancel).await?);
+                            permit = Some(
+                                self.scheduler
+                                    .acquire(&mut cancel)
+                                    .await
+                                    .map_err(AppError::from_legacy_message)?,
+                            );
                         }
-                        self.event(id, TaskEventKind::from_wire(state)?, String::new())?;
+                        self.event(
+                            id,
+                            TaskEventKind::from_wire(state).map_err(AppError::invalid_input)?,
+                            String::new(),
+                        )
+                        .map_err(AppError::storage)?;
                     } else {
-                        return Err("invalid contract transition".into());
+                        return Err(AppError::invalid_input("invalid contract transition"));
                     }
                 }
                 if let Some(events) = fixture["events"].as_array() {
                     for value in events {
                         let kind: TaskEventKind = serde_json::from_value(value["kind"].clone())
-                            .map_err(|e| e.to_string())?;
+                            .map_err(|e| AppError::invalid_input(e.to_string()))?;
                         let payload: TaskEventPayload =
                             serde_json::from_value(value["payload"].clone())
-                                .map_err(|e| e.to_string())?;
-                        self.event_payload(id, kind, payload)?;
+                                .map_err(|e| AppError::invalid_input(e.to_string()))?;
+                        self.event_payload(id, kind, payload)
+                            .map_err(AppError::storage)?;
                     }
                 }
                 Ok((
@@ -873,9 +898,11 @@ impl Engine {
                 commands,
                 timeout_seconds,
             } => {
-                let connection = crate::native_execution::connection(&target)?;
+                let connection = crate::native_execution::connection(&target)
+                    .map_err(AppError::from_legacy_message)?;
                 permit.take();
-                self.event(id, TaskEventKind::WaitingDevice, String::new())?;
+                self.event(id, TaskEventKind::WaitingDevice, String::new())
+                    .map_err(AppError::storage)?;
                 let result = crate::native_execution::read_task(
                     id,
                     &connection,
@@ -884,26 +911,29 @@ impl Engine {
                     &mut cancel,
                     &self.scheduler,
                 )
-                .await?;
+                .await
+                .map_err(AppError::from_legacy_message)?;
                 if result.status == "completed" {
                     Ok((TaskEventKind::Completed, result.payload.to_string()))
                 } else {
                     Ok((
-                        TaskEventKind::from_wire(&result.status)?,
+                        TaskEventKind::from_wire(&result.status).map_err(AppError::internal)?,
                         result.payload.to_string(),
                     ))
                 }
             }
             Command::TestConnection { request } => {
                 permit.take();
-                self.event(id, TaskEventKind::WaitingDevice, String::new())?;
+                self.event(id, TaskEventKind::WaitingDevice, String::new())
+                    .map_err(AppError::storage)?;
                 let (succeeded, message) = crate::native_execution::test_connection_task(
                     id,
                     request,
                     &mut cancel,
                     &self.scheduler,
                 )
-                .await?;
+                .await
+                .map_err(AppError::from_legacy_message)?;
                 if succeeded {
                     Ok((TaskEventKind::Completed, message))
                 } else {
@@ -911,47 +941,58 @@ impl Engine {
                 }
             }
             Command::StartWatch => {
-                let context = TaskContext::current().ok_or("task context missing")?;
+                let context = TaskContext::current()
+                    .ok_or_else(|| AppError::internal("task context missing"))?;
                 tokio::task::spawn_blocking(move || context.scope_sync(crate::watch::start))
                     .await
-                    .map_err(|_| "watch start worker failed")??;
+                    .map_err(|_| AppError::internal("watch start worker failed"))?
+                    .map_err(AppError::from_legacy_message)?;
                 Ok((TaskEventKind::Completed, String::new()))
             }
             Command::StopWatch => {
                 permit.take();
-                crate::watch::stop(self).await?;
+                crate::watch::stop(self)
+                    .await
+                    .map_err(AppError::from_legacy_message)?;
                 Ok((TaskEventKind::Completed, String::new()))
             }
             Command::RunWatch { watch_id } => {
                 permit.take();
-                let (result, _watch_guard) = crate::watch::run(watch_id, &cancel).await?;
+                let (result, _watch_guard) = crate::watch::run(watch_id, &cancel)
+                    .await
+                    .map_err(AppError::from_legacy_message)?;
                 let terminal = result.terminal_kind();
                 let text = result.display_text();
                 self.event_payload(
                     id,
                     TaskEventKind::WatchRun,
                     TaskEventPayload::WatchRun { result },
-                )?;
+                )
+                .map_err(AppError::storage)?;
                 Ok((terminal, text))
             }
             Command::MutateWatch { mutation } => {
-                let context = TaskContext::current().ok_or("task context missing")?;
+                let context = TaskContext::current()
+                    .ok_or_else(|| AppError::internal("task context missing"))?;
                 let change = tokio::task::spawn_blocking(move || {
                     context.scope_sync(|| mutation.apply())
                 })
                 .await
-                .map_err(|_| "watch update worker failed")??;
+                .map_err(|_| AppError::internal("watch update worker failed"))?
+                .map_err(AppError::from_legacy_message)?;
                 self.event_payload(
                     id,
                     TaskEventKind::WatchChanged,
                     TaskEventPayload::WatchChange { change },
-                )?;
+                )
+                .map_err(AppError::storage)?;
                 Ok((TaskEventKind::Completed, String::new()))
             }
             Command::UpdateCredentials { update } => {
                 tokio::task::spawn_blocking(move || update.apply())
                     .await
-                    .map_err(|_| "credential update worker failed")??;
+                    .map_err(|_| AppError::internal("credential update worker failed"))?
+                    .map_err(AppError::from_legacy_message)?;
                 Ok((TaskEventKind::Completed, String::new()))
             }
             Command::CreateOperationPlan {
@@ -959,7 +1000,8 @@ impl Engine {
                 proposal,
                 rationale,
             } => {
-                let context = TaskContext::current().ok_or("task context missing")?;
+                let context = TaskContext::current()
+                    .ok_or_else(|| AppError::internal("task context missing"))?;
                 let plan = tokio::task::spawn_blocking(move || {
                     context.scope_sync(|| {
                         crate::operations::prepare_config_plan(
@@ -970,7 +1012,8 @@ impl Engine {
                     })
                 })
                 .await
-                .map_err(|_| "operation planning worker failed")??;
+                .map_err(|_| AppError::internal("operation planning worker failed"))?
+                .map_err(AppError::from_legacy_message)?;
                 self.event_payload(
                     id,
                     TaskEventKind::OperationPlan,
@@ -986,24 +1029,29 @@ impl Engine {
                             message: String::new(),
                         },
                     },
-                )?;
+                )
+                .map_err(AppError::storage)?;
                 Ok((TaskEventKind::Completed, String::new()))
             }
             Command::ApproveOperation { plan_id, plan_hash } => {
-                let context = TaskContext::current().ok_or("task context missing")?;
+                let context = TaskContext::current()
+                    .ok_or_else(|| AppError::internal("task context missing"))?;
                 tokio::task::spawn_blocking(move || {
                     context.scope_sync(|| crate::operations::approve_plan(&plan_id, &plan_hash))
                 })
                 .await
-                .map_err(|_| "operation approval worker failed")??;
+                .map_err(|_| AppError::internal("operation approval worker failed"))?
+                .map_err(AppError::from_legacy_message)?;
                 Ok((TaskEventKind::Completed, String::new()))
             }
             Command::ExecuteApproved { plan_id, plan_hash } => {
                 // Lock waiting never occupies a scheduler slot.
                 permit.take();
-                self.event(id, TaskEventKind::WaitingDevice, String::new())?;
+                self.event(id, TaskEventKind::WaitingDevice, String::new())
+                    .map_err(AppError::storage)?;
                 let task_cancel = cancel.clone();
-                let context = TaskContext::current().ok_or("task context missing")?;
+                let context = TaskContext::current()
+                    .ok_or_else(|| AppError::internal("task context missing"))?;
                 let result = tokio::task::spawn_blocking(move || {
                     context.scope_sync(|| {
                         crate::native_execution::execute_approved_with_cancel(
@@ -1014,14 +1062,18 @@ impl Engine {
                     })
                 })
                 .await
-                .map_err(|_| "unknown: operation worker stopped before reporting its result")??;
+                .map_err(|_| {
+                    AppError::unknown("operation worker stopped before reporting its result")
+                })?
+                .map_err(AppError::from_legacy_message)?;
                 let kind = result.terminal_kind();
                 let text = result.display_text();
                 self.event_payload(
                     id,
                     TaskEventKind::OperationExecution,
                     TaskEventPayload::OperationExecution { result },
-                )?;
+                )
+                .map_err(AppError::storage)?;
                 Ok((kind, text))
             }
             Command::Chat { request } => {
@@ -1035,29 +1087,44 @@ impl Engine {
                         id,
                         TaskEventKind::TaskProposal,
                         TaskEventPayload::TaskProposal { proposal },
-                    )?;
+                    )
+                    .map_err(AppError::storage)?;
                     return Ok((TaskEventKind::AwaitingApproval, summary));
                 }
                 let agent = request.agent;
                 permit.take();
-                permit = Some(self.scheduler.acquire(&mut cancel).await?);
+                permit = Some(
+                    self.scheduler
+                        .acquire(&mut cancel)
+                        .await
+                        .map_err(AppError::from_legacy_message)?,
+                );
                 let sink: Arc<dyn crate::chat::ChatListener> = Arc::new(ChatSink {
                     engine: self.clone(),
                     id: id.into(),
                 });
                 let slot = Arc::new(Mutex::new(permit.take()));
-                let mut context = TaskContext::current().ok_or("task context missing")?;
+                let mut context = TaskContext::current()
+                    .ok_or_else(|| AppError::internal("task context missing"))?;
                 context.slot = Some(slot.clone());
                 let mut job = tokio::task::spawn_blocking(move || {
                     context.scope_sync(|| {
                         if agent {
-                            crate::owned_bridge::invoke_agent(&request, Some(sink))
+                            crate::agent_chat::invoke_agent(&request, Some(sink))
                         } else {
                             crate::chat::assistant_chat(&request, Some(sink))
                         }
                     })
                 });
-                let response = tokio::select! {response=&mut job=>response.map_err(|_|"chat worker failed")?,_=cancel.changed()=>{let _=job.await;return Err("cancelled".into());}}?;
+                let response = tokio::select! {
+                    response = &mut job => response
+                        .map_err(|_| AppError::internal("chat worker failed"))?
+                        .map_err(AppError::from_legacy_message)?,
+                    _ = cancel.changed() => {
+                        let _ = job.await;
+                        return Err(AppError::cancelled("cancelled"));
+                    }
+                };
                 let state = if response.contains("__ASK_HUMAN__") {
                     TaskEventKind::AwaitingUser
                 } else if response.contains("__MIKOMAI_APPROVAL_PLAN__")

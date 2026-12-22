@@ -1,20 +1,18 @@
 //! Agent progress reporting and audit persistence.
 use crate::audit::persist_agent_audit;
-use crate::bridge::MikomaiStreamCallback;
+use crate::chat::ChatListener;
 use crate::debug_trace;
 use mikomai_core::port::{ReportEvent, ReporterPort};
 use mikomai_core::TaskSnapshot;
 use std::collections::HashMap;
-use std::ffi::CString;
 use std::sync::{Arc, Mutex};
 
-pub(super) struct FfiAgentReporter {
-    pub(super) callback: Option<MikomaiStreamCallback>,
-    pub(super) context: usize,
+pub(super) struct AgentReporter {
+    pub(super) listener: Option<Arc<dyn ChatListener>>,
     pub(super) snapshots: Arc<Mutex<HashMap<uuid::Uuid, TaskSnapshot>>>,
 }
 
-impl ReporterPort for FfiAgentReporter {
+impl ReporterPort for AgentReporter {
     fn report(&self, event: ReportEvent) {
         let mut snapshot_for_audit = None;
         if let Ok(mut snapshots) = self.snapshots.lock() {
@@ -84,7 +82,7 @@ impl ReporterPort for FfiAgentReporter {
                 eprintln!("agent audit persistence failed: {error}");
             }
         }
-        let Some(callback) = self.callback else {
+        let Some(listener) = &self.listener else {
             return;
         };
         let text = match event {
@@ -107,10 +105,6 @@ impl ReporterPort for FfiAgentReporter {
             ReportEvent::Status { status, .. } => format!("__MIKOMAI_AGENT_PROGRESS__{status}"),
             ReportEvent::Completed { answer, .. } => answer,
         };
-        if let Ok(text) = CString::new(text.replace('\0', "")) {
-            unsafe {
-                callback(text.as_ptr(), 0, self.context as *mut std::ffi::c_void);
-            }
-        }
+        listener.stream(&text, false);
     }
 }

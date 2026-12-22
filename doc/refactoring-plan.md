@@ -196,3 +196,61 @@ flowchart TD
 - 実 GGUF モデル推論および実 E5 RAG 検索（モデル未配置）
 - 実機 SSH / Telnet / Serial 接続および承認後の設定変更
 
+---
+
+## 8. 実施記録（Phase 1）
+
+- **実施日**: 2026-12-22
+- **基準コミット**: `5a0b92f`
+- **状態**: Linux 上で検証可能な範囲の実装・検証を完了（UniFFI ABI 無変更）
+
+### 完了項目
+- **P1-1（`mikomai-app` 内部 C-ABI ループバック撤去）**:
+  - `crates/mikomai-adapters/src/portable_device.rs`: `CredentialedReadOnlyTransport` に `Arc<T>`（`T: ?Sized`）実装を追加し、`ReadOnlyToolRegistry::execute` の境界を `?Sized` へ緩和。
+  - `crates/mikomai-app/src/native_transport.rs`（新規）: 純 Rust の `NativeReadOnlyTransport` および `execute_fast_route` を追加（`unsafe` / `CString` / 固定バッファ上限を廃止）。単体テスト 2 件追加。
+  - `crates/mikomai-app/src/chat_input.rs` / `chat.rs` / `attachment_upload.rs`: `legacy_args()` と `base64` 依存、`prepare_attachments()` を削除し、`registered_devices()`・`prepare_typed_attachments_for()`・`&[ChatAttachment]` 直接受け渡しへ移行。
+  - `crates/mikomai-app/src/debug_trace.rs` / `llm_runtime.rs`: `Scope` / `SINK` / `CString` / `unsafe` を撤去し、`with_listener` へ統一（macOS 向け ignored テストも更新）。
+  - `crates/mikomai-app/src/agent_reporter.rs` / `agent_executor.rs` / `agent_chat.rs` / `native_execution.rs` / `api.rs` / `lib.rs`: `AgentReporter`（`ChatListener`）・`AgentExecutor`（`Arc<dyn CredentialedReadOnlyTransport>`）・純 Rust の `invoke_agent` / `run_agent_chat` へ置換し、`tool_callback` / `copy_output` / `std::ffi` と旧 re-export を撤去。`configure_logging` を `mikomai-app` から再公開。
+  - 削除: `crates/mikomai-app/src/owned_bridge.rs`, `crates/mikomai-app/src/bridge.rs`, `crates/mikomai-app/src/callback_transport.rs`。
+  - `crates/mikomai-app/src/tests.rs`: 対象 16 テストを `FnTransport::new` / `agent_request` / `chat_device` / `capture_listener` / 型付き `ChatAttachment::Image` の純 Rust ヘルパーへ移行（`crates/mikomai-app/src/` の `unsafe` ブロック 0 件）。
+- **P1-2（`AppError` 統一）**:
+  - `crates/mikomai-app/src/error.rs`: `invalid_input` / `cancelled` / `timeout` / `unknown` / `from_legacy_message` と単体テスト 2 件を追加。
+  - `crates/mikomai-app/src/api.rs`: `Engine::submit` のエラー生成と分岐を `AppError::invalid_input` / `ErrorCode` マッチへ統一し、`Engine::run` の戻り値を `Result<(TaskEventKind, String), AppError>` 化（`ExecuteApproved` の `JoinError` を `AppError::unknown` で直接分類、`RerunAgentTaskDeterministic` / `RegisterTaskFromAgentHistory` を `event_payload` 直接送信へ移行）。
+- **P1-3（`mikomai-cli` 依存整理・イベント駆動待機）**:
+  - `crates/mikomai-cli/Cargo.toml` から `mikomai-llm-llamacpp` 直接依存を削除し、`crates/mikomai-cli/src/logging.rs` を削除して `mikomai_app::configure_logging` を使用。
+  - `crates/mikomai-cli/src/main.rs`: `contract` / `wait_task`（4 箇所の `submit_and_wait`）/ `chat` の `thread::sleep` ポーリング 3 箇所を `subscribe_events`（`EventListener` + `mpsc`）によるイベント駆動待機へ置換（`crates/mikomai-cli/src/` の `thread::sleep` 0 件）。`event_wait_tests::submit_and_wait_returns_contract_result_and_propagates_failure` を追加。
+- **P1-4（`mikomai-bindings` の `params_json` 厳格化・単体テスト追加）**:
+  - `crates/mikomai-bindings/src/watch_contract.rs`: `TaskStep` / `WatchProgram` / `WatchCreateRequest` / `WatchUpdateRequest` / `WatchMutation` の受信変換を `TryFrom<..., Error = AppError>` 化し、不正な `params_json` を `ErrorCode::InvalidInput`（`retryable: false`）で拒否。単体テスト 3 件を追加。
+  - `crates/mikomai-bindings/src/lib.rs`: `Command::MutateWatch` で `mutation.try_into()?` を呼び出し、単体テスト 5 件を追加。UniFFI 生成物（`mikomai-desktop-mac/` / `mikomai-desktop-win/` / `contracts/`）への差分は 0 件。
+
+### 検証結果
+- 静的・ABI 確認:
+  - `rg -n "unsafe" crates/mikomai-app/src/`: 0 ブロック（`operations.rs:81` のエラー文言のみ）
+  - `rg -n "thread::sleep" crates/mikomai-cli/src/`: 0 件
+  - `git diff -- mikomai-desktop-mac/ mikomai-desktop-win/ contracts/`: 差分なし
+- `cargo clippy --workspace --all-targets`: **exit 0**（変更行への警告 0 件）。重複除く警告 **80 件 → 75 件**（-5 件）:
+  - `mikomai-core`: lib 6 / test 7（6 dup）
+  - `mikomai-llm-llamacpp`: lib 3 / test 3（3 dup）
+  - `mikomai-adapters`: lib 8 / test 8（8 dup）
+  - `mikomai-app`: lib **9→6** / test **18→14**（5 dup、19→15 unique）
+  - `mikomai-cli`: bin 1 / test **2→1**（1 dup、2→1 unique）
+  - `mikomai-bindings`: lib 41 / test 41（41 dup）
+- `cargo check --workspace --bins --lib`: **exit 0**
+- Rust ワークスペーステスト（`--test-threads=1`）:
+  - `mikomai-core`: **161 passed; 0 failed**
+  - `mikomai-llm-llamacpp`: **12 passed; 0 failed**
+  - `mikomai-llm`: **0 passed; 0 failed**
+  - `mikomai-adapters`: **46 passed; 0 failed; 5 ignored**（`e5_rag_smoke`: 1 ignored）
+  - `mikomai-bindings`: **8 passed; 0 failed**（新規 8 件、`uniffi-bindgen`: 0 passed; 0 failed）
+  - `mikomai-cli`: **7 passed; 0 failed**（新規 1 件）
+  - `mikomai-app`: **103 passed; 0 failed; 5 ignored**（スライス 1: 64 passed / 5 ignored / exit 0、スライス 2: 39 passed / exit 0。新規 `error::tests` 2 件・`native_transport::tests` 2 件含む）
+- CLI JSONL 検証（`cargo build --workspace --bin mikomai-cli --quiet && ./target/debug/mikomai-cli chat "F220のVLAN設定方法を教えて" --debug-jsonl`）: **exit 0**、stderr 空、全 7 行有効 JSON、`seq=1..7`（`cli_request` → `agent_event` ×4 → `core_stream` → `core_response`）、末尾 `core_response.payload.status == 0`、`text_len=1992`（**モデル未設定の Markdown フォールバック経路**）。
+  - 注: `npm run cli` は `--workspace` と別 feature 統合になり RocksDB の長時間再ビルドを誘発するため、`cargo build --workspace --bin mikomai-cli` で生成した同一バイナリで検証。
+
+### 未検証範囲
+- macOS 環境での `swift build` / `MikomaiDesktopCoreTests` / `scripts/test-contracts.sh`（Linux VM には Swift ツールチェーンなし）
+- Windows 環境での WinUI 3 XAML ビルド・C# 単体／契約テスト（C# 側は Phase 1 未変更のため再実行なし）
+- 実 GGUF モデル推論および実 E5 RAG 検索（モデル未配置）
+- 実機 SSH / Telnet / Serial 接続および承認後の設定変更
+
+

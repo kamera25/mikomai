@@ -1,6 +1,5 @@
-//! Typed chat input. Only the remaining agent C bridge uses wire encodings.
+//! Typed chat input passed directly across the application boundary.
 use crate::error::{AppError, ErrorCode};
-use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -135,28 +134,21 @@ impl ChatRequest {
             .collect::<Vec<_>>()
             .join("\n")
     }
-    /// Removed when the remaining native chat implementation accepts these records.
-    pub(crate) fn legacy_args(&self) -> Vec<String> {
-        let history = self.history_text();
-        let text = self.attachment_text();
-        let images = self.attachments.iter().filter_map(|a| match a { ChatAttachment::Image { name, mime_type, data } => Some(serde_json::json!({"name":name,"mimeType":mime_type,"base64":STANDARD.encode(data)})), _=>None }).collect::<Vec<_>>();
-        let attachments = if images.is_empty() {
-            text
-        } else {
-            format!(
-                "{}{}",
-                mikomai_adapters::attachments::WIRE_PREFIX,
-                serde_json::json!({"text":text,"images":images})
-            )
-        };
-        vec![
-            self.message.clone(),
-            history,
-            self.documents_dir.clone(),
-            self.knowledge_dir.clone(),
-            attachments,
-            serde_json::to_string(&self.devices).expect("device records serialize"),
-        ]
+    pub(crate) fn registered_devices(
+        &self,
+    ) -> Vec<mikomai_adapters::portable_device::RegisteredDevice> {
+        fn non_empty(value: &str) -> Option<String> {
+            (!value.trim().is_empty()).then(|| value.to_owned())
+        }
+        self.devices
+            .iter()
+            .map(|device| mikomai_adapters::portable_device::RegisteredDevice {
+                id: non_empty(&device.id),
+                hostname: device.hostname.clone(),
+                ip: non_empty(&device.ip),
+                device_type: non_empty(&device.device_type),
+            })
+            .collect()
     }
 }
 
@@ -204,17 +196,38 @@ mod tests {
                 data: png.clone(),
             },
         ];
+        input.devices.push(RegisteredDevice {
+            id: "   ".into(),
+            hostname: "router-02".into(),
+            ip: String::new(),
+            device_type: String::new(),
+        });
         input.validate().unwrap();
         let restored: ChatRequest =
             serde_json::from_str(&serde_json::to_string(&input).unwrap()).unwrap();
         assert_eq!(restored, input);
-        let args = input.legacy_args();
-        assert_eq!(args[1], "ユーザー: 前の質問\n続き\nMIKOMAI: 前の回答");
-        let (text, images) = mikomai_adapters::attachments::decode(&args[4]).unwrap();
-        assert_eq!(text, "[添付ファイル 1: note.md]\n日本語メモ");
-        assert_eq!(images[0].data, png);
-        let devices: Vec<RegisteredDevice> = serde_json::from_str(&args[5]).unwrap();
-        assert_eq!(devices, input.devices);
+        assert_eq!(
+            input.history_text(),
+            "ユーザー: 前の質問\n続き\nMIKOMAI: 前の回答"
+        );
+        assert_eq!(
+            input.attachment_text(),
+            "[添付ファイル 1: note.md]\n日本語メモ"
+        );
+        assert!(matches!(
+            &input.attachments[1],
+            ChatAttachment::Image { data, .. } if data == &png
+        ));
+        let devices = input.registered_devices();
+        assert_eq!(devices.len(), 2);
+        assert_eq!(devices[0].id.as_deref(), Some("router-id"));
+        assert_eq!(devices[0].hostname, "router-01");
+        assert_eq!(devices[0].ip.as_deref(), Some("192.0.2.1"));
+        assert_eq!(devices[0].device_type.as_deref(), Some("furukawa_fitelnet"));
+        assert_eq!(devices[1].id, None);
+        assert_eq!(devices[1].hostname, "router-02");
+        assert_eq!(devices[1].ip, None);
+        assert_eq!(devices[1].device_type, None);
     }
     #[test]
     fn invalid_input_is_rejected_before_task_registration() {

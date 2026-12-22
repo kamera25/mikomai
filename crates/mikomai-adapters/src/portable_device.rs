@@ -154,6 +154,20 @@ pub trait CredentialedReadOnlyTransport: Send + Sync {
     ) -> Result<String, String>;
 }
 
+impl<T: CredentialedReadOnlyTransport + ?Sized> CredentialedReadOnlyTransport
+    for std::sync::Arc<T>
+{
+    fn execute_read_only(
+        &self,
+        target: &RegisteredDevice,
+        credentials: &DeviceCredentials,
+        tool: ReadOnlyDeviceTool,
+        args: &Value,
+    ) -> Result<String, String> {
+        (**self).execute_read_only(target, credentials, tool, args)
+    }
+}
+
 /// An allow-listed inventory. Call `from_json` with only public device fields;
 /// unknown JSON fields (including legacy embedded credentials) are discarded.
 #[derive(Debug, Clone, Default)]
@@ -228,7 +242,7 @@ impl ReadOnlyToolRegistry {
 
     /// Executes a single read-only device tool against a registered device.
     /// Writes and unregistered destinations are rejected before transport use.
-    pub fn execute<T: CredentialedReadOnlyTransport>(
+    pub fn execute<T: CredentialedReadOnlyTransport + ?Sized>(
         &self,
         transport: &T,
         tool_id: &str,

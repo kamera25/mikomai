@@ -7,7 +7,6 @@ use mikomai_core::TaskManager;
 use std::path::PathBuf;
 
 mod debug_trace;
-mod logging;
 
 fn main() {
     // GUI and CLI use the same canonical path; an explicit override still wins.
@@ -126,8 +125,73 @@ pub fn run(args: Vec<String>, json: bool) -> Result<String, String> {
     engine.shutdown();
     outcome
 }
+struct TaskWatcher {
+    tx: std::sync::mpsc::Sender<mikomai_app::api::TaskEvent>,
+}
+
+impl mikomai_app::api::EventListener for TaskWatcher {
+    fn on_event(&self, event: mikomai_app::api::TaskEvent) {
+        let _ = self.tx.send(event);
+    }
+}
+
+fn subscribe_events(
+    engine: &mikomai_app::api::Engine,
+) -> std::sync::mpsc::Receiver<mikomai_app::api::TaskEvent> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    engine.subscribe(std::sync::Arc::new(TaskWatcher { tx }));
+    rx
+}
+
+fn submit_and_wait(
+    engine: &std::sync::Arc<mikomai_app::api::Engine>,
+    command: mikomai_app::api::Command,
+) -> Result<String, String> {
+    let rx = subscribe_events(engine);
+    let id = engine.submit(command)?;
+    let mut handled_awaiting_seq = None;
+    loop {
+        let snapshot = engine.query(&id)?;
+        match snapshot.state {
+            TaskState::Completed => return Ok(snapshot.result),
+            TaskState::Failed | TaskState::Cancelled | TaskState::Unknown => {
+                return Err(snapshot.result)
+            }
+            TaskState::AwaitingUser if handled_awaiting_seq != Some(snapshot.seq) => {
+                handled_awaiting_seq = Some(snapshot.seq);
+                eprintln!(
+                    "{}\n待機を続ける場合は continue、中止する場合は cancel を入力してください。",
+                    snapshot.result
+                );
+                let mut answer = String::new();
+                std::io::stdin()
+                    .read_line(&mut answer)
+                    .map_err(|e| e.to_string())?;
+                if answer.trim() == "continue" {
+                    engine.resume(&id)?;
+                } else {
+                    engine.cancel(&id)?;
+                }
+                continue;
+            }
+            _ => {}
+        }
+        match rx.recv_timeout(std::time::Duration::from_millis(250)) {
+            Ok(event) if event.task_id == id => {}
+            Ok(_) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                let snapshot = engine.query(&id)?;
+                if snapshot.state == TaskState::Completed {
+                    return Ok(snapshot.result);
+                }
+                return Err(snapshot.result);
+            }
+        }
+    }
+}
+
 fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
-    logging::configure(
+    mikomai_app::configure_logging(
         args.iter()
             .any(|arg| matches!(arg.as_str(), "--debug" | "-d")),
     );
@@ -146,15 +210,34 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
     }
     match args.first().map(String::as_str) {
         Some("contract") => {
-            let fixture=std::fs::read_to_string(args.get(1).ok_or("contract fixture required")?).map_err(|e|e.to_string())?;
-            let engine=mikomai_app::api::current_engine();let id=engine.submit(mikomai_app::api::Command::Contract{fixture_json:fixture})?;
-            let start=std::time::Instant::now();
+            let fixture =
+                std::fs::read_to_string(args.get(1).ok_or("contract fixture required")?)
+                    .map_err(|e| e.to_string())?;
+            let engine = mikomai_app::api::current_engine();
+            let rx = subscribe_events(&engine);
+            let id = engine.submit(mikomai_app::api::Command::Contract {
+                fixture_json: fixture,
+            })?;
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
             loop {
-                let snapshot=engine.query(&id)?;
-                if snapshot.state==TaskState::Failed {return Err(snapshot.result);}
-                if snapshot.state==TaskState::Completed {return Ok(serde_json::json!({"version":1,"kinds":snapshot.events.iter().map(|e|&e.kind).collect::<Vec<_>>(),"result":snapshot.result}).to_string());}
-                if start.elapsed()>std::time::Duration::from_secs(20) {return Err("contract timeout".into());}
-                std::thread::sleep(std::time::Duration::from_millis(5));
+                let snapshot = engine.query(&id)?;
+                if snapshot.state == TaskState::Failed {
+                    return Err(snapshot.result);
+                }
+                if snapshot.state == TaskState::Completed {
+                    return Ok(serde_json::json!({
+                        "version": 1,
+                        "kinds": snapshot.events.iter().map(|e| &e.kind).collect::<Vec<_>>(),
+                        "result": snapshot.result
+                    })
+                    .to_string());
+                }
+                let now = std::time::Instant::now();
+                if now >= deadline {
+                    return Err("contract timeout".into());
+                }
+                let wait = (deadline - now).min(std::time::Duration::from_millis(250));
+                let _ = rx.recv_timeout(wait);
             }
         }
         Some("task-query") => {
@@ -168,18 +251,17 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
         }
         Some("operation-approve") => {
             let engine=mikomai_app::api::current_engine();
-            let id=engine.submit(mikomai_app::api::Command::ApproveOperation {plan_id:args.get(1).ok_or("plan ID required")?.clone(),plan_hash:args.get(2).ok_or("plan hash required")?.clone()})?;
-            wait_task(&engine,&id)?;
+            submit_and_wait(&engine, mikomai_app::api::Command::ApproveOperation {plan_id:args.get(1).ok_or("plan ID required")?.clone(),plan_hash:args.get(2).ok_or("plan hash required")?.clone()})?;
             Ok("Operation approved".into())
         }
         Some("operation-execute") => {
-            let engine=mikomai_app::api::current_engine();let id=engine.submit(mikomai_app::api::Command::ExecuteApproved{plan_id:args.get(1).ok_or("plan ID required")?.clone(),plan_hash:args.get(2).ok_or("plan hash required")?.clone()})?;
-            wait_task(&engine,&id)
+            let engine=mikomai_app::api::current_engine();
+            submit_and_wait(&engine, mikomai_app::api::Command::ExecuteApproved{plan_id:args.get(1).ok_or("plan ID required")?.clone(),plan_hash:args.get(2).ok_or("plan hash required")?.clone()})
         }
         Some("device-show") => {
             let target=args.get(1).ok_or("registered target required")?.clone();let commands=vec![args.get(2).ok_or("show command required")?.clone()];
-            let engine=mikomai_app::api::current_engine();let id=engine.submit(mikomai_app::api::Command::ReadDevice{target,commands,timeout_seconds:60})?;
-            wait_task(&engine,&id)
+            let engine=mikomai_app::api::current_engine();
+            submit_and_wait(&engine, mikomai_app::api::Command::ReadDevice{target,commands,timeout_seconds:60})
         }
         Some("credentials-stdin") => {
             let credential_id=args.get(1).ok_or("credential reference required")?.clone();
@@ -190,8 +272,7 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
             let update=mikomai_app::credentials::CredentialUpdate {connection_id:credential_id,password:value["password"].as_str().map(str::to_owned),enable_password:value["enablePassword"].as_str().map(str::to_owned)};
             mikomai_adapters::secrets::wipe(&mut value);
             let engine=mikomai_app::api::current_engine();
-            let task=engine.submit(mikomai_app::api::Command::UpdateCredentials {update})?;
-            wait_task(&engine,&task)?;
+            submit_and_wait(&engine, mikomai_app::api::Command::UpdateCredentials {update})?;
             Ok("Credentials updated".into())
         }
         Some("native-query") => {
@@ -238,35 +319,6 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
             Ok(output)
         }
         _ => Err("usage: mikomai-cli [--json] [--debug|-d] [--debug-jsonl] <chat|rag-ingest|rag-search|devices|resources|get-state|query-state|diff-state> ...".into()),
-    }
-}
-
-fn wait_task(engine: &mikomai_app::api::Engine, id: &str) -> Result<String, String> {
-    loop {
-        let snapshot = engine.query(id)?;
-        match snapshot.state {
-            TaskState::Completed => return Ok(snapshot.result),
-            TaskState::Failed | TaskState::Cancelled | TaskState::Unknown => {
-                return Err(snapshot.result)
-            }
-            TaskState::AwaitingUser => {
-                eprintln!(
-                    "{}\n待機を続ける場合は continue、中止する場合は cancel を入力してください。",
-                    snapshot.result
-                );
-                let mut answer = String::new();
-                std::io::stdin()
-                    .read_line(&mut answer)
-                    .map_err(|e| e.to_string())?;
-                if answer.trim() == "continue" {
-                    engine.resume(id)?;
-                } else {
-                    engine.cancel(id)?;
-                }
-            }
-            _ => {}
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
 
@@ -442,6 +494,7 @@ fn chat(goal: String, json: bool, debug_jsonl: bool) -> Result<String, String> {
                 output
             } else {
                 let engine = mikomai_app::api::current_engine();
+                let rx = subscribe_events(&engine);
                 let id = engine.submit(mikomai_app::api::Command::Chat {
                     request: mikomai_app::chat_input::ChatRequest {
                         version: 1,
@@ -455,26 +508,32 @@ fn chat(goal: String, json: bool, debug_jsonl: bool) -> Result<String, String> {
                     },
                 })?;
                 let mut seq = 0;
-                loop {
-                    let snapshot = engine.query(&id)?;
-                    for event in snapshot
-                        .events
-                        .iter()
-                        .filter(|event| event.seq > seq)
-                        .collect::<Vec<_>>()
-                    {
-                        use mikomai_app::api::TaskEventPayload as P;
-                        match &event.payload {
-                            P::Stream { text, done } => trace.stream(text, *done),
-                            P::Diagnostic { record } => {
-                                trace.emit(record.kind.as_str(), record.data.clone().into())
-                            }
-                            P::Progress { .. } => {
-                                trace.emit("agent_event", event.payload.trace_value())
-                            }
-                            _ => trace.emit(event.kind.as_str(), event.payload.trace_value()),
+                let emit_event = |trace: &mut debug_trace::Trace<_>, event: &mikomai_app::api::TaskEvent| {
+                    use mikomai_app::api::TaskEventPayload as P;
+                    match &event.payload {
+                        P::Stream { text, done } => trace.stream(text, *done),
+                        P::Diagnostic { record } => {
+                            trace.emit(record.kind.as_str(), record.data.clone().into())
                         }
-                        seq = event.seq;
+                        P::Progress { .. } => {
+                            trace.emit("agent_event", event.payload.trace_value())
+                        }
+                        _ => trace.emit(event.kind.as_str(), event.payload.trace_value()),
+                    }
+                };
+                loop {
+                    while let Ok(event) = rx.try_recv() {
+                        if event.task_id == id && event.seq > seq {
+                            emit_event(&mut trace, &event);
+                            seq = event.seq;
+                        }
+                    }
+                    let snapshot = engine.query(&id)?;
+                    for event in snapshot.events.iter() {
+                        if event.seq > seq {
+                            emit_event(&mut trace, event);
+                            seq = event.seq;
+                        }
                     }
                     if snapshot.state.is_terminal()
                         || matches!(
@@ -490,7 +549,12 @@ fn chat(goal: String, json: bool, debug_jsonl: bool) -> Result<String, String> {
                         }
                         break snapshot.result;
                     }
-                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    if let Ok(event) = rx.recv_timeout(std::time::Duration::from_millis(250)) {
+                        if event.task_id == id && event.seq > seq {
+                            emit_event(&mut trace, &event);
+                            seq = event.seq;
+                        }
+                    }
                 }
             }
         } else if !mikomai_core::reference_context::needs_selected_references(&goal) {
@@ -581,4 +645,36 @@ fn knowledge_store() -> KnowledgeStore {
         .map(PathBuf::from)
         .unwrap_or_else(|| std::env::temp_dir().join("mikomai-knowledge"));
     KnowledgeStore::at(root)
+}
+
+#[cfg(test)]
+mod event_wait_tests {
+    use super::*;
+
+    #[test]
+    fn submit_and_wait_returns_contract_result_and_propagates_failure() {
+        let root = std::env::temp_dir().join(format!("mikomai-cli-wait-{}", uuid::Uuid::new_v4()));
+        let service = std::sync::Arc::new(mikomai_app::MikomaiService::at(&root));
+        let engine = std::sync::Arc::new(mikomai_app::api::Engine::new(service));
+        let ok = submit_and_wait(
+            &engine,
+            mikomai_app::api::Command::Contract {
+                fixture_json: r#"{"states":["running"],"result":"ok-contract"}"#.into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(ok, "ok-contract");
+
+        let err = submit_and_wait(
+            &engine,
+            mikomai_app::api::Command::Contract {
+                fixture_json: r#"{"states":["invalid_state"]}"#.into(),
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("invalid contract transition"), "{err}");
+
+        engine.shutdown();
+        let _ = std::fs::remove_dir_all(root);
+    }
 }

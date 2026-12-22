@@ -28,11 +28,23 @@ impl AppError {
             user_message: message.into(),
         }
     }
+    pub fn invalid_input(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::InvalidInput, false, message)
+    }
     pub fn not_found(message: impl Into<String>) -> Self {
         Self::new(ErrorCode::NotFound, false, message)
     }
     pub fn invalid_state(message: impl Into<String>) -> Self {
         Self::new(ErrorCode::InvalidState, false, message)
+    }
+    pub fn cancelled(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::Cancelled, false, message)
+    }
+    pub fn timeout(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::Timeout, true, message)
+    }
+    pub fn unknown(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::Unknown, false, message)
     }
     pub fn storage(message: impl Into<String>) -> Self {
         // Repeating a command after a journal failure may duplicate an operation.
@@ -40,6 +52,16 @@ impl AppError {
     }
     pub fn internal(message: impl Into<String>) -> Self {
         Self::new(ErrorCode::Internal, false, message)
+    }
+    pub(crate) fn from_legacy_message(message: impl Into<String>) -> Self {
+        let message = message.into();
+        if message.starts_with("unknown:") {
+            Self::unknown(message)
+        } else if message == "cancelled" {
+            Self::cancelled(message)
+        } else {
+            Self::internal(message)
+        }
     }
 }
 impl std::fmt::Display for AppError {
@@ -52,5 +74,46 @@ impl std::error::Error for AppError {}
 impl From<AppError> for String {
     fn from(error: AppError) -> Self {
         error.user_message
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn constructors_set_expected_codes_and_retryability() {
+        let invalid = AppError::invalid_input("bad");
+        assert_eq!(invalid.code, ErrorCode::InvalidInput);
+        assert!(!invalid.retryable);
+        assert_eq!(invalid.user_message, "bad");
+
+        let cancelled = AppError::cancelled("stopped");
+        assert_eq!(cancelled.code, ErrorCode::Cancelled);
+        assert!(!cancelled.retryable);
+
+        let timeout = AppError::timeout("slow");
+        assert_eq!(timeout.code, ErrorCode::Timeout);
+        assert!(timeout.retryable);
+
+        let unknown = AppError::unknown("unclear");
+        assert_eq!(unknown.code, ErrorCode::Unknown);
+        assert!(!unknown.retryable);
+    }
+
+    #[test]
+    fn from_legacy_message_preserves_unknown_and_cancelled_classifications() {
+        assert_eq!(
+            AppError::from_legacy_message("unknown: broker timeout").code,
+            ErrorCode::Unknown
+        );
+        assert_eq!(
+            AppError::from_legacy_message("cancelled").code,
+            ErrorCode::Cancelled
+        );
+        assert_eq!(
+            AppError::from_legacy_message("something failed").code,
+            ErrorCode::Internal
+        );
     }
 }

@@ -214,9 +214,20 @@ impl From<domain::TaskStep> for TaskStep {
         }
     }
 }
-impl From<TaskStep> for domain::TaskStep {
-    fn from(v: TaskStep) -> Self {
-        Self {
+impl TryFrom<TaskStep> for domain::TaskStep {
+    type Error = crate::AppError;
+    fn try_from(v: TaskStep) -> Result<Self, Self::Error> {
+        let params = match v.params_json {
+            Some(raw) if !raw.trim().is_empty() => {
+                Some(serde_json::from_str(&raw).map_err(|error| crate::AppError::Failure {
+                    code: crate::ErrorCode::InvalidInput,
+                    retryable: false,
+                    user_message: format!("invalid task step params_json: {error}"),
+                })?)
+            }
+            _ => None,
+        };
+        Ok(Self {
             id: v.id,
             tool: v.tool.into(),
             device: v.device,
@@ -230,8 +241,8 @@ impl From<TaskStep> for domain::TaskStep {
             size: v.size,
             df: v.df,
             port: v.port,
-            params: v.params_json.and_then(|s| serde_json::from_str(&s).ok()),
-        }
+            params,
+        })
     }
 }
 
@@ -377,16 +388,21 @@ impl From<domain::ExecutionIr> for WatchProgram {
         }
     }
 }
-impl From<WatchProgram> for domain::ExecutionIr {
-    fn from(v: WatchProgram) -> Self {
-        Self {
+impl TryFrom<WatchProgram> for domain::ExecutionIr {
+    type Error = crate::AppError;
+    fn try_from(v: WatchProgram) -> Result<Self, Self::Error> {
+        Ok(Self {
             version: v.version,
             schedule: v.schedule.into(),
-            steps: v.steps.into_iter().map(Into::into).collect(),
+            steps: v
+                .steps
+                .into_iter()
+                .map(TryInto::try_into)
+                .collect::<Result<_, _>>()?,
             success_rules: v.success_rules.into_iter().map(Into::into).collect(),
             semantic_criterion: v.semantic_criterion,
             notification: v.notification.into(),
-        }
+        })
     }
 }
 
@@ -403,12 +419,13 @@ impl From<domain::CreateWatchRequest> for WatchCreateRequest {
         }
     }
 }
-impl From<WatchCreateRequest> for domain::CreateWatchRequest {
-    fn from(v: WatchCreateRequest) -> Self {
-        Self {
+impl TryFrom<WatchCreateRequest> for domain::CreateWatchRequest {
+    type Error = crate::AppError;
+    fn try_from(v: WatchCreateRequest) -> Result<Self, Self::Error> {
+        Ok(Self {
             name: v.name,
-            ir: v.ir.into(),
-        }
+            ir: v.ir.try_into()?,
+        })
     }
 }
 
@@ -425,12 +442,13 @@ impl From<domain::UpdateWatchRequest> for WatchUpdateRequest {
         }
     }
 }
-impl From<WatchUpdateRequest> for domain::UpdateWatchRequest {
-    fn from(v: WatchUpdateRequest) -> Self {
-        Self {
+impl TryFrom<WatchUpdateRequest> for domain::UpdateWatchRequest {
+    type Error = crate::AppError;
+    fn try_from(v: WatchUpdateRequest) -> Result<Self, Self::Error> {
+        Ok(Self {
             name: v.name,
-            ir: v.ir.into(),
-        }
+            ir: v.ir.try_into()?,
+        })
     }
 }
 
@@ -588,21 +606,22 @@ pub enum WatchMutation {
         id: String,
     },
 }
-impl From<WatchMutation> for mikomai_app::watch::WatchMutation {
-    fn from(v: WatchMutation) -> Self {
-        match v {
+impl TryFrom<WatchMutation> for mikomai_app::watch::WatchMutation {
+    type Error = crate::AppError;
+    fn try_from(v: WatchMutation) -> Result<Self, Self::Error> {
+        Ok(match v {
             WatchMutation::Create { request } => Self::Create {
-                request: request.into(),
+                request: request.try_into()?,
             },
             WatchMutation::Update { id, request } => Self::Update {
                 id,
-                request: request.into(),
+                request: request.try_into()?,
             },
             WatchMutation::SetEnabled { id, enabled } => Self::SetEnabled { id, enabled },
             WatchMutation::Delete { id } => Self::Delete { id },
             WatchMutation::DeleteRun { id, run_id } => Self::DeleteRun { id, run_id },
             WatchMutation::ClearUnread { id } => Self::ClearUnread { id },
-        }
+        })
     }
 }
 
@@ -694,5 +713,175 @@ impl From<domain::TaskProposal> for TaskProposal {
             ir: v.ir.map(Into::into),
             summary: v.summary,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_step(params_json: Option<&str>) -> TaskStep {
+        TaskStep {
+            id: "step-1".into(),
+            tool: TaskTool::GetState,
+            device: Some("router-1".into()),
+            command: None,
+            resource: Some("interfaces".into()),
+            interface: Some("eth0".into()),
+            host: None,
+            destination: None,
+            scope: None,
+            count: Some(2),
+            size: Some(64),
+            df: Some(false),
+            port: Some(22),
+            params_json: params_json.map(str::to_owned),
+        }
+    }
+
+    fn sample_program(params_json: Option<&str>) -> WatchProgram {
+        WatchProgram {
+            version: 1,
+            schedule: TaskSchedule::Interval { every_seconds: 60 },
+            steps: vec![sample_step(params_json)],
+            success_rules: vec![SuccessRule::Contains {
+                step_id: Some("step-1".into()),
+                pattern: "up".into(),
+                case_sensitive: false,
+            }],
+            semantic_criterion: Some("interface stays up".into()),
+            notification: NotificationPolicy {
+                enabled: true,
+                on_failure: true,
+                on_condition_match: false,
+                message: "alert".into(),
+            },
+        }
+    }
+
+    #[test]
+    fn task_step_params_json_round_trips_and_rejects_invalid_json() {
+        let parsed: domain::TaskStep = sample_step(Some(r#"{"key":"val","n":3}"#))
+            .try_into()
+            .unwrap();
+        assert_eq!(
+            parsed.params,
+            Some(serde_json::json!({"key": "val", "n": 3}))
+        );
+        let round_tripped = TaskStep::from(parsed);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&round_tripped.params_json.unwrap()).unwrap(),
+            serde_json::json!({"key": "val", "n": 3})
+        );
+
+        let none_step: domain::TaskStep = sample_step(None).try_into().unwrap();
+        assert_eq!(none_step.params, None);
+        let blank_step: domain::TaskStep = sample_step(Some("   ")).try_into().unwrap();
+        assert_eq!(blank_step.params, None);
+
+        for bad in ["{broken", "not-json"] {
+            let err = domain::TaskStep::try_from(sample_step(Some(bad))).unwrap_err();
+            assert!(matches!(
+                err,
+                crate::AppError::Failure {
+                    code: crate::ErrorCode::InvalidInput,
+                    retryable: false,
+                    ..
+                }
+            ));
+        }
+    }
+
+    #[test]
+    fn watch_mutations_reject_invalid_params_json() {
+        let create = WatchMutation::Create {
+            request: WatchCreateRequest {
+                name: "watch".into(),
+                ir: sample_program(Some("{broken")),
+            },
+        };
+        let Err(err) = mikomai_app::watch::WatchMutation::try_from(create) else {
+            panic!("expected invalid params_json error for create");
+        };
+        assert!(matches!(
+            err,
+            crate::AppError::Failure {
+                code: crate::ErrorCode::InvalidInput,
+                retryable: false,
+                ..
+            }
+        ));
+
+        let update = WatchMutation::Update {
+            id: "id-1".into(),
+            request: WatchUpdateRequest {
+                name: "watch".into(),
+                ir: sample_program(Some("not-json")),
+            },
+        };
+        let Err(err) = mikomai_app::watch::WatchMutation::try_from(update) else {
+            panic!("expected invalid params_json error for update");
+        };
+        assert!(matches!(
+            err,
+            crate::AppError::Failure {
+                code: crate::ErrorCode::InvalidInput,
+                retryable: false,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn watch_enums_and_program_round_trip() {
+        for status in [
+            WatchStatus::Enabled,
+            WatchStatus::Paused,
+            WatchStatus::Completed,
+        ] {
+            let domain_status: domain::WatchStatus = status.into();
+            assert_eq!(WatchStatus::from(domain_status), status);
+        }
+        for tool in [
+            TaskTool::NetworkShow,
+            TaskTool::GetState,
+            TaskTool::FetchConfig,
+            TaskTool::FetchRouting,
+            TaskTool::FetchArp,
+            TaskTool::SelfNetworkPing,
+            TaskTool::SelfNetworkTraceroute,
+            TaskTool::SelfNetworkRoute,
+            TaskTool::SelfNetworkNdp,
+            TaskTool::NetworkGetIpInfo,
+            TaskTool::NetworkListSerialPorts,
+            TaskTool::QueryState,
+            TaskTool::DiffState,
+            TaskTool::SelfNetworkTestConnection,
+        ] {
+            let domain_tool: domain::TaskTool = tool.into();
+            assert_eq!(TaskTool::from(domain_tool), tool);
+        }
+        for op in [
+            WatchComparisonOperator::Eq,
+            WatchComparisonOperator::Ne,
+            WatchComparisonOperator::Gt,
+            WatchComparisonOperator::Gte,
+            WatchComparisonOperator::Lt,
+            WatchComparisonOperator::Lte,
+        ] {
+            let domain_op: domain::ComparisonOperator = op.into();
+            assert_eq!(WatchComparisonOperator::from(domain_op), op);
+        }
+        let program = sample_program(Some(r#"{"timeout":5}"#));
+        let domain_ir: domain::ExecutionIr = program.try_into().unwrap();
+        let back = WatchProgram::from(domain_ir);
+        assert_eq!(back.version, 1);
+        assert_eq!(back.steps.len(), 1);
+        assert!(back.notification.enabled);
+        assert!(matches!(back.success_rules[0], SuccessRule::Contains { .. }));
+        assert_eq!(
+            back.semantic_criterion.as_deref(),
+            Some("interface stays up")
+        );
     }
 }

@@ -2,7 +2,6 @@
 use mikomai_adapters::device_worker::{WorkerPool, WorkerResult};
 use mikomai_core::{domain::OperationGate, OperationStatus};
 use serde_json::{json, Value};
-use std::ffi::{c_char, c_void, CStr};
 use tokio::sync::watch;
 
 pub fn connection(target: &str) -> Result<Value, String> {
@@ -966,51 +965,6 @@ pub fn execute_approved_with_cancel(
             OperationVerification::Incomplete
         },
     })
-}
-/// Executes a read-only native tool via the legacy C callback ABI.
-///
-/// # Safety
-/// `tool`, `target`, and `args` must be valid NUL-terminated C strings, and `output`
-/// must point to a writable buffer of at least `capacity` bytes (or be null).
-pub unsafe extern "C" fn tool_callback(
-    tool: *const c_char,
-    target: *const c_char,
-    args: *const c_char,
-    output: *mut c_char,
-    capacity: usize,
-    _context: *mut c_void,
-) -> i32 {
-    unsafe {
-        let call = std::panic::catch_unwind(|| {
-            execute_tool(
-                CStr::from_ptr(tool).to_str().unwrap_or(""),
-                &serde_json::from_str(CStr::from_ptr(target).to_str().unwrap_or("{}"))
-                    .unwrap_or(Value::Null),
-                &serde_json::from_str(CStr::from_ptr(args).to_str().unwrap_or("{}"))
-                    .unwrap_or(Value::Null),
-            )
-        });
-        let result = call.unwrap_or_else(|_| Err("native tool failed".into()));
-        let name = CStr::from_ptr(tool).to_str().unwrap_or("");
-        crate::debug_trace::emit(
-            "tool_response",
-            json!({"tool":name,"success":result.is_ok(),"output":match &result{Ok(value)=>value,Err(error)=>error}}),
-        );
-        let payload = match result {
-            Ok(text) => json!({"success":true,"output":text}),
-            Err(error) => json!({"success":false,"output":error}),
-        }
-        .to_string();
-        copy_output(&payload, output, capacity)
-    }
-}
-unsafe fn copy_output(text: &str, output: *mut c_char, capacity: usize) -> i32 {
-    if output.is_null() || text.len() + 1 > capacity {
-        return 1;
-    }
-    std::ptr::copy_nonoverlapping(text.as_ptr(), output as *mut u8, text.len());
-    *output.add(text.len()) = 0;
-    0
 }
 
 fn line_diff(before: &str, after: &str) -> Vec<String> {

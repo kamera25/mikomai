@@ -1,31 +1,96 @@
-use crate::bridge::consume_result;
 use crate::*;
+use mikomai_adapters::portable_device::{
+    CredentialedReadOnlyTransport, DeviceCredentials, ReadOnlyDeviceTool,
+    RegisteredDevice as AdapterDevice,
+};
 use mikomai_core::agent::registered_arp_decision;
-use std::ffi::{CStr, CString};
+use std::ffi::CString;
 use std::fs;
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 pub(crate) static TEST_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-unsafe extern "C" fn fake_watch_tool(
-    _tool_id: *const std::ffi::c_char,
-    _target_json: *const std::ffi::c_char,
-    _args_json: *const std::ffi::c_char,
-    output: *mut std::ffi::c_char,
-    capacity: usize,
-    _context: *mut std::ffi::c_void,
-) -> i32 {
-    let target = unsafe { CStr::from_ptr(_target_json) }.to_string_lossy();
-    let response = if !target.contains("invalid-router") {
-        r#"{"success":true,"output":"{\"usage\":90}"}"#
-    } else {
-        r#"{"success":true,"output":"{}"}"#
-    };
-    if output.is_null() || capacity <= response.len() {
-        return 1;
+struct FnTransport<F>(F);
+
+impl<F> CredentialedReadOnlyTransport for FnTransport<F>
+where
+    F: Fn(&AdapterDevice, ReadOnlyDeviceTool, &serde_json::Value) -> Result<String, String>
+        + Send
+        + Sync,
+{
+    fn execute_read_only(
+        &self,
+        target: &AdapterDevice,
+        _credentials: &DeviceCredentials,
+        tool: ReadOnlyDeviceTool,
+        args: &serde_json::Value,
+    ) -> Result<String, String> {
+        (self.0)(target, tool, args)
     }
-    std::ptr::copy_nonoverlapping(response.as_ptr(), output.cast::<u8>(), response.len());
-    *output.add(response.len()) = 0;
-    0
+}
+
+impl<F> FnTransport<F>
+where
+    F: Fn(&AdapterDevice, ReadOnlyDeviceTool, &serde_json::Value) -> Result<String, String>
+        + Send
+        + Sync
+        + 'static,
+{
+    fn new(f: F) -> Self {
+        Self(f)
+    }
+}
+
+fn agent_request(
+    message: &str,
+    devices: Vec<crate::chat_input::RegisteredDevice>,
+) -> crate::chat_input::ChatRequest {
+    crate::chat_input::ChatRequest {
+        version: 1,
+        message: message.into(),
+        history: vec![],
+        documents_dir: String::new(),
+        knowledge_dir: String::new(),
+        attachments: vec![],
+        devices,
+        agent: true,
+    }
+}
+
+fn chat_device(
+    id: &str,
+    hostname: &str,
+    ip: &str,
+    device_type: &str,
+) -> crate::chat_input::RegisteredDevice {
+    crate::chat_input::RegisteredDevice {
+        id: id.into(),
+        hostname: hostname.into(),
+        ip: ip.into(),
+        device_type: device_type.into(),
+    }
+}
+
+type CapturedChunks = Arc<Mutex<Vec<(String, bool)>>>;
+
+fn capture_listener() -> (Arc<dyn crate::chat::ChatListener>, CapturedChunks) {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let captured = events.clone();
+    let listener: Arc<dyn crate::chat::ChatListener> = Arc::new(move |text: &str, done: bool| {
+        captured.lock().unwrap().push((text.to_owned(), done));
+    });
+    (listener, events)
+}
+
+fn fake_watch_transport() -> Arc<dyn CredentialedReadOnlyTransport> {
+    Arc::new(FnTransport::new(|target, _tool, _args| {
+        let output = if target.hostname != "invalid-router" {
+            r#"{"usage":90}"#
+        } else {
+            "{}"
+        };
+        Ok(serde_json::json!({"success": true, "output": output}).to_string())
+    }))
 }
 
 #[test]
@@ -292,15 +357,6 @@ fn assistant_chat_keeps_supported_text_attachment_on_text_only_boundary() {
     });
 }
 
-unsafe extern "C" fn capture_chat_chunk(
-    text: *const std::ffi::c_char,
-    done: i32,
-    context: *mut std::ffi::c_void,
-) {
-    let events = &mut *(context as *mut Vec<(String, i32)>);
-    events.push((CStr::from_ptr(text).to_string_lossy().into_owned(), done));
-}
-
 #[test]
 fn rust_chat_callback_streams_answer_and_does_not_outlive_request() {
     crate::api::test_engine().with_scope(|| {
@@ -337,83 +393,56 @@ fn rust_chat_callback_streams_answer_and_does_not_outlive_request() {
 fn agent_reporter_streams_structured_phases_separately_from_answer() {
     let test_engine = crate::api::test_engine();
     test_engine.with_scope(|| {
-
-    use mikomai_core::port::{ReportEvent, ReporterPort};
-    let mut chunks: Vec<(String, i32)> = Vec::new();
-    let reporter = crate::agent_reporter::FfiAgentReporter {
-        callback: Some(capture_chat_chunk),
-        context: &mut chunks as *mut _ as usize,
-        snapshots: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
-    };
-    let task_id = uuid::Uuid::new_v4();
-    reporter.report(ReportEvent::TaskStarted { task_id });
-    reporter.report(ReportEvent::Status { task_id, status: serde_json::json!({"phase":"実行", "nextAction":"結果を確認", "detail":"get_state · sw1"}).to_string() });
-    reporter.report(ReportEvent::Completed {
-        task_id,
-        answer: "診断完了".into(),
-    });
-    let prefix = "__MIKOMAI_AGENT_PROGRESS__";
-    let start: serde_json::Value =
-        serde_json::from_str(chunks[0].0.strip_prefix(prefix).unwrap()).unwrap();
-    let executing: serde_json::Value =
-        serde_json::from_str(chunks[1].0.strip_prefix(prefix).unwrap()).unwrap();
-    assert_eq!(start["phase"], "開始");
-    assert_eq!(executing["detail"], "get_state · sw1");
-    assert_eq!(chunks[2].0, "診断完了");
-
-        })
+        use mikomai_core::port::{ReportEvent, ReporterPort};
+        let (listener, chunks) = capture_listener();
+        let reporter = crate::agent_reporter::AgentReporter {
+            listener: Some(listener),
+            snapshots: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+        };
+        let task_id = uuid::Uuid::new_v4();
+        reporter.report(ReportEvent::TaskStarted { task_id });
+        reporter.report(ReportEvent::Status {
+            task_id,
+            status: serde_json::json!({"phase":"実行", "nextAction":"結果を確認", "detail":"get_state · sw1"}).to_string(),
+        });
+        reporter.report(ReportEvent::Completed {
+            task_id,
+            answer: "診断完了".into(),
+        });
+        let chunks = chunks.lock().unwrap();
+        let prefix = "__MIKOMAI_AGENT_PROGRESS__";
+        let start: serde_json::Value =
+            serde_json::from_str(chunks[0].0.strip_prefix(prefix).unwrap()).unwrap();
+        let executing: serde_json::Value =
+            serde_json::from_str(chunks[1].0.strip_prefix(prefix).unwrap()).unwrap();
+        assert_eq!(start["phase"], "開始");
+        assert_eq!(executing["detail"], "get_state · sw1");
+        assert_eq!(chunks[2].0, "診断完了");
+    })
 }
 
 #[test]
 fn named_port_check_reaches_native_callback_with_registered_ip() {
     let test_engine = crate::api::test_engine();
     test_engine.with_scope(|| {
-        unsafe extern "C" fn probe(
-            tool: *const c_char,
-            _: *const c_char,
-            args: *const c_char,
-            output: *mut c_char,
-            capacity: usize,
-            _: *mut std::ffi::c_void,
-        ) -> i32 {
-            assert_eq!(
-                CStr::from_ptr(tool).to_str().unwrap(),
-                "self_network_test_connection"
-            );
-            let args: serde_json::Value =
-                serde_json::from_str(CStr::from_ptr(args).to_str().unwrap()).unwrap();
-            assert_eq!(args["host"], "192.168.50.1");
-            assert_eq!(args["port"], 22);
-            let payload = b"{\"success\":true,\"output\":\"TCP observed\"}\0";
-            assert!(payload.len() <= capacity);
-            std::ptr::copy_nonoverlapping(payload.as_ptr().cast(), output, payload.len());
-            0
-        }
-        let input = CString::new("NakaokuGW の22/tcpが空いているかチェック").unwrap();
-        let empty = CString::new("").unwrap();
-        let path = CString::new("/nonexistent-mikomai-port-check").unwrap();
-        let devices = CString::new(r#"[{"hostname":"NakaokuGW","ip":"192.168.50.1"}]"#).unwrap();
-        let mut events: Vec<(String, i32)> = vec![];
-        let response = unsafe {
-            crate::agent_chat::mikomai_agent_chat_streaming(
-                input.as_ptr(),
-                empty.as_ptr(),
-                path.as_ptr(),
-                path.as_ptr(),
-                empty.as_ptr(),
-                devices.as_ptr(),
-                Some(capture_chat_chunk),
-                Some(probe),
-                None,
-                &mut events as *mut _ as *mut _,
-            )
-        };
-        assert_eq!(response.status, 0);
-        assert_eq!(
-            unsafe { CStr::from_ptr(response.message).to_str().unwrap() },
-            "TCP observed"
+        let transport: Arc<dyn CredentialedReadOnlyTransport> =
+            Arc::new(FnTransport::new(|_target, tool, args| {
+                assert_eq!(tool, ReadOnlyDeviceTool::SelfNetworkTestConnection);
+                assert_eq!(args["host"], "192.168.50.1");
+                assert_eq!(args["port"], 22);
+                Ok(r#"{"success":true,"output":"TCP observed"}"#.into())
+            }));
+        let mut request = agent_request(
+            "NakaokuGW の22/tcpが空いているかチェック",
+            vec![chat_device("", "NakaokuGW", "192.168.50.1", "")],
         );
-        unsafe { mikomai_result_free(response) };
+        request.documents_dir = "/nonexistent-mikomai-port-check".into();
+        request.knowledge_dir = "/nonexistent-mikomai-port-check".into();
+        let (listener, events) = capture_listener();
+        let response =
+            crate::agent_chat::run_agent_chat(&request, Some(listener), transport, None).unwrap();
+        assert_eq!(response, "TCP observed");
+        let events = events.lock().unwrap();
         let debug: Vec<serde_json::Value> = events
             .iter()
             .filter_map(|(text, _)| text.strip_prefix("__MIKOMAI_DEBUG__"))
@@ -430,68 +459,42 @@ fn named_port_check_reaches_native_callback_with_registered_ip() {
 fn fast_router_streams_exact_tool_output_without_agent_or_rag() {
     let test_engine = crate::api::test_engine();
     test_engine.with_scope(|| {
-        unsafe extern "C" fn trace_tool(
-            tool: *const c_char,
-            target: *const c_char,
-            args: *const c_char,
-            output: *mut c_char,
-            capacity: usize,
-            _context: *mut std::ffi::c_void,
-        ) -> i32 {
-            assert!(matches!(
-                CStr::from_ptr(tool).to_str().unwrap(),
-                "self_network_traceroute" | "self_network_ping"
-            ));
-            let target: serde_json::Value =
-                serde_json::from_str(CStr::from_ptr(target).to_str().unwrap()).unwrap();
-            let args: serde_json::Value =
-                serde_json::from_str(CStr::from_ptr(args).to_str().unwrap()).unwrap();
-            assert_eq!(target["hostname"], "localhost");
-            assert_eq!(args["host"], "8.8.8.8");
-            let payload =
-                b"{\"success\":true,\"output\":\"1 192.0.2.1 2 ms\\n2 8.8.8.8 12 ms\\n\"}\0";
-            assert!(payload.len() <= capacity);
-            std::ptr::copy_nonoverlapping(payload.as_ptr().cast(), output, payload.len());
-            0
-        }
+        let transport: Arc<dyn CredentialedReadOnlyTransport> =
+            Arc::new(FnTransport::new(|target, tool, args| {
+                assert!(matches!(
+                    tool,
+                    ReadOnlyDeviceTool::SelfNetworkTraceroute | ReadOnlyDeviceTool::SelfNetworkPing
+                ));
+                assert_eq!(target.hostname, "localhost");
+                assert_eq!(args["host"], "8.8.8.8");
+                Ok("{\"success\":true,\"output\":\"1 192.0.2.1 2 ms\\n2 8.8.8.8 12 ms\\n\"}".into())
+            }));
         for command in [
             "traceroute 8.8.8.8",
             "trace -m 5 8.8.8.8",
             "ping -df 5000 8.8.8.8",
         ] {
-            let input = CString::new(command).unwrap();
+            let mut request = agent_request(command, vec![]);
             // Invalid directories ensure success cannot depend on reference search.
-            let path = CString::new("/nonexistent-mikomai-fast-route").unwrap();
-            let empty = CString::new("").unwrap();
-            let devices = CString::new("[]").unwrap();
-            let mut events: Vec<(String, i32)> = Vec::new();
-            let response = unsafe {
-                crate::agent_chat::mikomai_agent_chat_streaming(
-                    input.as_ptr(),
-                    empty.as_ptr(),
-                    path.as_ptr(),
-                    path.as_ptr(),
-                    empty.as_ptr(),
-                    devices.as_ptr(),
-                    Some(capture_chat_chunk),
-                    Some(trace_tool),
-                    None,
-                    &mut events as *mut _ as *mut _,
-                )
-            };
-            assert_eq!(response.status, 0);
+            request.documents_dir = "/nonexistent-mikomai-fast-route".into();
+            request.knowledge_dir = "/nonexistent-mikomai-fast-route".into();
+            let (listener, events) = capture_listener();
+            let response = crate::agent_chat::run_agent_chat(
+                &request,
+                Some(listener),
+                transport.clone(),
+                None,
+            )
+            .unwrap();
             let expected = "1 192.0.2.1 2 ms\n2 8.8.8.8 12 ms";
-            assert_eq!(
-                unsafe { CStr::from_ptr(response.message).to_str().unwrap() },
-                expected
-            );
-            unsafe { mikomai_result_free(response) };
+            assert_eq!(response, expected);
+            let events = events.lock().unwrap();
             let visible: Vec<_> = events
                 .iter()
                 .filter(|(text, _)| !text.starts_with("__MIKOMAI_DEBUG__"))
                 .cloned()
                 .collect();
-            assert_eq!(visible, vec![(expected.into(), 0), (String::new(), 1)]);
+            assert_eq!(visible, vec![(expected.into(), false), (String::new(), true)]);
             let debug: Vec<serde_json::Value> = events
                 .iter()
                 .filter_map(|(text, _)| text.strip_prefix("__MIKOMAI_DEBUG__"))
@@ -514,52 +517,32 @@ fn fast_router_streams_exact_tool_output_without_agent_or_rag() {
 fn local_routing_streams_observed_result_without_model_or_rag() {
     let test_engine = crate::api::test_engine();
     test_engine.with_scope(|| {
-        unsafe extern "C" fn route_tool(
-            tool: *const c_char,
-            target: *const c_char,
-            args: *const c_char,
-            output: *mut c_char,
-            capacity: usize,
-            _context: *mut std::ffi::c_void,
-        ) -> i32 {
-            assert_eq!(CStr::from_ptr(tool).to_str().unwrap(), "self_network_route");
-            let target: serde_json::Value =
-                serde_json::from_str(CStr::from_ptr(target).to_str().unwrap()).unwrap();
-            let args: serde_json::Value =
-                serde_json::from_str(CStr::from_ptr(args).to_str().unwrap()).unwrap();
-            assert_eq!(target["hostname"], "localhost");
-            assert!(matches!(args["scope"].as_str(), Some("default" | "table")));
-            let payload =
-                b"{\"success\":true,\"output\":\"gateway: 192.0.2.1\\ninterface: en0\\n\"}\0";
-            assert!(payload.len() <= capacity);
-            std::ptr::copy_nonoverlapping(payload.as_ptr().cast(), output, payload.len());
-            0
-        }
+        let transport: Arc<dyn CredentialedReadOnlyTransport> =
+            Arc::new(FnTransport::new(|target, tool, args| {
+                assert_eq!(tool, ReadOnlyDeviceTool::SelfNetworkRoute);
+                assert_eq!(target.hostname, "localhost");
+                assert!(matches!(args["scope"].as_str(), Some("default" | "table")));
+                Ok(
+                    "{\"success\":true,\"output\":\"gateway: 192.0.2.1\\ninterface: en0\\n\"}"
+                        .into(),
+                )
+            }));
         for goal in [
             "localhost のデフォルトルートはどこ？",
             "自機のルーティングを確認して",
         ] {
-            let input = CString::new(goal).unwrap();
+            let mut request = agent_request(goal, vec![]);
             // Invalid directories ensure success cannot depend on reference search.
-            let path = CString::new("/nonexistent-mikomai-fast-route").unwrap();
-            let empty = CString::new("").unwrap();
-            let devices = CString::new("[]").unwrap();
-            let mut events: Vec<(String, i32)> = Vec::new();
-            let response = unsafe {
-                crate::agent_chat::mikomai_agent_chat_streaming(
-                    input.as_ptr(),
-                    empty.as_ptr(),
-                    path.as_ptr(),
-                    path.as_ptr(),
-                    empty.as_ptr(),
-                    devices.as_ptr(),
-                    Some(capture_chat_chunk),
-                    Some(route_tool),
-                    None,
-                    &mut events as *mut _ as *mut _,
-                )
-            };
-            assert_eq!(response.status, 0);
+            request.documents_dir = "/nonexistent-mikomai-fast-route".into();
+            request.knowledge_dir = "/nonexistent-mikomai-fast-route".into();
+            let (listener, events) = capture_listener();
+            let response = crate::agent_chat::run_agent_chat(
+                &request,
+                Some(listener),
+                transport.clone(),
+                None,
+            )
+            .unwrap();
             let expected = mikomai_core::network::route::local_route_answer(
                 if goal.contains("デフォルト") {
                     "default"
@@ -568,17 +551,14 @@ fn local_routing_streams_observed_result_without_model_or_rag() {
                 },
                 "gateway: 192.0.2.1\ninterface: en0",
             );
-            assert_eq!(
-                unsafe { CStr::from_ptr(response.message).to_str().unwrap() },
-                expected
-            );
-            unsafe { mikomai_result_free(response) };
+            assert_eq!(response, expected);
+            let events = events.lock().unwrap();
             let visible: Vec<_> = events
                 .iter()
                 .filter(|(text, _)| !text.starts_with("__MIKOMAI_DEBUG__"))
                 .cloned()
                 .collect();
-            assert_eq!(visible, vec![(expected.into(), 0), (String::new(), 1)]);
+            assert_eq!(visible, vec![(expected, false), (String::new(), true)]);
             let debug: Vec<serde_json::Value> = events
                 .iter()
                 .filter_map(|(text, _)| text.strip_prefix("__MIKOMAI_DEBUG__"))
@@ -601,43 +581,16 @@ fn local_routing_streams_observed_result_without_model_or_rag() {
 fn local_routing_failure_never_generates_an_answer() {
     let test_engine = crate::api::test_engine();
     test_engine.with_scope(|| {
-        unsafe extern "C" fn failed_route(
-            _tool: *const c_char,
-            _target: *const c_char,
-            _args: *const c_char,
-            output: *mut c_char,
-            capacity: usize,
-            _context: *mut std::ffi::c_void,
-        ) -> i32 {
-            let payload = b"{\"success\":false,\"output\":\"route: not in table\"}\0";
-            assert!(payload.len() <= capacity);
-            std::ptr::copy_nonoverlapping(payload.as_ptr().cast(), output, payload.len());
-            0
-        }
-        let input = CString::new("localhost のデフォルトルートはどこ？").unwrap();
-        let empty = CString::new("").unwrap();
-        let devices = CString::new("[]").unwrap();
-        let mut events: Vec<(String, i32)> = Vec::new();
-        let response = unsafe {
-            crate::agent_chat::mikomai_agent_chat_streaming(
-                input.as_ptr(),
-                empty.as_ptr(),
-                empty.as_ptr(),
-                empty.as_ptr(),
-                empty.as_ptr(),
-                devices.as_ptr(),
-                Some(capture_chat_chunk),
-                Some(failed_route),
-                None,
-                &mut events as *mut _ as *mut _,
-            )
-        };
-        assert_ne!(response.status, 0);
-        assert!(
-            unsafe { CStr::from_ptr(response.message).to_str().unwrap() }
-                .contains("route: not in table")
-        );
-        unsafe { mikomai_result_free(response) };
+        let transport: Arc<dyn CredentialedReadOnlyTransport> = Arc::new(FnTransport::new(
+            |_, _, _| Ok(r#"{"success":false,"output":"route: not in table"}"#.into()),
+        ));
+        let request = agent_request("localhost のデフォルトルートはどこ？", vec![]);
+        let (listener, events) = capture_listener();
+        let error =
+            crate::agent_chat::run_agent_chat(&request, Some(listener), transport, None)
+                .unwrap_err();
+        assert!(error.contains("route: not in table"), "{error}");
+        let events = events.lock().unwrap();
         assert!(events
             .iter()
             .all(|(text, _)| text.starts_with("__MIKOMAI_DEBUG__")));
@@ -660,35 +613,24 @@ fn agent_greetings_preserve_legacy_reply_without_progress_or_model() {
             "hi",
             "自己紹介",
         ] {
-            let input = CString::new(greeting).unwrap();
-            let empty = CString::new("").unwrap();
-            let devices = CString::new("[]").unwrap();
-            let mut events: Vec<(String, i32)> = Vec::new();
-            let response = unsafe {
-                crate::agent_chat::mikomai_agent_chat_streaming(
-                    input.as_ptr(),
-                    empty.as_ptr(),
-                    empty.as_ptr(),
-                    empty.as_ptr(),
-                    empty.as_ptr(),
-                    devices.as_ptr(),
-                    Some(capture_chat_chunk),
-                    Some(fake_watch_tool),
-                    None,
-                    &mut events as *mut _ as *mut _,
-                )
-            };
-            assert_eq!(response.status, 0);
-            let answer = unsafe { CStr::from_ptr(response.message) }
-                .to_str()
-                .unwrap();
+            let request = agent_request(greeting, vec![]);
+            let (listener, events) = capture_listener();
+            let answer = crate::agent_chat::run_agent_chat(
+                &request,
+                Some(listener),
+                fake_watch_transport(),
+                None,
+            )
+            .unwrap();
             let expected = mikomai_core::dispatch::legacy_shortcut(greeting)
                 .unwrap()
                 .reply
                 .unwrap();
             assert_eq!(answer, expected);
-            assert_eq!(events, vec![(expected, 0), (String::new(), 1)]);
-            unsafe { mikomai_result_free(response) };
+            assert_eq!(
+                *events.lock().unwrap(),
+                vec![(expected, false), (String::new(), true)]
+            );
         }
     })
 }
@@ -720,7 +662,6 @@ fn worker_greeting_uses_the_same_legacy_reply_without_model_or_rag() {
 }
 
 use mikomai_core::{port::PlanDecision, TaskSnapshot};
-use std::ffi::c_char;
 
 #[test]
 fn named_yamaha_manual_query_executes_filtered_rag_without_device_io() {
@@ -740,16 +681,8 @@ fn named_yamaha_manual_query_executes_filtered_rag_without_device_io() {
                     .collect())
             }
         }
-        unsafe extern "C" fn no_device_io(
-            _: *const c_char,
-            _: *const c_char,
-            _: *const c_char,
-            _: *mut c_char,
-            _: usize,
-            _: *mut std::ffi::c_void,
-        ) -> i32 {
-            1
-        }
+        let no_device_io: Arc<dyn CredentialedReadOnlyTransport> =
+            Arc::new(FnTransport::new(|_, _, _| Err("device I/O forbidden".into())));
         let _guard = TEST_ENV_LOCK.lock().unwrap();
         crate::shared_service()
             .llama
@@ -781,12 +714,9 @@ fn named_yamaha_manual_query_executes_filtered_rag_without_device_io() {
             registry.devices(),
         )
         .unwrap();
-        let executor = crate::agent_executor::FfiAgentExecutor {
+        let executor = crate::agent_executor::AgentExecutor {
             registry,
-            transport: crate::callback_transport::SwiftCallbackTransport {
-                callback: no_device_io,
-                context: 0,
-            },
+            transport: no_device_io,
             graph,
             rag,
             rag_sources: vec![],
@@ -821,6 +751,13 @@ fn arp_inventory(names: &[&str]) -> Vec<mikomai_adapters::portable_device::Regis
             ip: Some("192.0.2.1".into()),
             device_type: Some("F220".into()),
         })
+        .collect()
+}
+
+fn arp_chat_devices(names: &[&str]) -> Vec<crate::chat_input::RegisteredDevice> {
+    names
+        .iter()
+        .map(|name| chat_device("", name, "192.0.2.1", "F220"))
         .collect()
 }
 
@@ -864,59 +801,58 @@ fn registered_arp_resolves_name_or_unique_model_and_asks_on_ambiguity() {
         })
 }
 
-unsafe extern "C" fn fake_arp_read(
-    tool: *const c_char,
-    target: *const c_char,
-    args: *const c_char,
-    output: *mut c_char,
-    capacity: usize,
-    context: *mut std::ffi::c_void,
-) -> i32 {
-    let calls = &mut *(context as *mut Vec<(String, serde_json::Value, serde_json::Value)>);
-    calls.push((
-        CStr::from_ptr(tool).to_string_lossy().into_owned(),
-        serde_json::from_str(CStr::from_ptr(target).to_str().unwrap()).unwrap(),
-        serde_json::from_str(CStr::from_ptr(args).to_str().unwrap()).unwrap(),
-    ));
-    let target = &calls.last().unwrap().1;
-    let (ip, mac, interface) = if target["deviceType"] == "yamaha" {
-        ("192.168.20.1", "44:55:66:b3:37:22", "LAN1(port1)")
-    } else if target["hostname"] == "NakaokuGW" {
-        ("192.168.50.23", "62:4f:b0:f6:25:23", "Vlan1")
-    } else {
-        ("192.0.2.10", "aa:bb:cc:dd:ee:ff", "GigaEthernet 1/1")
-    };
-    let table = serde_json::json!({"version":"1.0","metadata":{"generated_at":chrono::Utc::now(),"source_device":target["hostname"],"os_type":target["deviceType"]},"arp_table":[{"ip_address":ip,"mac_address":mac,"interface":interface,"type":"dynamic","age_seconds":null}]});
-    let response = serde_json::json!({"success":true,"output":table.to_string()}).to_string();
-    if capacity <= response.len() {
-        return 1;
-    }
-    std::ptr::copy_nonoverlapping(response.as_ptr(), output.cast::<u8>(), response.len());
-    *output.add(response.len()) = 0;
-    0
+type ToolCallRecord = (String, serde_json::Value, serde_json::Value);
+
+fn fake_arp_transport(
+    calls: Arc<Mutex<Vec<ToolCallRecord>>>,
+) -> Arc<dyn CredentialedReadOnlyTransport> {
+    Arc::new(FnTransport::new(move |target, tool, args| {
+        let target_json = serde_json::to_value(target).unwrap();
+        calls
+            .lock()
+            .unwrap()
+            .push((tool.as_str().into(), target_json.clone(), args.clone()));
+        let (ip, mac, interface) = if target_json["deviceType"] == "yamaha" {
+            ("192.168.20.1", "44:55:66:b3:37:22", "LAN1(port1)")
+        } else if target_json["hostname"] == "NakaokuGW" {
+            ("192.168.50.23", "62:4f:b0:f6:25:23", "Vlan1")
+        } else {
+            ("192.0.2.10", "aa:bb:cc:dd:ee:ff", "GigaEthernet 1/1")
+        };
+        let table = serde_json::json!({
+            "version": "1.0",
+            "metadata": {
+                "generated_at": chrono::Utc::now(),
+                "source_device": target_json["hostname"],
+                "os_type": target_json["deviceType"],
+            },
+            "arp_table": [{
+                "ip_address": ip,
+                "mac_address": mac,
+                "interface": interface,
+                "type": "dynamic",
+                "age_seconds": null,
+            }],
+        });
+        Ok(serde_json::json!({"success": true, "output": table.to_string()}).to_string())
+    }))
 }
 
-unsafe extern "C" fn fake_raw_arp_read(
-    tool: *const c_char,
-    target: *const c_char,
-    args: *const c_char,
-    output: *mut c_char,
-    capacity: usize,
-    context: *mut std::ffi::c_void,
-) -> i32 {
-    let calls = &mut *(context as *mut Vec<(String, serde_json::Value, serde_json::Value)>);
-    calls.push((
-        CStr::from_ptr(tool).to_string_lossy().into_owned(),
-        serde_json::from_str(CStr::from_ptr(target).to_str().unwrap()).unwrap(),
-        serde_json::from_str(CStr::from_ptr(args).to_str().unwrap()).unwrap(),
-    ));
-    let response = serde_json::json!({"success":true,"output":"unusual0 aa:bb:cc:dd:ee:ff 192.0.2.20 dynamic 50"}).to_string();
-    if capacity <= response.len() {
-        return 1;
-    }
-    std::ptr::copy_nonoverlapping(response.as_ptr(), output.cast::<u8>(), response.len());
-    *output.add(response.len()) = 0;
-    0
+fn fake_raw_arp_transport(
+    calls: Arc<Mutex<Vec<ToolCallRecord>>>,
+) -> Arc<dyn CredentialedReadOnlyTransport> {
+    Arc::new(FnTransport::new(move |target, tool, args| {
+        calls.lock().unwrap().push((
+            tool.as_str().into(),
+            serde_json::to_value(target).unwrap(),
+            args.clone(),
+        ));
+        Ok(serde_json::json!({
+            "success": true,
+            "output": "unusual0 aa:bb:cc:dd:ee:ff 192.0.2.20 dynamic 50",
+        })
+        .to_string())
+    }))
 }
 
 #[test]
@@ -924,19 +860,7 @@ fn plotter_validation_and_renderer_errors_remain_observations_for_repair() {
     let test_engine = crate::api::test_engine();
     test_engine.with_scope(|| {
         use mikomai_core::port::ToolExecutorPort;
-        unsafe extern "C" fn failed_renderer(
-            _: *const c_char,
-            _: *const c_char,
-            _: *const c_char,
-            output: *mut c_char,
-            capacity: usize,
-            context: *mut std::ffi::c_void,
-        ) -> i32 {
-            *(context as *mut usize) = capacity;
-            let message = b"nwdiag syntax error\0";
-            std::ptr::copy_nonoverlapping(message.as_ptr(), output.cast::<u8>(), message.len());
-            1
-        }
+        use std::sync::atomic::{AtomicUsize, Ordering};
         let _guard = TEST_ENV_LOCK.lock().unwrap();
         crate::shared_service()
             .llama
@@ -948,13 +872,16 @@ fn plotter_validation_and_renderer_errors_remain_observations_for_repair() {
         let graph = runtime
             .block_on(mikomai_adapters::portable_graph::PortableGraph::initialize_at(&root))
             .unwrap();
-        let mut capacity = 0_usize;
-        let executor = crate::agent_executor::FfiAgentExecutor {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let recorded_calls = calls.clone();
+        let transport: Arc<dyn CredentialedReadOnlyTransport> =
+            Arc::new(FnTransport::new(move |_, _, _| {
+                recorded_calls.fetch_add(1, Ordering::SeqCst);
+                Err("nwdiag syntax error".into())
+            }));
+        let executor = crate::agent_executor::AgentExecutor {
             registry: mikomai_adapters::portable_device::ReadOnlyToolRegistry::new(vec![]).unwrap(),
-            transport: crate::callback_transport::SwiftCallbackTransport {
-                callback: failed_renderer,
-                context: (&mut capacity as *mut usize) as usize,
-            },
+            transport,
             rag: mikomai_adapters::portable_rag::PortableRag::new(
                 graph.clone(),
                 std::sync::Arc::new(mikomai_adapters::e5_embedder::FastEmbedE5::new()),
@@ -970,14 +897,14 @@ fn plotter_validation_and_renderer_errors_remain_observations_for_repair() {
             .unwrap();
         assert!(!result.success);
         assert!(result.output.contains("validation failed"));
-        assert_eq!(capacity, 0);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
         let valid = serde_json::json!({"schema":"nwdiag {\n network lan {\n router;\n }\n}"});
         let result = runtime
             .block_on(executor.execute(uuid::Uuid::new_v4(), "self_network_nwdiag", None, &valid))
             .unwrap();
         assert!(!result.success);
         assert!(result.output.contains("syntax error"));
-        assert_eq!(capacity, 8 * 1024 * 1024);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
         drop(executor);
         let _ = std::fs::remove_dir_all(root);
     })
@@ -992,16 +919,8 @@ fn stored_state_executor_uses_no_transport_or_inference() {
     let _guard = TEST_ENV_LOCK.lock().unwrap();
     crate::shared_service().llama.cancellation_flag()
         .store(false, std::sync::atomic::Ordering::Relaxed);
-    unsafe extern "C" fn forbidden(
-        _: *const c_char,
-        _: *const c_char,
-        _: *const c_char,
-        _: *mut c_char,
-        _: usize,
-        _: *mut std::ffi::c_void,
-    ) -> i32 {
-        std::process::abort();
-    }
+    let forbidden: Arc<dyn CredentialedReadOnlyTransport> =
+        Arc::new(FnTransport::new(|_, _, _| panic!("transport forbidden")));
     let root =
         std::env::temp_dir().join(format!("mikomai-state-executor-{}", uuid::Uuid::new_v4()));
     let runtime = crate::runtime_support::portable_runtime().unwrap();
@@ -1013,12 +932,9 @@ fn stored_state_executor_uses_no_transport_or_inference() {
         collected_at:chrono::Utc::now(),raw:"fixture".into(),normalized:None,evidence:None,normalizer_version:"interface-constrained-index-v1".into(),
         canonical:Some(serde_json::json!({"version":"1.0","metadata":{"source_device":"R1","generated_at":"2026-10-08T00:00:00Z","os_type":"fixture"},"interfaces":[{"name":"eth1","status":"up","ipv4_addresses":[],"prefix_len":null}]})),
     })).unwrap();
-    let executor = crate::agent_executor::FfiAgentExecutor {
+    let executor = crate::agent_executor::AgentExecutor {
         registry: mikomai_adapters::portable_device::ReadOnlyToolRegistry::default(),
-        transport: crate::callback_transport::SwiftCallbackTransport {
-            callback: forbidden,
-            context: 0,
-        },
+        transport: forbidden,
         rag: mikomai_adapters::portable_rag::PortableRag::new(
             graph.clone(),
             std::sync::Arc::new(mikomai_adapters::e5_embedder::FastEmbedE5::new()),
@@ -1061,40 +977,28 @@ fn interface_executor_canonicalizes_with_llm_and_reads_saved_graph_state() {
     let _guard = TEST_ENV_LOCK.lock().unwrap();
     crate::shared_service().llama.cancellation_flag()
         .store(false, std::sync::atomic::Ordering::Relaxed);
-    unsafe extern "C" fn read_lan(
-        tool: *const c_char,
-        target: *const c_char,
-        args: *const c_char,
-        output: *mut c_char,
-        capacity: usize,
-        _: *mut std::ffi::c_void,
-    ) -> i32 {
-        assert_eq!(CStr::from_ptr(tool).to_str().unwrap(), "get_state");
-        let target: serde_json::Value =
-            serde_json::from_str(CStr::from_ptr(target).to_str().unwrap()).unwrap();
-        let args: serde_json::Value =
-            serde_json::from_str(CStr::from_ptr(args).to_str().unwrap()).unwrap();
-        assert_eq!(target["hostname"], "gw");
-        assert_eq!(args["interface"], "lan1");
-        let value = CString::new(serde_json::json!({"success":true,"output":"LAN1\nPORT1: 1000BASE-T Full Duplex\nPORT2: Link down"}).to_string()).unwrap();
-        assert!(value.as_bytes_with_nul().len() <= capacity);
-        std::ptr::copy_nonoverlapping(value.as_ptr(), output, value.as_bytes_with_nul().len());
-        0
-    }
+    let read_lan: Arc<dyn CredentialedReadOnlyTransport> =
+        Arc::new(FnTransport::new(|target, tool, args| {
+            assert_eq!(tool, ReadOnlyDeviceTool::GetState);
+            assert_eq!(target.hostname, "gw");
+            assert_eq!(args["interface"], "lan1");
+            Ok(serde_json::json!({
+                "success": true,
+                "output": "LAN1\nPORT1: 1000BASE-T Full Duplex\nPORT2: Link down",
+            })
+            .to_string())
+        }));
     let root = std::env::temp_dir().join(format!("mikomai-interface-{}", uuid::Uuid::new_v4()));
     let runtime = crate::runtime_support::portable_runtime().unwrap();
     let graph = runtime
         .block_on(mikomai_adapters::portable_graph::PortableGraph::initialize_at(&root))
         .unwrap();
-    let mut executor = crate::agent_executor::FfiAgentExecutor {
+    let mut executor = crate::agent_executor::AgentExecutor {
         registry: mikomai_adapters::portable_device::ReadOnlyToolRegistry::from_json(
             r#"[{"hostname":"gw","deviceType":"yamaha"}]"#,
         )
         .unwrap(),
-        transport: crate::callback_transport::SwiftCallbackTransport {
-            callback: read_lan,
-            context: 0,
-        },
+        transport: read_lan,
         rag: mikomai_adapters::portable_rag::PortableRag::new(
             graph.clone(),
             std::sync::Arc::new(mikomai_adapters::e5_embedder::FastEmbedE5::new()),
@@ -1165,49 +1069,35 @@ fn router_state_executor_canonicalizes_registered_target_and_reuses_graph() {
     test_engine.with_scope(|| {
 
     use mikomai_core::port::ToolExecutorPort;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     let _guard = TEST_ENV_LOCK.lock().unwrap();
     crate::shared_service().llama.cancellation_flag()
         .store(false, std::sync::atomic::Ordering::Relaxed);
-    unsafe extern "C" fn read_dns(
-        tool: *const c_char,
-        target: *const c_char,
-        args: *const c_char,
-        output: *mut c_char,
-        capacity: usize,
-        context: *mut std::ffi::c_void,
-    ) -> i32 {
-        let calls = &mut *(context as *mut usize);
-        *calls += 1;
-        assert_eq!(CStr::from_ptr(tool).to_str().unwrap(), "get_state");
-        let target: serde_json::Value =
-            serde_json::from_str(CStr::from_ptr(target).to_str().unwrap()).unwrap();
-        let args: serde_json::Value =
-            serde_json::from_str(CStr::from_ptr(args).to_str().unwrap()).unwrap();
-        assert_eq!(target["hostname"], "gw");
-        assert_eq!(args["resource"], "dns_server");
-        let value = CString::new(
-            serde_json::json!({"success":true,"output":"DNS resolver 192.0.2.53"}).to_string(),
-        )
-        .unwrap();
-        assert!(value.as_bytes_with_nul().len() <= capacity);
-        std::ptr::copy_nonoverlapping(value.as_ptr(), output, value.as_bytes_with_nul().len());
-        0
-    }
+    let calls = Arc::new(AtomicUsize::new(0));
+    let recorded_calls = calls.clone();
+    let read_dns: Arc<dyn CredentialedReadOnlyTransport> =
+        Arc::new(FnTransport::new(move |target, tool, args| {
+            recorded_calls.fetch_add(1, Ordering::SeqCst);
+            assert_eq!(tool, ReadOnlyDeviceTool::GetState);
+            assert_eq!(target.hostname, "gw");
+            assert_eq!(args["resource"], "dns_server");
+            Ok(serde_json::json!({
+                "success": true,
+                "output": "DNS resolver 192.0.2.53",
+            })
+            .to_string())
+        }));
     let root = std::env::temp_dir().join(format!("mikomai-router-ffi-{}", uuid::Uuid::new_v4()));
     let runtime = crate::runtime_support::portable_runtime().unwrap();
     let graph = runtime
         .block_on(mikomai_adapters::portable_graph::PortableGraph::initialize_at(&root))
         .unwrap();
-    let mut calls = 0_usize;
-    let mut executor = crate::agent_executor::FfiAgentExecutor {
+    let mut executor = crate::agent_executor::AgentExecutor {
         registry: mikomai_adapters::portable_device::ReadOnlyToolRegistry::from_json(
             r#"[{"id":"router-id","hostname":"gw","deviceType":"cisco"}]"#,
         )
         .unwrap(),
-        transport: crate::callback_transport::SwiftCallbackTransport {
-            callback: read_dns,
-            context: (&mut calls as *mut usize) as usize,
-        },
+        transport: read_dns,
         rag: mikomai_adapters::portable_rag::PortableRag::new(
             graph.clone(),
             std::sync::Arc::new(mikomai_adapters::e5_embedder::FastEmbedE5::new()),
@@ -1254,7 +1144,7 @@ fn router_state_executor_canonicalizes_registered_target_and_reuses_graph() {
         .block_on(executor.execute(uuid::Uuid::new_v4(), "get_state", Some("router-id"), &args))
         .unwrap();
     assert_eq!(cached.output, result.output);
-    assert_eq!(calls, 1);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
     executor.canonical_inference = |_, _| Err("model unavailable".into());
     let mut refresh = args.clone();
     refresh["refresh"] = true.into();
@@ -1267,7 +1157,7 @@ fn router_state_executor_canonicalizes_registered_target_and_reuses_graph() {
         ))
         .unwrap();
     assert!(!failed.success);
-    assert_eq!(calls, 2);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
     assert!(runtime
         .block_on(graph.latest_router_observation("gw", "dns_server"))
         .unwrap()
@@ -1301,13 +1191,10 @@ fn arp_executor_hides_raw_canonicalizes_and_reuses_graph() {
         },
     ])
     .unwrap();
-    let mut calls: Vec<(String, serde_json::Value, serde_json::Value)> = vec![];
-    let executor = crate::agent_executor::FfiAgentExecutor {
+    let calls: Arc<Mutex<Vec<ToolCallRecord>>> = Arc::new(Mutex::new(vec![]));
+    let executor = crate::agent_executor::AgentExecutor {
         registry,
-        transport: crate::callback_transport::SwiftCallbackTransport {
-            callback: fake_raw_arp_read,
-            context: (&mut calls as *mut Vec<_>) as usize,
-        },
+        transport: fake_raw_arp_transport(calls.clone()),
         rag: mikomai_adapters::portable_rag::PortableRag::new(
             graph.clone(),
             Arc::new(mikomai_adapters::e5_embedder::FastEmbedE5::new()),
@@ -1335,7 +1222,7 @@ fn arp_executor_hides_raw_canonicalizes_and_reuses_graph() {
         .block_on(executor.execute(uuid::Uuid::new_v4(), "get_state", Some("router"), &args))
         .unwrap();
     assert_eq!(first.output, second.output);
-    assert_eq!(calls.len(), 1);
+    assert_eq!(calls.lock().unwrap().len(), 1);
     let raw = crate::runtime_support::portable_runtime()
         .unwrap()
         .block_on(graph.fresh_arp_observation("router"))
@@ -1405,36 +1292,20 @@ fn registered_arp_agent_runs_one_read_and_completes_without_llm() {
         let root = std::env::temp_dir().join(format!("mikomai-arp-test-{}", uuid::Uuid::new_v4()));
         let previous = std::env::var_os("MIKOMAI_DATA_DIR");
         std::env::set_var("MIKOMAI_DATA_DIR", &root);
-        let input = CString::new("F220 のARPを確認して").unwrap();
-        let empty = CString::new("").unwrap();
-        let devices =
-            CString::new(serde_json::to_string(&arp_inventory(&["branch-router"])).unwrap())
-                .unwrap();
-        let mut calls: Vec<(String, serde_json::Value, serde_json::Value)> = Vec::new();
-        let response = unsafe {
-            crate::agent_chat::mikomai_agent_chat_streaming(
-                input.as_ptr(),
-                empty.as_ptr(),
-                empty.as_ptr(),
-                empty.as_ptr(),
-                empty.as_ptr(),
-                devices.as_ptr(),
-                None,
-                Some(fake_arp_read),
-                None,
-                (&mut calls as *mut Vec<_>).cast(),
-            )
-        };
-        let answer = unsafe { CStr::from_ptr(response.message) }
-            .to_string_lossy()
-            .into_owned();
-        let status = response.status;
-        unsafe { mikomai_result_free(response) };
+        let request = agent_request("F220 のARPを確認して", arp_chat_devices(&["branch-router"]));
+        let calls: Arc<Mutex<Vec<ToolCallRecord>>> = Arc::new(Mutex::new(Vec::new()));
+        let result = crate::agent_chat::run_agent_chat(
+            &request,
+            None,
+            fake_arp_transport(calls.clone()),
+            None,
+        );
         match previous {
             Some(value) => std::env::set_var("MIKOMAI_DATA_DIR", value),
             None => std::env::remove_var("MIKOMAI_DATA_DIR"),
         }
-        assert_eq!(status, 0, "{answer}");
+        let answer = result.unwrap();
+        let calls = calls.lock().unwrap();
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].0, "get_state");
         assert_eq!(calls[0].1["hostname"], "branch-router");
@@ -1447,98 +1318,78 @@ fn registered_arp_agent_runs_one_read_and_completes_without_llm() {
 fn router_arp_mac_lookup_reads_canonical_cisco_table_through_callback() {
     let test_engine = crate::api::test_engine();
     test_engine.with_scope(|| {
-
-    let _guard = TEST_ENV_LOCK.lock().unwrap();
-    let root = std::env::temp_dir().join(format!("mikomai-router-arp-{}", uuid::Uuid::new_v4()));
-    let previous = std::env::var_os("MIKOMAI_DATA_DIR");
-    std::env::set_var("MIKOMAI_DATA_DIR", &root);
-    let input = CString::new("NakaokuGW のARPテーブルに62:4f:b0:f6:25:23は存在する？").unwrap();
-    let empty = CString::new("").unwrap();
-    let devices = CString::new(r#"[{"hostname":"other-router","deviceType":"cisco_ios"},{"hostname":"NakaokuGW","ip":"192.168.50.1","deviceType":"Cisco IOS"}]"#).unwrap();
-    let mut calls: Vec<(String, serde_json::Value, serde_json::Value)> = Vec::new();
-    let response = unsafe {
-        crate::agent_chat::mikomai_agent_chat_streaming(
-            input.as_ptr(),
-            empty.as_ptr(),
-            empty.as_ptr(),
-            empty.as_ptr(),
-            empty.as_ptr(),
-            devices.as_ptr(),
+        let _guard = TEST_ENV_LOCK.lock().unwrap();
+        let root = std::env::temp_dir().join(format!("mikomai-router-arp-{}", uuid::Uuid::new_v4()));
+        let previous = std::env::var_os("MIKOMAI_DATA_DIR");
+        std::env::set_var("MIKOMAI_DATA_DIR", &root);
+        let request = agent_request(
+            "NakaokuGW のARPテーブルに62:4f:b0:f6:25:23は存在する？",
+            vec![
+                chat_device("", "other-router", "", "cisco_ios"),
+                chat_device("", "NakaokuGW", "192.168.50.1", "Cisco IOS"),
+            ],
+        );
+        let calls: Arc<Mutex<Vec<ToolCallRecord>>> = Arc::new(Mutex::new(Vec::new()));
+        let result = crate::agent_chat::run_agent_chat(
+            &request,
             None,
-            Some(fake_arp_read),
+            fake_arp_transport(calls.clone()),
             None,
-            (&mut calls as *mut Vec<_>).cast(),
-        )
-    };
-    let answer = unsafe { CStr::from_ptr(response.message) }
-        .to_string_lossy()
-        .into_owned();
-    let status = response.status;
-    unsafe { mikomai_result_free(response) };
-    match previous {
-        Some(value) => std::env::set_var("MIKOMAI_DATA_DIR", value),
-        None => std::env::remove_var("MIKOMAI_DATA_DIR"),
-    }
-    assert_eq!(status, 0, "{answer}");
-    assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0].0, "get_state");
-    assert_eq!(calls[0].1["hostname"], "NakaokuGW");
-    assert_eq!(calls[0].2["resource"], "arp");
-    assert!(
-        answer.contains("見つかりました") && answer.contains("192.168.50.23"),
-        "{answer}"
-    );
-
-        })
+        );
+        match previous {
+            Some(value) => std::env::set_var("MIKOMAI_DATA_DIR", value),
+            None => std::env::remove_var("MIKOMAI_DATA_DIR"),
+        }
+        let answer = result.unwrap();
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "get_state");
+        assert_eq!(calls[0].1["hostname"], "NakaokuGW");
+        assert_eq!(calls[0].2["resource"], "arp");
+        assert!(
+            answer.contains("見つかりました") && answer.contains("192.168.50.23"),
+            "{answer}"
+        );
+    })
 }
 
 #[test]
 fn router_arp_mac_lookup_reads_canonical_yamaha_table_through_callback() {
     let test_engine = crate::api::test_engine();
     test_engine.with_scope(|| {
-
-    let _guard = TEST_ENV_LOCK.lock().unwrap();
-    let root = std::env::temp_dir().join(format!("mikomai-router-arp-{}", uuid::Uuid::new_v4()));
-    let previous = std::env::var_os("MIKOMAI_DATA_DIR");
-    std::env::set_var("MIKOMAI_DATA_DIR", &root);
-    let input = CString::new("44:55:66:b3:37:22 が hogehogeGW のarpにある？").unwrap();
-    let empty = CString::new("").unwrap();
-    let devices = CString::new(r#"[{"hostname":"other-router","deviceType":"cisco_ios"},{"hostname":"hogehogeGW","ip":"192.168.50.1","deviceType":"yamaha"}]"#).unwrap();
-    let mut calls: Vec<(String, serde_json::Value, serde_json::Value)> = Vec::new();
-    let response = unsafe {
-        crate::agent_chat::mikomai_agent_chat_streaming(
-            input.as_ptr(),
-            empty.as_ptr(),
-            empty.as_ptr(),
-            empty.as_ptr(),
-            empty.as_ptr(),
-            devices.as_ptr(),
+        let _guard = TEST_ENV_LOCK.lock().unwrap();
+        let root = std::env::temp_dir().join(format!("mikomai-router-arp-{}", uuid::Uuid::new_v4()));
+        let previous = std::env::var_os("MIKOMAI_DATA_DIR");
+        std::env::set_var("MIKOMAI_DATA_DIR", &root);
+        let request = agent_request(
+            "44:55:66:b3:37:22 が hogehogeGW のarpにある？",
+            vec![
+                chat_device("", "other-router", "", "cisco_ios"),
+                chat_device("", "hogehogeGW", "192.168.50.1", "yamaha"),
+            ],
+        );
+        let calls: Arc<Mutex<Vec<ToolCallRecord>>> = Arc::new(Mutex::new(Vec::new()));
+        let result = crate::agent_chat::run_agent_chat(
+            &request,
             None,
-            Some(fake_arp_read),
+            fake_arp_transport(calls.clone()),
             None,
-            (&mut calls as *mut Vec<_>).cast(),
-        )
-    };
-    let answer = unsafe { CStr::from_ptr(response.message) }
-        .to_string_lossy()
-        .into_owned();
-    let status = response.status;
-    unsafe { mikomai_result_free(response) };
-    match previous {
-        Some(value) => std::env::set_var("MIKOMAI_DATA_DIR", value),
-        None => std::env::remove_var("MIKOMAI_DATA_DIR"),
-    }
-    assert_eq!(status, 0, "{answer}");
-    assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0].0, "get_state");
-    assert_eq!(calls[0].1["hostname"], "hogehogeGW");
-    assert_eq!(calls[0].2["resource"], "arp");
-    assert!(
-        answer.contains("見つかりました") && answer.contains("192.168.20.1"),
-        "{answer}"
-    );
-
-        })
+        );
+        match previous {
+            Some(value) => std::env::set_var("MIKOMAI_DATA_DIR", value),
+            None => std::env::remove_var("MIKOMAI_DATA_DIR"),
+        }
+        let answer = result.unwrap();
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "get_state");
+        assert_eq!(calls[0].1["hostname"], "hogehogeGW");
+        assert_eq!(calls[0].2["resource"], "arp");
+        assert!(
+            answer.contains("見つかりました") && answer.contains("192.168.20.1"),
+            "{answer}"
+        );
+    })
 }
 
 #[test]
@@ -1582,37 +1433,22 @@ fn agent_completion_returns_after_snapshot_update_and_can_run_again() {
                 // Missing ARP target deterministically asks the user, exercising
                 // post-loop snapshot updates without an LLM or a real device.
                 for _ in 0..2 {
-                    let input = CString::new("ARPでMAC 00:11:22:33:44:55を確認").unwrap();
-                    let empty = CString::new("").unwrap();
-                    let devices = CString::new("[]").unwrap();
-                    let response = unsafe {
-                        crate::agent_chat::mikomai_agent_chat_streaming(
-                            input.as_ptr(),
-                            empty.as_ptr(),
-                            empty.as_ptr(),
-                            empty.as_ptr(),
-                            empty.as_ptr(),
-                            devices.as_ptr(),
-                            None,
-                            Some(fake_watch_tool),
-                            None,
-                            std::ptr::null_mut(),
-                        )
-                    };
-                    let answer = unsafe { CStr::from_ptr(response.message) }
-                        .to_string_lossy()
-                        .into_owned();
-                    let status = response.status;
-                    unsafe { mikomai_result_free(response) };
-                    sender.send((status, answer)).unwrap();
+                    let request = agent_request("ARPでMAC 00:11:22:33:44:55を確認", vec![]);
+                    let result = crate::agent_chat::run_agent_chat(
+                        &request,
+                        None,
+                        fake_watch_transport(),
+                        None,
+                    );
+                    sender.send(result).unwrap();
                 }
             })
         });
         for _ in 0..2 {
-            let (status, answer) = receiver
+            let answer = receiver
                 .recv_timeout(std::time::Duration::from_secs(60))
-                .expect("agent completion must release its snapshot lock and return");
-            assert_eq!(status, 0, "{answer}");
+                .expect("agent completion must release its snapshot lock and return")
+                .unwrap();
             assert!(answer.contains("登録機器がありません"), "{answer}");
         }
         if let Some(previous) = previous {
@@ -1987,7 +1823,6 @@ fn opaque_ftp_attachment_bypasses_vision_and_preserves_original_bytes() {
 
 fn opaque_attachment_upload(protocol: &str, expected_tool: &'static str, port: u16) {
     use super::*;
-    use base64::{engine::general_purpose::STANDARD, Engine};
     use std::sync::{
         atomic::{AtomicUsize, Ordering},
         Mutex,
@@ -2013,30 +1848,21 @@ fn opaque_attachment_upload(protocol: &str, expected_tool: &'static str, port: u
         tools: AtomicUsize::new(0),
         plans: AtomicUsize::new(0),
     });
-    unsafe extern "C" fn stream(
-        chunk: *const std::ffi::c_char,
-        _: i32,
-        context: *mut std::ffi::c_void,
-    ) {
-        (&*(context as *const State))
-            .records
-            .lock()
-            .unwrap()
-            .push(CStr::from_ptr(chunk).to_string_lossy().into_owned());
-    }
-    unsafe extern "C" fn tool(
-        _: *const std::ffi::c_char,
-        _: *const std::ffi::c_char,
-        _: *const std::ffi::c_char,
-        _: *mut std::ffi::c_char,
-        _: usize,
-        context: *mut std::ffi::c_void,
-    ) -> i32 {
-        (&*(context as *const State))
-            .tools
-            .fetch_add(1, Ordering::SeqCst);
-        1
-    }
+    let stream_state = state.clone();
+    let listener: Arc<dyn crate::chat::ChatListener> =
+        Arc::new(move |chunk: &str, _done: bool| {
+            stream_state
+                .records
+                .lock()
+                .unwrap()
+                .push(chunk.to_owned());
+        });
+    let tool_state = state.clone();
+    let transport: Arc<dyn CredentialedReadOnlyTransport> =
+        Arc::new(FnTransport::new(move |_, _, _| {
+            tool_state.tools.fetch_add(1, Ordering::SeqCst);
+            Err("unexpected tool execution".into())
+        }));
     impl mikomai_core::port::OperationProposalPort for State {
         fn propose<'a>(&'a self, target: &'a str, tool: &'a str, args: &'a serde_json::Value, reason: &'a str) -> mikomai_core::port::PortFuture<'a, mikomai_core::OperationPlan> {
             Box::pin(async move {
@@ -2053,26 +1879,20 @@ fn opaque_attachment_upload(protocol: &str, expected_tool: &'static str, port: u
         .map(|p| fs::read(p).unwrap())
         .unwrap_or_else(|| include_bytes!("../tests/fixtures/red-rectangle-large.png").to_vec());
     let name = "スクリーンショット 2026-10-03 23.29.37.png";
-    let payload = CString::new(format!("{}{}", mikomai_adapters::attachments::WIRE_PREFIX,
-                serde_json::json!({"text":"", "images":[{"name":name,"mimeType":"image/png","base64":STANDARD.encode(&png)}]}))).unwrap();
-    let question = CString::new(format!("添付を192.168.50.200へ{protocol}へアップロード")).unwrap();
-    let empty = CString::new("").unwrap();
-    let devices = CString::new("[]").unwrap();
-    let result = unsafe {
-        mikomai_agent_chat_streaming(
-            question.as_ptr(),
-            empty.as_ptr(),
-            empty.as_ptr(),
-            empty.as_ptr(),
-            payload.as_ptr(),
-            devices.as_ptr(),
-            Some(stream),
-            Some(tool),
-            Some(state.clone()),
-            state.as_ref() as *const State as *mut std::ffi::c_void,
-        )
-    };
-    let answer = consume_result(result).unwrap();
+    let question = format!("添付を192.168.50.200へ{protocol}へアップロード");
+    let mut request = agent_request(&question, vec![]);
+    request.attachments.push(crate::chat_input::ChatAttachment::Image {
+        name: name.into(),
+        mime_type: "image/png".into(),
+        data: png.clone(),
+    });
+    let answer = crate::agent_chat::run_agent_chat(
+        &request,
+        Some(listener.clone()),
+        transport.clone(),
+        Some(state.clone()),
+    )
+    .unwrap();
     assert!(answer.starts_with("### ✅ 承認待ち"));
     assert!(answer.contains(name));
     assert_eq!(state.tools.load(Ordering::SeqCst), 0);
@@ -2096,23 +1916,15 @@ fn opaque_attachment_upload(protocol: &str, expected_tool: &'static str, port: u
     fs::write(path, b"modified after planning").unwrap();
     assert!(attachment_upload::read_verified(path, digest).is_err());
     // Missing attachment asks for a file without touching Vision or the model.
-    let response = unsafe {
-        mikomai_agent_chat_streaming(
-            question.as_ptr(),
-            empty.as_ptr(),
-            empty.as_ptr(),
-            empty.as_ptr(),
-            empty.as_ptr(),
-            devices.as_ptr(),
-            Some(stream),
-            Some(tool),
-            Some(state.clone()),
-            state.as_ref() as *const State as *mut std::ffi::c_void,
-        )
-    };
-    assert!(consume_result(response)
-        .unwrap()
-        .starts_with("### ❓ 確認要求"));
+    let missing_request = agent_request(&question, vec![]);
+    let response = crate::agent_chat::run_agent_chat(
+        &missing_request,
+        Some(listener),
+        transport,
+        Some(state.clone()),
+    )
+    .unwrap();
+    assert!(response.starts_with("### ❓ 確認要求"));
     assert_eq!(state.plans.load(Ordering::SeqCst), 1);
     restore_env("MIKOMAI_DATA_DIR", old_data);
     restore_env("MIKOMAI_OPERATION_PLANS_PATH", old_plans);

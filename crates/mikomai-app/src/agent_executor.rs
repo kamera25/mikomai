@@ -1,15 +1,16 @@
 //! Agent tool execution and canonical network observations.
-use crate::callback_transport::SwiftCallbackTransport;
 use crate::operations::operation_plans;
 use crate::runtime_support::{portable_graph, portable_runtime, rag_ingested_paths};
 use crate::{debug_trace, llm_runtime};
+use mikomai_adapters::portable_device::CredentialedReadOnlyTransport;
 use mikomai_core::port::{PortFuture, ToolExecutorPort, ToolResult};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
+use std::sync::Arc;
 
-pub(super) struct FfiAgentExecutor {
+pub(super) struct AgentExecutor {
     pub(super) registry: mikomai_adapters::portable_device::ReadOnlyToolRegistry,
-    pub(super) transport: SwiftCallbackTransport,
+    pub(super) transport: Arc<dyn CredentialedReadOnlyTransport>,
     pub(super) graph: mikomai_adapters::portable_graph::PortableGraph,
     pub(super) rag: mikomai_adapters::portable_rag::PortableRag,
     pub(super) rag_sources: Vec<PathBuf>,
@@ -17,7 +18,7 @@ pub(super) struct FfiAgentExecutor {
     pub(super) decision_port: Option<&'static (dyn mikomai_core::nev::DecisionPort + Sync)>,
 }
 
-impl ToolExecutorPort for FfiAgentExecutor {
+impl ToolExecutorPort for AgentExecutor {
     fn execute<'a>(
         &'a self,
         _task_id: uuid::Uuid,
@@ -536,7 +537,7 @@ impl ToolExecutorPort for FfiAgentExecutor {
     }
 }
 
-impl FfiAgentExecutor {
+impl AgentExecutor {
     fn collect_resource(&self, device: &str, args: &serde_json::Value) -> Result<String, String> {
         let credentials = mikomai_adapters::portable_device::DeviceCredentials {
             username: String::new(),
