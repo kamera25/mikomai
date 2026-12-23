@@ -1,0 +1,306 @@
+use super::commands::show_config;
+use super::{connection, device_locked, snapshot};
+use mikomai_adapters::device_worker::WorkerResult;
+use mikomai_core::{domain::OperationGate, OperationStatus};
+use serde_json::{json, Value};
+use tokio::sync::watch;
+
+/// Publish an execution claim only after the canonical store accepts it.
+pub(super) fn claim_operation(
+    plans: &mut std::collections::HashMap<String, mikomai_core::OperationPlan>,
+    id: &str,
+    hash: &str,
+    persist: impl FnOnce(
+        &std::collections::HashMap<String, mikomai_core::OperationPlan>,
+    ) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut candidate = plans.clone();
+    OperationGate::begin_execution(candidate.get_mut(id).ok_or("plan missing")?, hash)?;
+    persist(&candidate)?;
+    *plans = candidate;
+    Ok(())
+}
+
+pub fn execute_approved_with_cancel(
+    id: &str,
+    hash: &str,
+    mut cancel: watch::Receiver<bool>,
+) -> Result<crate::operation_result::OperationExecutionRecord, String> {
+    if *cancel.borrow() {
+        return Err("cancelled".into());
+    }
+    let canonical_id = crate::operations::validate_plan_id(id)?;
+    let id = canonical_id.as_str();
+    let plan = crate::operations::stored_plan(&crate::shared_service(), id)?;
+    crate::operations::operation_plans()?
+        .lock()
+        .map_err(|_| "operation state unavailable")?
+        .insert(id.to_owned(), plan.clone());
+    if plan.status != OperationStatus::Approved {
+        return Err("operation requires an unclaimed approval".into());
+    }
+    // Exact hash authorization happens before acquiring the device or changing status.
+    if plan.plan_hash != hash {
+        return Err("approval hash mismatch".into());
+    }
+    let approved = &plan.args["deviceSnapshot"];
+    let connection = connection(approved["id"].as_str().ok_or("device ID missing")?)?;
+    let current = snapshot(&connection)?;
+    for key in [
+        "id",
+        "name",
+        "host",
+        "username",
+        "deviceType",
+        "connectionType",
+        "port",
+        "credentialsFingerprint",
+    ] {
+        if current[key] != approved[key] {
+            return Err("device metadata or credentials changed; create a new plan".into());
+        }
+    }
+    let connection_type = connection["connectionType"].as_str().unwrap_or("SSH");
+    let serial = connection_type.eq_ignore_ascii_case("console")
+        || connection_type.eq_ignore_ascii_case("serial");
+    let key = if serial {
+        format!("serial:{}", connection["host"].as_str().unwrap_or(""))
+    } else {
+        format!(
+            "device:{}",
+            uuid::Uuid::parse_str(connection["id"].as_str().ok_or("device ID missing")?)
+                .map_err(|_| "invalid device ID")?
+        )
+    };
+    let locks = crate::shared_service()
+        .device_locks
+        .get_or_init(Default::default)
+        .clone();
+    let _lease = if let Some(task_id) = crate::api::current_task_id() {
+        crate::shared_service().run(crate::api::current_engine().wait_device(
+            &task_id,
+            &key,
+            true,
+            serial,
+            &mut cancel,
+        ))??
+    } else {
+        crate::shared_service().run(locks.acquire(
+            &key,
+            true,
+            serial,
+            false,
+            crate::runtime_support::portable_app_data_dir()?.join("locks"),
+            &mut cancel,
+        ))??
+    };
+    let _permit = crate::shared_service()
+        .run(crate::api::current_engine().scheduler.acquire(&mut cancel))??;
+    let refreshed = crate::native_execution::connection(
+        approved["id"].as_str().ok_or("approved device ID missing")?,
+    )?;
+    let refreshed_snapshot = snapshot(&refreshed)?;
+    for key in [
+        "id",
+        "name",
+        "host",
+        "username",
+        "deviceType",
+        "connectionType",
+        "port",
+        "credentialsFingerprint",
+    ] {
+        if refreshed_snapshot[key] != approved[key] {
+            return Err(
+                "device metadata or credentials changed while waiting; nothing sent".into(),
+            );
+        }
+    }
+    let connection = refreshed;
+    if plan.tool_id == "network_config" {
+        for command in plan.args["commands"].as_array().ok_or("commands missing")? {
+            crate::operations::validate_native_config_command(
+                command.as_str().ok_or("invalid command")?,
+            )?;
+        }
+    }
+    // A failed preflight/read cannot claim or send a configuration change.
+    let before = if plan.tool_id == "network_config" {
+        let result = crate::shared_service().run(device_locked(
+            &connection,
+            "show",
+            json!([show_config(&connection)]),
+            60.,
+            cancel.clone(),
+        ))??;
+        if result.status != "completed" {
+            return Err("pre-change configuration could not be read; nothing sent".into());
+        }
+        result.payload["output"].as_str().unwrap_or("").to_owned()
+    } else {
+        String::new()
+    };
+    {
+        let plans_owner = crate::operations::operation_plans()?;
+        let mut plans = plans_owner
+            .lock()
+            .map_err(|_| "operation state unavailable")?;
+        claim_operation(&mut plans, id, hash, |_| {
+            crate::shared_service()
+                .run(crate::shared_service().graph()?.claim_operation(id, hash))??;
+            Ok(())
+        })?;
+        crate::audit::operation_audit_log()?.append(&mikomai_core::audit::record(
+            plan.tool_id.clone(),
+            plan.target.clone(),
+            plan.operation_class,
+            "started",
+            &json!({"plan_hash":hash}),
+        ))?;
+    }
+    let mut outcome = if plan.tool_id == "network_config" {
+        for command in plan.args["commands"].as_array().ok_or("commands missing")? {
+            crate::operations::validate_native_config_command(
+                command.as_str().ok_or("invalid command")?,
+            )?;
+        }
+        crate::shared_service()
+            .run(device_locked(
+                &connection,
+                "config",
+                plan.args["commands"].clone(),
+                120.,
+                cancel.clone(),
+            ))
+            .and_then(|result| result)
+    } else {
+        let secrets = mikomai_adapters::secrets::load(
+            connection["id"].as_str().ok_or("device ID missing")?,
+        )?;
+        crate::shared_service()
+            .run(crate::operations::execute_approved_operation(
+                id.into(),
+                hash.into(),
+                secrets.to_string(),
+            ))?
+            .map(|output| WorkerResult {
+                status: "completed".into(),
+                payload: json!({"output":output}),
+            })
+    };
+    if plan.tool_id == "network_config" {
+        if let Ok(result) = &mut outcome {
+            if result.status == "completed" {
+                let output = result.payload["output"].as_str().unwrap_or("").to_owned();
+                static REJECTED_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+                let rejected = REJECTED_RE
+                    .get_or_init(|| {
+                        regex::Regex::new(
+                            r"(?im)^\s*%\s*(invalid|incomplete|ambiguous|error)|syntax error",
+                        )
+                        .expect("valid static config rejection regex")
+                    })
+                    .is_match(&output);
+                let after = crate::shared_service()
+                    .run(device_locked(
+                        &connection,
+                        "show",
+                        json!([show_config(&connection)]),
+                        60.,
+                        cancel.clone(),
+                    ))
+                    .and_then(|result| result);
+                match after {
+                    Ok(after) if after.status == "completed" && !rejected => {
+                        let text = after.payload["output"].as_str().unwrap_or("");
+                        result.payload = json!({"output":output,"before_config":before,"after_config":text,"verification":"configuration_read_back","diff":line_diff(&before,text)});
+                    }
+                    _ => {
+                        result.status = "unknown".into();
+                        result.payload = json!({"output":output,"error":"configuration was sent but verification did not complete; inspect device before creating a new plan"});
+                    }
+                }
+            }
+        }
+    }
+    let status = match &outcome {
+        Ok(v) if v.status == "completed" => OperationStatus::Executed,
+        Ok(v) if v.status == "unknown" => OperationStatus::Unknown,
+        Err(_) if plan.tool_id != "network_config" => OperationStatus::Unknown,
+        _ => OperationStatus::Failed,
+    };
+    let worker_cancelled = matches!(&outcome, Ok(result) if result.status == "cancelled");
+    let save_result = (|| -> Result<(), String> {
+        let plans_owner = crate::operations::operation_plans()?;
+        let mut plans = plans_owner
+            .lock()
+            .map_err(|_| "operation state unavailable")?;
+        plans.get_mut(id).ok_or("plan missing")?.status = status;
+        crate::operations::persist_operation_plans(&plans)
+    })();
+    use crate::operation_result::{
+        OperationExecutionRecord, OperationOutcome, OperationVerification,
+    };
+    let (output, mut message, after_config, diff, verified) = match outcome {
+        Ok(result) => (
+            result.payload["output"].as_str().unwrap_or("").to_owned(),
+            result.payload["error"].as_str().unwrap_or("").to_owned(),
+            result.payload["after_config"].as_str().map(str::to_owned),
+            result.payload["diff"]
+                .as_array()
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            result.payload["verification"] == "configuration_read_back",
+        ),
+        Err(error) => (String::new(), error, None, Vec::new(), false),
+    };
+    let outcome = if save_result.is_err() || status == OperationStatus::Unknown {
+        OperationOutcome::Unknown
+    } else if status == OperationStatus::Executed {
+        OperationOutcome::Completed
+    } else if worker_cancelled || *cancel.borrow() {
+        OperationOutcome::Cancelled
+    } else {
+        OperationOutcome::Failed
+    };
+    if let Err(error) = save_result {
+        message =
+            format!("operation result could not be saved; inspect device before retrying: {error}");
+    }
+    Ok(OperationExecutionRecord {
+        plan_id: id.into(),
+        outcome,
+        output,
+        message,
+        before_config: (plan.tool_id == "network_config").then_some(before),
+        after_config,
+        diff,
+        verification: if plan.tool_id != "network_config" {
+            OperationVerification::NotRequired
+        } else if verified {
+            OperationVerification::ConfigurationReadBack
+        } else {
+            OperationVerification::Incomplete
+        },
+    })
+}
+
+pub(super) fn line_diff(before: &str, after: &str) -> Vec<String> {
+    let old = before.lines().collect::<Vec<_>>();
+    let new = after.lines().collect::<Vec<_>>();
+    old.iter()
+        .filter(|line| !new.contains(line))
+        .map(|line| format!("- {line}"))
+        .chain(
+            new.iter()
+                .filter(|line| !old.contains(line))
+                .map(|line| format!("+ {line}")),
+        )
+        .collect()
+}

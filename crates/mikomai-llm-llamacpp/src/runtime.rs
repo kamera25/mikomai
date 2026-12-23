@@ -2,6 +2,7 @@
 //! This keeps llama contexts on their creating thread, without extending
 //! lifetimes or declaring native pointers Send. Callbacks run on the caller.
 use super::*;
+use llama_cpp_2::model::params::LlamaModelParams;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 enum Request {
@@ -455,9 +456,11 @@ fn run(rx: Receiver<Request>, state: Arc<InferenceState>) {
                                 model,
                                 mtp_for_request,
                                 cache,
-                                &prompt,
-                                vision.as_ref(),
-                                grammar.as_deref(),
+                                InferOptions {
+                                    prompt: &prompt,
+                                    vision: vision.as_ref(),
+                                    grammar: grammar.as_deref(),
+                                },
                                 |text, done| {
                                     let _ = reply.send(Event::Token(text.to_owned(), done));
                                 },

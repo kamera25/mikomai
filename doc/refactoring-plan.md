@@ -291,3 +291,55 @@ Phase 2A として、`P1-5`（`MikomaiService` の `data_dir` 注入とテスト
 - 実 GGUF モデル推論および実 E5 RAG 検索（モデル未配置）
 - 実機 SSH / Telnet / Serial 接続および承認後の設定変更
 - **Phase 2B 残課題**: 残りの 1,000 行超 Rust ファイル（`mikomai-core/src/watch.rs`, `crates/mikomai-adapters/src/portable_graph.rs`, `mikomai-core/src/network/arp.rs`, `crates/mikomai-adapters/src/transfer.rs`, `mikomai-core/src/agent.rs`, `crates/mikomai-app/src/native_execution.rs`, `crates/mikomai-app/src/watch.rs` 等）
+
+---
+
+## 10. 実施記録（Phase 2B）
+
+Phase 2B として、ワークスペース内に残っていた 1,000 行超の Rust ファイル 8 本すべてを責務ごとのサブモジュールへ分割し、`P2-2` および **Phase 2 全体**を完了した。
+
+### 完了項目（1,000 行超ファイル 8 本 → 0 本）
+1. **`mikomai-core/src/watch.rs`（1,690行）→ [mikomai-core/src/watch/](../mikomai-core/src/watch/)**
+   - `mod.rs`（12行）、`types.rs`（421行）、`step.rs`（424行）、`evaluation.rs`（214行）、`schedule.rs`（394行）、`tests.rs`（244行）
+   - `clippy::cloned_ref_to_slice_refs` を解消（`std::slice::from_ref(&ok_step)`）。
+2. **`mikomai-core/src/network/arp.rs`（1,271行）→ [mikomai-core/src/network/arp/](../mikomai-core/src/network/arp/)**
+   - `mod.rs`（9行）、`canonical.rs`（397行）、`nev.rs`（371行）、`observed.rs`（134行）、`tests.rs`（374行、`include_str!("../fixtures/yamaha-show-arp.txt")` へ更新）。
+3. **`mikomai-core/src/agent.rs`（1,223行）→ [mikomai-core/src/agent/](../mikomai-core/src/agent/)**
+   - `mod.rs`（12行）、`inventory.rs`（265行）、`planner.rs`（365行）、`tests.rs`（599行）。
+   - `clippy::needless_borrow` 3 件を解消し、`ping_statistics_target` を `pub(crate)` 再公開。
+4. **`crates/mikomai-adapters/src/portable_graph.rs`（1,650行）→ [crates/mikomai-adapters/src/portable_graph/](../crates/mikomai-adapters/src/portable_graph/)**
+   - `mod.rs`（198行）、`types.rs`（292行）、`documents.rs`（134行、テスト領域間に混在していた本番関数を集約）、`rag.rs`（128行）、`ingest.rs`（295行）、`query.rs`（367行）、`tests.rs`（269行）。
+   - `OpenOptions` へ `.truncate(false)` を明示し clippy 警告を解消。
+5. **`crates/mikomai-adapters/src/transfer.rs`（1,238行）→ [crates/mikomai-adapters/src/transfer/](../crates/mikomai-adapters/src/transfer/)**
+   - `mod.rs`（152行）、`validation.rs`（220行）、`ftp.rs`（219行）、`tftp.rs`（234行）、`serial.rs`（108行）、`tests.rs`（340行）。
+   - `if let Err(_)` を `.is_err()` へ簡素化し clippy 警告を解消。
+6. **`crates/mikomai-llm-llamacpp/src/lib.rs`（1,511行）→ [crates/mikomai-llm-llamacpp/src/](../crates/mikomai-llm-llamacpp/src/)**
+   - `lib.rs`（232行）、`policy.rs`（92行）、`context.rs`（189行）、`mtp.rs`（306行）、`inference.rs`（458行）、`ports.rs`（136行）、`tests.rs`（150行）、既存 `logging.rs`（116行）・`runtime.rs`（480行、`InferOptions` 呼び出し更新）。
+   - `MtpInferConfig`・`InferOptions` 構造体導入により `clippy::too_many_arguments` 2 件を解消し、`64.max(16).min(...)` を `64.min(...)` へ整理（**`mikomai-llm-llamacpp` の clippy 警告 0 件**）。
+7. **`crates/mikomai-app/src/native_execution.rs`（1,102行）→ [crates/mikomai-app/src/native_execution/](../crates/mikomai-app/src/native_execution/)**
+   - `mod.rs`（369行）、`commands.rs`（208行）、`host.rs`（127行）、`approved.rs`（306行）、`tests.rs`（114行）。
+   - 不要な `.trim()` を削除し clippy 警告を解消。
+8. **`crates/mikomai-app/src/watch.rs`（1,065行）→ [crates/mikomai-app/src/watch/](../crates/mikomai-app/src/watch/)**
+   - `mod.rs`（196行）、`execution.rs`（404行）、`mutations.rs`（114行）、`proposal.rs`（213行）、`tests.rs`（155行）。
+   - 文字判定クロージャを配列パターンへ簡素化し clippy 警告を解消。
+
+### 検証結果
+- **ファイルサイズ確認**: `mikomai-core` / `crates` 配下で 1,000 行超の `.rs` ファイルは **0 本**（最大は `crates/mikomai-bindings/src/watch_contract.rs` の 887 行）。
+- **Clippy / Check**: `cargo clippy --workspace --all-targets` exit 0（ユニーク警告箇所 **30 → 19**：`mikomai-core` 3 / `mikomai-llm-llamacpp` 0 / `mikomai-adapters` 6 / `mikomai-app` 9 / `mikomai-bindings` 0 / `mikomai-cli` 1）、`cargo check --workspace --bins --lib` exit 0。
+- **UniFFI バイト一致検証**: `target/debug/uniffi-bindgen generate --library target/debug/libmikomai_bindings.so --language swift` の出力とリポジトリ内 `MikomaiBindings.swift` / `MikomaiGeneratedFFI.h` / `module.modulemap` が **差分 0 行**。`mikomai-desktop-mac/`・`mikomai-desktop-win/`・`contracts/` 無変更。
+- **並列ワークスペーステスト（`--test-threads=1` なし）**: 全 **337 件合格 / 0 失敗**（ignored 11）
+  - `mikomai-core`: 161/161（1.98s）
+  - `mikomai-adapters`: 46/46（5 ignored、69.35s）+ `e5_rag_smoke`（1 ignored）
+  - `mikomai-llm-llamacpp`: 12/12（0.00s）
+  - `mikomai-cli`: 7/7（13.62s）
+  - `mikomai-bindings`: 8/8（0.00s）
+  - `mikomai-app`: 103/103（5 ignored、177.22s）
+- **必須 CLI 検証（`AGENTS.md`）**: `./target/debug/mikomai-cli chat "F220のVLAN設定方法を教えて" --debug-jsonl`（feature unification 回避のため `--workspace --bin mikomai-cli` でビルドしたバイナリを実行）→ exit 0、stderr 0 bytes、全 7 行が有効な JSON（`seq=1..7`、`cli_request` → `agent_event`×4 → `core_stream` → `core_response`）、`core_response.payload.status == 0`、`payload.text` は 1,992 文字（GGUF 未配置環境のため Markdown フォールバック応答）。
+
+### 未検証範囲・次フェーズ
+- macOS 環境での `swift build` / `MikomaiDesktopCoreTests` / `scripts/test-contracts.sh`（Linux VM には Swift ツールチェーンなし）
+- Windows 環境での WinUI 3 XAML ビルド・C# 単体／契約テスト（C# 側は未変更のため再実行なし）
+- 実 GGUF モデル推論および実 E5 RAG 検索（モデル未配置）
+- 実機 SSH / Telnet / Serial 接続および承認後の設定変更
+- **残フェーズ**: Phase 3（macOS SwiftUI 分割・DI 化・テスト統合）、Phase 4（Windows WinUI 3 `MainViewModel.cs` 分割と OS 間パリティ）、Phase 5（Python Worker・評価スクリプト・`rustfmt.toml` / `clean.sh` 整備）。
+
