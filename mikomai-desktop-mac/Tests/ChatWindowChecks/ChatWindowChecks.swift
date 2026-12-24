@@ -2,7 +2,8 @@ import MikomaiDesktopCore
 
 @main struct FullCheck {
  @MainActor static func main() {
- setenv("MIKOMAI_SETTINGS_PATH", "/private/tmp/mikomai-full-check/settings.json", 1)
+ let checkDir = ProcessInfo.processInfo.environment["MIKOMAI_CHECK_DIR"] ?? "/private/tmp/mikomai-full-check"
+ setenv("MIKOMAI_SETTINGS_PATH", "\(checkDir)/settings.json", 1)
  let app = NSApplication.shared
  let model = DesktopModel()
  let host = NSHostingView(rootView: DesktopWindow(model:model))
@@ -33,7 +34,7 @@ import MikomaiDesktopCore
  pump()
  let bitmap=host.bitmapImageRepForCachingDisplay(in:host.bounds)!
  host.cacheDisplay(in:host.bounds,to:bitmap)
- try! bitmap.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:"/private/tmp/mikomai-full-check/window.png"))
+ try! bitmap.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:"\(checkDir)/window.png"))
  precondition(model.draft == "@")
  let enter = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!
  e.keyDown(with: enter)
@@ -127,7 +128,7 @@ import MikomaiDesktopCore
      let image = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
      host.cacheDisplay(in: host.bounds, to: image)
      try! image.representation(using: .png, properties: [:])!.write(
-         to: URL(fileURLWithPath: "/private/tmp/mikomai-full-check/chat-\(Int(width)).png"))
+         to: URL(fileURLWithPath: "\(checkDir)/chat-\(Int(width)).png"))
  }
  let wideSize = NSHostingView(rootView: MessageRow(message: message).frame(width: 760)).fittingSize
  let narrowSize = NSHostingView(rootView: MessageRow(message: message).frame(width: 350)).fittingSize

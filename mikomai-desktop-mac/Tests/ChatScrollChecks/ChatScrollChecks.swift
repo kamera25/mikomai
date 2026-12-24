@@ -2,7 +2,8 @@ import MikomaiDesktopCore
 
 @main struct ChatScrollChecks {
     @MainActor static func main() {
-        setenv("MIKOMAI_SETTINGS_PATH", "/private/tmp/mikomai-full-check/settings.json", 1)
+        let checkDir = ProcessInfo.processInfo.environment["MIKOMAI_CHECK_DIR"] ?? "/private/tmp/mikomai-full-check"
+        setenv("MIKOMAI_SETTINGS_PATH", "\(checkDir)/settings.json", 1)
         let app = NSApplication.shared
         app.accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
         let domain = "Mikomai.ChatScrollChecks.\(UUID().uuidString)"
@@ -58,7 +59,7 @@ import MikomaiDesktopCore
         let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
         host.cacheDisplay(in: host.bounds, to: bitmap)
         try! bitmap.representation(using: .png, properties: [:])!.write(
-            to: URL(fileURLWithPath: "/private/tmp/mikomai-full-check/scroll-button.png"))
+            to: URL(fileURLWithPath: "\(checkDir)/scroll-button.png"))
         precondition(button(host) != nil, "button must appear midway through long chat")
         scrollTo(0)
         precondition(button(host) != nil, "button must remain visible when bottom rows are unmounted")

@@ -37,17 +37,17 @@ extension ChatSessionState {
     }
 }
 public enum NativeSessions {
-    public static func load() throws -> ChatSessionState? {
-        guard case let .sessions(record) = try desktopService.query(query: .loadSessions) else {
+    public static func load(service: any MikomaiServiceProtocol = desktopService) throws -> ChatSessionState? {
+        guard case let .sessions(record) = try service.query(query: .loadSessions) else {
             throw AppError.Failure(code: .internal, retryable: false, userMessage: "Session query returned a different result")
         }
         return try record.map { try ChatSessionState(record: $0) }
     }
-    public static func save(_ state: ChatSessionState) throws {
-        try save(record: state.nativeRecord)
+    public static func save(_ state: ChatSessionState, service: any MikomaiServiceProtocol = desktopService) throws {
+        try save(record: state.nativeRecord, service: service)
     }
-    public static func save(sessions: [ChatSession], activeSessionID: UUID?) throws {
-        try save(record: makeRecord(sessions: sessions, activeSessionID: activeSessionID))
+    public static func save(sessions: [ChatSession], activeSessionID: UUID?, service: any MikomaiServiceProtocol = desktopService) throws {
+        try save(record: makeRecord(sessions: sessions, activeSessionID: activeSessionID), service: service)
     }
     public static func makeRecord(sessions: [ChatSession], activeSessionID: UUID?) -> SessionStateRecord {
         SessionStateRecord(sessions: sessions.map { session in
@@ -62,8 +62,8 @@ public enum NativeSessions {
             }, updatedAt: session.updatedAt.timeIntervalSinceReferenceDate)
         }, activeSessionId: activeSessionID?.uuidString)
     }
-    public static func save(record: SessionStateRecord) throws {
-        let taskId = try desktopService.submit(command: .saveSessions(state: record))
-        try NativeTaskCompletion.waitForStore(taskId: taskId)
+    public static func save(record: SessionStateRecord, service: any MikomaiServiceProtocol = desktopService) throws {
+        let taskId = try service.submit(command: .saveSessions(state: record))
+        try NativeTaskCompletion.waitForStore(taskId: taskId, service: service)
     }
 }

@@ -1,23 +1,73 @@
+import Combine
 import Foundation
 import AppKit
 import UniformTypeIdentifiers
-import MikomaiDesktopCore
 import MikomaiBindings
+import MikomaiDesktopCore
 
-extension DesktopModel {
-    // MARK: - Native Settings Management
+@MainActor
+final class SettingsStore: ObservableObject {
+    private let service: any MikomaiServiceProtocol
+
+    @Published var documentsDirectory: String
+    @Published var knowledgeDirectory: String
+    @Published var modelPath: String = ""
+    @Published var modelStatus = "モデル未ロード"
+    @Published var isLoadingModel = false
+
+    @Published var settings: AppSettings = AppSettings()
+    @Published var settingsFileURL: URL = SettingsManager.settingsURL
+    @Published var isSettingsLoaded = false
+    @Published var settingsStatusMessage = ""
+
+    @Published var selectedPresetId = "gemma-4-e4b-qat"
+    @Published var repoPath = "unsloth/gemma-4-E4B-it-qat-GGUF"
+    @Published var modelFilename = "gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf"
+    @Published var isDownloadingModel = false
+    @Published var downloadProgressText = ""
+
+    var settingsPersistenceAvailable = true
+    var onPersistenceError: (@MainActor (String) -> Void)?
+
+    var isAppleModelSelected: Bool { settings.llmBackend == .apple }
+    var supportsAppleModelOS: Bool {
+        AppleModelPolicy.supportsOS(majorVersion: ProcessInfo.processInfo.operatingSystemVersion.majorVersion)
+    }
+
+    init(service: any MikomaiServiceProtocol = desktopService, defaults: UserDefaults? = nil) {
+        self.service = service
+        let bundledDocuments = Bundle.main.resourceURL?.appendingPathComponent("nw-docs", isDirectory: true).path
+        let repoRootDocuments = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("nw-docs").path
+        let defaultDocuments: String = {
+            if let bundled = bundledDocuments, FileManager.default.fileExists(atPath: bundled) {
+                return bundled
+            }
+            if FileManager.default.fileExists(atPath: repoRootDocuments) {
+                return repoRootDocuments
+            }
+            return bundledDocuments ?? repoRootDocuments
+        }()
+        let defaultKnowledge = AppDataPaths.appDataDirectory()
+            .appendingPathComponent("knowledge", isDirectory: true).path
+        let rawDocs = ProcessInfo.processInfo.environment["MIKOMAI_DOCS_DIR"]
+            ?? defaults?.string(forKey: "mikomai.desktop.mac.documentsDirectory")
+            ?? defaultDocuments
+        let rawKnowledge = ProcessInfo.processInfo.environment["MIKOMAI_KNOWLEDGE_DIR"]
+            ?? defaults?.string(forKey: "mikomai.desktop.mac.knowledgeDirectory")
+            ?? defaultKnowledge
+        documentsDirectory = (rawDocs as NSString).expandingTildeInPath
+        knowledgeDirectory = (rawKnowledge as NSString).expandingTildeInPath
+    }
 
     func loadSettings() {
-        isRestoringPersistence = true
         defer {
-            isRestoringPersistence = false
             let directories = LegacyDataNotice.existingDirectories
             if !directories.isEmpty {
                 settingsStatusMessage += "\n旧版のデータは読み込みません。不要な場合はFinderで次のディレクトリを確認して削除してください: " + directories.joined(separator: ", ")
             }
         }
         let loaded: (settings: AppSettings, url: URL, source: String?)
-        do { loaded = try SettingsManager.load() }
+        do { loaded = try SettingsManager.load(service: service) }
         catch {
             settingsPersistenceAvailable = false
             settingsStatusMessage = "設定を読み込めませんでした: \(error.localizedDescription)"
@@ -34,7 +84,7 @@ extension DesktopModel {
             settingsStatusMessage = "SurrealDB の設定を読み込みました: \(url.path)"
             selectedPresetId = AppleModelPolicy.presetID
             modelPath = loadedSettings.modelPath ?? ""
-            loadModel()
+            loadModel(isWorking: false)
             return
         }
         if loadedSettings.llmBackend == .apple {
@@ -47,7 +97,6 @@ extension DesktopModel {
             if let path = loadedSettings.modelPath, !path.isEmpty {
                 let expanded = (path as NSString).expandingTildeInPath
                 self.modelPath = expanded
-                // Check if matching preset
                 let fname = FilePathPolicy.defaultFilename(expanded)
                 if let match = ModelPresetCatalog.find(filename: fname) {
                     self.selectedPresetId = match.id
@@ -58,15 +107,12 @@ extension DesktopModel {
                     self.modelFilename = fname
                 }
                 if FileManager.default.fileExists(atPath: expanded) {
-                    loadModel()
+                    loadModel(isWorking: false)
                 }
             }
         } else {
             self.modelPath = ""
             self.settingsStatusMessage = "保存済み設定がありません。デフォルト値を使用しています: \(url.path)"
-            if !self.modelPath.isEmpty && FileManager.default.fileExists(atPath: self.modelPath) {
-                loadModel()
-            }
         }
 
         if !isLoadingModel {
@@ -74,14 +120,32 @@ extension DesktopModel {
         }
     }
 
+    func updateDocumentsDirectory(_ path: String) {
+        guard documentsDirectory != path else { return }
+        documentsDirectory = path
+        persistSettingsPaths()
+    }
+
+    func updateKnowledgeDirectory(_ path: String) {
+        guard knowledgeDirectory != path else { return }
+        knowledgeDirectory = path
+        persistSettingsPaths()
+    }
+
+    func updateModelPath(_ path: String) {
+        guard modelPath != path else { return }
+        modelPath = path
+        persistSettingsPaths()
+    }
+
     func persistSettingsPaths() {
-        guard !isRestoringPersistence && settingsPersistenceAvailable else { return }
+        guard settingsPersistenceAvailable else { return }
         var snapshot = settings
         snapshot.documentsDirectory = documentsDirectory
         snapshot.knowledgeDirectory = knowledgeDirectory
         snapshot.modelPath = modelPath.isEmpty ? nil : modelPath
-        do { try SettingsManager.save(snapshot) }
-        catch { persistenceError = "設定の保存に失敗しました: \(error.localizedDescription)" }
+        do { try SettingsManager.save(snapshot, service: service) }
+        catch { onPersistenceError?("設定の保存に失敗しました: \(error.localizedDescription)") }
     }
 
     func saveSettings() {
@@ -94,7 +158,7 @@ extension DesktopModel {
         toSave.knowledgeDirectory = knowledgeDirectory
         toSave.modelPath = modelPath.isEmpty ? nil : modelPath
         do {
-            try SettingsManager.save(toSave)
+            try SettingsManager.save(toSave, service: service)
             self.isSettingsLoaded = true
             self.settingsStatusMessage = "SurrealDB の設定を保存しました: \(settingsFileURL.path)"
             applyInferenceParams()
@@ -114,12 +178,13 @@ extension DesktopModel {
 
     func applyInferenceParams() {
         guard !isAppleModelSelected else { return }
+        let service = self.service
         let taskID: String
-        do { taskID = try NativeModel.submit(NativeModel.configuration(settings: settings)) }
+        do { taskID = try NativeModel.submit(NativeModel.configuration(settings: settings), service: service) }
         catch { settingsStatusMessage = "モデル設定エラー: \(NativeModel.errorMessage(error))"; return }
         Task.detached(priority: .userInitiated) {
             do {
-                let status = try await NativeModel.wait(taskId: taskID)
+                let status = try await NativeModel.wait(taskId: taskID, service: service)
                 await MainActor.run {
                     guard !self.isLoadingModel else { return }
                     self.modelStatus = NativeModel.displayStatus(status)
@@ -131,7 +196,7 @@ extension DesktopModel {
         }
     }
 
-    func selectPreset(_ presetId: String) {
+    func selectPreset(_ presetId: String, isWorking: Bool) {
         guard !isWorking && !isLoadingModel && !isDownloadingModel else { return }
         downloadProgressText = ""
         if presetId == AppleModelPolicy.presetID {
@@ -139,7 +204,7 @@ extension DesktopModel {
             selectedPresetId = presetId
             settings.llmBackend = .apple
             saveSettings()
-            loadModel()
+            loadModel(isWorking: isWorking)
             return
         }
         if isAppleModelSelected {
@@ -155,29 +220,49 @@ extension DesktopModel {
             let cachedURL = HuggingFaceHub.modelURL(repo: preset.repo, filename: preset.filename)
             if FileManager.default.fileExists(atPath: cachedURL.path) {
                 modelPath = cachedURL.path
+                persistSettingsPaths()
             }
         }
     }
 
-    // MARK: - Model Management
+    func applyCachedModel(isWorking: Bool) {
+        let url = HuggingFaceHub.modelURL(repo: repoPath, filename: modelFilename)
+        modelPath = url.path
+        loadModel(isWorking: isWorking)
+        saveSettings()
+    }
 
-    func selectModel() {
+    func selectModel(isWorking: Bool) {
         guard !isWorking && !isLoadingModel else { return }
-        let panel = NSOpenPanel()
-        if let gguf = UTType(filenameExtension: "gguf") { panel.allowedContentTypes = [gguf] }
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        FilePanelPresenter.present(panel) { [self] response in
-            guard response == .OK, let url = panel.url else { return }
-            selectPreset("custom")
-            modelPath = url.path
-            settings.modelPath = url.path
-            saveSettings()
+        let types = UTType(filenameExtension: "gguf").map { [$0] } ?? []
+        FilePanelPresenter.openFile(allowedContentTypes: types) { [weak self] url in
+            guard let self else { return }
+            self.selectPreset("custom", isWorking: isWorking)
+            self.modelPath = url.path
+            self.settings.modelPath = url.path
+            self.saveSettings()
         }
     }
 
-    func loadModel() {
+    func selectMtpModel() {
+        let types = UTType(filenameExtension: "gguf").map { [$0] } ?? []
+        FilePanelPresenter.openFile(allowedContentTypes: types) { [weak self] url in
+            guard let self else { return }
+            self.settings.mtpModelPath = url.path
+            self.saveSettings()
+        }
+    }
+
+    func selectMmprojModel() {
+        let types = UTType(filenameExtension: "gguf").map { [$0] } ?? []
+        FilePanelPresenter.openFile(allowedContentTypes: types) { [weak self] url in
+            guard let self else { return }
+            self.settings.mmprojPath = url.path
+            self.saveSettings()
+        }
+    }
+
+    func loadModel(isWorking: Bool) {
         guard !isLoadingModel, !isWorking else { return }
         if isAppleModelSelected && !supportsAppleModelOS {
             modelStatus = AppleModelPolicy.unsupportedOSMessage
@@ -185,17 +270,18 @@ extension DesktopModel {
         }
         let path = isAppleModelSelected ? nil : (modelPath.isEmpty ? nil : modelPath)
         guard isAppleModelSelected || path != nil else { return }
+        let service = self.service
         let configuration: ModelConfiguration
         do { configuration = try NativeModel.configuration(settings: settings, loadPath: path) }
         catch { modelStatus = NativeModel.errorMessage(error); return }
         let taskID: String
-        do { taskID = try NativeModel.submit(configuration) }
+        do { taskID = try NativeModel.submit(configuration, service: service) }
         catch { modelStatus = NativeModel.errorMessage(error); return }
         isLoadingModel = true
         modelStatus = isAppleModelSelected ? "AFM 3 Core の利用可否を確認中…" : "読み込み中"
         Task.detached(priority: .userInitiated) {
             let display: String
-            do { display = NativeModel.displayStatus(try await NativeModel.wait(taskId: taskID)) }
+            do { display = NativeModel.displayStatus(try await NativeModel.wait(taskId: taskID, service: service)) }
             catch { display = "モデル読み込みエラー: \(NativeModel.errorMessage(error))" }
             await MainActor.run {
                 self.modelStatus = display
@@ -206,11 +292,11 @@ extension DesktopModel {
 
     func refreshModelStatus() {
         guard !isLoadingModel else { return }
-        do { modelStatus = NativeModel.displayStatus(try NativeModel.status()) }
+        do { modelStatus = NativeModel.displayStatus(try NativeModel.status(service: service)) }
         catch { modelStatus = "モデル状態エラー: \(NativeModel.errorMessage(error))" }
     }
 
-    func downloadModel() {
+    func downloadModel(isWorking: Bool) {
         guard !isDownloadingModel, !isLoadingModel, !isWorking else { return }
         guard let repo = HuggingFaceDownloadPolicy.normalizedRepo(repoPath),
               let filename = HuggingFaceDownloadPolicy.normalizedFilename(modelFilename),
@@ -222,10 +308,10 @@ extension DesktopModel {
         isDownloadingModel = true
         downloadProgressText = "ダウンロードを開始しています: \(filename)"
         let onProgress: @Sendable (String) -> Void = { [weak self] text in
-            guard let model = self else { return }
+            guard let store = self else { return }
             Task { @MainActor in
-                guard model.isDownloadingModel else { return }
-                model.downloadProgressText = text
+                guard store.isDownloadingModel else { return }
+                store.downloadProgressText = text
             }
         }
         Task { [weak self] in
@@ -243,13 +329,11 @@ extension DesktopModel {
     }
 
     func openModelDirectory() {
-        let dir = HuggingFaceHub.cacheDirectory
-        NSWorkspace.shared.open(dir)
+        NSWorkspace.shared.open(HuggingFaceHub.cacheDirectory)
     }
 
     func openSettingsDirectory() {
-        let dir = settingsFileURL.deletingLastPathComponent()
-        NSWorkspace.shared.open(dir)
+        NSWorkspace.shared.open(settingsFileURL.deletingLastPathComponent())
     }
 }
 

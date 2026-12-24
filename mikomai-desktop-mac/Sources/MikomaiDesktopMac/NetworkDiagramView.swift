@@ -143,11 +143,10 @@ private struct ExpandedNetworkDiagram: View {
 
 @MainActor
 private func saveDiagram(_ image: ChatDiagramImage, onError: @escaping @MainActor (String?) -> Void) {
-    let panel = NSSavePanel()
-    panel.allowedContentTypes = [UTType(filenameExtension: "svg") ?? .xml]
-    panel.nameFieldStringValue = "network.svg"
-    FilePanelPresenter.present(panel) { response in
-        guard response == .OK, let url = panel.url else { return }
+    FilePanelPresenter.saveFile(
+        defaultFilename: "network.svg",
+        allowedContentTypes: [UTType(filenameExtension: "svg") ?? .xml]
+    ) { url in
         do { try image.data.write(to: url, options: .atomic); onError(nil) }
         catch { onError("SVGを保存できません: \(error.localizedDescription)") }
     }

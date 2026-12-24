@@ -57,12 +57,11 @@ struct CoreDebugView: View {
     private func save() {
         // Export a complete snapshot, independent of the current search filter.
         let snapshot = CoreDebugRecord.export(model.debugRecords)
-        let panel = NSSavePanel()
-        panel.title = "デバッグログを保存（全件）"
-        panel.nameFieldStringValue = "mikomai-debug.jsonl"
-        panel.allowedContentTypes = [UTType(filenameExtension: "jsonl") ?? .plainText]
-        FilePanelPresenter.present(panel) { response in
-            guard response == .OK, let url = panel.url else { return }
+        FilePanelPresenter.saveFile(
+            title: "デバッグログを保存（全件）",
+            defaultFilename: "mikomai-debug.jsonl",
+            allowedContentTypes: [UTType(filenameExtension: "jsonl") ?? .plainText]
+        ) { url in
             do { try snapshot.write(to: url, atomically: true, encoding: .utf8) }
             catch { saveError = error.localizedDescription }
         }

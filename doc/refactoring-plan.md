@@ -343,3 +343,77 @@ Phase 2B として、ワークスペース内に残っていた 1,000 行超の 
 - 実機 SSH / Telnet / Serial 接続および承認後の設定変更
 - **残フェーズ**: Phase 3（macOS SwiftUI 分割・DI 化・テスト統合）、Phase 4（Windows WinUI 3 `MainViewModel.cs` 分割と OS 間パリティ）、Phase 5（Python Worker・評価スクリプト・`rustfmt.toml` / `clean.sh` 整備）。
 
+---
+
+## 11. 実施記録（Phase 3）
+
+Phase 3 として、`P2-3`（macOS SwiftUI 分割・機能別 Store 分離・`didSet` 排除・`MikomaiServiceProtocol` DI 化・`FilePanelPresenter` 統一）および `P3-1`（macOS テストランナー統合と孤立テスト組み込み）を実施した。Rust クレート、`MikomaiBindings.swift`、`MikomaiGeneratedFFI/`、`mikomai-desktop-win/`、`contracts/` は無変更。
+
+### 完了項目
+
+#### 1. `MikomaiServiceProtocol` による DI 化と単体テスト
+- [MikomaiService+Queries.swift](../mikomai-desktop-mac/Sources/MikomaiBindings/MikomaiService+Queries.swift): `public extension MikomaiService` → `public extension MikomaiServiceProtocol` に拡張。
+- `MikomaiDesktopCore` の全 14 ラッパー（`NativeSettings`, `NativeSessions`, `NativeConnections`, `NativeAgentTasks`, `NativeWatches`, `NativeModel`, `NativeOperations`, `NativeCredentials`, `NativeDispatch`, `NativeQueries`, `InterfaceObservationPolicy`, `LocalNDPUtility`, `LocalRoutingUtility`, `NetworkUtilityPolicies`）に `service: any MikomaiServiceProtocol = desktopService` を導入。
+- [DesktopModels.swift](../mikomai-desktop-mac/Sources/MikomaiDesktopMac/DesktopModels.swift)（重複 import 削除 + `SettingsManager.load`/`save` DI）と [OperationCoordinator.swift](../mikomai-desktop-mac/Sources/MikomaiDesktopMac/OperationCoordinator.swift)（68行、`init(model:service:)` DI）を更新。
+- [ServiceInjectionTests.swift](../mikomai-desktop-mac/Tests/MikomaiDesktopCoreTests/ServiceInjectionTests.swift)（102行）を新規追加（`MockMikomaiService: MikomaiServiceProtocol, @unchecked Sendable` で `NativeSettings`, `NativeSessions`, `NativeConnections`, `NativeDispatch`, `taskSnapshot` を検証）。
+
+#### 2. `FilePanelPresenter` 統一
+- [FilePanelPresenter.swift](../mikomai-desktop-mac/Sources/MikomaiDesktopMac/FilePanelPresenter.swift)（83行）へ `openFiles` / `openFile` / `openDirectory` / `saveFile` を集約。
+- `CoreDebugView.swift`、`ExecutionTerminalView.swift`、`NetworkDiagramView.swift`、`DesktopModel+Chat.swift`、`SettingsWorkspace.swift` の直接 `NSOpenPanel()` / `NSSavePanel()` 呼び出しを置換。`Sources/` 配下での直接生成は `FilePanelPresenter.swift` の 3 箇所のみ。
+
+#### 3. 5 つの機能別 Store 抽出・`didSet` 排除・`DesktopModel` / `Chat` 整理
+- すべて `@MainActor final class ...: ObservableObject`、`import Combine`、`didSet` なし、明示永続化、`MikomaiServiceProtocol` DI 構成：
+  - [SessionStore.swift](../mikomai-desktop-mac/Sources/MikomaiDesktopMac/SessionStore.swift)（119行）— `persist()` / `flushSynchronously()` に統一し、`suppressAutoPersistSessions` / `withBatchSessionUpdate` を廃止。
+  - [ConnectionStore.swift](../mikomai-desktop-mac/Sources/MikomaiDesktopMac/ConnectionStore.swift)（81行）— `save` / `delete` / `test` / `cancelTest`。
+  - [SettingsStore.swift](../mikomai-desktop-mac/Sources/MikomaiDesktopMac/SettingsStore.swift)（447行）— `updateDocumentsDirectory` / `updateKnowledgeDirectory` / `updateModelPath` / `applyCachedModel` / `selectMtpModel` / `selectMmprojModel` / `HuggingFaceModelDownloader` を集約。
+  - [AgentTaskStore.swift](../mikomai-desktop-mac/Sources/MikomaiDesktopMac/AgentTaskStore.swift)（229行）— タスク履歴・監査・再実行準備・登録キュー。
+  - [WatchStore.swift](../mikomai-desktop-mac/Sources/MikomaiDesktopMac/WatchStore.swift)（205行）— 監視ライフサイクル・通知・タスク提案承認/却下。
+- [DesktopModel.swift](../mikomai-desktop-mac/Sources/MikomaiDesktopMac/DesktopModel.swift)（453行）を 5 Store のコーディネータへ縮小（`Combine` で `objectWillChange` 転送、`onPersistenceError` 配線、`resumeActiveChatTask` / `resumeOperationTask` / `cancelOperationTask` 提供）。
+- [DesktopModel+Chat.swift](../mikomai-desktop-mac/Sources/MikomaiDesktopMac/DesktopModel+Chat.swift)（517行）の `submit(_:)` を 7 つの責務別メソッドへ分解し、`desktopService` 直接参照と `withBatchSessionUpdate` を撤去。
+- 旧 `DesktopModel+Connections.swift` / `DesktopModel+Settings.swift` / `DesktopModel+Watch.swift` を削除。
+
+#### 4. SwiftUI 巨大 View の分割（`HistorySelectionRow`・`minHeight: 36`・アクセシビリティ維持）
+- **`DesktopWindow.swift`（1,135行）→ 6 ファイル**
+  - [DesktopWindow.swift](../mikomai-desktop-mac/Sources/MikomaiDesktopMac/DesktopWindow.swift)（325行、シェル・ツールバー・タイリング制御・`ConnectionEditor` シートへの `onTestConnection`/`onCancelTest` 注入）
+  - [DesktopWindowHelpers.swift](../mikomai-desktop-mac/Sources/MikomaiDesktopMac/DesktopWindowHelpers.swift)（117行、`WindowAccessor` / `WindowTitleDragRegion` / `ToolbarHeaderSizing`）
+  - [DesktopWindowSidebar.swift](../mikomai-desktop-mac/Sources/MikomaiDesktopMac/DesktopWindowSidebar.swift)（143行、`DesktopActivityBar` / `DesktopHistorySidebar`）
+  - [DesktopChatWorkspace.swift](../mikomai-desktop-mac/Sources/MikomaiDesktopMac/DesktopChatWorkspace.swift)（380行、チャット表示・スクロール追従・添付ドロップ・`@` ホスト候補 `HistorySelectionRow`・`model.resumeActiveChatTask()`）
+  - [DesktopRightSidePane.swift](../mikomai-desktop-mac/Sources/MikomaiDesktopMac/DesktopRightSidePane.swift)（168行、差分/実行/ログ/デバッグ切替・`model.resumeOperationTask()`/`cancelOperationTask()`・未使用 `lineDiff` 削除）
+  - [DesktopStatusBar.swift](../mikomai-desktop-mac/Sources/MikomaiDesktopMac/DesktopStatusBar.swift)（65行）
+- **`SettingsWorkspace.swift`（728行）→ 5 ファイル**
+  - [SettingsWorkspace.swift](../mikomai-desktop-mac/Sources/MikomaiDesktopMac/SettingsWorkspace.swift)（151行、カテゴリ一覧 `HistorySelectionRow`・`FolderPickerRow` の `FilePanelPresenter.openDirectory` 化）
+  - [SettingsChatNetworkSection.swift](../mikomai-desktop-mac/Sources/MikomaiDesktopMac/SettingsChatNetworkSection.swift)（142行）
+  - [SettingsModelSection.swift](../mikomai-desktop-mac/Sources/MikomaiDesktopMac/SettingsModelSection.swift)（265行、プリセット `HistorySelectionRow`・明示 `updateModelPath` バインディング・`model.applyCachedModel()` / `model.selectMtpModel()`）
+  - [SettingsVisionSection.swift](../mikomai-desktop-mac/Sources/MikomaiDesktopMac/SettingsVisionSection.swift)（50行、`model.selectMmprojModel()`）
+  - [SettingsKnowledgeSection.swift](../mikomai-desktop-mac/Sources/MikomaiDesktopMac/SettingsKnowledgeSection.swift)（136行、RAG フォルダ明示更新バインディング・`SettingsNativeSection`）
+- **`ConnectionsWorkspace.swift`（450行）→ 2 ファイル**
+  - [ConnectionsWorkspace.swift](../mikomai-desktop-mac/Sources/MikomaiDesktopMac/ConnectionsWorkspace.swift)（117行、テーブル・`minHeight: 36`・ダブルクリック/コンテキストメニュー維持）
+  - [ConnectionEditor.swift](../mikomai-desktop-mac/Sources/MikomaiDesktopMac/ConnectionEditor.swift)（341行、既存テスト互換のデフォルト引数付き `onCancelTest` 追加）
+
+#### 5. 統合 macOS テストランナー（`P3-1`）
+- [test-all.sh](../mikomai-desktop-mac/test-all.sh)（241行）を新規追加：SDK 解決（`MIKOMAI_MACOS_SDK` → `SDKROOT` → `xcrun` → `MacOSX26.5.sdk`）、`mktemp -d` + `trap` 掃除（`MIKOMAI_KEEP_CHECK_ARTIFACTS=1` で保持）、正規 `module.modulemap`、動的 SwiftPM 成果物・ソース列挙、`core` / `debug-terminal` / `pane-drag` / `chat-composer` / `local-routing` / `chat-window` / `chat-scroll` / `connections` / `accessibility` / `execution-queue` / `agent-task-rerun` / `network-diagram` / `interface`（opt-in） / `headless` / `all` に対応。
+- 孤立していた 3 スイート（`ChatScrollChecks` / `AgentTaskRerunChecks` / `NetworkDiagramChecks`）および opt-in `InterfaceChecks` を組み込み。
+- 既存 `test-{accessibility,chat-composer,chat-window,connections,debug-terminal,execution-queue,local-routing,pane-drag}.sh` の 8 本を `test-all.sh <suite> "$@"` への薄いラッパーへ整理（`MIKOMAI_WINDOW_CHECK_SOURCE` / `MIKOMAI_EXECUTION_CHECK_SOURCE` 互換維持）。
+- [test-core.sh](../mikomai-desktop-mac/test-core.sh) を `SDKROOT` 対応に更新。
+- [ChatWindowChecks.swift](../mikomai-desktop-mac/Tests/ChatWindowChecks/ChatWindowChecks.swift) / [AccessibilityChecks.swift](../mikomai-desktop-mac/Tests/AccessibilityChecks/AccessibilityChecks.swift) / [ChatScrollChecks.swift](../mikomai-desktop-mac/Tests/ChatScrollChecks/ChatScrollChecks.swift) の `/private/tmp/mikomai-full-check` ハードコードを `MIKOMAI_CHECK_DIR` 環境変数（既定値フォールバック付き）へ置換。
+
+### 検証結果（Linux VM 上）
+- **静的インバリアント**:
+  - `NSOpenPanel(` / `NSSavePanel(` in `mikomai-desktop-mac/Sources/`: `FilePanelPresenter.swift` の 3 箇所のみ。
+  - `desktopService` in `Sources/MikomaiDesktopMac/`: View / `OperationCoordinator` 本体は **0 件**（各 Store / `DesktopModel` / `OperationCoordinator` / `SettingsManager` のデフォルト引数のみ）。
+  - `\bdidSet\b` in `Sources/MikomaiDesktopMac/`: Store / View は **0 件**（無変更の `AccessibleButton.swift` の 4 箇所のみ）。
+  - `withBatchSessionUpdate|suppressAutoPersistSessions|isRestoringPersistence`: **0 件**。
+  - `HistorySelectionRow` および `minHeight: 36`: 全箇所維持。
+  - 無変更ディレクトリ（`MikomaiBindings.swift`, `MikomaiGeneratedFFI/`, `mikomai-desktop-win/`, `contracts/`, `crates/`, `mikomai-core/`）の `git diff --stat`: **空**。
+  - `Sources/MikomaiDesktopMac/*.swift` 最大ファイル: `DesktopModel+Chat.swift`（517行、合計 8,609行）。
+- **Swift 構文・参照静的監査（Python）**: 対象 90 ファイルで `DELIMITER_BALANCE_OK`（`{}` / `()` / `[]`・文字列補間・コメント考慮）、`IMPORT_CHECK_WARNINGS=0`、`DUPLICATE_TOP_OR_INNER_TYPES: {}`、`MISSING_MODEL_MEMBERS: []`、`PRIVATE_EXTRACTED_TYPES: []`、`MISSING_TEST_MODEL_MEMBERS: []`、`MISSING_STORE_MEMBERS: []`、`MISSING_SERVICE_PROTO_METHODS: []`。
+- **シェルスクリプト構文**: `sh -n mikomai-desktop-mac/test-all.sh mikomai-desktop-mac/test-*.sh` exit 0（`SHELL_SYNTAX_OK`）。
+- **Rust ワークスペース**: `cargo check --workspace --bins --lib` exit 0、`cargo clippy --workspace --all-targets` exit 0（ターゲット重複込み `warning:` 行 27 件、Rust 側無変更）。
+- **必須 CLI 検証（`AGENTS.md`）**: `./target/debug/mikomai-cli chat "F220のVLAN設定方法を教えて" --debug-jsonl` → exit 0、stderr 0 bytes、全 7 行が有効な JSON（`seq=1..7`、`cli_request` → `agent_event`×4 → `core_stream` → `core_response`）、`core_response.payload.status == 0`、`payload.text` は 1,992 文字（GGUF 未配置環境のため Markdown フォールバック応答）。
+
+### 未検証範囲・次フェーズ
+- **macOS ツールチェーン必須項目（本 Linux VM には `swift` / `swiftc` 不在のため未実行）**: `swift build`、`mikomai-desktop-mac/test-all.sh core`（`ServiceInjectionTests` 含む）、`mikomai-desktop-mac/test-all.sh all`（AppKit GUI・Accessibility・PNG 出力・`AgentTaskRerunChecks`・`NetworkDiagramChecks`・`ChatScrollChecks`）、`macos-26` CI での最終確認。
+- Windows 環境での WinUI 3 XAML ビルド・C# 単体／契約テスト（C# 側は未変更のため再実行なし）
+- 実 GGUF モデル推論および実 E5 RAG 検索（モデル未配置）
+- 実機 SSH / Telnet / Serial 接続および承認後の設定変更
+- **残フェーズ**: Phase 4（Windows WinUI 3 `MainViewModel.cs` 分割と OS 間パリティ）、Phase 5（Python Worker・評価スクリプト・`rustfmt.toml` / `clean.sh` 整備）。

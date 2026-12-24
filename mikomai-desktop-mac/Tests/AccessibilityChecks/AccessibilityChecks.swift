@@ -2,7 +2,8 @@ import MikomaiDesktopCore
 
 @main struct AccessibilityChecks {
  @MainActor static func main() {
-    setenv("MIKOMAI_SETTINGS_PATH", "/private/tmp/mikomai-full-check/settings.json", 1)
+    let checkDir = ProcessInfo.processInfo.environment["MIKOMAI_CHECK_DIR"] ?? "/private/tmp/mikomai-full-check"
+    setenv("MIKOMAI_SETTINGS_PATH", "\(checkDir)/settings.json", 1)
     _ = NSApplication.shared
     let suite = "mikomai.accessibility-check.\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!

@@ -74,9 +74,9 @@ public enum ARPCommandPolicy {
     }
 }
 public enum RegisteredDiagnosticHostPolicy {
-    public static func resolve(_ host:String,connections:[SavedConnection])throws->String{
+    public static func resolve(_ host:String,connections:[SavedConnection],service: any MikomaiServiceProtocol = desktopService)throws->String{
         let records = connections.map { DeviceAddressRecord(id: $0.id.uuidString, sourceId: $0.sourceID, name: $0.name, host: $0.host) }
-        guard case let .diagnosticHost(resolution) = try desktopService.query(query: .diagnosticHost(host: host, connections: records)) else { NativeQueries.unexpected() }
+        guard case let .diagnosticHost(resolution) = try service.query(query: .diagnosticHost(host: host, connections: records)) else { NativeQueries.unexpected() }
         switch resolution {
         case let .resolved(host): return host
         case .missingAddress: throw ResolutionError.missingAddress

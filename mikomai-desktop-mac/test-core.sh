@@ -3,8 +3,12 @@ set -eu
 
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 APP="$ROOT/mikomai-desktop-mac"
-SDK="${MIKOMAI_MACOS_SDK:-/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk}"
-if [ ! -d "$SDK" ]; then
+SDK_OVERRIDE="${MIKOMAI_MACOS_SDK:-${SDKROOT:-}}"
+if [ -n "$SDK_OVERRIDE" ]; then
+    SDK="$SDK_OVERRIDE"
+elif [ -d "/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk" ]; then
+    SDK="/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk"
+else
     SDK="$(xcrun --sdk macosx --show-sdk-path)"
 fi
 SCRATCH="${MIKOMAI_SWIFT_SCRATCH_PATH:-/private/tmp/mikomai-swift-app-build}"

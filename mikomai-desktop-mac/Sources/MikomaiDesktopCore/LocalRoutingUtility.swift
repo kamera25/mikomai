@@ -9,9 +9,9 @@ public struct LocalRoutingOutput: Sendable {
 }
 
 public enum LocalRoutingUtility {
-    public static func read(scope: HostRouteScope = .default, destination: String? = nil) -> LocalRoutingOutput {
+    public static func read(scope: HostRouteScope = .default, destination: String? = nil, service: any MikomaiServiceProtocol = desktopService) -> LocalRoutingOutput {
         do {
-            guard case let .hostNetwork(observation) = try desktopService.query(query: .hostNetwork(request: .routes(scope: scope, destination: destination))) else {
+            guard case let .hostNetwork(observation) = try service.query(query: .hostNetwork(request: .routes(scope: scope, destination: destination))) else {
                 throw AppError.Failure(code: .internal, retryable: false, userMessage: "Host network query returned a different result")
             }
             return LocalRoutingOutput(success: observation.succeeded, stdout: observation.stdout, stderr: observation.stderr)

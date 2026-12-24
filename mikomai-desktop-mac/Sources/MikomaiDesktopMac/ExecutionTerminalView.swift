@@ -107,12 +107,11 @@ struct ExecutionTerminalView: View {
     private func saveLog() {
         let text = logText
         guard !text.isEmpty else { return }
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.plainText]
-        panel.nameFieldStringValue = "ping-trace-log.txt"
-        panel.canCreateDirectories = true
-        FilePanelPresenter.present(panel) { [self] response in
-            guard response == .OK, let url = panel.url else { return }
+        FilePanelPresenter.saveFile(
+            defaultFilename: "ping-trace-log.txt",
+            allowedContentTypes: [.plainText],
+            canCreateDirectories: true
+        ) { [self] url in
             do { try text.write(to: url, atomically: true, encoding: .utf8) }
             catch { saveError = error.localizedDescription }
         }

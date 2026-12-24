@@ -2,7 +2,7 @@ import Foundation
 import MikomaiBindings
 
 public enum NativeOperations {
-    public static func create(connectionID: String, proposal: String, rationale: String, service: MikomaiService = desktopService) async throws -> OperationPlanRecord {
+    public static func create(connectionID: String, proposal: String, rationale: String, service: any MikomaiServiceProtocol = desktopService) async throws -> OperationPlanRecord {
         let taskID = try service.submit(command: .createOperationPlan(connectionId: connectionID, proposal: proposal, rationale: rationale))
         while true {
             let snapshot = try service.taskSnapshot(taskId: taskID)
@@ -19,13 +19,13 @@ public enum NativeOperations {
             }
         }
     }
-    public static func plan(_ id: String, service: MikomaiService = desktopService) throws -> OperationPlanRecord {
+    public static func plan(_ id: String, service: any MikomaiServiceProtocol = desktopService) throws -> OperationPlanRecord {
         guard case let .operationPlan(record) = try service.query(query: .operationPlan(planId: id)) else {
             throw AppError.Failure(code: .internal, retryable: false, userMessage: "Unexpected operation plan response")
         }
         return record
     }
-    public static func approve(_ id: String, hash: String, service: MikomaiService = desktopService) async throws -> OperationPlanRecord {
+    public static func approve(_ id: String, hash: String, service: any MikomaiServiceProtocol = desktopService) async throws -> OperationPlanRecord {
         let taskID = try service.submit(command: .approveOperation(planId: id, planHash: hash))
         while true {
             let snapshot = try service.taskSnapshot(taskId: taskID)

@@ -3,7 +3,6 @@ import AppKit
 import Foundation
 import MikomaiBindings
 import Darwin
-import MikomaiBindings
 import MikomaiDesktopCore
 import UniformTypeIdentifiers
 
@@ -111,12 +110,12 @@ enum SettingsManager {
         return AppDataPaths.appDataDirectory().appendingPathComponent("surrealdb")
     }
 
-    static func load() throws -> (settings: AppSettings, url: URL, source: String?) {
-        let decoded: AppSettings? = try NativeSettings.load()
+    static func load(service: any MikomaiServiceProtocol = desktopService) throws -> (settings: AppSettings, url: URL, source: String?) {
+        let decoded: AppSettings? = try NativeSettings.load(service: service)
         return (decoded ?? AppSettings(), settingsURL, decoded == nil ? nil : "native")
     }
-    static func save(_ settings: AppSettings) throws {
-        try NativeSettings.save(settings)
+    static func save(_ settings: AppSettings, service: any MikomaiServiceProtocol = desktopService) throws {
+        try NativeSettings.save(settings, service: service)
     }
 
 }

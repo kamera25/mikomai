@@ -1,0 +1,143 @@
+import SwiftUI
+import AppKit
+import Foundation
+
+// MARK: - Activity Bar & History Sidebar
+
+struct DesktopActivityBar: View {
+    @ObservedObject var model: DesktopModel
+    let isTiled: Bool
+    let onOpenHistory: () -> Void
+
+    var body: some View {
+        VStack(spacing: 8) {
+            ForEach(Workspace.allCases.filter { $0 != .settings }) { item in
+                activityButton(item)
+            }
+            Spacer()
+            activityButton(.settings)
+        }
+        .padding(.vertical, 12).frame(width: 50)
+        .background(Color(nsColor: .controlBackgroundColor))
+        .overlay(alignment: .trailing) { Divider() }
+    }
+
+    private func activityButton(_ item: Workspace) -> some View {
+        AccessibleButton(item.rawValue, value: model.workspace == item ? "選択中" : "未選択") {
+            model.workspace = item
+            if (item == .chat || item == .agentHistory) && !isTiled { onOpenHistory() }
+        } label: {
+            Image(systemName: item.icon).font(.system(size: 16, weight: .medium))
+                .foregroundStyle(model.workspace == item ? .primary : .secondary)
+                .frame(width: 34, height: 34)
+                .background(model.workspace == item ? Color(nsColor: .selectedContentBackgroundColor).opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                .overlay(alignment: .topTrailing) {
+                    if item == .monitoring && model.totalUnreadTaskNotifications > 0 {
+                        Circle().fill(Color.red).frame(width: 8, height: 8).offset(x: -4, y: 4)
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .accessibleButtonStyle(.plain)
+        .accessibleButtonHoverHighlight(cornerRadius: 6)
+        .help(item.rawValue)
+    }
+}
+
+struct DesktopHistorySidebar: View {
+    @ObservedObject var model: DesktopModel
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                if model.workspace == .agentHistory {
+                    Text("エージェント履歴").font(.system(size: 14, weight: .semibold))
+                    Spacer()
+                    AccessibleButton("エージェント履歴を更新") { model.refreshAgentTasks() } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibleButtonStyle(.plain)
+                    .accessibleButtonHoverHighlight(cornerRadius: 6)
+                    .help("エージェント履歴を更新")
+                    .accessibilityLabel("エージェント履歴を更新")
+                } else {
+                    AccessibleButton("新しいチャット", fillsWidth: true) { model.createSession() } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: "plus.bubble")
+                                .font(.system(size: 14, weight: .medium))
+                            Text("新しいチャット")
+                                .font(.system(size: 14, weight: .medium))
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 38)
+                        .background(
+                            colorScheme == .dark
+                                ? Color.white.opacity(0.08)
+                                : Color(nsColor: .textBackgroundColor),
+                            in: Capsule()
+                        )
+                        .overlay(
+                            Capsule()
+                                .stroke(Color(nsColor: .separatorColor).opacity(colorScheme == .dark ? 0.65 : 0.9), lineWidth: 1)
+                        )
+                        .contentShape(Capsule())
+                    }
+                    .accessibleButtonStyle(.plain)
+                    .accessibleButtonHoverHighlight(cornerRadius: 19)
+                    .help("新しいチャット")
+                    .accessibilityLabel("新しいチャット")
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 12)
+            Divider()
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    if model.workspace == .agentHistory {
+                        AgentTaskHistoryList(
+                            tasks: model.agentTasks,
+                            selectedTaskID: $model.selectedAgentTaskID,
+                            onSelect: { task in model.loadAgentTaskHistory(task) },
+                            onDelete: { task in model.deleteAgentTask(task) }
+                        )
+                    } else {
+                        ForEach(model.sessions) { session in
+                            SessionRow(session: session, isSelected: session.id == model.activeSessionID,
+                                       onSelect: { model.select(session.id) },
+                                       onRename: { model.renameSession(session.id, title: $0) },
+                                       onDelete: { model.deleteSession(session.id) })
+                        }
+                    }
+                }.padding(8)
+            }
+            if model.workspace == .chat && !model.recentToolResults.isEmpty {
+                Divider()
+                VStack(alignment: .leading, spacing: 7) {
+                    Text("取得した状態・DB検索").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+                    ForEach(model.recentToolResults, id: \.id) { item in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label(item.tool, systemImage: item.succeeded ? "checkmark.circle" : "exclamationmark.circle")
+                                .font(.system(size: 12, weight: .medium)).foregroundStyle(item.succeeded ? Color.secondary : Color.red)
+                            Text(item.output.isEmpty ? "結果は空です" : item.output)
+                                .font(.system(size: 12, design: .monospaced)).lineLimit(5).textSelection(.enabled)
+                        }
+                        .padding(7).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                    }
+                }.padding(10)
+            }
+            Spacer(minLength: 0)
+            Divider()
+            HStack(spacing: 8) {
+                Image(systemName: "books.vertical").foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("ローカルナレッジ").font(.system(size: 13, weight: .medium))
+                    Text(URL(fileURLWithPath: model.documentsDirectory).lastPathComponent).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
+                }
+            }.padding(12)
+        }
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.7))
+        .accessibleButtonHoverHighlight(cornerRadius: 6)
+    }
+}

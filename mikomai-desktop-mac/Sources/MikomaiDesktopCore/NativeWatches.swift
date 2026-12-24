@@ -2,22 +2,22 @@ import Foundation
 import MikomaiBindings
 
 public enum NativeWatches {
-    public static func load(service: MikomaiService = desktopService) throws -> [WatchDefinition] {
+    public static func load(service: any MikomaiServiceProtocol = desktopService) throws -> [WatchDefinition] {
         guard case let .watches(definitions) = try service.query(query: .loadWatches) else {
             throw AppError.Failure(code: .internal, retryable: false, userMessage: "タスク一覧を取得できませんでした。")
         }
         return definitions
     }
 
-    public static func start(service: MikomaiService = desktopService) async throws {
+    public static func start(service: any MikomaiServiceProtocol = desktopService) async throws {
         try requireSuccess(await wait(service.submit(command: .startWatch), service: service))
     }
 
-    public static func stop(service: MikomaiService = desktopService) async throws {
+    public static func stop(service: any MikomaiServiceProtocol = desktopService) async throws {
         try requireSuccess(await wait(service.submit(command: .stopWatch), service: service))
     }
 
-    public static func run(id: String, service: MikomaiService = desktopService) async throws -> WatchRunResult {
+    public static func run(id: String, service: any MikomaiServiceProtocol = desktopService) async throws -> WatchRunResult {
         let snapshot = try await wait(service.submit(command: .runWatch(watchId: id)), service: service)
         if let result = snapshot.events.compactMap({ event -> WatchRunResult? in
             if case let .watchRun(result) = event.payload { return result }; return nil
@@ -27,7 +27,7 @@ public enum NativeWatches {
     }
 
     @discardableResult
-    public static func mutate(_ mutation: WatchMutation, service: MikomaiService = desktopService) async throws -> WatchChangeRecord {
+    public static func mutate(_ mutation: WatchMutation, service: any MikomaiServiceProtocol = desktopService) async throws -> WatchChangeRecord {
         let snapshot = try await wait(service.submit(command: .mutateWatch(mutation: mutation)), service: service)
         try requireSuccess(snapshot)
         guard let change = snapshot.events.compactMap({ event -> WatchChangeRecord? in
@@ -38,7 +38,7 @@ public enum NativeWatches {
         return change
     }
 
-    private static func wait(_ id: String, service: MikomaiService) async throws -> Snapshot {
+    private static func wait(_ id: String, service: any MikomaiServiceProtocol) async throws -> Snapshot {
         while true {
             let snapshot = try service.taskSnapshot(taskId: id)
             if [.completed, .failed, .cancelled, .unknown].contains(snapshot.state) { return snapshot }

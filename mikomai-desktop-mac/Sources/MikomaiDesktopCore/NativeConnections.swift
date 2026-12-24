@@ -14,15 +14,15 @@ public struct ConnectionTestResult: Equatable, Sendable {
 }
 
 public enum NativeConnections {
-    public static func load() throws -> [SavedConnection] {
-        guard case let .connections(records) = try desktopService.query(query: .loadConnections) else {
+    public static func load(service: any MikomaiServiceProtocol = desktopService) throws -> [SavedConnection] {
+        guard case let .connections(records) = try service.query(query: .loadConnections) else {
             throw AppError.Failure(code: .internal, retryable: false, userMessage: "Connection query returned a different result")
         }
         return try records.map { try SavedConnection(record: $0) }
     }
-    public static func save(_ connections: [SavedConnection]) throws {
-        let taskId = try desktopService.submit(command: .saveConnections(connections: connections.map(\.nativeRecord)))
-        try NativeTaskCompletion.waitForStore(taskId: taskId)
+    public static func save(_ connections: [SavedConnection], service: any MikomaiServiceProtocol = desktopService) throws {
+        let taskId = try service.submit(command: .saveConnections(connections: connections.map(\.nativeRecord)))
+        try NativeTaskCompletion.waitForStore(taskId: taskId, service: service)
     }
     public static func test(
         _ connection: SavedConnection,
@@ -30,7 +30,7 @@ public enum NativeConnections {
         enablePassword: String? = nil,
         timeoutSeconds: UInt32 = 15,
         onTaskID: (@Sendable (String) -> Void)? = nil,
-        service: MikomaiService = desktopService
+        service: any MikomaiServiceProtocol = desktopService
     ) async -> ConnectionTestResult {
         let request = ConnectionTestRequest(
             connection: connection.nativeRecord,
@@ -84,15 +84,15 @@ public enum NativeConnections {
             }
         }
     }
-    public static func cancelTest(taskID: String, service: MikomaiService = desktopService) {
+    public static func cancelTest(taskID: String, service: any MikomaiServiceProtocol = desktopService) {
         try? service.cancel(taskId: taskID)
     }
 }
 
 enum NativeTaskCompletion {
-    static func waitForStore(taskId: String) throws {
+    static func waitForStore(taskId: String, service: any MikomaiServiceProtocol = desktopService) throws {
         while true {
-            let snapshot = try desktopService.taskSnapshot(taskId: taskId)
+            let snapshot = try service.taskSnapshot(taskId: taskId)
             switch snapshot.state {
             case .completed: return
             case .failed:

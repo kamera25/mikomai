@@ -10,9 +10,9 @@ public struct LocalNDPOutput: Sendable {
 }
 
 public enum LocalNDPUtility {
-    public static func read() -> LocalNDPOutput {
+    public static func read(service: any MikomaiServiceProtocol = desktopService) -> LocalNDPOutput {
         do {
-            guard case let .hostNetwork(observation) = try desktopService.query(query: .hostNetwork(request: .neighbors)) else {
+            guard case let .hostNetwork(observation) = try service.query(query: .hostNetwork(request: .neighbors)) else {
                 throw AppError.Failure(code: .internal, retryable: false, userMessage: "Host network query returned a different result")
             }
             return LocalNDPOutput(success: observation.succeeded, stdout: observation.stdout, stderr: observation.stderr,

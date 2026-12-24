@@ -6,34 +6,41 @@ import MikomaiBindings
 @MainActor
 final class OperationCoordinator: ObservableObject {
     private weak var model: DesktopModel?
-    init(model: DesktopModel) { self.model = model }
+    private let service: any MikomaiServiceProtocol
+
+    init(model: DesktopModel, service: any MikomaiServiceProtocol = desktopService) {
+        self.model = model
+        self.service = service
+    }
+
     func preparePlan(connectionID: UUID, rationale: String) async -> String? {
         guard let model, let connection = model.connections.first(where: { $0.id == connectionID }) else { return "対象機器が見つかりません。" }
         do {
-            let record = try await NativeOperations.create(connectionID: connection.id.uuidString, proposal: model.operationProposal, rationale: rationale)
+            let record = try await NativeOperations.create(connectionID: connection.id.uuidString, proposal: model.operationProposal, rationale: rationale, service: service)
             guard let plan = NativeOperationPlan(record: record) else { return "変更計画の対象情報を読み取れませんでした。" }
             model.operationPlan = plan
             model.operationPhase = "計画作成済み"
             return nil
         } catch { return error.localizedDescription }
     }
+
     func approveAndExecutePlan() async -> String? {
         guard let model, let plan = model.operationPlan else { return "変更計画がありません。" }
         model.operationPhase = "計画を承認中…"
-        let service=desktopService
+        let service = self.service
         do {
             let approved = try await NativeOperations.approve(plan.id, hash: plan.planHash, service: service)
             guard let nativePlan = NativeOperationPlan(record: approved) else { return "承認した計画の対象情報を読み取れませんでした。" }
             model.operationPlan = nativePlan
             model.operationLogs.append("[STATUS] ハッシュを照合し、計画を承認しました")
             model.operationPhase = "承認済み操作を実行中…"
-            let id=try service.submit(command:.executeApproved(planId:plan.id,planHash:plan.planHash))
-            model.operationTaskID=id
-            defer {model.operationTaskID=nil;model.operationWaitingDecision=false}
+            let id = try service.submit(command: .executeApproved(planId: plan.id, planHash: plan.planHash))
+            model.operationTaskID = id
+            defer { model.operationTaskID = nil; model.operationWaitingDecision = false }
             while true {
-                let snapshot=try service.taskSnapshot(taskId: id)
-                model.operationWaitingDecision=snapshot.state == .awaitingUser
-                if model.operationWaitingDecision {model.operationPhase="機器のロック待ちが続いています。継続か中止を選んでください。"}
+                let snapshot = try service.taskSnapshot(taskId: id)
+                model.operationWaitingDecision = snapshot.state == .awaitingUser
+                if model.operationWaitingDecision { model.operationPhase = "機器のロック待ちが続いています。継続か中止を選んでください。" }
                 if [.completed, .failed, .cancelled, .unknown].contains(snapshot.state) {
                     model.operationLogs.append(snapshot.result)
                     let execution = snapshot.events.reversed().compactMap { event -> OperationExecutionRecord? in
@@ -49,13 +56,13 @@ final class OperationCoordinator: ObservableObject {
                     catch { model.operationLogs.append("計画の最新状態を読み取れませんでした: \(error.localizedDescription)") }
                     if snapshot.state == .completed {
                         guard execution?.outcome == .completed else { return "操作結果の記録を読み取れませんでした。" }
-                        model.operationPhase="操作完了・差分を確認";return nil
+                        model.operationPhase = "操作完了・差分を確認"; return nil
                     }
-                    model.operationPhase=snapshot.state == .unknown ? "結果不明・実機を確認してください" : "操作を完了できませんでした"
+                    model.operationPhase = snapshot.state == .unknown ? "結果不明・実機を確認してください" : "操作を完了できませんでした"
                     return snapshot.result.isEmpty ? "操作を中止しました。" : snapshot.result
                 }
-                try await Task.sleep(for:.milliseconds(20))
+                try await Task.sleep(for: .milliseconds(20))
             }
-        } catch {return error.localizedDescription}
+        } catch { return error.localizedDescription }
     }
 }

@@ -14,21 +14,21 @@ public enum NativeModel {
             maxOutputTokens: output, visionEnabled: settings.visionEnabled, projectorPath: projector,
             mtpEnabled: settings.mtpEnabled, mtpModelPath: mtpPath)
     }
-    public static func status(service: MikomaiService = desktopService) throws -> ModelStatusRecord {
+    public static func status(service: any MikomaiServiceProtocol = desktopService) throws -> ModelStatusRecord {
         guard case let .modelStatus(status) = try service.query(query: .modelStatus) else {
             throw AppError.Failure(code: .internal, retryable: false, userMessage: "Model query returned a different result")
         }
         return status
     }
-    public static func submit(_ configuration: ModelConfiguration, service: MikomaiService = desktopService) throws -> String {
+    public static func submit(_ configuration: ModelConfiguration, service: any MikomaiServiceProtocol = desktopService) throws -> String {
         try service.submit(command: .configureModel(configuration: configuration))
     }
-    public static func configure(_ configuration: ModelConfiguration, service: MikomaiService = desktopService, onTaskID: ((String) -> Void)? = nil) async throws -> ModelStatusRecord {
+    public static func configure(_ configuration: ModelConfiguration, service: any MikomaiServiceProtocol = desktopService, onTaskID: ((String) -> Void)? = nil) async throws -> ModelStatusRecord {
         let taskId = try submit(configuration, service: service)
         onTaskID?(taskId)
         return try await wait(taskId: taskId, service: service)
     }
-    public static func wait(taskId: String, service: MikomaiService = desktopService) async throws -> ModelStatusRecord {
+    public static func wait(taskId: String, service: any MikomaiServiceProtocol = desktopService) async throws -> ModelStatusRecord {
         while true {
             let snapshot = try service.taskSnapshot(taskId: taskId)
             switch snapshot.state {

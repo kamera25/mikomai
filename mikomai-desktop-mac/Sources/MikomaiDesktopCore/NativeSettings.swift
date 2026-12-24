@@ -62,12 +62,12 @@ extension DesktopSettings {
  }
 }
 public enum NativeSettings {
- public static func load() throws -> DesktopSettings? {
-  guard case let .settings(record) = try desktopService.query(query: .loadSettings) else {throw AppError.Failure(code: .internal,retryable: false,userMessage: "Settings query returned a different result")}
+ public static func load(service: any MikomaiServiceProtocol = desktopService) throws -> DesktopSettings? {
+  guard case let .settings(record) = try service.query(query: .loadSettings) else {throw AppError.Failure(code: .internal,retryable: false,userMessage: "Settings query returned a different result")}
   return record.map(DesktopSettings.init(record:))
  }
- public static func save(_ settings: DesktopSettings) throws {
-  let taskId = try desktopService.submit(command: .saveSettings(settings: settings.nativeRecord))
-  try NativeTaskCompletion.waitForStore(taskId: taskId)
+ public static func save(_ settings: DesktopSettings, service: any MikomaiServiceProtocol = desktopService) throws {
+  let taskId = try service.submit(command: .saveSettings(settings: settings.nativeRecord))
+  try NativeTaskCompletion.waitForStore(taskId: taskId, service: service)
  }
 }

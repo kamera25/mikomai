@@ -7,6 +7,22 @@ import MikomaiBindings
 extension DesktopModel {
     // MARK: - Streaming Chat Operations
 
+    private struct PreparedChatSubmission {
+        let sessionID: UUID
+        let assistantID: UUID
+        let userText: String
+        let submissionText: String
+        let history: [HistoryEntry]
+        let chatAttachments: [ChatAttachment]
+        let documents: String
+        let knowledge: String
+        let modelPath: String
+        let usesAppleModel: Bool
+        let modelSettings: AppSettings
+        let agentConnections: [SavedConnection]
+        let showsAgentProgress: Bool
+    }
+
     func send() {
         guard !isLoadingModel else { return }
         let prompt = ChatSubmissionPolicy.normalizedPrompt(draft)
@@ -34,21 +50,129 @@ extension DesktopModel {
     }
 
     func submit(_ submission: QueuedChatSubmission) {
+        guard let prepared = prepareChatSubmission(submission) else { return }
+        guard let requestID = chatResponse.begin(sessionID: prepared.sessionID) else { return }
+        let service = self.service
+
+        if prepared.showsAgentProgress,
+           let sIdx = sessionStore.sessions.firstIndex(where: { $0.id == prepared.sessionID }),
+           let mIdx = sessionStore.sessions[sIdx].messages.firstIndex(where: { $0.id == prepared.assistantID }) {
+            sessionStore.sessions[sIdx].messages[mIdx].agentGoal = prepared.userText
+            sessionStore.sessions[sIdx].messages[mIdx].agentProgress = [
+                AgentProgressEntry(phase: "準備", nextAction: "実行環境を確認して計画を作成", detail: "Agentを起動しています")
+            ]
+        }
+
+        Task.detached(priority: .userInitiated) { [weak self] in
+            guard let self else { return }
+            let ready = await self.ensureLocalModelLoadedIfNeeded(prepared: prepared, requestID: requestID, service: service)
+            guard ready else { return }
+
+            let finalAnswer = Self.askRustStreaming(
+                prepared.submissionText,
+                history: prepared.history,
+                documents: prepared.documents,
+                knowledge: prepared.knowledge,
+                attachments: prepared.chatAttachments,
+                connections: prepared.agentConnections,
+                service: service,
+                onTaskState: { state in
+                    DispatchQueue.main.async {
+                        self.chatWaitingDeviceDecision = state == "awaiting_user"
+                    }
+                },
+                onTaskID: { taskID in
+                    DispatchQueue.main.async {
+                        self.activeRustTaskID = taskID
+                        if self.chatResponse.isCancelling { try? service.cancel(taskId: taskID) }
+                    }
+                },
+                onOperationPlan: { request in
+                    DispatchQueue.main.async {
+                        self.handleChatOperationPlan(
+                            request,
+                            requestID: requestID,
+                            sessionID: prepared.sessionID,
+                            assistantID: prepared.assistantID,
+                            userText: prepared.userText
+                        )
+                    }
+                },
+                onTaskProposal: { proposal in
+                    DispatchQueue.main.async {
+                        guard self.chatResponse.acceptsChunk(for: requestID) else { return }
+                        self.watchStore.pendingTaskProposal = proposal
+                    }
+                },
+                onProgress: { progress in
+                    DispatchQueue.main.async {
+                        self.handleChatProgress(
+                            progress,
+                            requestID: requestID,
+                            sessionID: prepared.sessionID,
+                            assistantID: prepared.assistantID
+                        )
+                    }
+                },
+                onDebug: { json in
+                    DispatchQueue.main.async { self.debugRecords.append(CoreDebugRecord(json: json)) }
+                },
+                onToolResult: { result in
+                    DispatchQueue.main.async {
+                        self.handleChatToolResult(
+                            result,
+                            sessionID: prepared.sessionID,
+                            assistantID: prepared.assistantID
+                        )
+                    }
+                }
+            ) { chunk, _ in
+                DispatchQueue.main.async {
+                    self.handleChatChunk(
+                        chunk,
+                        requestID: requestID,
+                        sessionID: prepared.sessionID,
+                        assistantID: prepared.assistantID
+                    )
+                }
+            }
+
+            // Use the same FIFO main queue as callback delivery. This both
+            // wakes AppKit and applies all reported events before finalization.
+            await withCheckedContinuation { (completion: CheckedContinuation<Void, Never>) in
+                DispatchQueue.main.async {
+                    defer { completion.resume() }
+                    self.finalizeChatResponse(
+                        requestID: requestID,
+                        sessionID: prepared.sessionID,
+                        assistantID: prepared.assistantID,
+                        finalAnswer: finalAnswer
+                    )
+                }
+            }
+
+            await self.agentTaskStore.refreshAfterChat()
+        }
+    }
+
+    private func prepareChatSubmission(_ submission: QueuedChatSubmission) -> PreparedChatSubmission? {
         let id = submission.sessionID
         let prompt = submission.prompt
         let attachments = submission.attachments
-        guard let index = sessions.firstIndex(where: { $0.id == id }) else { return }
+        guard let index = sessionStore.sessions.firstIndex(where: { $0.id == id }) else { return nil }
+
         let recentHostCandidates = Self.recentHostCandidates(in: prompt)
         if !recentHostCandidates.isEmpty {
-            let updated = HostSuggestionPolicy.updateRecentHosts(recentHostCandidates, current: settings.recentIps)
-            if updated != settings.recentIps {
-                settings.recentIps = updated
-                saveSettings()
+            let updated = HostSuggestionPolicy.updateRecentHosts(recentHostCandidates, current: settingsStore.settings.recentIps)
+            if updated != settingsStore.settings.recentIps {
+                settingsStore.settings.recentIps = updated
+                settingsStore.saveSettings()
             }
         }
 
         let history = ChatHistoryPolicy.entries(
-            messages: sessions[index].messages, turnLimit: settings.historyLimit
+            messages: sessionStore.sessions[index].messages,
+            turnLimit: settingsStore.settings.historyLimit
         ).map { HistoryEntry(role: $0.role == .user ? .user : .assistant, text: $0.text) }
 
         let chatAttachments = NativeAttachmentRecords.prepare(attachments)
@@ -65,269 +189,247 @@ extension DesktopModel {
 
         let assistantMsg = ChatMessage(role: .assistant, text: "")
         let assistantID = assistantMsg.id
-        withBatchSessionUpdate {
-            sessions[index].messages.append(ChatMessage(role: .user, text: userText, attachments: attachedNames))
-            if sessions[index].messages.count == 1 { sessions[index].title = String(userText.prefix(36)) }
-            sessions[index].messages.append(assistantMsg)
-            sessions[index].updatedAt = Date()
+        sessionStore.sessions[index].messages.append(ChatMessage(role: .user, text: userText, attachments: attachedNames))
+        if sessionStore.sessions[index].messages.count == 1 {
+            sessionStore.sessions[index].title = String(userText.prefix(36))
         }
-        persistSessions()
+        sessionStore.sessions[index].messages.append(assistantMsg)
+        sessionStore.sessions[index].updatedAt = Date()
+        sessionStore.persist()
 
-        let documents = (documentsDirectory as NSString).expandingTildeInPath
-        let knowledge = (knowledgeDirectory as NSString).expandingTildeInPath
-        let modelP = (modelPath as NSString).expandingTildeInPath
-        let usesAppleModel = isAppleModelSelected
-        let modelSettings = settings
-        let agentConnections = connections
-        guard let requestID = chatResponse.begin(sessionID: id) else { return }
+        let agentConnections = connectionStore.connections
         let dispatchMode: DispatchMode
-        do { dispatchMode = try Self.dispatchMode(submissionText, connections: agentConnections) }
-        catch {
-            if let messageIndex = sessions[index].messages.firstIndex(where: { $0.id == assistantID }) {
-                sessions[index].messages[messageIndex].text = "実行方式の確認エラー: \(NativeModel.errorMessage(error))"
+        do {
+            dispatchMode = try Self.dispatchMode(submissionText, connections: agentConnections, service: service)
+        } catch {
+            if let messageIndex = sessionStore.sessions[index].messages.firstIndex(where: { $0.id == assistantID }) {
+                sessionStore.sessions[index].messages[messageIndex].text = "実行方式の確認エラー: \(NativeModel.errorMessage(error))"
+                sessionStore.persist()
             }
-            chatResponse.finish(requestID)
-            startNextQueuedSubmission()
-            return
-        }
-        let isAgentRequest = dispatchMode == .agent
-        let showsAgentProgress = isAgentRequest && !GreetingPresentation.isGreeting(userText)
-        if showsAgentProgress, let messageIndex = sessions[index].messages.firstIndex(where: { $0.id == assistantID }) {
-            withBatchSessionUpdate {
-                sessions[index].messages[messageIndex].agentGoal = userText
-                sessions[index].messages[messageIndex].agentProgress = [AgentProgressEntry(phase: "準備", nextAction: "実行環境を確認して計画を作成", detail: "Agentを起動しています")]
-            }
+            return nil
         }
 
-        Task.detached(priority: .userInitiated) {
-            // Auto-load model if configured but not yet loaded in Rust FFI
-            let currentModel = try? NativeModel.status()
-            if !usesAppleModel && (currentModel?.backend != .llamacpp || currentModel?.readiness == .notLoaded) && !modelP.isEmpty {
-                if showsAgentProgress {
-                    await MainActor.run {
-                        guard self.chatResponse.acceptsChunk(for: requestID),
-                              let sIdx = self.sessions.firstIndex(where: { $0.id == id }),
-                              let mIdx = self.sessions[sIdx].messages.firstIndex(where: { $0.id == assistantID }) else { return }
-                        self.withBatchSessionUpdate {
-                            self.sessions[sIdx].messages[mIdx].agentProgress?.append(AgentProgressEntry(phase: "モデル準備", nextAction: "モデルを読み込んで調査を開始", detail: "ローカルモデルを読み込んでいます"))
-                        }
-                    }
+        let showsAgentProgress = dispatchMode == .agent && !GreetingPresentation.isGreeting(userText)
+        return PreparedChatSubmission(
+            sessionID: id,
+            assistantID: assistantID,
+            userText: userText,
+            submissionText: submissionText,
+            history: history,
+            chatAttachments: chatAttachments,
+            documents: (settingsStore.documentsDirectory as NSString).expandingTildeInPath,
+            knowledge: (settingsStore.knowledgeDirectory as NSString).expandingTildeInPath,
+            modelPath: (settingsStore.modelPath as NSString).expandingTildeInPath,
+            usesAppleModel: settingsStore.isAppleModelSelected,
+            modelSettings: settingsStore.settings,
+            agentConnections: agentConnections,
+            showsAgentProgress: showsAgentProgress
+        )
+    }
+
+    private func ensureLocalModelLoadedIfNeeded(
+        prepared: PreparedChatSubmission,
+        requestID: UUID,
+        service: any MikomaiServiceProtocol
+    ) async -> Bool {
+        let currentModel = try? NativeModel.status(service: service)
+        if !prepared.usesAppleModel && (currentModel?.backend != .llamacpp || currentModel?.readiness == .notLoaded) && !prepared.modelPath.isEmpty {
+            if prepared.showsAgentProgress {
+                await MainActor.run {
+                    guard self.chatResponse.acceptsChunk(for: requestID),
+                          let sIdx = self.sessionStore.sessions.firstIndex(where: { $0.id == prepared.sessionID }),
+                          let mIdx = self.sessionStore.sessions[sIdx].messages.firstIndex(where: { $0.id == prepared.assistantID }) else { return }
+                    self.sessionStore.sessions[sIdx].messages[mIdx].agentProgress?.append(
+                        AgentProgressEntry(phase: "モデル準備", nextAction: "モデルを読み込んで調査を開始", detail: "ローカルモデルを読み込んでいます")
+                    )
                 }
-                do {
-                    _ = try await NativeModel.configure(NativeModel.configuration(settings: modelSettings, loadPath: modelP), onTaskID: { taskID in
+            }
+            do {
+                _ = try await NativeModel.configure(
+                    NativeModel.configuration(settings: prepared.modelSettings, loadPath: prepared.modelPath),
+                    service: service,
+                    onTaskID: { taskID in
                         DispatchQueue.main.async {
                             guard self.chatResponse.requestID == requestID else { return }
                             self.activeRustTaskID = taskID
-                            if self.chatResponse.isCancelling { try? desktopService.cancel(taskId: taskID) }
+                            if self.chatResponse.isCancelling { try? service.cancel(taskId: taskID) }
                         }
-                    })
-                }
-                catch {
-                    let errorMessage = NativeModel.errorMessage(error)
-                    await MainActor.run {
-                        guard self.chatResponse.requestID == requestID else { return }
-                        if let sIdx = self.sessions.firstIndex(where: { $0.id == id }),
-                           let mIdx = self.sessions[sIdx].messages.firstIndex(where: { $0.id == assistantID }) {
-                            self.sessions[sIdx].messages[mIdx].text = self.isCancelling ? "生成を停止しました。" : "モデル読み込みエラー: \(errorMessage)"
-                        }
-                        self.activeRustTaskID = nil
-                        self.chatResponse.finish(requestID)
-                        self.startNextQueuedSubmission()
                     }
-                    return
-                }
+                )
+            } catch {
+                let errorMessage = NativeModel.errorMessage(error)
                 await MainActor.run {
-                    self.refreshModelStatus()
-                }
-            }
-
-            let shouldRun = await MainActor.run {
-                guard self.chatResponse.requestID == requestID else { return false }
-                if self.isCancelling {
-                    if let sIdx = self.sessions.firstIndex(where: { $0.id == id }),
-                       let mIdx = self.sessions[sIdx].messages.firstIndex(where: { $0.id == assistantID }) {
-                        self.sessions[sIdx].messages[mIdx].text = "生成を停止しました。"
+                    guard self.chatResponse.requestID == requestID else { return }
+                    if let sIdx = self.sessionStore.sessions.firstIndex(where: { $0.id == prepared.sessionID }),
+                       let mIdx = self.sessionStore.sessions[sIdx].messages.firstIndex(where: { $0.id == prepared.assistantID }) {
+                        self.sessionStore.sessions[sIdx].messages[mIdx].text = self.isCancelling ? "生成を停止しました。" : "モデル読み込みエラー: \(errorMessage)"
+                        self.sessionStore.persist()
                     }
+                    self.activeRustTaskID = nil
                     self.chatResponse.finish(requestID)
                     self.startNextQueuedSubmission()
-                    return false
                 }
-                return true
+                return false
             }
-            guard shouldRun else { return }
-
-            let finalAnswer = Self.askRustStreaming(
-                submissionText,
-                history: history,
-                documents: documents,
-                knowledge: knowledge,
-                attachments: chatAttachments,
-                connections: agentConnections,
-                onTaskState: { state in DispatchQueue.main.async { self.chatWaitingDeviceDecision = state == "awaiting_user" } },
-                onTaskID: { taskID in
-                    DispatchQueue.main.async {
-                        self.activeRustTaskID = taskID
-                        if self.chatResponse.isCancelling { try? desktopService.cancel(taskId:taskID) }
-                    }
-                },
-                onOperationPlan: { request in
-                    DispatchQueue.main.async {
-                        guard self.chatResponse.acceptsChunk(for: requestID),
-                              let plan = NativeOperationPlan(request: request) else { return }
-                        if let sIdx = self.sessions.firstIndex(where: { $0.id == id }),
-                           let mIdx = self.sessions[sIdx].messages.firstIndex(where: { $0.id == assistantID }) {
-                            self.withBatchSessionUpdate {
-                                self.sessions[sIdx].messages[mIdx].agentGoal = userText
-                                self.sessions[sIdx].messages[mIdx].agentProgress = (self.sessions[sIdx].messages[mIdx].agentProgress ?? []) + [AgentProgressEntry(phase: "承認待ち", nextAction: "変更計画を確認して承認", detail: plan.rationale)]
-                            }
-                            self.persistSessions()
-                        }
-                        self.operationPlan = plan
-                        var args = request.args.objectFields
-                        if ["network_tftp_upload", "network_ftp_upload"].contains(plan.toolId), args["attachment_sha256"] != nil {
-                            let snapshot = args["deviceSnapshot"]?.objectFields ?? [:]
-                            let port = args["port"]?.foundationValue ?? (plan.toolId == "network_ftp_upload" ? 21 : 69)
-                            args["送信先"] = .text(value: "\(snapshot["host"]?.stringValue ?? ""):\(port)")
-                            args.removeValue(forKey: "local_path")
-                            args.removeValue(forKey: "attachment_sha256")
-                        }
-                        args.removeValue(forKey: "deviceSnapshot")
-                        self.operationProposal = plan.args.commands?.joined(separator: "\n") ?? String(decoding: (try? JSONSerialization.data(withJSONObject: args.mapValues(\.foundationValue), options: [.prettyPrinted, .sortedKeys])) ?? Data(), as: UTF8.self)
-                        self.operationPhase = "エージェント提案を確認中"
-                        self.operationLogs = []
-                    }
-                },
-                onTaskProposal: { proposal in
-                    DispatchQueue.main.async {
-                        guard self.chatResponse.acceptsChunk(for: requestID) else { return }
-                        self.pendingTaskProposal = proposal
-                    }
-                },
-                onProgress: { progress in
-                    DispatchQueue.main.async {
-                        guard self.chatResponse.acceptsChunk(for: requestID),
-                              let sIdx = self.sessions.firstIndex(where: { $0.id == id }),
-                              let mIdx = self.sessions[sIdx].messages.firstIndex(where: { $0.id == assistantID }),
-                              self.sessions[sIdx].messages[mIdx].agentProgress != nil else { return }
-                        self.withBatchSessionUpdate {
-                            self.sessions[sIdx].messages[mIdx].agentProgress?.append(AgentProgressEntry(phase: progress.phase, nextAction: progress.nextAction, detail: progress.detail))
-                        }
-                    }
-                },
-                onDebug: { json in
-                    DispatchQueue.main.async { self.debugRecords.append(CoreDebugRecord(json: json)) }
-                },
-                onToolResult: { result in
-                    DispatchQueue.main.async {
-                        guard self.sessions.contains(where: { $0.id == id }) else { return }
-                        var result = result
-                        result.sessionID = id
-                        result.messageID = assistantID
-                        if result.isLocalProbe {
-                            if let sIdx = self.sessions.firstIndex(where: { $0.id == id }),
-                               let mIdx = self.sessions[sIdx].messages.firstIndex(where: { $0.id == assistantID }) {
-                                self.withBatchSessionUpdate {
-                                    self.sessions[sIdx].messages[mIdx].probeResults =
-                                        (self.sessions[sIdx].messages[mIdx].probeResults ?? []) + [result]
-                                }
-                            }
-                            self.selectedExecutionMessageID = assistantID
-                        } else {
-                            self.recentToolResults.insert(result, at: 0)
-                            self.recentToolResults = Array(self.recentToolResults.prefix(8))
-                        }
-                    }
-                }
-            ) { chunk, _ in
-                DispatchQueue.main.async {
-                    guard self.chatResponse.acceptsChunk(for: requestID),
-                          let sIdx = self.sessions.firstIndex(where: { $0.id == id }),
-                          let mIdx = self.sessions[sIdx].messages.firstIndex(where: { $0.id == assistantID }) else { return }
-                    self.withBatchSessionUpdate {
-                        self.sessions[sIdx].messages[mIdx].text += chunk
-                        self.sessions[sIdx].updatedAt = Date()
-                    }
-                }
-            }
-            // Use the same FIFO main queue as callback delivery. This both
-            // wakes AppKit and applies all reported events before finalization.
-            await withCheckedContinuation { (completion: CheckedContinuation<Void, Never>) in
-                DispatchQueue.main.async {
-                    defer { completion.resume() }
-                    guard self.chatResponse.requestID == requestID else { return }
-                    defer {
-                        self.chatResponse.finish(requestID)
-                        self.startNextQueuedSubmission()
-                    }
-                    guard let sIdx = self.sessions.firstIndex(where: { $0.id == id }),
-                          let mIdx = self.sessions[sIdx].messages.firstIndex(where: { $0.id == assistantID }) else {
-                        return
-                    }
-                    var displayAnswer = finalAnswer
-                    if !self.isCancelling, finalAnswer.hasPrefix("__MIKOMAI_CHOICE__"),
-                       let payload = finalAnswer.dropFirst("__MIKOMAI_CHOICE__".count).data(using: .utf8),
-                       let choice = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
-                       let taskID = choice["task_id"] as? String,
-                       let text = choice["text"] as? String {
-                        self.pendingAgentTaskIDs[id] = taskID
-                        displayAnswer = text
-                        if let options = choice["question"] as? [String: Any],
-                           let values = options["options"] as? [String], !values.isEmpty {
-                            displayAnswer += "\n\n" + values.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
-                        }
-                    }
-                    self.withBatchSessionUpdate {
-                        if self.sessions[sIdx].messages[mIdx].agentProgress != nil {
-                            let phase: String
-                            let nextAction: String
-                            let detail: String
-                            if self.isCancelling {
-                                phase = "停止"; nextAction = "必要に応じて再開"; detail = "生成を停止しました"
-                            } else if finalAnswer.hasPrefix("エラー:") {
-                                phase = "失敗"; nextAction = "エラー内容と接続設定を確認"; detail = displayAnswer
-                            } else if self.pendingAgentTaskIDs[id] != nil || displayAnswer.hasPrefix("### ❓ 確認要求") {
-                                phase = "確認待ち"; nextAction = "確認事項に回答"; detail = "追加の情報が必要です"
-                            } else if displayAnswer.hasPrefix("### ✅ 承認待ち") {
-                                phase = "承認待ち"; nextAction = "変更計画を確認して承認"; detail = "承認後に変更を実行できます"
-                            } else {
-                                phase = "完了"; nextAction = "回答と実行結果を確認"; detail = "調査結果を回答にまとめました"
-                            }
-                            self.sessions[sIdx].messages[mIdx].agentProgress?.append(AgentProgressEntry(phase: phase, nextAction: nextAction, detail: detail))
-                        }
-                        // The FFI result is authoritative. Reporter status and queued
-                        // chunks must never remain in the saved final answer.
-                        self.sessions[sIdx].messages[mIdx].text = self.chatResponse.finalText(
-                            streamed: self.sessions[sIdx].messages[mIdx].text, answer: displayAnswer
-                        )
-                        self.sessions[sIdx].updatedAt = Date()
-                    }
-                    self.persistSessions()
-                }
-            }
-            // Audit listing can perform disk/DB work; keep it off the UI queue
-            // and outside the response lifecycle so completion paints promptly.
-            let historyRevision = await MainActor.run { self.agentTaskRevision }
-            do {
-                let tasks = try NativeAgentTasks.list()
-                await MainActor.run {
-                    guard self.agentTaskRevision == historyRevision else { return }
-                    self.agentTaskError = ""
-                    self.agentTasks = tasks
-                    if let selectedID = self.selectedAgentTaskID,
-                       let selected = tasks.first(where: { $0.id == selectedID }) {
-                        self.loadAgentTaskHistory(selected)
-                    } else if self.selectedAgentTaskID != nil {
-                        self.selectedAgentTaskID = nil
-                        self.selectedTaskHistory = []
-                    }
-                }
-            } catch {
-                await MainActor.run {
-                    guard self.agentTaskRevision == historyRevision else { return }
-                    self.agentTaskError = NativeModel.errorMessage(error)
-                }
+            await MainActor.run {
+                self.refreshModelStatus()
             }
         }
+
+        return await MainActor.run {
+            guard self.chatResponse.requestID == requestID else { return false }
+            if self.isCancelling {
+                if let sIdx = self.sessionStore.sessions.firstIndex(where: { $0.id == prepared.sessionID }),
+                   let mIdx = self.sessionStore.sessions[sIdx].messages.firstIndex(where: { $0.id == prepared.assistantID }) {
+                    self.sessionStore.sessions[sIdx].messages[mIdx].text = "生成を停止しました。"
+                    self.sessionStore.persist()
+                }
+                self.chatResponse.finish(requestID)
+                self.startNextQueuedSubmission()
+                return false
+            }
+            return true
+        }
+    }
+
+    private func handleChatOperationPlan(
+        _ request: ApprovalRequest,
+        requestID: UUID,
+        sessionID: UUID,
+        assistantID: UUID,
+        userText: String
+    ) {
+        guard chatResponse.acceptsChunk(for: requestID),
+              let plan = NativeOperationPlan(request: request) else { return }
+        if let sIdx = sessionStore.sessions.firstIndex(where: { $0.id == sessionID }),
+           let mIdx = sessionStore.sessions[sIdx].messages.firstIndex(where: { $0.id == assistantID }) {
+            sessionStore.sessions[sIdx].messages[mIdx].agentGoal = userText
+            sessionStore.sessions[sIdx].messages[mIdx].agentProgress =
+                (sessionStore.sessions[sIdx].messages[mIdx].agentProgress ?? []) +
+                [AgentProgressEntry(phase: "承認待ち", nextAction: "変更計画を確認して承認", detail: plan.rationale)]
+            sessionStore.persist()
+        }
+        operationPlan = plan
+        var args = request.args.objectFields
+        if ["network_tftp_upload", "network_ftp_upload"].contains(plan.toolId), args["attachment_sha256"] != nil {
+            let snapshot = args["deviceSnapshot"]?.objectFields ?? [:]
+            let port = args["port"]?.foundationValue ?? (plan.toolId == "network_ftp_upload" ? 21 : 69)
+            args["送信先"] = .text(value: "\(snapshot["host"]?.stringValue ?? ""):\(port)")
+            args.removeValue(forKey: "local_path")
+            args.removeValue(forKey: "attachment_sha256")
+        }
+        args.removeValue(forKey: "deviceSnapshot")
+        operationProposal = plan.args.commands?.joined(separator: "\n")
+            ?? String(decoding: (try? JSONSerialization.data(withJSONObject: args.mapValues(\.foundationValue), options: [.prettyPrinted, .sortedKeys])) ?? Data(), as: UTF8.self)
+        operationPhase = "エージェント提案を確認中"
+        operationLogs = []
+    }
+
+    private func handleChatProgress(
+        _ progress: AgentProgress,
+        requestID: UUID,
+        sessionID: UUID,
+        assistantID: UUID
+    ) {
+        guard chatResponse.acceptsChunk(for: requestID),
+              let sIdx = sessionStore.sessions.firstIndex(where: { $0.id == sessionID }),
+              let mIdx = sessionStore.sessions[sIdx].messages.firstIndex(where: { $0.id == assistantID }),
+              sessionStore.sessions[sIdx].messages[mIdx].agentProgress != nil else { return }
+        sessionStore.sessions[sIdx].messages[mIdx].agentProgress?.append(
+            AgentProgressEntry(phase: progress.phase, nextAction: progress.nextAction, detail: progress.detail)
+        )
+    }
+
+    private func handleChatToolResult(
+        _ result: AgentToolResult,
+        sessionID: UUID,
+        assistantID: UUID
+    ) {
+        guard sessionStore.sessions.contains(where: { $0.id == sessionID }) else { return }
+        var result = result
+        result.sessionID = sessionID
+        result.messageID = assistantID
+        if result.isLocalProbe {
+            if let sIdx = sessionStore.sessions.firstIndex(where: { $0.id == sessionID }),
+               let mIdx = sessionStore.sessions[sIdx].messages.firstIndex(where: { $0.id == assistantID }) {
+                sessionStore.sessions[sIdx].messages[mIdx].probeResults =
+                    (sessionStore.sessions[sIdx].messages[mIdx].probeResults ?? []) + [result]
+            }
+            selectedExecutionMessageID = assistantID
+        } else {
+            recentToolResults.insert(result, at: 0)
+            recentToolResults = Array(recentToolResults.prefix(8))
+        }
+    }
+
+    private func handleChatChunk(
+        _ chunk: String,
+        requestID: UUID,
+        sessionID: UUID,
+        assistantID: UUID
+    ) {
+        guard chatResponse.acceptsChunk(for: requestID),
+              let sIdx = sessionStore.sessions.firstIndex(where: { $0.id == sessionID }),
+              let mIdx = sessionStore.sessions[sIdx].messages.firstIndex(where: { $0.id == assistantID }) else { return }
+        sessionStore.sessions[sIdx].messages[mIdx].text += chunk
+        sessionStore.sessions[sIdx].updatedAt = Date()
+    }
+
+    private func finalizeChatResponse(
+        requestID: UUID,
+        sessionID: UUID,
+        assistantID: UUID,
+        finalAnswer: String
+    ) {
+        guard chatResponse.requestID == requestID else { return }
+        defer {
+            chatResponse.finish(requestID)
+            startNextQueuedSubmission()
+        }
+        guard let sIdx = sessionStore.sessions.firstIndex(where: { $0.id == sessionID }),
+              let mIdx = sessionStore.sessions[sIdx].messages.firstIndex(where: { $0.id == assistantID }) else {
+            return
+        }
+        var displayAnswer = finalAnswer
+        if !isCancelling, finalAnswer.hasPrefix("__MIKOMAI_CHOICE__"),
+           let payload = finalAnswer.dropFirst("__MIKOMAI_CHOICE__".count).data(using: .utf8),
+           let choice = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+           let taskID = choice["task_id"] as? String,
+           let text = choice["text"] as? String {
+            pendingAgentTaskIDs[sessionID] = taskID
+            displayAnswer = text
+            if let options = choice["question"] as? [String: Any],
+               let values = options["options"] as? [String], !values.isEmpty {
+                displayAnswer += "\n\n" + values.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
+            }
+        }
+        if sessionStore.sessions[sIdx].messages[mIdx].agentProgress != nil {
+            let phase: String
+            let nextAction: String
+            let detail: String
+            if isCancelling {
+                phase = "停止"; nextAction = "必要に応じて再開"; detail = "生成を停止しました"
+            } else if finalAnswer.hasPrefix("エラー:") {
+                phase = "失敗"; nextAction = "エラー内容と接続設定を確認"; detail = displayAnswer
+            } else if pendingAgentTaskIDs[sessionID] != nil || displayAnswer.hasPrefix("### ❓ 確認要求") {
+                phase = "確認待ち"; nextAction = "確認事項に回答"; detail = "追加の情報が必要です"
+            } else if displayAnswer.hasPrefix("### ✅ 承認待ち") {
+                phase = "承認待ち"; nextAction = "変更計画を確認して承認"; detail = "承認後に変更を実行できます"
+            } else {
+                phase = "完了"; nextAction = "回答と実行結果を確認"; detail = "調査結果を回答にまとめました"
+            }
+            sessionStore.sessions[sIdx].messages[mIdx].agentProgress?.append(
+                AgentProgressEntry(phase: phase, nextAction: nextAction, detail: detail)
+            )
+        }
+        // The FFI result is authoritative. Reporter status and queued
+        // chunks must never remain in the saved final answer.
+        sessionStore.sessions[sIdx].messages[mIdx].text = chatResponse.finalText(
+            streamed: sessionStore.sessions[sIdx].messages[mIdx].text,
+            answer: displayAnswer
+        )
+        sessionStore.sessions[sIdx].updatedAt = Date()
+        sessionStore.persist()
     }
 
     static func recentHostCandidates(in text: String) -> [String] {
@@ -364,11 +466,19 @@ extension DesktopModel {
                 let data = try handle.read(upToCount: limit + 1) ?? Data()
                 let attachment: PendingAttachment
                 if isImage {
-                    attachment = try ImageAttachmentPolicy.prepare(name: url.lastPathComponent, data: data, existing: loaded,
-                        visionEnabled: settings.visionEnabled && !(settings.mmprojPath ?? "").isEmpty)
+                    attachment = try ImageAttachmentPolicy.prepare(
+                        name: url.lastPathComponent,
+                        data: data,
+                        existing: loaded,
+                        visionEnabled: settings.visionEnabled && !(settings.mmprojPath ?? "").isEmpty
+                    )
                 } else {
-                    attachment = try TextAttachmentPolicy.prepare(name: url.lastPathComponent, data: data,
-                        existingNames: Set(loaded.map(\.name)), currentTotalBytes: totalBytes)
+                    attachment = try TextAttachmentPolicy.prepare(
+                        name: url.lastPathComponent,
+                        data: data,
+                        existingNames: Set(loaded.map(\.name)),
+                        currentTotalBytes: totalBytes
+                    )
                     totalBytes += attachment.byteCount
                 }
                 loaded.append(attachment)
@@ -387,18 +497,13 @@ extension DesktopModel {
     }
 
     func selectAttachments() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [
+        let allowedTypes: [UTType] = [
             .plainText, .commaSeparatedText, .json, .yaml, .xml, .png, .jpeg,
             UTType(filenameExtension: "md") ?? .plainText,
             UTType(filenameExtension: "log") ?? .plainText
         ]
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = true
-        FilePanelPresenter.present(panel) { [self] response in
-            guard response == .OK else { return }
-            attachFiles(at: panel.urls)
+        FilePanelPresenter.openFiles(allowedContentTypes: allowedTypes, allowsMultipleSelection: true) { [weak self] urls in
+            self?.attachFiles(at: urls)
         }
     }
 
@@ -407,6 +512,6 @@ extension DesktopModel {
     func stop() {
         guard isWorking, !isCancelling else { return }
         chatResponse.cancel()
-        if let taskID = activeRustTaskID { try? desktopService.cancel(taskId:taskID) }
+        if let taskID = activeRustTaskID { try? service.cancel(taskId: taskID) }
     }
 }

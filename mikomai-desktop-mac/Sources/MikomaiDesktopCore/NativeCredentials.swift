@@ -3,7 +3,7 @@ import MikomaiBindings
 
 public enum NativeCredentials {
     @discardableResult
-    public static func update(id: String, password: String?, enablePassword: String?, service: MikomaiService = desktopService) async throws -> String {
+    public static func update(id: String, password: String?, enablePassword: String?, service: any MikomaiServiceProtocol = desktopService) async throws -> String {
         let taskID = try service.submit(command: .updateCredentials(update: CredentialUpdate(connectionId: id, password: password, enablePassword: enablePassword)))
         while true {
             let snapshot = try service.taskSnapshot(taskId: taskID)
