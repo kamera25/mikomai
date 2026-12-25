@@ -16,6 +16,9 @@ public interface IMikomaiClient : IDisposable
     string SubmitSaveConnections(IReadOnlyList<ConnectionItem> connections);
     IReadOnlyList<ConnectionItem> LoadConnections();
     string SubmitUpdateCredentials(string connectionId, string? password, string? enablePassword);
+    string SubmitTestConnection(ConnectionItem connection, string? password, string? enablePassword, uint timeoutSeconds = 15);
+    ConnectionValidationResult ValidateConnection(ConnectionItem connection, string baseDriver = "");
+    ConnectionItem ApplyCredentialFlags(ConnectionItem connection, bool? passwordPresent, bool? enablePresent);
 
     string SubmitCreateOperationPlan(string connectionId, string proposal, string rationale);
     string SubmitApproveOperation(string planId, string planHash);

@@ -295,8 +295,8 @@ public sealed record SettingsModel(
     string? MtpModelPath = null)
 {
     public static SettingsModel Default { get; } = new(
-        HistoryLimit: 20,
-        Temperature: 0.2,
+        HistoryLimit: 5,
+        Temperature: 0.0,
         RepetitionPenalty: 1.1,
         DocumentsDirectory: null,
         KnowledgeDirectory: null,
@@ -313,16 +313,49 @@ public sealed record SettingsModel(
         PreloadPlotter: false,
         PreloadBuilder: false,
         PreloadSummarization: false,
-        CacheExpiryMinutes: 30,
+        CacheExpiryMinutes: 10,
         NCtx: 8192,
         MaxGen: 2048,
-        PromptKeepTokens: 512,
+        PromptKeepTokens: 500,
         VisionEnabled: false,
         AutoDryRun: false,
         MmprojPath: null,
         MtpEnabled: true,
         MtpModelPath: null);
 }
+
+public sealed record HostSuggestionItem(
+    string Hostname,
+    string Detail);
+
+public sealed record QueuedChatSubmissionItem(
+    string Id,
+    string SessionId,
+    string Prompt,
+    IReadOnlyList<AttachmentItem> Attachments);
+
+public sealed record ConnectionValidationResult(
+    string? ErrorMessage,
+    string DefaultPort,
+    string EffectivePort,
+    string Driver);
+
+public sealed record ConnectionTestResultItem(
+    bool Succeeded,
+    bool Cancelled,
+    string Message);
+
+public sealed record DeviceLockWaitItem(
+    string Device,
+    ulong WaitSeconds,
+    string Message);
+
+public sealed record TaskProposalItem(
+    string ProposalId,
+    string Action,
+    string? TaskId,
+    string Name,
+    string Summary);
 
 public sealed record TaskEventModel(
     string TaskId,
@@ -339,7 +372,9 @@ public sealed record TaskEventModel(
     OperationExecutionItem? Execution = null,
     DebugLogEntry? Debug = null,
     string? WatchChangedId = null,
-    IReadOnlyList<string>? WatchNotifications = null);
+    IReadOnlyList<string>? WatchNotifications = null,
+    DeviceLockWaitItem? LockWait = null,
+    TaskProposalItem? TaskProposal = null);
 
 public sealed record ChatSendRequest(
     string Message,

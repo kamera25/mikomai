@@ -80,42 +80,77 @@ public sealed class UniFfiMikomaiClient : IMikomaiClient, EventListener
     }
 
     public string SubmitSaveConnections(IReadOnlyList<ConnectionItem> connections)
-    {
-        var records = connections.Select(c => new ConnectionRecord(
-            c.Id,
-            c.SourceId,
-            c.Name,
-            c.Host,
-            c.Port,
-            string.IsNullOrWhiteSpace(c.ConnectionType) ? "SSH" : c.ConnectionType,
-            c.Username,
-            c.DeviceType,
-            c.HasPassword,
-            c.HasEnablePassword)).ToArray();
-        return _service.Submit(new Command.SaveConnections(records));
-    }
+        => _service.Submit(new Command.SaveConnections(connections.Select(ToConnectionRecord).ToArray()));
 
     public IReadOnlyList<ConnectionItem> LoadConnections()
     {
         if (_service.Query(new Query.LoadConnections()) is QueryResponse.Connections response)
         {
-            return response.ConnectionsValue.Select(c => new ConnectionItem(
-                c.Id,
-                c.SourceId,
-                c.Name,
-                c.Host,
-                c.Port,
-                c.ConnectionType ?? "SSH",
-                c.Username,
-                c.DeviceType,
-                c.HasPassword,
-                c.HasEnablePassword)).ToArray();
+            return response.ConnectionsValue.Select(FromConnectionRecord).ToArray();
         }
         return Array.Empty<ConnectionItem>();
     }
 
     public string SubmitUpdateCredentials(string connectionId, string? password, string? enablePassword)
         => _service.Submit(new Command.UpdateCredentials(new CredentialUpdate(connectionId, password, enablePassword)));
+
+    public string SubmitTestConnection(ConnectionItem connection, string? password, string? enablePassword, uint timeoutSeconds = 15)
+        => _service.Submit(new Command.TestConnection(new ConnectionTestRequest(
+            ToConnectionRecord(connection),
+            password,
+            enablePassword,
+            timeoutSeconds)));
+
+    public ConnectionValidationResult ValidateConnection(ConnectionItem connection, string baseDriver = "")
+    {
+        if (_service.Query(new Query.ConnectionPolicy(ToConnectionRecord(connection), baseDriver)) is QueryResponse.ConnectionPolicy response)
+        {
+            return new ConnectionValidationResult(
+                response.Policy.Issue?.Message,
+                response.Policy.DefaultPort,
+                response.Policy.EffectivePort,
+                response.Policy.Driver);
+        }
+        var defaultPort = Policies.ConnectionProtocolPolicy.DefaultPort(connection.ConnectionType);
+        return new ConnectionValidationResult(null, defaultPort, string.IsNullOrWhiteSpace(connection.Port) ? defaultPort : connection.Port, connection.DeviceType);
+    }
+
+    public ConnectionItem ApplyCredentialFlags(ConnectionItem connection, bool? passwordPresent, bool? enablePresent)
+    {
+        if (_service.Query(new Query.ApplyCredentialFlags(ToConnectionRecord(connection), passwordPresent, enablePresent)) is QueryResponse.Connection response)
+        {
+            return FromConnectionRecord(response.ConnectionValue);
+        }
+        return connection with
+        {
+            HasPassword = passwordPresent ?? connection.HasPassword,
+            HasEnablePassword = enablePresent ?? connection.HasEnablePassword
+        };
+    }
+
+    private static ConnectionRecord ToConnectionRecord(ConnectionItem c) => new(
+        c.Id,
+        c.SourceId,
+        c.Name,
+        c.Host,
+        c.Port,
+        string.IsNullOrWhiteSpace(c.ConnectionType) ? "SSH" : c.ConnectionType,
+        c.Username,
+        c.DeviceType,
+        c.HasPassword,
+        c.HasEnablePassword);
+
+    private static ConnectionItem FromConnectionRecord(ConnectionRecord c) => new(
+        c.Id,
+        c.SourceId,
+        c.Name,
+        c.Host,
+        c.Port,
+        c.ConnectionType ?? "SSH",
+        c.Username,
+        c.DeviceType,
+        c.HasPassword,
+        c.HasEnablePassword);
 
     public string SubmitCreateOperationPlan(string connectionId, string proposal, string rationale)
         => _service.Submit(new Command.CreateOperationPlan(connectionId, proposal, rationale));
@@ -576,6 +611,17 @@ public sealed class UniFfiMikomaiClient : IMikomaiClient, EventListener
             TaskEventPayload.WatchRun run => new TaskEventModel(
                 ev.TaskId, ev.Seq, ev.Version, kind,
                 WatchNotifications: run.Result.Record?.Notifications.Select(n => n.Message).ToArray()),
+            TaskEventPayload.LockWait lw => new TaskEventModel(
+                ev.TaskId, ev.Seq, ev.Version, kind,
+                LockWait: new DeviceLockWaitItem(lw.Wait.Device, lw.Wait.WaitSeconds, lw.Wait.Message)),
+            TaskEventPayload.TaskProposal tp => new TaskEventModel(
+                ev.TaskId, ev.Seq, ev.Version, kind,
+                TaskProposal: new TaskProposalItem(
+                    tp.Proposal.ProposalId,
+                    tp.Proposal.Action.ToString(),
+                    tp.Proposal.TaskId,
+                    tp.Proposal.Name,
+                    tp.Proposal.Summary)),
             TaskEventPayload.Data data => new TaskEventModel(
                 ev.TaskId, ev.Seq, ev.Version, kind,
                 LifecycleText: FormatStructuredValue(data.Value)),

@@ -417,3 +417,63 @@ Phase 3 として、`P2-3`（macOS SwiftUI 分割・機能別 Store 分離・`di
 - 実 GGUF モデル推論および実 E5 RAG 検索（モデル未配置）
 - 実機 SSH / Telnet / Serial 接続および承認後の設定変更
 - **残フェーズ**: Phase 4（Windows WinUI 3 `MainViewModel.cs` 分割と OS 間パリティ）、Phase 5（Python Worker・評価スクリプト・`rustfmt.toml` / `clean.sh` 整備）。
+
+---
+
+## 12. 実施記録（Phase 4）
+
+Phase 4 として、`P2-4`（Windows WinUI 3 `MainViewModel.cs` のドメイン別 ViewModel 分割、既存 UniFFI コマンド/クエリ配線、macOS/Rust との OS 間パリティ解消）を完了した。Rust クレート、`contracts/csharp/Generated/`、`mikomai-desktop-mac/`、`mikomai-desktop-win/Mikomai.Desktop.WinUI/`（`.xaml` / `.xaml.cs`、`HistorySelectionRow` 含む）は無変更。
+
+### 完了項目
+
+#### 1. モデル・既定値・イベント型のパリティ整備
+- [DesktopModels.cs](../mikomai-desktop-win/Mikomai.Desktop.Core/Models/DesktopModels.cs)（395行）
+  - `SettingsModel.Default` を Rust `SettingsRecord::default()` / macOS `DesktopSettings` に一致化（`HistoryLimit`: 20→**5**、`Temperature`: 0.2→**0.0**、`CacheExpiryMinutes`: 30→**10**、`PromptKeepTokens`: 512→**500**）。
+  - 追加レコード: `HostSuggestionItem`、`QueuedChatSubmissionItem`、`ConnectionValidationResult`、`ConnectionTestResultItem`、`DeviceLockWaitItem`、`TaskProposalItem`。
+  - `TaskEventModel` 末尾に省略可能引数 `LockWait` / `TaskProposal` を追加（既存呼び出し互換維持）。
+
+#### 2. OS 間共通ポリシー整備（`DataPathsPolicy` / `DeviceCompletionPolicy` / `ChatPolicies.cs`）
+- [DesktopPolicies.cs](../mikomai-desktop-win/Mikomai.Desktop.Core/Policies/DesktopPolicies.cs)（567行）
+  - `DataPathsPolicy`: `KnowledgeDirectory`、`ExpandTilde`、`ResolveDocumentsDirectory`、`ResolveKnowledgeDirectory` を追加（設定値 → 環境変数 → `nw-docs` バンドル/カレント → 既定値の順）。
+  - `DeviceCompletionPolicy`: `@` / 全角 `＠` メンション抽出、全角 ASCII 正規化、`localhost`（`"このコンピュータ"`）・登録機器・`recentIps`（`"過去に投入したIPアドレス"`）候補、`SuggestHosts` / `Suggest` 互換オーバーロード、メンション置換時の末尾スペース付与、履歴ホスト抽出 `ExtractRecentHostCandidates`、`UpdateRecentHosts`（上限 10 件）を追加。
+- [ChatPolicies.cs](../mikomai-desktop-win/Mikomai.Desktop.Core/Policies/ChatPolicies.cs)（155行、新規）
+  - `ChatSubmissionPolicy`（タイトル切り詰め長を **28→36 文字**に統一、`DefaultSessionTitle` / `DefaultAttachmentPrompt` / `CanStop`）。
+  - `ChatSubmissionQueue`（生成中・停止中の FIFO 送信キュー、空送信拒否、削除済み会話の掃除）。
+  - `ChatResponseLifecycle`（停止要求後の遅延チャンク拒否、部分応答保持、`FinalText` 生成、古い `requestId` 完了の無視）。
+  - `ConnectionProtocolPolicy`（`SSH` / `Telnet` / `Console` 正規化・既定ポート）。
+
+#### 3. 既存 UniFFI コマンド/クエリ/イベントの配線
+- [IMikomaiClient.cs](../mikomai-desktop-win/Mikomai.Desktop.Core/Services/IMikomaiClient.cs)（56行）および [UniFfiMikomaiClient.cs](../mikomai-desktop-win/Mikomai.Desktop.Core/Bindings/UniFfiMikomaiClient.cs)（655行）
+  - `ToConnectionRecord` / `FromConnectionRecord` へ変換を集約。
+  - `SubmitTestConnection`（`Command.TestConnection`）、`ValidateConnection`（`Query.ConnectionPolicy`）、`ApplyCredentialFlags`（`Query.ApplyCredentialFlags`）を実装。
+  - `MapEvent` で `TaskEventPayload.LockWait` / `TaskEventPayload.TaskProposal` をマップ。
+
+#### 4. `MainViewModel.cs`（857行）の 7 ドメイン ViewModel 分割
+- [CollectionHelpers.cs](../mikomai-desktop-win/Mikomai.Desktop.Core/ViewModels/CollectionHelpers.cs)（15行）— `ReplaceAll<T>` 共通化。
+- [RightPaneViewModel.cs](../mikomai-desktop-win/Mikomai.Desktop.Core/ViewModels/RightPaneViewModel.cs)（53行）— Diff / 実行 / ログ / デバッグ表示・ペイン開閉/リサイズ。
+- [SessionViewModel.cs](../mikomai-desktop-win/Mikomai.Desktop.Core/ViewModels/SessionViewModel.cs)（162行）— 会話作成・選択・改名・削除・永続化。
+- [SettingsViewModel.cs](../mikomai-desktop-win/Mikomai.Desktop.Core/ViewModels/SettingsViewModel.cs)（114行）— 起動時モデル自動構成、`SaveSettings`、`RecordRecentHosts`。
+- [ConnectionsViewModel.cs](../mikomai-desktop-win/Mikomai.Desktop.Core/ViewModels/ConnectionsViewModel.cs)（172行）— 検証・資格情報フラグ更新・保存/削除・接続テスト開始/中止/結果反映。
+- [MonitoringViewModel.cs](../mikomai-desktop-win/Mikomai.Desktop.Core/ViewModels/MonitoringViewModel.cs)（164行）— 監視スケジューラ・CRUD・未読件数 `TotalUnreadNotifications`。
+- [AgentTasksViewModel.cs](../mikomai-desktop-win/Mikomai.Desktop.Core/ViewModels/AgentTasksViewModel.cs)（160行）— エージェント履歴・監査ログ・再実行履歴読込・タスク登録キュー。
+- [ChatViewModel.cs](../mikomai-desktop-win/Mikomai.Desktop.Core/ViewModels/ChatViewModel.cs)（542行）— FIFO 送信キュー、キャンセル時遅延チャンク拒否、別セッション切替安全性、`recentIps` 更新、ドキュメント/ナレッジパス解決、`LockWait` / `TaskProposal` 対応、承認ゲート維持。
+- [MainViewModel.cs](../mikomai-desktop-win/Mikomai.Desktop.Core/ViewModels/MainViewModel.cs)（423行）— 7 ViewModel の薄いコーディネータ（既存 WinUI / テスト公開 API および `PropertyChanged` 転送を 100% 維持）。
+
+#### 5. 単体テスト拡充
+- [TestFakes.cs](../mikomai-desktop-win/Mikomai.Desktop.Core.Tests/TestFakes.cs)（121行）— 共有 `FakeMikomaiClient` / `RecordingToast`。
+- [CorePoliciesAndViewModelTests.cs](../mikomai-desktop-win/Mikomai.Desktop.Core.Tests/CorePoliciesAndViewModelTests.cs)（234行）— 既存 8 テストを維持。
+- [CrossPlatformParityTests.cs](../mikomai-desktop-win/Mikomai.Desktop.Core.Tests/CrossPlatformParityTests.cs)（124行、新規 5 テスト）— 既定値、パス解決・チルダ展開、36 文字タイトル、メンション補完・全角正規化・`recentIps`、送信キュー/キャンセル意味論。
+- [DomainViewModelsTests.cs](../mikomai-desktop-win/Mikomai.Desktop.Core.Tests/DomainViewModelsTests.cs)（200行、新規 7 テスト）— FIFO キュー排出/削除、停止後チャンク拒否、`recentIps`/既定パス反映、起動時モデル自動構成、接続テスト/中止/検証、`LockWait`/`TaskProposal`、`PropertyChanged` 転送。
+
+### 検証結果
+- **C# 単体テスト（実実行）**: `DOTNET_ROLL_FORWARD=Major dotnet test mikomai-desktop-win/Mikomai.Desktop.Core.Tests -c Release --nologo` → **Passed! 20 / 20（0 failed、0 skipped、295 ms）**。コンパイル警告 0 件。
+- **WinUI コードビハインド参照クロスチェック（Python）**: 12 ファイル検証で `MISSING_MAIN_VIEWMODEL_MEMBERS: []`（`WINUI_CROSS_CHECK_OK`）。
+- **無変更領域確認**: `git diff --stat -- crates/ mikomai-core/ contracts/ mikomai-desktop-mac/ mikomai-desktop-win/Mikomai.Desktop.WinUI/` → **空**。
+- **Rust ワークスペース**: `cargo check --workspace --bins --lib` exit 0、`cargo clippy --workspace --all-targets` exit 0（Rust 側無変更）。
+- **必須 CLI 検証（`AGENTS.md`）**: `./target/debug/mikomai-cli chat "F220のVLAN設定方法を教えて" --debug-jsonl` → exit 0、stderr 0 bytes、全 7 行有効 JSON（`seq=1..7`、`cli_request` → `agent_event`×4 → `core_stream` → `core_response`）、`core_response.payload.status == 0`、`TEXT_LEN=1992`（Markdown フォールバック応答）。
+
+### 未検証範囲・次フェーズ
+- **Windows 環境必須項目（本 Linux VM は WinUI 3 / Windows SDK 不在）**: `Mikomai.Desktop.WinUI.csproj` の Release ビルド、XAML コンパイル、Windows Credential Manager / Toast / `mikomai_bindings.dll` を伴う `contracts/csharp/Contracts.csproj` 契約テスト（`windows-latest` CI または Windows 実機で要確認）。
+- **macOS ツールチェーン必須項目**: `mikomai-desktop-mac/test-all.sh` 一式（Phase 3 分、macOS / `macos-26` CI で要確認）。
+- **残フェーズ**: Phase 5（Python Worker・評価スクリプト・`rustfmt.toml` / `clean.sh` 整備）。
+
