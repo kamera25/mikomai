@@ -15,3 +15,6 @@ stdout の全行をJSONとして解析し、内部処理と最後の `core_respo
 
 ## 履歴・リスト選択行のクリック領域
 履歴やリストの選択行は、文字やアイコンだけでなく行の全幅と上下の余白を含む領域をクリック可能にしてください。Button の label 内で全幅 frame、padding、`.contentShape(Rectangle())` を指定し、行高は最低 36pt を確保します。同種の選択行では既存の `HistorySelectionRow` を再利用してください。
+
+## Antigravity モバイル実行時の Git Push
+Antigravity モバイル（専用リモート Linux VM 上の `/home/antigravity/<owner>/<repo>` 等）からファイル変更を伴うタスクを実行した場合は、上記の必須検証合格後、ユーザーから明示的な除外指示がない限りコミットおよび対象ブランチへの `git push` まで完了させてください（`--force` / `--force-with-lease` は明示指示がない限り禁止。ローカル端末実行時は明示指示なしに自動 push しません）。手順は [.agents/skills/mobile-git-push/SKILL.md](.agents/skills/mobile-git-push/SKILL.md) および [.agents/skills.md](.agents/skills.md) を参照してください。

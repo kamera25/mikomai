@@ -20,6 +20,14 @@ bash .agents/skills/mikomai-regression/scripts/run_regression.sh
 - GGUFモデル設定時、CLI と Swift は共有 `mikomai-ffi` 経由で同じローカル LLM と multilingual E5 RAG、SurrealDB graph/RAG を使う。モデル未設定時のCLIは決定的なMarkdown検索へフォールバックする。Swift のAgent tool executionにはSwift callbackが入り、設定変更、serial送信、FTP/TFTP転送はSwiftの承認UIを経由する。
 - CLI の成功は回答生成とローカル RAG の経路を確認する。Swift UI、選択端末へのSSH/serial操作、承認後の実機変更はそれぞれ別途確認し、fake/loopback成功を実機成功と扱わない。
 
+## Antigravity モバイル実行時の Git Push
+
+Antigravity モバイル（専用リモート Linux VM 上の `/home/antigravity/<owner>/<repo>` 等）からファイル変更を伴うタスクを実行した場合は、必須の `mikomai-cli chat --debug-jsonl` 検証と関連テストに合格した後、ユーザーから明示的な除外指示（「push しない」「ローカルコミットのみ」等）がない限り、コミットに加えて対象ブランチへの `git push` まで完了させてください。詳細は [mobile-git-push](skills/mobile-git-push/SKILL.md) を参照してください。
+
+- ユーザーのローカル端末（デスクトップ IDE / CLI）で実行している場合は、従来どおり明示指示なしに自動 push しません。
+- `--force` / `--force-with-lease` を伴う push は、ユーザーの明示指示がない限り禁止します。
+- GitHub 連携切れや認証・権限エラー等で `git push` に失敗した場合は、ローカルコミットを残したまま失敗理由と未 push コミット一覧を報告してください。
+
 ## 1. 実行前に合格条件を決める
 
 差分から、再現入力・操作、期待結果、禁止結果、確認方法を選びます。バグ修正では元の不具合が再発しないことを確認し、関係する境界条件や異常系も必要に応じて含めてください。
