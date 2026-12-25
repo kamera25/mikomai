@@ -100,7 +100,10 @@ pub(super) async fn ftp_passive(
     Ok(SocketAddr::new(peer.ip(), port))
 }
 
-pub(super) async fn ftp_upload(req: &TransferRequest, target: SocketAddr) -> Result<(Vec<u8>, usize), String> {
+pub(super) async fn ftp_upload(
+    req: &TransferRequest,
+    target: SocketAddr,
+) -> Result<(Vec<u8>, usize), String> {
     let data = Zeroizing::new(read_upload(req).await?);
     let (mut control, peer) = ftp_connect(target, req).await?;
     let data_addr = ftp_passive(&mut control, peer).await?;

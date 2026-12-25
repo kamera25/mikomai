@@ -118,8 +118,9 @@ pub(crate) fn assistant_request(
     }
 }
 
-
-pub(super) fn arp_inventory(names: &[&str]) -> Vec<mikomai_adapters::portable_device::RegisteredDevice> {
+pub(super) fn arp_inventory(
+    names: &[&str],
+) -> Vec<mikomai_adapters::portable_device::RegisteredDevice> {
     names
         .iter()
         .map(|name| mikomai_adapters::portable_device::RegisteredDevice {
@@ -137,7 +138,6 @@ pub(super) fn arp_chat_devices(names: &[&str]) -> Vec<crate::chat_input::Registe
         .map(|name| chat_device("", name, "192.0.2.1", "F220"))
         .collect()
 }
-
 
 pub(super) type ToolCallRecord = (String, serde_json::Value, serde_json::Value);
 
@@ -192,4 +192,3 @@ pub(super) fn fake_raw_arp_transport(
         .to_string())
     }))
 }
-

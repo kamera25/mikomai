@@ -99,30 +99,59 @@ fn agent_task_deletion_removes_single_and_all_audits() {
         crate::audit::persist_agent_audit(&snap2, serde_json::json!({"event_type":"task_started"}))
             .unwrap();
 
-        assert_eq!(crate::audit::list_agent_audits_for(&crate::shared_service()).unwrap().len(), 2);
+        assert_eq!(
+            crate::audit::list_agent_audits_for(&crate::shared_service())
+                .unwrap()
+                .len(),
+            2
+        );
 
         let wait = |command| {
             let id = test_engine.submit(command).unwrap();
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
             loop {
                 let task = test_engine.query(&id).unwrap();
-                if task.state.is_terminal() { assert_eq!(task.state, crate::api::TaskState::Completed); break; }
+                if task.state.is_terminal() {
+                    assert_eq!(task.state, crate::api::TaskState::Completed);
+                    break;
+                }
                 assert!(std::time::Instant::now() < deadline);
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
         };
-        assert_eq!(test_engine.submit(crate::api::Command::DeleteAgentTask { task_id: "bad-id".into() }).unwrap_err().code, crate::error::ErrorCode::InvalidInput);
-        let crate::queries::QueryResponse::AgentTasks { tasks } = test_engine.query_request(crate::queries::Query::AgentTasks).unwrap() else { panic!("wrong query response") };
+        assert_eq!(
+            test_engine
+                .submit(crate::api::Command::DeleteAgentTask {
+                    task_id: "bad-id".into()
+                })
+                .unwrap_err()
+                .code,
+            crate::error::ErrorCode::InvalidInput
+        );
+        let crate::queries::QueryResponse::AgentTasks { tasks } = test_engine
+            .query_request(crate::queries::Query::AgentTasks)
+            .unwrap()
+        else {
+            panic!("wrong query response")
+        };
         assert_eq!(tasks.len(), 2);
-        assert!(tasks.iter().all(|t| t.status == crate::queries::AgentTaskStatus::Pending && t.event_count == 1));
-        wait(crate::api::Command::DeleteAgentTask { task_id: id1.to_string() });
+        assert!(tasks
+            .iter()
+            .all(|t| t.status == crate::queries::AgentTaskStatus::Pending && t.event_count == 1));
+        wait(crate::api::Command::DeleteAgentTask {
+            task_id: id1.to_string(),
+        });
         let listed = crate::audit::list_agent_audits_for(&crate::shared_service()).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].snapshot.task.id, id2);
 
         wait(crate::api::Command::DeleteAllAgentTasks);
-        assert_eq!(crate::audit::list_agent_audits_for(&crate::shared_service()).unwrap().len(), 0);
-
+        assert_eq!(
+            crate::audit::list_agent_audits_for(&crate::shared_service())
+                .unwrap()
+                .len(),
+            0
+        );
     })
 }
 
@@ -204,7 +233,10 @@ fn fast_router_streams_exact_tool_output_without_agent_or_rag() {
                 ));
                 assert_eq!(target.hostname, "localhost");
                 assert_eq!(args["host"], "8.8.8.8");
-                Ok("{\"success\":true,\"output\":\"1 192.0.2.1 2 ms\\n2 8.8.8.8 12 ms\\n\"}".into())
+                Ok(
+                    "{\"success\":true,\"output\":\"1 192.0.2.1 2 ms\\n2 8.8.8.8 12 ms\\n\"}"
+                        .into(),
+                )
             }));
         for command in [
             "traceroute 8.8.8.8",
@@ -231,7 +263,10 @@ fn fast_router_streams_exact_tool_output_without_agent_or_rag() {
                 .filter(|(text, _)| !text.starts_with("__MIKOMAI_DEBUG__"))
                 .cloned()
                 .collect();
-            assert_eq!(visible, vec![(expected.into(), false), (String::new(), true)]);
+            assert_eq!(
+                visible,
+                vec![(expected.into(), false), (String::new(), true)]
+            );
             let debug: Vec<serde_json::Value> = events
                 .iter()
                 .filter_map(|(text, _)| text.strip_prefix("__MIKOMAI_DEBUG__"))
@@ -318,14 +353,14 @@ fn local_routing_streams_observed_result_without_model_or_rag() {
 fn local_routing_failure_never_generates_an_answer() {
     let test_engine = crate::api::test_engine();
     test_engine.with_scope(|| {
-        let transport: Arc<dyn CredentialedReadOnlyTransport> = Arc::new(FnTransport::new(
-            |_, _, _| Ok(r#"{"success":false,"output":"route: not in table"}"#.into()),
-        ));
+        let transport: Arc<dyn CredentialedReadOnlyTransport> =
+            Arc::new(FnTransport::new(|_, _, _| {
+                Ok(r#"{"success":false,"output":"route: not in table"}"#.into())
+            }));
         let request = agent_request("localhost のデフォルトルートはどこ？", vec![]);
         let (listener, events) = capture_listener();
-        let error =
-            crate::agent_chat::run_agent_chat(&request, Some(listener), transport, None)
-                .unwrap_err();
+        let error = crate::agent_chat::run_agent_chat(&request, Some(listener), transport, None)
+            .unwrap_err();
         assert!(error.contains("route: not in table"), "{error}");
         let events = events.lock().unwrap();
         assert!(events
@@ -372,7 +407,6 @@ fn agent_greetings_preserve_legacy_reply_without_progress_or_model() {
     })
 }
 
-
 #[test]
 fn registered_arp_resolves_name_or_unique_model_and_asks_on_ambiguity() {
     let test_engine = crate::api::test_engine();
@@ -412,7 +446,6 @@ fn registered_arp_resolves_name_or_unique_model_and_asks_on_ambiguity() {
 
         })
 }
-
 
 #[test]
 fn registered_arp_agent_runs_one_read_and_completes_without_llm() {
@@ -510,7 +543,6 @@ fn agent_planner_stops_before_planning_another_tool() {
             attachments: String::new(),
             reference_material: String::new(),
             proposal: None,
-
         };
         let task = mikomai_core::TaskSnapshot::new("router-01 のARPを確認");
         let decision = crate::runtime_support::portable_runtime()

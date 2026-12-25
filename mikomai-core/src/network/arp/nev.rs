@@ -96,11 +96,7 @@ struct RowRelationSelection {
     age_seconds: Option<u32>,
 }
 
-fn row_relation_grammar(
-    ip_count: usize,
-    mac_count: usize,
-    interface_count: usize,
-) -> String {
+fn row_relation_grammar(ip_count: usize, mac_count: usize, interface_count: usize) -> String {
     fn indexes(count: usize, nullable: bool) -> String {
         let mut values = (0..count).map(|i| format!("\"{i}\"")).collect::<Vec<_>>();
         if nullable || values.is_empty() {
@@ -255,8 +251,8 @@ pub fn canonicalize_nev(
     // 4. Per-data-row judgment & row-scoped extraction (no cross-row batching).
     let mut entries = Vec::with_capacity(data_evidence.len());
     for line in data_evidence {
-        let type_decision =
-            decision_port.score_choice(&arp_entry_type_question(&line.text), policy.arp_type_min)?;
+        let type_decision = decision_port
+            .score_choice(&arp_entry_type_question(&line.text), policy.arp_type_min)?;
         let Some(entry_type_label) = type_decision.accepted_label(policy.arp_type_min) else {
             return Err(format!(
                 "ARP entry type on line {} below confidence threshold ({:.2} < {:.2})",
@@ -314,34 +310,33 @@ Numeric scalars on line: {:?}\n\
 Row:\n{}",
                 line.scalar_values, line.text
             );
-            let output = decision_port.extract_structured(
-                "arp.row_extract",
-                &prompt,
-                &grammar,
-                &schema,
-            )?;
+            let output =
+                decision_port.extract_structured("arp.row_extract", &prompt, &grammar, &schema)?;
             let parsed: RowRelationSelection = serde_json::from_str(&output)
                 .map_err(|e| format!("Invalid ARP row selection on line {}: {e}", line.line))?;
-            let ip_idx = *line
-                .ip_indexes
-                .get(parsed.ip_idx)
-                .ok_or_else(|| format!("row ip_idx {} out of bounds on line {}", parsed.ip_idx, line.line))?;
+            let ip_idx = *line.ip_indexes.get(parsed.ip_idx).ok_or_else(|| {
+                format!(
+                    "row ip_idx {} out of bounds on line {}",
+                    parsed.ip_idx, line.line
+                )
+            })?;
             let mac_idx = parsed
                 .mac_idx
                 .map(|idx| {
-                    line.mac_indexes
-                        .get(idx)
-                        .copied()
-                        .ok_or_else(|| format!("row mac_idx {idx} out of bounds on line {}", line.line))
+                    line.mac_indexes.get(idx).copied().ok_or_else(|| {
+                        format!("row mac_idx {idx} out of bounds on line {}", line.line)
+                    })
                 })
                 .transpose()?;
             let interface_idx = parsed
                 .interface_idx
                 .map(|idx| {
-                    line.interface_indexes
-                        .get(idx)
-                        .copied()
-                        .ok_or_else(|| format!("row interface_idx {idx} out of bounds on line {}", line.line))
+                    line.interface_indexes.get(idx).copied().ok_or_else(|| {
+                        format!(
+                            "row interface_idx {idx} out of bounds on line {}",
+                            line.line
+                        )
+                    })
                 })
                 .transpose()?;
             (ip_idx, mac_idx, interface_idx, parsed.age_seconds)

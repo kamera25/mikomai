@@ -21,7 +21,9 @@ fn named_yamaha_manual_query_executes_filtered_rag_without_device_io() {
             }
         }
         let no_device_io: Arc<dyn CredentialedReadOnlyTransport> =
-            Arc::new(FnTransport::new(|_, _, _| Err("device I/O forbidden".into())));
+            Arc::new(FnTransport::new(|_, _, _| {
+                Err("device I/O forbidden".into())
+            }));
         crate::shared_service()
             .llama
             .cancellation_flag()
@@ -79,7 +81,6 @@ fn named_yamaha_manual_query_executes_filtered_rag_without_device_io() {
         let _ = std::fs::remove_dir_all(root);
     })
 }
-
 
 #[test]
 fn plotter_validation_and_renderer_errors_remain_observations_for_repair() {
@@ -504,4 +505,3 @@ fn local_arp_mac_planner_reads_native_observation_without_llm() {
 
         })
 }
-

@@ -203,29 +203,77 @@ impl Drop for ConnectionTestRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{api::{Command, TaskState}, queries::{Query, QueryResponse}};
+    use crate::{
+        api::{Command, TaskState},
+        queries::{Query, QueryResponse},
+    };
     fn record() -> ConnectionRecord {
-        ConnectionRecord { id:uuid::Uuid::new_v4().to_string(),source_id:None,name:"router".into(),host:"192.0.2.1".into(),port:"22".into(),connection_type:Some("SSH".into()),username:"admin".into(),device_type:"cisco_ios".into(),has_password:true,has_enable_password:false }
+        ConnectionRecord {
+            id: uuid::Uuid::new_v4().to_string(),
+            source_id: None,
+            name: "router".into(),
+            host: "192.0.2.1".into(),
+            port: "22".into(),
+            connection_type: Some("SSH".into()),
+            username: "admin".into(),
+            device_type: "cisco_ios".into(),
+            has_password: true,
+            has_enable_password: false,
+        }
     }
     #[test]
     fn metadata_roundtrips_through_owned_store_and_invalid_save_preserves_it() {
-        let engine=crate::api::test_engine();
-        let original=record();
-        let id=engine.submit(Command::SaveConnections { connections:vec![original.clone()] }).unwrap();
-        let deadline=std::time::Instant::now()+std::time::Duration::from_secs(10);
+        let engine = crate::api::test_engine();
+        let original = record();
+        let id = engine
+            .submit(Command::SaveConnections {
+                connections: vec![original.clone()],
+            })
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         loop {
-            let snapshot=engine.query(&id).unwrap();
-            if snapshot.state==TaskState::Completed {break;}
-            assert!(!matches!(snapshot.state,TaskState::Failed|TaskState::Cancelled|TaskState::Unknown),"{snapshot:?}");
-            assert!(std::time::Instant::now()<deadline);
+            let snapshot = engine.query(&id).unwrap();
+            if snapshot.state == TaskState::Completed {
+                break;
+            }
+            assert!(
+                !matches!(
+                    snapshot.state,
+                    TaskState::Failed | TaskState::Cancelled | TaskState::Unknown
+                ),
+                "{snapshot:?}"
+            );
+            assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        let mut invalid=original.clone();invalid.host="localhost;touch".into();
-        assert_eq!(engine.submit(Command::SaveConnections { connections:vec![invalid] }).unwrap_err().code,ErrorCode::InvalidInput);
-        assert_eq!(engine.submit(Command::SaveConnections { connections:vec![original.clone(),original.clone()] }).unwrap_err().code,ErrorCode::InvalidInput);
-        let QueryResponse::Connections {connections}=engine.query_request(Query::LoadConnections).unwrap() else {panic!("wrong result")};
-        assert_eq!(connections,vec![original.clone()]);
-        let mut json=serde_json::to_value(original).unwrap();json["password"]=serde_json::json!("forbidden");
+        let mut invalid = original.clone();
+        invalid.host = "localhost;touch".into();
+        assert_eq!(
+            engine
+                .submit(Command::SaveConnections {
+                    connections: vec![invalid]
+                })
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidInput
+        );
+        assert_eq!(
+            engine
+                .submit(Command::SaveConnections {
+                    connections: vec![original.clone(), original.clone()]
+                })
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidInput
+        );
+        let QueryResponse::Connections { connections } =
+            engine.query_request(Query::LoadConnections).unwrap()
+        else {
+            panic!("wrong result")
+        };
+        assert_eq!(connections, vec![original.clone()]);
+        let mut json = serde_json::to_value(original).unwrap();
+        json["password"] = serde_json::json!("forbidden");
         assert!(serde_json::from_value::<ConnectionRecord>(json).is_err());
     }
     #[test]
@@ -249,7 +297,10 @@ mod tests {
 
         let mut bad_host = req.clone();
         bad_host.connection.host = "192.0.2.1;id".into();
-        assert_eq!(bad_host.validate().unwrap_err().code, ErrorCode::InvalidInput);
+        assert_eq!(
+            bad_host.validate().unwrap_err().code,
+            ErrorCode::InvalidInput
+        );
 
         let mut bad_timeout = req.clone();
         bad_timeout.timeout_seconds = 0;

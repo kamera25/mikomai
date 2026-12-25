@@ -9,9 +9,9 @@ mod documents;
 mod ingest;
 mod query;
 mod rag;
-mod types;
 #[cfg(test)]
 mod tests;
+mod types;
 
 pub use types::*;
 
@@ -20,7 +20,10 @@ use chrono::Utc;
 use mikomai_core::graph_identity::record_key;
 use serde_json::{json, Value};
 use std::path::Path;
-use surrealdb::{engine::local::{Db, RocksDb}, Surreal};
+use surrealdb::{
+    engine::local::{Db, RocksDb},
+    Surreal,
+};
 
 #[cfg(unix)]
 use crate::store_broker::BrokerClient as GraphRemote;
@@ -33,7 +36,9 @@ type GraphBrokerGuard = ();
 
 /// Keeps shutdown exclusion alive until the owning runtime and DB have ended.
 #[derive(Clone)]
-pub struct StoreShutdownLease { _file: std::sync::Arc<std::fs::File> }
+pub struct StoreShutdownLease {
+    _file: std::sync::Arc<std::fs::File>,
+}
 
 #[derive(Clone)]
 pub struct PortableGraph {
@@ -48,11 +53,15 @@ pub struct PortableGraph {
 impl PortableGraph {
     pub fn shutdown_lease(&self) -> Option<StoreShutdownLease> {
         #[cfg(unix)]
-        if let Some(client) = &self.remote { return client.shutdown_lease(); }
+        if let Some(client) = &self.remote {
+            return client.shutdown_lease();
+        }
         self.owner_lease.clone()
     }
     #[cfg(unix)]
-    pub(crate) fn is_remote(&self) -> bool { self.remote.is_some() }
+    pub(crate) fn is_remote(&self) -> bool {
+        self.remote.is_some()
+    }
     /// Open the same `mikomai/network_graph` database used by the retired
     /// desktop runtime. Pass the existing `app_data_dir/surrealdb` path to
     /// reuse its observations; a new directory creates a fresh graph.
@@ -66,12 +75,22 @@ impl PortableGraph {
             let lease = {
                 use fs2::FileExt;
                 use std::os::unix::fs::OpenOptionsExt;
-                let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false)
-                    .mode(0o600).open(path.join("mikomai-owner.lock")).map_err(|e| e.to_string())?;
+                let file = std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .create(true)
+                    .truncate(false)
+                    .mode(0o600)
+                    .open(path.join("mikomai-owner.lock"))
+                    .map_err(|e| e.to_string())?;
                 match file.try_lock_exclusive() {
-                    Ok(()) => Some(StoreShutdownLease { _file: std::sync::Arc::new(file) }),
+                    Ok(()) => Some(StoreShutdownLease {
+                        _file: std::sync::Arc::new(file),
+                    }),
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => None,
-                    Err(error) => return Err(format!("cannot acquire canonical store owner: {error}")),
+                    Err(error) => {
+                        return Err(format!("cannot acquire canonical store owner: {error}"))
+                    }
                 }
             };
             #[cfg(not(unix))]
@@ -79,12 +98,25 @@ impl PortableGraph {
             #[cfg(unix)]
             if lease.is_none() {
                 let socket = crate::store_broker::socket_path(path)?;
-                if crate::store_broker::call::<Value>(&socket, "ping", json!({})).await.is_ok() {
-                    return Ok(Self { db: Surreal::init(), remote: Some(std::sync::Arc::new(
-                        GraphRemote::new(path.canonicalize().map_err(|e| e.to_string())?, socket)
-                    )), broker: None, owner_lease: None, operations_lock: Default::default(), documents_lock: Default::default() });
+                if crate::store_broker::call::<Value>(&socket, "ping", json!({}))
+                    .await
+                    .is_ok()
+                {
+                    return Ok(Self {
+                        db: Surreal::init(),
+                        remote: Some(std::sync::Arc::new(GraphRemote::new(
+                            path.canonicalize().map_err(|e| e.to_string())?,
+                            socket,
+                        ))),
+                        broker: None,
+                        owner_lease: None,
+                        operations_lock: Default::default(),
+                        documents_lock: Default::default(),
+                    });
                 }
-                if attempt >= 120 { return Err("canonical store owner is still shutting down".into()); }
+                if attempt >= 120 {
+                    return Err("canonical store owner is still shutting down".into());
+                }
                 attempt += 1;
                 tokio::time::sleep(std::time::Duration::from_millis(25)).await;
                 continue;
@@ -95,10 +127,21 @@ impl PortableGraph {
                     #[cfg(unix)]
                     if error.to_string().to_ascii_lowercase().contains("lock") && attempt < 120 {
                         let socket = crate::store_broker::socket_path(path)?;
-                        if crate::store_broker::call::<Value>(&socket, "ping", json!({})).await.is_ok() {
-                            return Ok(Self { db: Surreal::init(), remote: Some(std::sync::Arc::new(
-                                GraphRemote::new(path.canonicalize().map_err(|e| e.to_string())?, socket)
-                            )), broker: None, owner_lease: None, operations_lock: Default::default(), documents_lock: Default::default() });
+                        if crate::store_broker::call::<Value>(&socket, "ping", json!({}))
+                            .await
+                            .is_ok()
+                        {
+                            return Ok(Self {
+                                db: Surreal::init(),
+                                remote: Some(std::sync::Arc::new(GraphRemote::new(
+                                    path.canonicalize().map_err(|e| e.to_string())?,
+                                    socket,
+                                ))),
+                                broker: None,
+                                owner_lease: None,
+                                operations_lock: Default::default(),
+                                documents_lock: Default::default(),
+                            });
                         }
                         attempt += 1;
                         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
@@ -113,16 +156,36 @@ impl PortableGraph {
             .await
             .map_err(|e| format!("Failed to select SurrealDB namespace: {e}"))?;
         #[cfg_attr(not(unix), allow(unused_mut))]
-        let mut state = Self { db,remote:None,broker:None,owner_lease,operations_lock:Default::default(),documents_lock:Default::default() };
+        let mut state = Self {
+            db,
+            remote: None,
+            broker: None,
+            owner_lease,
+            operations_lock: Default::default(),
+            documents_lock: Default::default(),
+        };
         state.define_schema().await?;
         // Only the process that owns the RocksDB lock performs crash recovery.
-        if let Some(mut plans)=state.load_app_document("operations").await? {
-            let mut changed=false;
-            for plan in plans.as_object_mut().ok_or("invalid operation store")?.values_mut(){if plan["status"]=="executing" {plan["status"]=json!("unknown");changed=true;}}
-            if changed {state.commit_operation_state(&plans).await?;}
+        if let Some(mut plans) = state.load_app_document("operations").await? {
+            let mut changed = false;
+            for plan in plans
+                .as_object_mut()
+                .ok_or("invalid operation store")?
+                .values_mut()
+            {
+                if plan["status"] == "executing" {
+                    plan["status"] = json!("unknown");
+                    changed = true;
+                }
+            }
+            if changed {
+                state.commit_operation_state(&plans).await?;
+            }
         }
         #[cfg(unix)]
-        { state.broker = Some(crate::store_broker::serve(path,state.clone())?); }
+        {
+            state.broker = Some(crate::store_broker::serve(path, state.clone())?);
+        }
         Ok(state)
     }
 
@@ -146,14 +209,22 @@ DEFINE INDEX IF NOT EXISTS rag_chunk_text ON TABLE rag_chunk FIELDS text FULLTEX
 DEFINE INDEX IF NOT EXISTS rag_chunk_embedding ON TABLE rag_chunk FIELDS embedding HNSW DIMENSION 1024 DIST COSINE;
 "#).await.map_err(|e| format!("Failed to define graph schema: {e}"))?
             .check().map_err(|e| format!("Failed to define graph schema: {e}"))?;
-        self.db.query(ROUTER_SCHEMA_SQL).await
+        self.db
+            .query(ROUTER_SCHEMA_SQL)
+            .await
             .map_err(|e| format!("Failed to define router schema: {e}"))?
-            .check().map_err(|e| format!("Failed to define router schema: {e}"))?;
+            .check()
+            .map_err(|e| format!("Failed to define router schema: {e}"))?;
         Ok(())
     }
 
-    pub(super) async fn upsert(&self, table: &str, key: &str, mut record: Value) -> Result<(), String> {
-        record["schema_version"]=serde_json::json!(1);
+    pub(super) async fn upsert(
+        &self,
+        table: &str,
+        key: &str,
+        mut record: Value,
+    ) -> Result<(), String> {
+        record["schema_version"] = serde_json::json!(1);
         let sql = format!("UPSERT type::record('{table}', $id) CONTENT $record;");
         self.db
             .query(sql)
@@ -161,7 +232,8 @@ DEFINE INDEX IF NOT EXISTS rag_chunk_embedding ON TABLE rag_chunk FIELDS embeddi
             .bind(("record", record))
             .await
             .map_err(|e| format!("Failed to write {table}: {e}"))?
-            .check().map_err(|e| format!("Failed to write {table}: {e}"))?;
+            .check()
+            .map_err(|e| format!("Failed to write {table}: {e}"))?;
         Ok(())
     }
 

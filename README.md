@@ -171,14 +171,27 @@ npm run cli -- rag-ingest nw-docs
 ## 検証とテスト
 
 ```bash
-# Rust ワークスペース全体の型チェック
-cargo check --workspace
+# Rust フォーマット・Lint・テスト（並列）
+cargo fmt --all --check
+cargo clippy --workspace --all-targets
+cargo test --workspace
 
-# Rust 単体・結合テスト
-cargo test -p mikomai-core -p mikomai-app -p mikomai-adapters -p mikomai-bindings -p mikomai-cli
+# macOS SwiftUI デスクトップアプリの統合テスト
+./mikomai-desktop-mac/test-all.sh core
 
-# Swift デスクトップアプリのテスト
-./mikomai-desktop-mac/test-core.sh
+# Windows WinUI Core 単体テスト
+dotnet test mikomai-desktop-win/Mikomai.Desktop.Core.Tests -c Release
+
+# クロス言語契約テスト（CLI / C#、macOS では Swift も実行）
+sh scripts/test-contracts.sh
+
+# Python Worker / 評価スクリプト単体テスト
+python3 -m unittest discover -s workers/device-worker/tests -p 'test_*.py' -v
+python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
+
+# RAG / LLM 評価（mikomai-cli 連携）
+python3 scripts/rag_eval.py --cases eval/rag_cases.json --limit 5 --ingest nw-docs
+python3 scripts/llm_eval.py --cases eval/llm_cases.json
 
 # CLI 動作検証（デバッグ JSONL 出力）
 npm run --silent cli -- chat "F220のVLAN設定方法を教えて" --debug-jsonl

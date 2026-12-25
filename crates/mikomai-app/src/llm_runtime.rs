@@ -313,8 +313,7 @@ mod tests {
         test_engine.with_scope(|| {
             use std::ffi::CString;
             let backend = CString::new("apple").unwrap();
-            let selected =
-                super::select(backend.to_str().unwrap()).unwrap();
+            let selected = super::select(backend.to_str().unwrap()).unwrap();
             assert!(selected.contains("AFM 3 Core"));
             struct Restore;
             impl Drop for Restore {
@@ -323,15 +322,16 @@ mod tests {
                 }
             }
             let _restore = Restore;
-            assert_eq!(
-                super::status().unwrap(),
-                super::APPLE_MODEL_ID
-            );
+            assert_eq!(super::status().unwrap(), super::APPLE_MODEL_ID);
             let question = "VLANとは何か、ひとことで日本語で説明してください。";
             let history = "ユーザー:以前の会話です。\n".repeat(1000);
-            let request = crate::tests::assistant_request(question, &history, "/nonexistent/mikomai-afm-docs", "/nonexistent/mikomai-afm-index");
-            let answer = crate::chat::assistant_chat(&request, None)
-            .unwrap();
+            let request = crate::tests::assistant_request(
+                question,
+                &history,
+                "/nonexistent/mikomai-afm-docs",
+                "/nonexistent/mikomai-afm-index",
+            );
+            let answer = crate::chat::assistant_chat(&request, None).unwrap();
             assert!(!answer.trim().is_empty());
             assert!(
                 !answer.contains("出典"),
@@ -522,9 +522,7 @@ impl mikomai_core::nev::DecisionPort for RuntimeDecisionPort {
 
 /// Evaluate natural-language FastRouter ping/traceroute shortcut via Nev.
 /// Returns `Ok(None)` when pre-filtered, uncertain, unsupported, or ungrounded.
-pub fn nev_fast_route(
-    message: &str,
-) -> Option<mikomai_core::dispatch::LegacyShortcut> {
+pub fn nev_fast_route(message: &str) -> Option<mikomai_core::dispatch::LegacyShortcut> {
     if !mikomai_core::nev::should_evaluate_probe_intent(message) {
         return None;
     }

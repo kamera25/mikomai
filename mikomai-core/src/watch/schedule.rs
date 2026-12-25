@@ -278,8 +278,7 @@ pub fn resolve_schedule_with_nev(
                 },
                 "required": ["every_seconds"]
             });
-            let grammar =
-                r#"root ::= "{\"every_seconds\":" [0-9]+ "}" "#;
+            let grammar = r#"root ::= "{\"every_seconds\":" [0-9]+ "}" "#;
             let prompt = format!(
                 "Convert the schedule interval into positive integer seconds.\nInput: {trimmed}\nReturn JSON only."
             );
@@ -305,8 +304,7 @@ pub fn resolve_schedule_with_nev(
                 },
                 "required": ["hour", "minute"]
             });
-            let grammar =
-                r#"root ::= "{\"hour\":" [0-9]+ ",\"minute\":" [0-9]+ "}" "#;
+            let grammar = r#"root ::= "{\"hour\":" [0-9]+ ",\"minute\":" [0-9]+ "}" "#;
             let prompt = format!(
                 "Extract the 24-hour daily run time (hour 0-23, minute 0-59).\nInput: {trimmed}\nReturn JSON only."
             );
@@ -360,7 +358,11 @@ pub fn resolve_schedule_with_nev(
                 .as_array()
                 .ok_or_else(|| SCHEDULE_PARSE_ERROR.to_owned())?
                 .iter()
-                .filter_map(|v| v.as_u64().and_then(|d| u8::try_from(d).ok()).filter(|d| *d <= 6))
+                .filter_map(|v| {
+                    v.as_u64()
+                        .and_then(|d| u8::try_from(d).ok())
+                        .filter(|d| *d <= 6)
+                })
                 .collect();
             weekdays.sort_unstable();
             weekdays.dedup();

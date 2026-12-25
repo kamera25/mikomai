@@ -36,9 +36,8 @@ mod tests {
             (Src::Internal, false, "internal"),
         ];
         for (src_code, retryable, msg) in cases {
-            let mapped = AppError::from(mikomai_app::error::AppError::new(
-                src_code, retryable, msg,
-            ));
+            let mapped =
+                AppError::from(mikomai_app::error::AppError::new(src_code, retryable, msg));
             let AppError::Failure {
                 code,
                 retryable: mapped_retryable,
@@ -67,7 +66,12 @@ mod tests {
         let mut fields = HashMap::new();
         fields.insert("null".into(), Src::Null);
         fields.insert("bool".into(), Src::Boolean { value: true });
-        fields.insert("text".into(), Src::Text { value: "日本語".into() });
+        fields.insert(
+            "text".into(),
+            Src::Text {
+                value: "日本語".into(),
+            },
+        );
         fields.insert("int".into(), Src::Integer { value: -42 });
         fields.insert("uint".into(), Src::Unsigned { value: u64::MAX });
         fields.insert("float".into(), Src::Float { value: 3.5 });
@@ -149,7 +153,10 @@ mod tests {
         assert_eq!(converted.message, "check r1");
         assert!(converted.agent);
         assert_eq!(converted.history.len(), 2);
-        assert_eq!(converted.history[0].role, mikomai_app::chat_input::ChatRole::User);
+        assert_eq!(
+            converted.history[0].role,
+            mikomai_app::chat_input::ChatRole::User
+        );
         assert_eq!(
             converted.history[1].role,
             mikomai_app::chat_input::ChatRole::Assistant

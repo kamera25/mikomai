@@ -5,8 +5,8 @@ mod proposal;
 #[cfg(test)]
 mod tests;
 
-pub use execution::{WatchRunOutcome, WatchRunResult};
 pub(crate) use execution::{register_task_from_history, rerun_agent_task_deterministic, run};
+pub use execution::{WatchRunOutcome, WatchRunResult};
 pub use mikomai_core::watch as domain;
 pub(crate) use mutations::load_definitions;
 pub use mutations::{WatchChangeRecord, WatchMutation};

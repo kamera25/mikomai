@@ -122,6 +122,8 @@ pub struct SearchHit {
     pub title: String,
     pub content: String,
     pub score: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 #[derive(Debug, Clone)]
 pub enum ReportEvent {

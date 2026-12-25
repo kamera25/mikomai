@@ -20,7 +20,9 @@ pub fn rag_brand_for_device_type(kind: &str) -> Option<&'static str> {
         "yamaha" | "yamaha_rtx" => Some("yamaha"),
         "cisco" | "cisco_ios" | "cisco_xe" | "cisco_xr" | "cisco_nxos" => Some("cisco_ios"),
         "juniper" | "junos" | "juniper_junos" => Some("juniper_junos"),
-        "furukawa" | "fitelnet" | "furukawa_fitelnet" | "f220" | "fx201" | "fx310" => Some("furukawa_fitelnet"),
+        "furukawa" | "fitelnet" | "furukawa_fitelnet" | "f220" | "fx201" | "fx310" => {
+            Some("furukawa_fitelnet")
+        }
         "arista" | "arista_eos" => Some("arista_eos"),
         "fortinet" | "fortigate" | "fortios" => Some("fortinet"),
         "a10" | "a10_ax" | "a10_vthreads" => Some("a10"),
@@ -36,26 +38,60 @@ pub fn registered_manual_query(
     inventory: &[RegisteredDevice],
 ) -> Option<(String, serde_json::Value)> {
     let lower = goal.to_lowercase();
-    if !["方法", "手順", "使い方", "設定例", "説明して", "仕組み", "とは", "how to"]
-        .iter().any(|marker| lower.contains(marker))
-        || ["設定して", "変更して", "投入して", "削除して", "確認して", "取得して", "実行して"].iter().any(|marker| lower.contains(marker))
+    if ![
+        "方法",
+        "手順",
+        "使い方",
+        "設定例",
+        "説明して",
+        "仕組み",
+        "とは",
+        "how to",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+        || [
+            "設定して",
+            "変更して",
+            "投入して",
+            "削除して",
+            "確認して",
+            "取得して",
+            "実行して",
+        ]
+        .iter()
+        .any(|marker| lower.contains(marker))
         || !crate::reference_context::needs_selected_references(goal)
     {
         return None;
     }
-    let matches = inventory.iter().filter(|device| {
-        !device.hostname.is_empty() && lower.contains(&device.hostname.to_lowercase())
-            || device.ip.as_deref().is_some_and(|ip| !ip.is_empty() && lower.contains(ip))
-    }).collect::<Vec<_>>();
-    if matches.len() != 1 { return None; }
+    let matches = inventory
+        .iter()
+        .filter(|device| {
+            !device.hostname.is_empty() && lower.contains(&device.hostname.to_lowercase())
+                || device
+                    .ip
+                    .as_deref()
+                    .is_some_and(|ip| !ip.is_empty() && lower.contains(ip))
+        })
+        .collect::<Vec<_>>();
+    if matches.len() != 1 {
+        return None;
+    }
     let device = matches[0];
-    let kind = device.device_type.as_deref().unwrap_or_default().to_lowercase();
+    let kind = device
+        .device_type
+        .as_deref()
+        .unwrap_or_default()
+        .to_lowercase();
     let brand = rag_brand_for_device_type(&kind);
     let mut args = serde_json::json!({"query":goal, "expand_documents":true});
     if let Some(brand) = brand {
         // Device aliases carry no meaning in a manual embedding search.
         let mut query = regex::Regex::new(&format!("(?i){}", regex::escape(&device.hostname)))
-            .ok()?.replace_all(goal, kind.as_str()).into_owned();
+            .ok()?
+            .replace_all(goal, kind.as_str())
+            .into_owned();
         if let Some(ip) = device.ip.as_deref().filter(|ip| !ip.is_empty()) {
             query = query.replace(ip, &kind);
         }
@@ -172,41 +208,100 @@ pub fn registered_arp_decision(
 /// Compare operations, not just tool names. Local probes may use a saved
 /// display name, its address, or either historical TCP tool ID.
 pub(crate) fn observed_request<'a>(
-    task: &'a TaskSnapshot, tool: &str, target: Option<&str>, args: &serde_json::Value,
+    task: &'a TaskSnapshot,
+    tool: &str,
+    target: Option<&str>,
+    args: &serde_json::Value,
     inventory: &[RegisteredDevice],
 ) -> Option<&'a crate::Evidence> {
-    fn key(tool: &str, target: Option<&str>, args: &serde_json::Value, inventory: &[RegisteredDevice]) -> serde_json::Value {
-        let tool = if tool == "self_network_test_net_connection" { "self_network_test_connection" } else { tool };
-        let local = matches!(tool, "self_network_ping" | "self_network_traceroute" | "self_network_test_connection" | "self_network_route");
+    fn key(
+        tool: &str,
+        target: Option<&str>,
+        args: &serde_json::Value,
+        inventory: &[RegisteredDevice],
+    ) -> serde_json::Value {
+        let tool = if tool == "self_network_test_net_connection" {
+            "self_network_test_connection"
+        } else {
+            tool
+        };
+        let local = matches!(
+            tool,
+            "self_network_ping"
+                | "self_network_traceroute"
+                | "self_network_test_connection"
+                | "self_network_route"
+        );
         let mut args = args.clone();
         let mut canonical_target = target.map(str::to_owned);
         if tool == "get_state" && args["resource"] == "interfaces" {
-            let resolve = |name:&str| {
-                let matches = inventory.iter().filter(|d|d.hostname.eq_ignore_ascii_case(name) || d.id.as_deref() == Some(name) || d.ip.as_deref() == Some(name)).collect::<Vec<_>>();
-                if matches.len() == 1 {matches[0].hostname.clone()} else {name.to_owned()}
+            let resolve = |name: &str| {
+                let matches = inventory
+                    .iter()
+                    .filter(|d| {
+                        d.hostname.eq_ignore_ascii_case(name)
+                            || d.id.as_deref() == Some(name)
+                            || d.ip.as_deref() == Some(name)
+                    })
+                    .collect::<Vec<_>>();
+                if matches.len() == 1 {
+                    matches[0].hostname.clone()
+                } else {
+                    name.to_owned()
+                }
             };
-            canonical_target = target.or_else(||args["device"].as_str()).map(resolve);
-            let redundant_device = args["device"].as_str().is_some_and(|device|Some(resolve(device)) == canonical_target);
+            canonical_target = target.or_else(|| args["device"].as_str()).map(resolve);
+            let redundant_device = args["device"]
+                .as_str()
+                .is_some_and(|device| Some(resolve(device)) == canonical_target);
             if let Some(object) = args.as_object_mut() {
-                if redundant_device {object.remove("device");}
-                object.retain(|key,_|["device","resource","interface","refresh"].contains(&key.as_str()));
-                object.entry("refresh").or_insert(serde_json::Value::Bool(false));
-                if let Some(interface) = object.get("interface").and_then(serde_json::Value::as_str).map(str::to_ascii_lowercase) {
-                    object.insert("interface".into(),interface.into());
+                if redundant_device {
+                    object.remove("device");
+                }
+                object.retain(|key, _| {
+                    ["device", "resource", "interface", "refresh"].contains(&key.as_str())
+                });
+                object
+                    .entry("refresh")
+                    .or_insert(serde_json::Value::Bool(false));
+                if let Some(interface) = object
+                    .get("interface")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_ascii_lowercase)
+                {
+                    object.insert("interface".into(), interface.into());
                 }
             }
         }
         if local {
             if let Some(host) = args["host"].as_str() {
-                let matches = inventory.iter().filter(|device| device.hostname.eq_ignore_ascii_case(host) || device.id.as_deref() == Some(host)).collect::<Vec<_>>();
-                let host = if matches.len() == 1 { matches[0].ip.as_deref().unwrap_or(host) } else { host };
-                let host = host.trim().parse::<std::net::IpAddr>().map(|ip| ip.to_string()).unwrap_or_else(|_| host.trim().to_ascii_lowercase());
+                let matches = inventory
+                    .iter()
+                    .filter(|device| {
+                        device.hostname.eq_ignore_ascii_case(host)
+                            || device.id.as_deref() == Some(host)
+                    })
+                    .collect::<Vec<_>>();
+                let host = if matches.len() == 1 {
+                    matches[0].ip.as_deref().unwrap_or(host)
+                } else {
+                    host
+                };
+                let host = host
+                    .trim()
+                    .parse::<std::net::IpAddr>()
+                    .map(|ip| ip.to_string())
+                    .unwrap_or_else(|_| host.trim().to_ascii_lowercase());
                 args["host"] = host.into();
             }
             if tool == "self_network_test_connection" {
                 if let Some(object) = args.as_object_mut() {
                     object.retain(|key, _| ["host", "port", "protocol"].contains(&key.as_str()));
-                    let protocol = object.get("protocol").and_then(serde_json::Value::as_str).unwrap_or("tcp").to_ascii_lowercase();
+                    let protocol = object
+                        .get("protocol")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("tcp")
+                        .to_ascii_lowercase();
                     object.insert("protocol".into(), protocol.into());
                 }
             }
@@ -217,8 +312,18 @@ pub(crate) fn observed_request<'a>(
     task.evidence.iter().rev().find(|item| {
         item.provenance.origin == crate::domain::evidence::ProvenanceOrigin::Tool
             && item.source.tool.as_deref().is_some_and(|executed_tool| {
-                item.source.request.as_deref().and_then(|request| serde_json::from_str::<serde_json::Value>(request).ok())
-                    .is_some_and(|executed_args| key(executed_tool, item.source.target.as_deref(), &executed_args, inventory) == proposed)
+                item.source
+                    .request
+                    .as_deref()
+                    .and_then(|request| serde_json::from_str::<serde_json::Value>(request).ok())
+                    .is_some_and(|executed_args| {
+                        key(
+                            executed_tool,
+                            item.source.target.as_deref(),
+                            &executed_args,
+                            inventory,
+                        ) == proposed
+                    })
             })
     })
 }
@@ -232,24 +337,61 @@ pub(super) fn single_ping_request(goal: &str) -> Option<crate::dispatch::LegacyS
     let pattern = regex::Regex::new(
         r"(?ix)^(?:[a-z0-9][a-z0-9_.:-]*\s*(?:に|へ|を)\s*(?:ping|ピング)\s*(?:して|してください|を実行して|を実行してください)|(?:ping|ピング)\s+[a-z0-9][a-z0-9_.:-]*\s*(?:して|してください|を実行して|を実行してください))\s*[。！!]?\s*$"
     ).ok()?;
-    pattern.is_match(goal.trim()).then(|| crate::dispatch::legacy_shortcut(goal)).flatten()
+    pattern
+        .is_match(goal.trim())
+        .then(|| crate::dispatch::legacy_shortcut(goal))
+        .flatten()
 }
 
 /// Identify a single-target statistics request independently of command routing.
 /// Natural-language goals may enter through the planner rather than FastRouter.
 pub(crate) fn ping_statistics_target(goal: &str) -> Option<String> {
     let normalized = goal.to_lowercase();
-    if !["ping", "ピング", "疎通"].iter().any(|term| normalized.contains(term))
-        || !["成功率", "応答率", "損失率", "パケットロス", "統計", "送信数", "受信数"].iter().any(|term| normalized.contains(term))
-        || ["traceroute", "trace", "トレース", "tcp", "udp", "ポート", "設定", "nw図", "経路"].iter().any(|term| normalized.contains(term)) {
+    if !["ping", "ピング", "疎通"]
+        .iter()
+        .any(|term| normalized.contains(term))
+        || ![
+            "成功率",
+            "応答率",
+            "損失率",
+            "パケットロス",
+            "統計",
+            "送信数",
+            "受信数",
+        ]
+        .iter()
+        .any(|term| normalized.contains(term))
+        || [
+            "traceroute",
+            "trace",
+            "トレース",
+            "tcp",
+            "udp",
+            "ポート",
+            "設定",
+            "nw図",
+            "経路",
+        ]
+        .iter()
+        .any(|term| normalized.contains(term))
+    {
         return None;
     }
     let tokens = regex::Regex::new(r"[a-z0-9][a-z0-9_.:%-]*").ok()?;
-    let hosts = tokens.find_iter(&normalized)
+    let hosts = tokens
+        .find_iter(&normalized)
         .map(|item| item.as_str().trim_end_matches('.'))
-        .filter(|token| token.parse::<std::net::IpAddr>().is_ok() || token.contains('.') && token.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-')))
+        .filter(|token| {
+            token.parse::<std::net::IpAddr>().is_ok()
+                || token.contains('.')
+                    && token
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
+        })
         .collect::<std::collections::HashSet<_>>();
-    if hosts.len() != 1 { return None; }
+    if hosts.len() != 1 {
+        return None;
+    }
     hosts.into_iter().next().map(str::to_owned)
 }
 
@@ -260,6 +402,11 @@ pub(super) fn ping_statistics_answer(goal: &str, output: &str) -> Option<String>
     let sent: u64 = values[1].parse().ok()?;
     let received: u64 = values[2].parse().ok()?;
     let loss: f64 = values[3].parse().ok()?;
-    if sent == 0 || received > sent || !(0.0..=100.0).contains(&loss) { return None; }
-    Some(format!("パケット損失率は{}%です（{}回送信、{}回応答）。", &values[3], sent, received))
+    if sent == 0 || received > sent || !(0.0..=100.0).contains(&loss) {
+        return None;
+    }
+    Some(format!(
+        "パケット損失率は{}%です（{}回送信、{}回応答）。",
+        &values[3], sent, received
+    ))
 }

@@ -142,12 +142,14 @@ impl ChatRequest {
         }
         self.devices
             .iter()
-            .map(|device| mikomai_adapters::portable_device::RegisteredDevice {
-                id: non_empty(&device.id),
-                hostname: device.hostname.clone(),
-                ip: non_empty(&device.ip),
-                device_type: non_empty(&device.device_type),
-            })
+            .map(
+                |device| mikomai_adapters::portable_device::RegisteredDevice {
+                    id: non_empty(&device.id),
+                    hostname: device.hostname.clone(),
+                    ip: non_empty(&device.ip),
+                    device_type: non_empty(&device.device_type),
+                },
+            )
             .collect()
     }
 }

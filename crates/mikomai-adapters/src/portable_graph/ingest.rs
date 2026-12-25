@@ -17,15 +17,25 @@ impl PortableGraph {
     /// canonical output, and a device record compatible with the old graph.
     pub async fn ingest(&self, input: GraphIngestInput) -> Result<(), String> {
         #[cfg(unix)]
-        if let Some(socket)=&self.remote {return socket.call("ingest",json!({"input":input})).await;}
+        if let Some(socket) = &self.remote {
+            return socket.call("ingest", json!({"input":input})).await;
+        }
 
         if input.device_name.trim().is_empty() || input.source_id.trim().is_empty() {
             return Err("Graph ingestion requires a device name and source ID".into());
         }
-        if let Some(value) = &input.normalized { router_schema::validate_normalized(value)?; }
+        if let Some(value) = &input.normalized {
+            router_schema::validate_normalized(value)?;
+        }
         // A retry/canonicalization update for the same source and collection
         // time replaces its raw observation instead of creating an ambiguous tie.
-        let observation_id = stable_rag_id(&format!("{}:{}:{}:{}", input.device_name, input.kind.as_str(), input.source_id, input.collected_at.to_rfc3339()));
+        let observation_id = stable_rag_id(&format!(
+            "{}:{}:{}:{}",
+            input.device_name,
+            input.kind.as_str(),
+            input.source_id,
+            input.collected_at.to_rfc3339()
+        ));
         self.upsert("observation", &observation_id, json!({
             "id":observation_id, "source_id":input.source_id, "device_name":input.device_name,
             "kind":input.kind.as_str(), "collected_at":input.collected_at.to_rfc3339(), "raw":input.raw,
@@ -62,11 +72,12 @@ impl PortableGraph {
     ) -> Result<Option<mikomai_core::network::state::StateSnapshot>, String> {
         #[cfg(unix)]
         if let Some(socket) = &self.remote {
-            return socket.call(
-                "state_snapshot",
-                json!({"id":id,"device":device,"resource":resource,"scope":scope}),
-            )
-            .await;
+            return socket
+                .call(
+                    "state_snapshot",
+                    json!({"id":id,"device":device,"resource":resource,"scope":scope}),
+                )
+                .await;
         }
         crate::state::resource_shape(resource)?;
         if resource != "interfaces" && scope != "all" {
@@ -130,58 +141,126 @@ impl PortableGraph {
 
     /// Only the latest observation of this device/resource is authoritative.
     /// Never resurrect an older canonical table after a newer failed refresh.
-    pub async fn fresh_arp_observation(&self, device: &str) -> Result<Option<mikomai_core::network::arp_state::ArpObservation>, String> {
+    pub async fn fresh_arp_observation(
+        &self,
+        device: &str,
+    ) -> Result<Option<mikomai_core::network::arp_state::ArpObservation>, String> {
         #[cfg(unix)]
-        if let Some(socket)=&self.remote {return socket.call("fresh_arp_observation",json!({"device":device})).await;}
+        if let Some(socket) = &self.remote {
+            return socket
+                .call("fresh_arp_observation", json!({"device":device}))
+                .await;
+        }
 
         let mut response = self.db.query("SELECT raw, canonical, collected_at FROM observation WHERE device_name = $device AND kind = 'arp' ORDER BY collected_at DESC LIMIT 10;")
             .bind(("device", device.to_owned())).await.map_err(|e| e.to_string())?;
         let records: Vec<Value> = response.take(0).map_err(|e| e.to_string())?;
-        let Some(row) = records.first() else { return Ok(None); };
-        let Some(timestamp) = row["collected_at"].as_str() else { return Ok(None); };
-        let row = records.iter().find(|candidate| candidate["collected_at"].as_str() == Some(timestamp) && !candidate["canonical"].is_null()).unwrap_or(row);
-        let collected_at = DateTime::parse_from_rfc3339(timestamp).map_err(|e| e.to_string())?.with_timezone(&Utc);
+        let Some(row) = records.first() else {
+            return Ok(None);
+        };
+        let Some(timestamp) = row["collected_at"].as_str() else {
+            return Ok(None);
+        };
+        let row = records
+            .iter()
+            .find(|candidate| {
+                candidate["collected_at"].as_str() == Some(timestamp)
+                    && !candidate["canonical"].is_null()
+            })
+            .unwrap_or(row);
+        let collected_at = DateTime::parse_from_rfc3339(timestamp)
+            .map_err(|e| e.to_string())?
+            .with_timezone(&Utc);
         let age = Utc::now() - collected_at;
-        if age < Duration::zero() || age > Duration::minutes(GRAPH_TTL_MINUTES) { return Ok(None); }
+        if age < Duration::zero() || age > Duration::minutes(GRAPH_TTL_MINUTES) {
+            return Ok(None);
+        }
         Ok(Some(mikomai_core::network::arp_state::ArpObservation {
             raw: row["raw"].as_str().unwrap_or_default().to_owned(),
-            canonical: row.get("canonical").filter(|value| !value.is_null()).cloned(),
+            canonical: row
+                .get("canonical")
+                .filter(|value| !value.is_null())
+                .cloned(),
             collected_at,
         }))
     }
 
     /// Latest observation for this explicit scope. Raw-only failed
     /// canonicalization must never resurrect an older successful state.
-    pub async fn latest_interface_observation(&self, device: &str, scope: &str) -> Result<Option<mikomai_core::network::interface_state::InterfaceObservation>,String> {
+    pub async fn latest_interface_observation(
+        &self,
+        device: &str,
+        scope: &str,
+    ) -> Result<Option<mikomai_core::network::interface_state::InterfaceObservation>, String> {
         #[cfg(unix)]
-        if let Some(socket)=&self.remote {return socket.call("latest_interface_observation",json!({"device":device,"scope":scope})).await;}
+        if let Some(socket) = &self.remote {
+            return socket
+                .call(
+                    "latest_interface_observation",
+                    json!({"device":device,"scope":scope}),
+                )
+                .await;
+        }
 
         let response = self.db.query("SELECT raw, canonical, collected_at FROM observation WHERE device_name = $device AND kind = 'interfaces' AND source_id = $source ORDER BY collected_at DESC LIMIT 1;")
             .bind(("device",device.to_owned())).bind(("source",format!("get_state.interfaces:{scope}"))).await.map_err(|e|e.to_string())?;
-        let mut response = response.check().map_err(|e|e.to_string())?;
-        let records:Vec<Value> = response.take(0).map_err(|e|e.to_string())?;
-        let Some(row)=records.first() else {return Ok(None);};
-        let collected_at=DateTime::parse_from_rfc3339(row["collected_at"].as_str().ok_or("観測時刻がありません")?).map_err(|e|e.to_string())?.with_timezone(&Utc);
-        Ok(Some(mikomai_core::network::interface_state::InterfaceObservation {raw:row["raw"].as_str().unwrap_or_default().into(),
-            canonical:row.get("canonical").filter(|v|!v.is_null()).cloned(),collected_at}))
+        let mut response = response.check().map_err(|e| e.to_string())?;
+        let records: Vec<Value> = response.take(0).map_err(|e| e.to_string())?;
+        let Some(row) = records.first() else {
+            return Ok(None);
+        };
+        let collected_at = DateTime::parse_from_rfc3339(
+            row["collected_at"].as_str().ok_or("観測時刻がありません")?,
+        )
+        .map_err(|e| e.to_string())?
+        .with_timezone(&Utc);
+        Ok(Some(
+            mikomai_core::network::interface_state::InterfaceObservation {
+                raw: row["raw"].as_str().unwrap_or_default().into(),
+                canonical: row.get("canonical").filter(|v| !v.is_null()).cloned(),
+                collected_at,
+            },
+        ))
     }
 
     /// Latest resource observation, including raw-only or failed refreshes.
-    pub async fn latest_router_observation(&self, device: &str, table: &str) -> Result<Option<crate::router_state::RouterObservation>, String> {
+    pub async fn latest_router_observation(
+        &self,
+        device: &str,
+        table: &str,
+    ) -> Result<Option<crate::router_state::RouterObservation>, String> {
         #[cfg(unix)]
-        if let Some(socket)=&self.remote {return socket.call("latest_router_observation",json!({"device":device,"table":table})).await;}
+        if let Some(socket) = &self.remote {
+            return socket
+                .call(
+                    "latest_router_observation",
+                    json!({"device":device,"table":table}),
+                )
+                .await;
+        }
 
         router_schema::resource_schema(table)?;
         let response = self.db.query("SELECT raw, canonical, collected_at, source_id FROM observation WHERE device_name = $device AND kind = $kind ORDER BY collected_at DESC LIMIT 1;")
             .bind(("device", device.to_owned())).bind(("kind", table.to_owned())).await.map_err(|e| e.to_string())?;
         let mut response = response.check().map_err(|e| e.to_string())?;
         let records: Vec<Value> = response.take(0).map_err(|e| e.to_string())?;
-        let Some(row) = records.first() else { return Ok(None); };
+        let Some(row) = records.first() else {
+            return Ok(None);
+        };
         Ok(Some(crate::router_state::RouterObservation {
             raw: row["raw"].as_str().unwrap_or_default().into(),
             canonical: row.get("canonical").filter(|v| !v.is_null()).cloned(),
-            collected_at: DateTime::parse_from_rfc3339(row["collected_at"].as_str().ok_or("Missing observation timestamp")?).map_err(|e|e.to_string())?.with_timezone(&Utc),
-            source_id: row["source_id"].as_str().ok_or("Missing observation source")?.into(),
+            collected_at: DateTime::parse_from_rfc3339(
+                row["collected_at"]
+                    .as_str()
+                    .ok_or("Missing observation timestamp")?,
+            )
+            .map_err(|e| e.to_string())?
+            .with_timezone(&Utc),
+            source_id: row["source_id"]
+                .as_str()
+                .ok_or("Missing observation source")?
+                .into(),
         }))
     }
 
@@ -267,17 +346,25 @@ impl PortableGraph {
                 let edge = json!({"schema_version":1,"key":edge_key,"kind":kind,"from":device_key,"to":id,
                     "observation_id":observation_id,"updated_at":observed_at.to_rfc3339()});
                 // Delayed observations cannot replace newer feature state.
-                self.db.query("BEGIN TRANSACTION;
+                self.db
+                    .query(
+                        "BEGIN TRANSACTION;
                     LET $previous = (SELECT VALUE observed_at FROM type::record($table, $id))[0];
                     IF $previous = NONE OR $previous <= $record.observed_at {
                         UPSERT type::record($table, $id) CONTENT $record;
                         UPSERT type::record('graph_edge', $edge_id) CONTENT $edge;
                     };
-                    COMMIT TRANSACTION;")
-                    .bind(("table",resource.table.clone())).bind(("id",id))
-                    .bind(("record",record)).bind(("edge_id",record_key(&edge_key))).bind(("edge",edge))
-                    .await.map_err(|e| format!("Failed to store {}: {e}", resource.table))?
-                    .check().map_err(|e| format!("Failed to store {}: {e}", resource.table))?;
+                    COMMIT TRANSACTION;",
+                    )
+                    .bind(("table", resource.table.clone()))
+                    .bind(("id", id))
+                    .bind(("record", record))
+                    .bind(("edge_id", record_key(&edge_key)))
+                    .bind(("edge", edge))
+                    .await
+                    .map_err(|e| format!("Failed to store {}: {e}", resource.table))?
+                    .check()
+                    .map_err(|e| format!("Failed to store {}: {e}", resource.table))?;
             }
         }
         Ok(())
@@ -287,9 +374,20 @@ impl PortableGraph {
     /// observed_at; persisted facts do not imply current live device state.
     pub async fn router_facts(&self, table: &str, device: &str) -> Result<Vec<Value>, String> {
         #[cfg(unix)]
-        if let Some(socket)=&self.remote {return socket.call("router_facts",json!({"table":table,"device":device})).await;}
+        if let Some(socket) = &self.remote {
+            return socket
+                .call("router_facts", json!({"table":table,"device":device}))
+                .await;
+        }
 
         let resource = router_schema::resource_schema(table)?;
-        self.select(&format!("SELECT * FROM {} WHERE device_name = $value ORDER BY key;", resource.table), device).await
+        self.select(
+            &format!(
+                "SELECT * FROM {} WHERE device_name = $value ORDER BY key;",
+                resource.table
+            ),
+            device,
+        )
+        .await
     }
 }

@@ -1,4 +1,6 @@
-use super::context::{build_sampler, create_standard_context, emit_token, reusable_prefix, CachedContext};
+use super::context::{
+    build_sampler, create_standard_context, emit_token, reusable_prefix, CachedContext,
+};
 use super::mtp::{infer_with_mtp, MtpAttemptError, MtpInferConfig};
 use super::policy::{flash_attn_policy, FlashAttnPolicy};
 use super::ports::format_vision_chat;
@@ -137,7 +139,11 @@ pub(super) fn infer_loaded<'a, F: FnMut(&str, bool)>(
     options: InferOptions<'_>,
     mut on_token: F,
 ) -> Result<String, String> {
-    let InferOptions { prompt, vision, grammar } = options;
+    let InferOptions {
+        prompt,
+        vision,
+        grammar,
+    } = options;
     let started = std::time::Instant::now();
     let (temperature, repetition_penalty, n_ctx, max_new) = {
         let config = state

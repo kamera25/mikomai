@@ -1,6 +1,4 @@
-use super::types::{
-    DeterministicEvaluation, ExecutionIr, RunOutcome, StepRunRecord, SuccessRule,
-};
+use super::types::{DeterministicEvaluation, ExecutionIr, RunOutcome, StepRunRecord, SuccessRule};
 use crate::nev::{ChoiceOption, ChoiceQuestion};
 use chrono::{DateTime, Utc};
 
@@ -8,7 +6,10 @@ use chrono::{DateTime, Utc};
 /// If any step errored or a rule fails, returns `Failed`.
 /// If `semantic_criterion` is present and deterministic rules did not fail,
 /// returns `NeedsNev` so the runtime can call `DecisionPort`.
-pub fn evaluate_deterministic(ir: &ExecutionIr, steps: &[StepRunRecord]) -> DeterministicEvaluation {
+pub fn evaluate_deterministic(
+    ir: &ExecutionIr,
+    steps: &[StepRunRecord],
+) -> DeterministicEvaluation {
     if let Some(failed) = steps.iter().find(|s| s.error.is_some()) {
         return DeterministicEvaluation::Decided {
             outcome: RunOutcome::Failed,
@@ -165,10 +166,7 @@ pub fn nev_task_threshold() -> f32 {
 }
 
 /// Builds a bounded 3-option Nev question for fallback task outcome classification.
-pub fn task_judgment_question(
-    criterion: &str,
-    steps: &[StepRunRecord],
-) -> ChoiceQuestion {
+pub fn task_judgment_question(criterion: &str, steps: &[StepRunRecord]) -> ChoiceQuestion {
     let mut context = String::new();
     context.push_str("Criterion:\n");
     context.push_str(criterion);

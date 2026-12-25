@@ -488,7 +488,8 @@ mod tests {
         assert_eq!(history.deterministic_steps[1].port, Some(22));
 
         let mut with_approval = events.clone();
-        with_approval.push(serde_json::json!({"event_type":"approval_required","message":"approve"}));
+        with_approval
+            .push(serde_json::json!({"event_type":"approval_required","message":"approve"}));
         let h2 = make_history(summary(), &with_approval);
         assert!(!h2.can_register_task);
         assert!(h2.deterministic_steps.is_empty());

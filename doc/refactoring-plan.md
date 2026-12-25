@@ -477,3 +477,77 @@ Phase 4 として、`P2-4`（Windows WinUI 3 `MainViewModel.cs` のドメイン�
 - **macOS ツールチェーン必須項目**: `mikomai-desktop-mac/test-all.sh` 一式（Phase 3 分、macOS / `macos-26` CI で要確認）。
 - **残フェーズ**: Phase 5（Python Worker・評価スクリプト・`rustfmt.toml` / `clean.sh` 整備）。
 
+## 13. 実施記録（Phase 5・全フェーズ完了サマリ）
+
+実施日: 2026-12-25。Linux VM 環境（`rustc 1.100.1` / `rustfmt 1.11.0-stable` / `dotnet` SDK `10.0.115` + `DOTNET_ROLL_FORWARD=Major` / `Python 3.12.16`）で Phase 5（`P3-2` / `P3-3` / `P3-4`）を完了し、本計画の全フェーズ（Phase 0〜5）を実装完了しました。
+
+### 主な変更点
+
+#### 1. Python Worker・アセットのマルチ OS 化と明示パッチ・構造化エラー（`P3-2`）
+- [nwdiag_wrapper.py](../mikomai-core/assets/network/nwdiag_wrapper.py) — 明示的・冪等な `apply_compat_patches()`（`_PATCHES_APPLIED`）へ移行し、`import` 時の副作用と握りつぶし（`except Exception: pass`）を廃止して文脈付き `RuntimeError` を送出。
+- [netmiko_patches.py](../mikomai-core/assets/network/netmiko_patches.py) — `netmiko` の `import` とパッチ適用を遅延・冪等な `apply_patches()` 内へ移動し、トップレベル呼び出しを削除。
+- [worker.py](../workers/device-worker/worker.py) — `platform_worker_name()`、`WorkerError(code, reason, safe_message)`、`build_error_response()`（一般例外のメッセージを伏せ、安全な `WorkerError` 診断情報のみ保持）を追加し、`apply_compat_patches()` / `apply_patches()` の明示呼び出し、`net.disconnect()` の安全な `try/except`、`finally:` での `cancelled.discard`・`req.clear()` を実装。
+- [worker.spec](../workers/device-worker/worker.spec) — OS / CPU アーキテクチャ自動検出（`mikomai-device-worker-{windows|macos|linux}-{arm64|x64}`）および `MIKOMAI_WORKER_TARGET_ARCH` 対応（`"arm64"` 固定を廃止）。
+- [bundled_helpers.py](../workers/device-worker/tests/bundled_helpers.py) / [fake_devices.py](../workers/device-worker/tests/fake_devices.py) — 動的バイナリ名解決、`MIKOMAI_DEVICE_WORKER` 環境変数、OS 別ライブラリパス（`DYLD_LIBRARY_PATH` / `LD_LIBRARY_PATH` / `PATH`）対応。
+- [build-device-worker.sh](../scripts/build-device-worker.sh) — `MIKOMAI_WORKER_DIST_DIR` 対応と `$ROOT/venv/bin/python` 不在時の `python3` フォールバック。
+- [device_worker.rs](../crates/mikomai-adapters/src/device_worker.rs) — `bundled_worker_filename_for(os, arch)`・`bundled_worker_filename()` を追加して `bundled_path()` を更新し、単体テスト `naming_tests::bundled_worker_filename_matches_platform` を追加。
+- [test_worker_unit.py](../workers/device-worker/tests/test_worker_unit.py) — 標準ライブラリ `unittest` 6 件を追加。
+
+#### 2. `rag-search` 構造化出力・評価スクリプト刷新（`P3-3`）
+- [port.rs](../mikomai-core/src/port.rs) — `SearchHit` に後方互換な `#[serde(default, skip_serializing_if = "Option::is_none")] pub source: Option<String>` を追加。
+- [knowledge.rs](../crates/mikomai-adapters/src/knowledge.rs) — `search_sync` で `source: Some(doc.source)` を設定し、`searches_mixed_japanese_and_ascii_terms` にアサーションを追加。
+- [main.rs](../crates/mikomai-cli/src/main.rs) — `parse_rag_search_args` / `parse_rag_limit`（`--limit <N>` / `-l <N>` / `--limit=<N>`、既定 `8`、`0`・不正値・空クエリ拒否）と `rag_search_arg_tests`（2 件）を追加。
+- [rag_eval.py](../scripts/rag_eval.py) — `--json rag-search --limit <limit> <query>` の構造化 `data` 配列（`source`/`path`, `score`, `title`）を直接解析する方式へ全面刷新（正規表現スクレイピングを廃止）。`--cli` / `--ingest` / `--knowledge-dir` / `--no-answer-max-score`（既定 `0.5`）対応、レポート出力親ディレクトリ自動作成。
+- [llm_eval.py](../scripts/llm_eval.py) — 既定モードで `mikomai-cli chat <prompt> --debug-jsonl` を実行し、単調増加 `seq=1..N` および末尾 `kind == "core_response"` / `payload.status == 0` を検証。既存の `--runner` モードも維持。
+- [test_eval_scripts.py](../scripts/tests/test_eval_scripts.py) — 標準ライブラリ `unittest` 2 件を追加。
+
+#### 3. `clean.sh`・スクリプト整備・`rustfmt.toml`・CI ゲート・`README.md`（`P3-4`）
+- [clean.sh](../clean.sh) — `mikomai-desktop-win/Mikomai.Desktop.{Core,Core.Tests,WinUI}/{bin,obj}` を追加し、`assets/` の除外を解除して `mikomai-core/assets/network/__pycache__` を掃除対象化。`/tmp` の `mikomai-test-contracts.*` / `mikomai-check.*` スクラッチ領域も追加。
+- [generate-bindings.sh](../scripts/generate-bindings.sh) — OS 別共有ライブラリ名（`.dylib` / `.dll` / `.so`）、`${TMPDIR:-/tmp}/mikomai-generated.XXXXXX`、`trap 'rm -rf "$OUTPUT"' EXIT HUP INT TERM`、UTF-8 対応。
+- [test-contracts.sh](../scripts/test-contracts.sh) — OS 別ライブラリパス、`--skip-build` / `MIKOMAI_SKIP_BUILD=1`、一時ディレクトリ自動掃除 `trap`（`MIKOMAI_KEEP_CONTRACT_RESULTS=1` で保持）、`DOTNET_ROLL_FORWARD="${DOTNET_ROLL_FORWARD:-Major}"`、Swift 実行は `Darwin` または `swift` 導入時のみ。
+- [rustfmt.toml](../rustfmt.toml) — nightly 専用オプション（`unstable_features`, `brace_style`, `control_brace_style`）を撤去し `edition = "2021"` の安定設定へ移行。ワークスペース全体に `cargo fmt --all`（および 3 件の独立 `tests.rs` へ `rustfmt --edition 2021`）を適用。
+- [quality.yml](../.github/workflows/quality.yml) — `rust` ジョブに `cargo fmt --all --check` ゲートを追加。
+- [README.md](../README.md) — `## 検証とテスト` を現行の統一コマンド群（`cargo fmt --all --check` / `cargo clippy` / `cargo test --workspace` / `test-all.sh` / `dotnet test` / `test-contracts.sh` / Python `unittest` / `rag_eval.py` / `llm_eval.py`）へ更新。
+
+### 検証結果
+- **シェルスクリプト構文**: `bash -n clean.sh && sh -n scripts/generate-bindings.sh scripts/test-contracts.sh scripts/build-device-worker.sh` → `SHELL_SYNTAX_OK`（exit 0）。
+- **Python 構文・単体テスト**:
+  - 変更・新規 9 ファイルの `python3 -m py_compile` → `PY_COMPILE_OK`。
+  - `workers/device-worker/tests` (`unittest`) → **6/6 OK（0.137s）**。
+  - `scripts/tests` (`unittest`) → **2/2 OK（0.517s）**。
+- **`./clean.sh --dry-run`**: exit 0（`target`、`mikomai-desktop-win/Mikomai.Desktop.{Core,Core.Tests}/{bin,obj}`、`mikomai-core/assets/network/__pycache__` を削除せず列挙）。
+- **Rust フォーマット・チェック・ビルド**:
+  - `cargo fmt --all --check` → exit 0（`RUSTFMT_OK`）。
+  - `cargo check --workspace --bins --lib && cargo clippy --workspace --all-targets && cargo build --workspace --lib --bin mikomai-cli --bin uniffi-bindgen` → exit 0（新規警告なし）。既存警告のみ（`mikomai-adapters/src/host_network.rs` 2 件、`mikomai-app/src/llm_runtime.rs` 1 件）。
+- **Rust テスト一式（計 340 passed / 0 failed / 11 ignored）**:
+  - `cargo test --workspace`（初回実行 600s タイムアウトまでに完了分）: `mikomai-adapters` **47 passed / 0 failed / 5 ignored**（129.02s、`bundled_worker_filename_matches_platform`・`searches_mixed_japanese_and_ascii_terms` OK）、`e5_rag_smoke` **0 passed / 0 failed / 1 ignored**、`mikomai-app` **103 passed / 0 failed / 5 ignored**（355.56s）、`mikomai-bindings` **8 passed / 0 failed**、`uniffi-bindgen` **0 passed**。
+  - 残りビルド済みバイナリ + `cargo test --workspace --doc`: `mikomai-cli` **9 passed / 0 failed**（31.25s、`rag_search_arg_tests` 2 件 OK）、`mikomai-core` **161 passed / 0 failed**（2.10s）、`mikomai-llm` **0 passed**、`mikomai-llm-llamacpp` **12 passed / 0 failed**、全 6 crate doctest **0 passed / 0 failed**。
+- **UniFFI ゼロ差分・無変更領域**:
+  - `uniffi-bindgen` 生成物と `MikomaiBindings.swift` / `MikomaiGeneratedFFI.h` / `module.modulemap` の差分 → `UNIFFI_ZERO_DIFF_OK`（0 行差分）。
+  - `git diff --stat -- contracts/ mikomai-desktop-mac/ mikomai-desktop-win/` → **空**。
+- **C# 単体テスト**: `DOTNET_ROLL_FORWARD=Major dotnet test mikomai-desktop-win/Mikomai.Desktop.Core.Tests -c Release --nologo` → **20/20 Passed（0 failed、0 skipped、439 ms）**。
+- **契約テスト**:
+  - `mikomai-cli contract contracts/fixtures/task-lifecycle.json` → `PASS cli contract fixture matches expected`。
+  - `MIKOMAI_SKIP_BUILD=1 sh scripts/test-contracts.sh` → C# は Linux 上で `libmikomai_bindings.so` を正常ロードして [Program.cs](../contracts/csharp/Program.cs#L121) まで到達後、`OS credential provider is not implemented on this platform`（[secrets.rs](../crates/mikomai-adapters/src/secrets.rs#L121-L131) の Linux 非対応仕様）で exit 134。`contracts/csharp/Generated/` は無変更維持。
+- **評価スクリプト実実行**:
+  - `rag_eval.py`（`nw-docs` 対象・`limit: 5`）→ 正規表現なしで構造化 `source`/`scores` JSON を出力（`f220-vlan` pass、`no-answer` pass。`cisco-mac` はスモーク入力が `1-02_show_mac_address_table.md` を指定していたのに対し実ファイル `nw-docs/cisco/1-16_show_mac_address_table.md` が score `1.0` で 1 位取得）。
+  - `llm_eval.py` → `mode: "cli_debug_jsonl"` で `1/1` pass（`status: 0`、`event_count: 7`）。
+- **必須 CLI 検証（`AGENTS.md`）**: `./target/debug/mikomai-cli chat "F220のVLAN設定方法を教えて" --debug-jsonl` → exit 0、`STDERR_BYTES=0`、全 7 行有効 JSON（`seq=1..7`、`cli_request` → `agent_event`×4 → `core_stream` → `core_response`）、`CORE_STATUS=0`、`TEXT_LEN=1992`（F220/VLAN 参照応答確認済み）。
+- **個人絶対パス確認**: `git grep -n "file:///Users/kamera25\|/Users/kamera25" -- ':!doc/archive/**'` → 本計画・過去監査記録の記述のみで、コード・`README.md` への残存なし。
+
+### 全フェーズ完了サマリ（Phase 0〜5）
+
+| フェーズ | コミット | 主な成果 | push 状態 |
+| --- | --- | --- | --- |
+| Phase 0 | `5a0b92f` | 本番 `unwrap()` 除去、ロック共通化（`sync.rs`）、CI / WinUI Release 整合、不要資産整理、相対リンク化、`test-memory-secrets`、終了時 `SIGABRT` 修正 | push 済み |
+| Phase 1 | `3b7b885` | 内部 C-ABI ループバック撤去（`mikomai-app` の `unsafe` 0）、`AppError` 共通化、CLI のイベント待機化、`params_json` 厳格検証と `mikomai-bindings` テスト追加 | push 済み |
+| Phase 2A | `65c0a78` | `MikomaiService::data_dir` 注入、`TEST_ENV_LOCK` 撤去、`mikomai-bindings` 分割、並列 `cargo test --workspace` 有効化 | push 済み |
+| Phase 2B | `630fbd2` | 1,000 行超の全 8 Rust ファイルを分割（1,000 行超 `.rs` ファイル 0 件）、clippy 警告削減 | push 済み |
+| Phase 3 | `557fc16` | macOS SwiftUI 分割、5 Store + `MikomaiServiceProtocol` DI、`FilePanelPresenter` 統一、`test-all.sh` 統合 | push 済み |
+| Phase 4 | `98ae279` | Windows `MainViewModel.cs` 7 分割、macOS/Rust 既定値・ポリシー・型パリティ整合、C# 単体テスト 20/20 | ローカルのみ |
+| Phase 5 | 本コミット | Python Worker マルチ OS / 明示パッチ / 秘密保護エラー、構造化 `rag-search` と評価スクリプト刷新、`clean.sh` / クロスプラットフォームスクリプト、`rustfmt.toml` + CI ゲート、`README.md` 更新 | ローカルのみ |
+
+### OS 依存・未検証事項（CI / 実機で要確認）
+- **macOS (`macos-26` CI / 実機)**: `swift build`、`mikomai-desktop-mac/test-all.sh` 一式（Phase 3 分）、`sh scripts/test-contracts.sh` の Swift 契約テスト、Keychain を用いる資格情報契約。
+- **Windows (`windows-latest` CI / 実機)**: `Mikomai.Desktop.WinUI.csproj` Release ビルド・XAML コンパイル（Phase 4 分）、Windows Credential Manager / Toast、および `sh scripts/test-contracts.sh` の C# 契約テスト完了。
+- **Python Worker バイナリ・実モデル・実機**: PyInstaller による各 OS 向けバイナリビルドと `bundled_helpers.py` / `fake_devices.py` の実バイナリ検証、実 GGUF / E5 モデルによる `e5_rag_smoke`・`llm_eval.py` 評価、実機 SSH/Telnet/Serial 接続検証。

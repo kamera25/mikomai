@@ -1,12 +1,25 @@
 """Verify helpers through the distributable worker, without an installed runtime."""
 import json
 import os
+import platform
 import subprocess
 import sys
 from pathlib import Path
 
+
+def default_worker_name():
+    arch = 'arm64' if platform.machine().lower() in ('arm64', 'aarch64') else 'x64'
+    if sys.platform == 'win32':
+        return f'mikomai-device-worker-windows-{arch}.exe'
+    if sys.platform == 'darwin':
+        return f'mikomai-device-worker-macos-{arch}'
+    if sys.platform.startswith('linux'):
+        return f'mikomai-device-worker-linux-{arch}'
+    return f'mikomai-device-worker-{sys.platform}-{arch}'
+
+
 ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_WORKER = 'mikomai-device-worker-windows-x64.exe' if sys.platform == 'win32' else 'mikomai-device-worker-macos-arm64'
+DEFAULT_WORKER = default_worker_name()
 WORKER = os.environ.get('MIKOMAI_DEVICE_WORKER', str(ROOT / 'target/debug' / DEFAULT_WORKER))
 CONFIG = 'hostname fixture\ninterface GigabitEthernet0/1\n description test\n'
 requests = [

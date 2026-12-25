@@ -1,8 +1,5 @@
 //! Small, deterministic adapters used by the headless CLI and integration tests.
-use mikomai_core::port::{
-    PortFuture, ReportEvent, ReporterPort,
-    ToolExecutorPort, ToolResult,
-};
+use mikomai_core::port::{PortFuture, ReportEvent, ReporterPort, ToolExecutorPort, ToolResult};
 use mikomai_core::{ApplicationError, TaskRepository, TaskSnapshot};
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;

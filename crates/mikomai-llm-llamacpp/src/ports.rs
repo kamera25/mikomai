@@ -48,7 +48,10 @@ impl LocalInference {
         let path = match draft_model {
             Some(path) => {
                 if !path.is_file() {
-                    return Err(format!("MTP drafter file does not exist: {}", path.display()));
+                    return Err(format!(
+                        "MTP drafter file does not exist: {}",
+                        path.display()
+                    ));
                 }
                 if path.extension().and_then(|s| s.to_str()) != Some("gguf") {
                     return Err("MTP drafter must be a .gguf file".into());
@@ -125,7 +128,11 @@ impl mikomai_core::port::VisionPort for LocalInference {
 
 // Avoid the native template detector's C++ exception path for Gemma 4, whose
 // <|turn> format is not recognized by this llama.cpp template renderer.
-pub(super) fn format_vision_chat(template: &str, system: &str, user: &str) -> Result<String, String> {
+pub(super) fn format_vision_chat(
+    template: &str,
+    system: &str,
+    user: &str,
+) -> Result<String, String> {
     if template.contains("<|turn>") {
         Ok(format!(
             "<|turn>system\n{system}<turn|>\n<|turn>user\n{user}<turn|>\n<|turn>model\n"

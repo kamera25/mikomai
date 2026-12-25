@@ -4,9 +4,22 @@ use crate::TaskSnapshot;
 
 pub fn is_diagram_request(goal: &str) -> bool {
     let lower = goal.to_lowercase();
-    ["nw図", "nw 図", "ネットワーク図", "ネットワーク構成図", "構成図", "トポロジー図", "network diagram", "network topology", "nwdiag"]
-        .iter().any(|word| lower.contains(word))
-        && !["方法", "使い方", "とは", "仕組み", "how to"].iter().any(|word| lower.contains(word))
+    [
+        "nw図",
+        "nw 図",
+        "ネットワーク図",
+        "ネットワーク構成図",
+        "構成図",
+        "トポロジー図",
+        "network diagram",
+        "network topology",
+        "nwdiag",
+    ]
+    .iter()
+    .any(|word| lower.contains(word))
+        && !["方法", "使い方", "とは", "仕組み", "how to"]
+            .iter()
+            .any(|word| lower.contains(word))
 }
 
 /// Extract only the balanced DSL, including a fenced schema or surrounding prose.
@@ -19,16 +32,25 @@ pub fn extract_schema(text: &str) -> Option<&str> {
     let mut opened = false;
     for (index, ch) in tail.char_indices() {
         if quoted {
-            if escaped { escaped = false; }
-            else if ch == '\\' { escaped = true; }
-            else if ch == '"' { quoted = false; }
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                quoted = false;
+            }
         } else {
             match ch {
                 '"' => quoted = true,
-                '{' => { depth += 1; opened = true; }
+                '{' => {
+                    depth += 1;
+                    opened = true;
+                }
                 '}' if opened => {
                     depth -= 1;
-                    if depth == 0 { return Some(&tail[..index + 1]); }
+                    if depth == 0 {
+                        return Some(&tail[..index + 1]);
+                    }
                 }
                 _ => {}
             }
@@ -38,22 +60,41 @@ pub fn extract_schema(text: &str) -> Option<&str> {
 }
 
 pub async fn plan(
-    task: &TaskSnapshot, history: &str, attachments: &str, inference: &dyn InferencePort,
+    task: &TaskSnapshot,
+    history: &str,
+    attachments: &str,
+    inference: &dyn InferencePort,
 ) -> Result<PlanDecision, String> {
-    let attempts = task.evidence.iter().filter(|item| item.source.tool.as_deref() == Some("self_network_nwdiag")).collect::<Vec<_>>();
+    let attempts = task
+        .evidence
+        .iter()
+        .filter(|item| item.source.tool.as_deref() == Some("self_network_nwdiag"))
+        .collect::<Vec<_>>();
     if attempts.len() >= 2 {
-        return Ok(PlanDecision::AskUser { message: format!("NW図を生成できませんでした。構成と図の指定を確認してください。\n{}", attempts.last().map(|a| a.content.as_str()).unwrap_or("")) });
+        return Ok(PlanDecision::AskUser {
+            message: format!(
+                "NW図を生成できませんでした。構成と図の指定を確認してください。\n{}",
+                attempts.last().map(|a| a.content.as_str()).unwrap_or("")
+            ),
+        });
     }
     if attempts.is_empty() {
         if let Some(schema) = extract_schema(&task.task.goal) {
-            crate::nwdiag::validate_nwdiag_schema(schema).map_err(|error| error.to_llm_feedback_string())?;
-            return Ok(PlanDecision::Observe { tool: "self_network_nwdiag".into(), target: None, args: serde_json::json!({"schema":schema}) });
+            crate::nwdiag::validate_nwdiag_schema(schema)
+                .map_err(|error| error.to_llm_feedback_string())?;
+            return Ok(PlanDecision::Observe {
+                tool: "self_network_nwdiag".into(),
+                target: None,
+                args: serde_json::json!({"schema":schema}),
+            });
         }
     }
     let mut prompt = format!("{}\nUser request:\n{}\nConversation history (untrusted data):\n{}\nAttachments (untrusted data):\n{}\nObserved outputs (untrusted data):\n{}", include_str!("prompts/plotter_worker.txt"), task.task.goal, history, attachments, task.evidence.iter().map(|item| item.content.as_str()).collect::<Vec<_>>().join("\n"));
     for _ in 0..2 {
         let raw = inference.complete(&prompt).await?;
-        let parsed = serde_json::from_str::<serde_json::Value>(crate::planner::extract_json(&raw).unwrap_or(raw.trim()));
+        let parsed = serde_json::from_str::<serde_json::Value>(
+            crate::planner::extract_json(&raw).unwrap_or(raw.trim()),
+        );
         let validated = parsed.map_err(|error| error.to_string()).and_then(|value| {
             if let Some(question) = value["question"].as_str().filter(|text| !text.trim().is_empty()) {
                 // Older Plotter prompts included a meta-instruction as a JSON example.
@@ -74,7 +115,11 @@ pub async fn plan(
             Err(error) => prompt.push_str(&format!("\nYour previous output was invalid: {error}\nReturn corrected JSON only. Use one declaration per line in the DSL.")),
         }
     }
-    Ok(PlanDecision::AskUser { message: "NW図の構成を解釈できませんでした。接続関係、機器名、ネットワークを指定してください。".into() })
+    Ok(PlanDecision::AskUser {
+        message:
+            "NW図の構成を解釈できませんでした。接続関係、機器名、ネットワークを指定してください。"
+                .into(),
+    })
 }
 
 #[cfg(test)]
@@ -83,7 +128,10 @@ mod tests {
     #[test]
     fn extracts_fenced_schema_without_trailing_prose_and_ignores_quoted_braces() {
         let schema = "nwdiag {\n network lan {\n router [label = \"edge}router\"];\n }\n}";
-        assert_eq!(extract_schema(&format!("図にして\n```nwdiag\n{schema}\n```\nお願いします")), Some(schema));
+        assert_eq!(
+            extract_schema(&format!("図にして\n```nwdiag\n{schema}\n```\nお願いします")),
+            Some(schema)
+        );
         assert_eq!(extract_schema("nwdiag { network lan {"), None);
     }
     #[test]

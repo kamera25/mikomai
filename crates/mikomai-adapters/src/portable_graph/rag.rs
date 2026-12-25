@@ -18,7 +18,11 @@ impl PortableGraph {
         chunks: &[RagChunkRecord],
     ) -> Result<(), String> {
         #[cfg(unix)]
-        if let Some(socket)=&self.remote {return socket.call("replace_rag_document",json!({"path":path,"chunks":chunks})).await;}
+        if let Some(socket) = &self.remote {
+            return socket
+                .call("replace_rag_document", json!({"path":path,"chunks":chunks}))
+                .await;
+        }
 
         for chunk in chunks {
             if chunk.path != path {
@@ -37,15 +41,13 @@ impl PortableGraph {
             .await
             .map_err(|e| format!("Failed to replace existing chunks for {path}: {e}"))?;
         for chunk in chunks {
-            let mut record=serde_json::to_value(chunk).map_err(|e|e.to_string())?;record["schema_version"]=serde_json::json!(1);
+            let mut record = serde_json::to_value(chunk).map_err(|e| e.to_string())?;
+            record["schema_version"] = serde_json::json!(1);
             let id = stable_rag_id(&format!("{}:{}", chunk.path, chunk.chunk_index));
             self.db
                 .query("UPSERT type::record('rag_chunk', $id) CONTENT $record;")
                 .bind(("id", id))
-                .bind((
-                    "record",
-                    record,
-                ))
+                .bind(("record", record))
                 .await
                 .map_err(|e| format!("Failed to ingest {path}: {e}"))?;
         }
@@ -59,7 +61,14 @@ impl PortableGraph {
         brand: Option<&str>,
     ) -> Result<Vec<RagChunkCandidate>, String> {
         #[cfg(unix)]
-        if let Some(socket)=&self.remote {return socket.call("search_rag_vectors",json!({"embedding":embedding,"brand":brand})).await;}
+        if let Some(socket) = &self.remote {
+            return socket
+                .call(
+                    "search_rag_vectors",
+                    json!({"embedding":embedding,"brand":brand}),
+                )
+                .await;
+        }
 
         if embedding.len() != 1024 {
             return Err(format!(
@@ -92,7 +101,11 @@ impl PortableGraph {
         brand: Option<&str>,
     ) -> Result<Vec<RagChunkCandidate>, String> {
         #[cfg(unix)]
-        if let Some(socket)=&self.remote {return socket.call("search_rag_lexical",json!({"query":query,"brand":brand})).await;}
+        if let Some(socket) = &self.remote {
+            return socket
+                .call("search_rag_lexical", json!({"query":query,"brand":brand}))
+                .await;
+        }
 
         let sql = if brand.is_some() {
             "SELECT path, text, brand, chunk_index, 2.0 AS distance FROM rag_chunk WHERE brand = $brand AND text @1@ $query LIMIT 30;"
@@ -113,7 +126,11 @@ impl PortableGraph {
 
     pub async fn rag_document_chunks(&self, path: &str) -> Result<Vec<RagDocumentChunk>, String> {
         #[cfg(unix)]
-        if let Some(socket)=&self.remote {return socket.call("rag_document_chunks",json!({"path":path})).await;}
+        if let Some(socket) = &self.remote {
+            return socket
+                .call("rag_document_chunks", json!({"path":path}))
+                .await;
+        }
 
         let mut response = self
             .db

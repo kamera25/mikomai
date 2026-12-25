@@ -40,7 +40,10 @@ impl mikomai_adapters::portable_watch::WatchPrimitiveExecutor for NativeProbe {
     }
 }
 
-pub(crate) fn execute_task_step(step: &domain::TaskStep, watch_run: bool) -> Result<String, String> {
+pub(crate) fn execute_task_step(
+    step: &domain::TaskStep,
+    watch_run: bool,
+) -> Result<String, String> {
     step.validate()?;
     let tool = step.tool.wire_name();
     let target = match step.device.as_deref() {
@@ -167,10 +170,12 @@ pub(crate) async fn rerun_agent_task_deterministic(
     task_id: uuid::Uuid,
     cancel: &watch::Receiver<bool>,
 ) -> Result<String, String> {
-    let history = crate::audit::agent_history(service, &task_id.to_string())
-        .map_err(|e| e.user_message)?;
+    let history =
+        crate::audit::agent_history(service, &task_id.to_string()).map_err(|e| e.user_message)?;
     if history.deterministic_steps.is_empty() {
-        return Err("この履歴からは決定的に再実行できる読み取り専用ステップを抽出できません。".into());
+        return Err(
+            "この履歴からは決定的に再実行できる読み取り専用ステップを抽出できません。".into(),
+        );
     }
     let goal = history.summary.goal.clone();
     let steps = history.deterministic_steps;
@@ -282,8 +287,8 @@ pub(crate) fn register_task_from_history(
     task_id: uuid::Uuid,
     schedule_text: &str,
 ) -> Result<WatchChangeRecord, String> {
-    let history = crate::audit::agent_history(service, &task_id.to_string())
-        .map_err(|e| e.user_message)?;
+    let history =
+        crate::audit::agent_history(service, &task_id.to_string()).map_err(|e| e.user_message)?;
     if history.deterministic_steps.is_empty() {
         return Err("この履歴からは定期実行可能な読み取り専用ステップを抽出できません。".into());
     }
@@ -363,9 +368,7 @@ pub(crate) async fn run(
     cancel: &watch::Receiver<bool>,
 ) -> Result<(WatchRunResult, RunGuard), String> {
     let runtime = active_runtime()?;
-    let task_id = TaskContext::current()
-        .ok_or("task context missing")?
-        .id;
+    let task_id = TaskContext::current().ok_or("task context missing")?.id;
     runtime
         .jobs
         .lock()

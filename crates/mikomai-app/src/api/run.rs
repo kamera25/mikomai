@@ -42,13 +42,10 @@ impl Engine {
             Command::RerunAgentTaskDeterministic { task_id } => {
                 let parsed = uuid::Uuid::parse_str(&task_id)
                     .map_err(|e| AppError::invalid_input(e.to_string()))?;
-                let report = crate::watch::rerun_agent_task_deterministic(
-                    &self.service,
-                    parsed,
-                    &cancel,
-                )
-                .await
-                .map_err(AppError::from_legacy_message)?;
+                let report =
+                    crate::watch::rerun_agent_task_deterministic(&self.service, parsed, &cancel)
+                        .await
+                        .map_err(AppError::from_legacy_message)?;
                 self.event_payload(
                     id,
                     TaskEventKind::Stream,
@@ -276,12 +273,11 @@ impl Engine {
             Command::MutateWatch { mutation } => {
                 let context = TaskContext::current()
                     .ok_or_else(|| AppError::internal("task context missing"))?;
-                let change = tokio::task::spawn_blocking(move || {
-                    context.scope_sync(|| mutation.apply())
-                })
-                .await
-                .map_err(|_| AppError::internal("watch update worker failed"))?
-                .map_err(AppError::from_legacy_message)?;
+                let change =
+                    tokio::task::spawn_blocking(move || context.scope_sync(|| mutation.apply()))
+                        .await
+                        .map_err(|_| AppError::internal("watch update worker failed"))?
+                        .map_err(AppError::from_legacy_message)?;
                 self.event_payload(
                     id,
                     TaskEventKind::WatchChanged,

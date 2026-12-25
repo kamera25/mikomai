@@ -85,7 +85,23 @@ def listen(ssh):
     return sock, sock.getsockname()[1]
 
 
+def _default_worker_name():
+    import platform
+    import sys
+
+    arch = 'arm64' if platform.machine().lower() in ('arm64', 'aarch64') else 'x64'
+    if sys.platform == 'win32':
+        return f'mikomai-device-worker-windows-{arch}.exe'
+    if sys.platform == 'darwin':
+        return f'mikomai-device-worker-macos-{arch}'
+    if sys.platform.startswith('linux'):
+        return f'mikomai-device-worker-linux-{arch}'
+    return f'mikomai-device-worker-{sys.platform}-{arch}'
+
+
 def main():
+    import sys
+
     ssh, ssh_port = listen(True); telnet, telnet_port = listen(False)
     master, slave = pty.openpty(); tty.setraw(slave); serial_path = os.ttyname(slave)
     serial_stop = threading.Event()
@@ -98,7 +114,8 @@ def main():
     serial_thread = threading.Thread(target=dialog, args=(serial_read, lambda data: os.write(master, data)), daemon=True)
     serial_thread.start()
     with tempfile.TemporaryDirectory(prefix='mikomai-fake-devices-') as directory:
-        env = dict(os.environ, MIKOMAI_GRAPH_DB_PATH=directory+'/db', MIKOMAI_DATA_DIR=directory+'/data', MIKOMAI_DEVICE_WORKER=str(ROOT/'target/debug/mikomai-device-worker-macos-arm64'))
+        worker_path = os.environ.get('MIKOMAI_DEVICE_WORKER', str(ROOT / 'target/debug' / _default_worker_name()))
+        env = dict(os.environ, MIKOMAI_GRAPH_DB_PATH=directory+'/db', MIKOMAI_DATA_DIR=directory+'/data', MIKOMAI_DEVICE_WORKER=worker_path)
         def cli(*args, stdin=None):
             result = subprocess.run([str(CLI), *args], input=stdin, text=True, capture_output=True, env=env, timeout=120)
             assert result.returncode == 0, (args, result.stderr, result.stdout)
@@ -106,7 +123,13 @@ def main():
             return result.stdout.strip()
         # C# owns the canonical DB while independent CLI processes use its broker.
         dotnet=os.environ.get('MIKOMAI_DOTNET','/usr/local/share/dotnet/dotnet' if Path('/usr/local/share/dotnet/dotnet').exists() else 'dotnet')
-        env['DYLD_LIBRARY_PATH']=str(ROOT/'target/debug')
+        lib_dir = str(ROOT / 'target/debug')
+        if sys.platform == 'darwin':
+            env['DYLD_LIBRARY_PATH'] = lib_dir + (':' + env['DYLD_LIBRARY_PATH'] if env.get('DYLD_LIBRARY_PATH') else '')
+        elif sys.platform == 'win32':
+            env['PATH'] = lib_dir + (';' + env['PATH'] if env.get('PATH') else '')
+        else:
+            env['LD_LIBRARY_PATH'] = lib_dir + (':' + env['LD_LIBRARY_PATH'] if env.get('LD_LIBRARY_PATH') else '')
         owner=subprocess.Popen([dotnet,str(ROOT/'contracts/csharp/bin/Debug/net9.0/Contracts.dll'),'--serve',str(ROOT/'contracts/fixtures/task-lifecycle.json')],env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
         assert json.loads(owner.stdout.readline())['version']==1
         ids = [str(uuid.uuid4()) for _ in range(3)]

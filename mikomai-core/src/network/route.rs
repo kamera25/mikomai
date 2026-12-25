@@ -405,11 +405,24 @@ pub fn local_route_answer(scope: &str, raw: &str) -> String {
         format!("自機から {scope} への経路の取得結果です。")
     };
     if scope != "table" {
-        for (key, label) in [("gateway", if scope == "default" { "デフォルトゲートウェイ" } else { "ネクストホップ" }), ("interface", "使用インターフェース")] {
-            let values: Vec<_> = raw.lines().filter_map(|line| {
-                let (name, value) = line.trim().split_once(':')?;
-                (name == key && !value.trim().is_empty()).then_some(value.trim())
-            }).collect();
+        for (key, label) in [
+            (
+                "gateway",
+                if scope == "default" {
+                    "デフォルトゲートウェイ"
+                } else {
+                    "ネクストホップ"
+                },
+            ),
+            ("interface", "使用インターフェース"),
+        ] {
+            let values: Vec<_> = raw
+                .lines()
+                .filter_map(|line| {
+                    let (name, value) = line.trim().split_once(':')?;
+                    (name == key && !value.trim().is_empty()).then_some(value.trim())
+                })
+                .collect();
             if let [value] = values.as_slice() {
                 answer.push_str(&format!("\n\n{label}: `{value}`"));
             }

@@ -392,7 +392,11 @@ fn parse_tcp_port(value: &serde_json::Value) -> Option<u16> {
 /// Guards against config-changing or destructive commands in scheduled tasks.
 pub fn is_read_only_show_command(command: &str) -> bool {
     let trimmed = command.trim();
-    if trimmed.is_empty() || trimmed.contains('\n') || trimmed.contains('\r') || trimmed.contains(';') {
+    if trimmed.is_empty()
+        || trimmed.contains('\n')
+        || trimmed.contains('\r')
+        || trimmed.contains(';')
+    {
         return false;
     }
     let lower = trimmed.to_ascii_lowercase();

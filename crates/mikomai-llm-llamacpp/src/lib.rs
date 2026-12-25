@@ -1,8 +1,8 @@
 //! Local text and multimodal inference. Model lifetime is infrastructure,
 //! independent of the FFI transport and the Core's response policy.
-pub mod logging;
 mod context;
 mod inference;
+pub mod logging;
 mod mtp;
 mod policy;
 mod ports;
@@ -10,10 +10,10 @@ mod runtime;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use inference::{infer_loaded, score_choice_loaded, InferOptions};
-pub(crate) use policy::{compiled_gpu_backend_label, gpu_layers, resolve_mtp_draft_path};
 #[cfg(test)]
 use context::reusable_prefix;
+pub(crate) use inference::{infer_loaded, score_choice_loaded, InferOptions};
+pub(crate) use policy::{compiled_gpu_backend_label, gpu_layers, resolve_mtp_draft_path};
 #[cfg(test)]
 use policy::{flash_attn_policy, FlashAttnPolicy};
 #[cfg(test)]
@@ -193,7 +193,8 @@ impl LocalInference {
         prompt: &str,
         option_keys: &[String],
     ) -> Result<Vec<f32>, String> {
-        self.worker()?.score_choice_logits(system, prompt, option_keys)
+        self.worker()?
+            .score_choice_logits(system, prompt, option_keys)
     }
 
     fn infer_inner<F: FnMut(&str, bool)>(

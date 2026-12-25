@@ -2,9 +2,9 @@
 mod evaluation;
 mod schedule;
 mod step;
-mod types;
 #[cfg(test)]
 mod tests;
+mod types;
 
 pub use evaluation::*;
 pub use schedule::*;

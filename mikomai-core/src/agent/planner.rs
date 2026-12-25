@@ -66,7 +66,11 @@ impl AgentPlanner<'_> {
                         message: question.to_string(),
                     });
                 }
-                if let Some(artifact) = last.content.strip_prefix("__PORTABLE_ARTIFACT__").filter(|_| observation_succeeded(last)) {
+                if let Some(artifact) = last
+                    .content
+                    .strip_prefix("__PORTABLE_ARTIFACT__")
+                    .filter(|_| observation_succeeded(last))
+                {
                     return Ok(PlanDecision::Complete {
                         brief: artifact.to_string(),
                     });
@@ -90,17 +94,30 @@ impl AgentPlanner<'_> {
                 if !self.tools.iter().any(|tool| tool == "self_network_nwdiag") {
                     return Err("NW図生成ツールが利用できません。".into());
                 }
-                return crate::plotter::plan(task, self.history, self.attachments, self.inference).await;
+                return crate::plotter::plan(task, self.history, self.attachments, self.inference)
+                    .await;
             }
-            if self.attachments.is_empty() && crate::network::ndp::is_local_request(&task.task.goal) {
+            if self.attachments.is_empty() && crate::network::ndp::is_local_request(&task.task.goal)
+            {
                 let args = serde_json::json!({"device":"localhost","resource":"ndp"});
-                if let Some(observation) = observed_request(task, "get_state", Some("localhost"), &args, self.inventory) {
+                if let Some(observation) =
+                    observed_request(task, "get_state", Some("localhost"), &args, self.inventory)
+                {
                     if !observation_succeeded(observation) {
-                        return Err(format!("自機のNDP取得に失敗しました: {}", observation.content));
+                        return Err(format!(
+                            "自機のNDP取得に失敗しました: {}",
+                            observation.content
+                        ));
                     }
-                    return Ok(PlanDecision::Complete { brief: crate::network::ndp::local_answer(&observation.content)? });
+                    return Ok(PlanDecision::Complete {
+                        brief: crate::network::ndp::local_answer(&observation.content)?,
+                    });
                 }
-                return Ok(PlanDecision::Observe { tool: "get_state".into(), target: Some("localhost".into()), args });
+                return Ok(PlanDecision::Observe {
+                    tool: "get_state".into(),
+                    target: Some("localhost".into()),
+                    args,
+                });
             }
             if let Some(route) = crate::dispatch::local_next_hop_shortcut(&task.task.goal) {
                 if let Some(observation) = task.evidence.iter().rev().find(|item| {
@@ -108,28 +125,65 @@ impl AgentPlanner<'_> {
                         && item.source.target.as_deref() == Some("localhost")
                         && item.source.request.as_deref() == Some(route.args.to_string().as_str())
                 }) {
-                    return Ok(PlanDecision::Complete { brief: crate::network::route::local_route_answer(
-                        route.args["destination"].as_str().unwrap_or("default"), &observation.content,
-                    ) });
+                    return Ok(PlanDecision::Complete {
+                        brief: crate::network::route::local_route_answer(
+                            route.args["destination"].as_str().unwrap_or("default"),
+                            &observation.content,
+                        ),
+                    });
                 }
-                let tool = route.tool.ok_or_else(|| "local route shortcut missing tool".to_string())?;
-                return Ok(PlanDecision::Observe { tool, target: route.target, args: route.args });
+                let tool = route
+                    .tool
+                    .ok_or_else(|| "local route shortcut missing tool".to_string())?;
+                return Ok(PlanDecision::Observe {
+                    tool,
+                    target: route.target,
+                    args: route.args,
+                });
             }
             if self.attachments.is_empty() {
                 if let Some(shortcut) = single_ping_request(&task.task.goal) {
-                    if let Some(observation) = observed_request(task, "self_network_ping", None, &shortcut.args, self.inventory)
-                        .filter(|item| item.source.success == Some(true) && observation_succeeded(item)) {
+                    if let Some(observation) = observed_request(
+                        task,
+                        "self_network_ping",
+                        None,
+                        &shortcut.args,
+                        self.inventory,
+                    )
+                    .filter(|item| item.source.success == Some(true) && observation_succeeded(item))
+                    {
                         return Ok(PlanDecision::Complete {
-                            brief: format!("{} へのPing実行結果です。\n\n```text\n{}\n```", shortcut.args["host"].as_str().unwrap_or("対象"), observation.content),
+                            brief: format!(
+                                "{} へのPing実行結果です。\n\n```text\n{}\n```",
+                                shortcut.args["host"].as_str().unwrap_or("対象"),
+                                observation.content
+                            ),
                         });
                     }
                 }
                 if let Some(shortcut) = crate::dispatch::fast_route(&task.task.goal) {
-                    if let Some(observation) = shortcut.tool.as_deref().and_then(|tool| observed_request(task, tool, shortcut.target.as_deref(), &shortcut.args, self.inventory))
-                        .filter(|item| observation_succeeded(item)) {
+                    if let Some(observation) = shortcut
+                        .tool
+                        .as_deref()
+                        .and_then(|tool| {
+                            observed_request(
+                                task,
+                                tool,
+                                shortcut.target.as_deref(),
+                                &shortcut.args,
+                                self.inventory,
+                            )
+                        })
+                        .filter(|item| observation_succeeded(item))
+                    {
                         let brief = if shortcut.tool.as_deref() == Some("self_network_route") {
-                            crate::network::route::local_route_answer(shortcut.args["scope"].as_str().unwrap_or("default"), &observation.content)
-                        } else { observation.content.clone() };
+                            crate::network::route::local_route_answer(
+                                shortcut.args["scope"].as_str().unwrap_or("default"),
+                                &observation.content,
+                            )
+                        } else {
+                            observation.content.clone()
+                        };
                         return Ok(PlanDecision::Complete { brief });
                     }
                 }
@@ -137,13 +191,26 @@ impl AgentPlanner<'_> {
             // The same measured completion applies after either deterministic
             // routing or a natural-language planner observation.
             if let Some(host) = ping_statistics_target(&task.task.goal) {
-                if let Some(answer) = task.evidence.iter().rev().find(|item| {
-                    item.source.tool.as_deref() == Some("self_network_ping")
-                        && observation_succeeded(item)
-                        && item.source.request.as_deref()
-                            .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
-                            .is_some_and(|args| args["host"].as_str().is_some_and(|executed| executed.eq_ignore_ascii_case(&host)))
-                }).and_then(|item| ping_statistics_answer(&task.task.goal, &item.content)) {
+                if let Some(answer) = task
+                    .evidence
+                    .iter()
+                    .rev()
+                    .find(|item| {
+                        item.source.tool.as_deref() == Some("self_network_ping")
+                            && observation_succeeded(item)
+                            && item
+                                .source
+                                .request
+                                .as_deref()
+                                .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+                                .is_some_and(|args| {
+                                    args["host"].as_str().is_some_and(|executed| {
+                                        executed.eq_ignore_ascii_case(&host)
+                                    })
+                                })
+                    })
+                    .and_then(|item| ping_statistics_answer(&task.task.goal, &item.content))
+                {
                     return Ok(PlanDecision::Complete { brief: answer });
                 }
             }
@@ -154,10 +221,18 @@ impl AgentPlanner<'_> {
                     }
                 }
                 if let Some(tool) = shortcut.tool {
-                    let already_observed = observed_request(task, &tool, shortcut.target.as_deref(), &shortcut.args, self.inventory).is_some()
+                    let already_observed = observed_request(
+                        task,
+                        &tool,
+                        shortcut.target.as_deref(),
+                        &shortcut.args,
+                        self.inventory,
+                    )
+                    .is_some()
                         || task.evidence.iter().any(|evidence| {
                             // Older snapshots may lack recorded arguments.
-                            evidence.source.request.is_none() && evidence.source.tool.as_deref() == Some(tool.as_str())
+                            evidence.source.request.is_none()
+                                && evidence.source.tool.as_deref() == Some(tool.as_str())
                         });
                     if !already_observed {
                         return Ok(PlanDecision::Observe {
@@ -174,22 +249,33 @@ impl AgentPlanner<'_> {
                     Some("localhost".to_string())
                 } else {
                     let goal = task.task.goal.to_lowercase();
-                    let matching = self.inventory.iter().filter(|device| {
-                        (!device.hostname.trim().is_empty() && goal.contains(&device.hostname.to_lowercase()))
-                            || device.ip.as_deref().is_some_and(|ip| !ip.trim().is_empty() && goal.contains(&ip.to_lowercase()))
-                    }).collect::<Vec<_>>();
+                    let matching = self
+                        .inventory
+                        .iter()
+                        .filter(|device| {
+                            (!device.hostname.trim().is_empty()
+                                && goal.contains(&device.hostname.to_lowercase()))
+                                || device.ip.as_deref().is_some_and(|ip| {
+                                    !ip.trim().is_empty() && goal.contains(&ip.to_lowercase())
+                                })
+                        })
+                        .collect::<Vec<_>>();
                     if matching.len() > 1 {
-                        return Ok(PlanDecision::AskUser { message: "ARP照会対象が複数あります。機器名を1台指定してください。".into() });
+                        return Ok(PlanDecision::AskUser {
+                            message: "ARP照会対象が複数あります。機器名を1台指定してください。"
+                                .into(),
+                        });
                     }
                     matching.first().map(|device| device.hostname.clone())
-
                 };
                 if let Some(observation) = task.evidence.iter().rev().find(|evidence| {
                     evidence.source.tool.as_deref() == Some("get_state")
                         && evidence.source.target.as_deref() == target.as_deref()
                 }) {
                     let brief = crate::network::arp::mac_lookup_answer(
-                        target.as_deref().unwrap_or("対象端末"), &mac, &observation.content,
+                        target.as_deref().unwrap_or("対象端末"),
+                        &mac,
+                        &observation.content,
                     );
                     return Ok(PlanDecision::Complete { brief });
                 }
@@ -202,10 +288,13 @@ impl AgentPlanner<'_> {
                     args: serde_json::json!({"device":target,"resource":"arp","mac":mac}),
                 });
             }
-            if let Some(decision) = crate::network::interface_check::decision(task, self.inventory) {
+            if let Some(decision) = crate::network::interface_check::decision(task, self.inventory)
+            {
                 return Ok(decision);
             }
-            if let Some(decision) = crate::network::interface_check::observed_completion(task, self.inventory) {
+            if let Some(decision) =
+                crate::network::interface_check::observed_completion(task, self.inventory)
+            {
                 return Ok(decision);
             }
             if let Some(decision) = registered_arp_decision(task, self.inventory) {
@@ -213,7 +302,9 @@ impl AgentPlanner<'_> {
             }
             if let Some((target, args)) = registered_manual_query(&task.task.goal, self.inventory) {
                 if self.tools.iter().any(|tool| tool == "query_rag") {
-                    if let Some(observation) = observed_request(task, "query_rag", Some(&target), &args, self.inventory) {
+                    if let Some(observation) =
+                        observed_request(task, "query_rag", Some(&target), &args, self.inventory)
+                    {
                         if !observation_succeeded(observation) {
                             return Ok(PlanDecision::AskUser { message: format!("{} の資料を検索しましたが、回答の根拠を取得できませんでした。検索結果: {}", target, observation.content) });
                         }
@@ -223,16 +314,24 @@ impl AgentPlanner<'_> {
                             references: &observation.content,
                             attachments: self.attachments,
                         };
-                        return Ok(PlanDecision::Complete { brief: context.answer(self.inference).await? });
+                        return Ok(PlanDecision::Complete {
+                            brief: context.answer(self.inference).await?,
+                        });
                     }
-                    return Ok(PlanDecision::Observe { tool: "query_rag".into(), target: Some(target), args });
+                    return Ok(PlanDecision::Observe {
+                        tool: "query_rag".into(),
+                        target: Some(target),
+                        args,
+                    });
                 }
             }
             let mode =
                 crate::dispatch::select_dispatch_mode_for_devices(&task.task.goal, self.devices);
-            if mode == DispatchMode::Worker && task.evidence.is_empty()
+            if mode == DispatchMode::Worker
+                && task.evidence.is_empty()
                 && (!self.reference_material.trim().is_empty()
-                    || !crate::reference_context::needs_selected_references(&task.task.goal)) {
+                    || !crate::reference_context::needs_selected_references(&task.task.goal))
+            {
                 let evidence = self.worker.complete(&task.task.goal).await?;
                 return Ok(PlanDecision::Complete { brief: evidence });
             }
@@ -248,8 +347,14 @@ impl AgentPlanner<'_> {
                 .join("\n");
             let statistics_host = ping_statistics_target(&task.task.goal);
             let planning_tools = if statistics_host.is_some() {
-                self.tools.iter().filter(|tool| tool.as_str() == "self_network_ping").cloned().collect::<Vec<_>>()
-            } else { self.tools.to_vec() };
+                self.tools
+                    .iter()
+                    .filter(|tool| tool.as_str() == "self_network_ping")
+                    .cloned()
+                    .collect::<Vec<_>>()
+            } else {
+                self.tools.to_vec()
+            };
             let schema = crate::planner::build_goal_decision_schema(
                 self.devices,
                 &planning_tools,
@@ -278,13 +383,30 @@ impl AgentPlanner<'_> {
                     decision.validate(&planning_tools)?;
                     if statistics_host.is_some() && decision.action == crate::ActionType::Finish {
                         // Valid measured statistics would already have completed above.
-                        return Err("Ping statistics require a measured Ping observation before FINISH".into());
+                        return Err(
+                            "Ping statistics require a measured Ping observation before FINISH"
+                                .into(),
+                        );
                     }
                     Ok(decision)
                 }) {
                     Ok(decision) => decision,
-                    Err(error) if attempt == 0 && (error.starts_with("invalid planner decision:") || matches!(error.as_str(), "interface state requires a target device" | "state observation requires a resource") || statistics_host.is_some() || !task.evidence.is_empty()
-                        && matches!(error.as_str(), "action Observe requires a tool or target" | "action Verify requires a tool or target")) => {
+                    Err(error)
+                        if attempt == 0
+                            && (error.starts_with("invalid planner decision:")
+                                || matches!(
+                                    error.as_str(),
+                                    "interface state requires a target device"
+                                        | "state observation requires a resource"
+                                )
+                                || statistics_host.is_some()
+                                || !task.evidence.is_empty()
+                                    && matches!(
+                                        error.as_str(),
+                                        "action Observe requires a tool or target"
+                                            | "action Verify requires a tool or target"
+                                    )) =>
+                    {
                         // A malformed follow-up must not discard an executed probe's answer.
                         // Replan with the existing evidence; never treat final_answer alone
                         // as proof that the entire goal was completed.
@@ -293,9 +415,24 @@ impl AgentPlanner<'_> {
                     }
                     Err(error) => return Err(error),
                 };
-                if matches!(proposed.action, crate::ActionType::Observe | crate::ActionType::Verify) {
-                    if let Some(observation) = proposed.tool.as_deref().and_then(|tool| observed_request(task, tool, proposed.target.as_deref(), &proposed.parameters, self.inventory))
-                        .filter(|item| observation_succeeded(item)) {
+                if matches!(
+                    proposed.action,
+                    crate::ActionType::Observe | crate::ActionType::Verify
+                ) {
+                    if let Some(observation) = proposed
+                        .tool
+                        .as_deref()
+                        .and_then(|tool| {
+                            observed_request(
+                                task,
+                                tool,
+                                proposed.target.as_deref(),
+                                &proposed.parameters,
+                                self.inventory,
+                            )
+                        })
+                        .filter(|item| observation_succeeded(item))
+                    {
                         if attempt == 1 {
                             return Ok(PlanDecision::AskUser { message: format!("同じ確認の繰り返しを停止しました。依頼全体の完了はまだ確認できません。取得済みの結果:\n{}\n追加で確認する対象・条件を指定してください。", task.evidence.iter().map(|item| item.content.as_str()).collect::<Vec<_>>().join("\n")) });
                         }

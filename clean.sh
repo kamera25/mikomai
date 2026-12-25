@@ -40,7 +40,11 @@ add_target() {
     TARGETS+=("$path")
 }
 for path in target .build build dist coverage mikomai-desktop-mac/.build \
-    mikomai-desktop-mac/dist contracts/csharp/bin contracts/csharp/obj .eslintcache; do
+    mikomai-desktop-mac/dist contracts/csharp/bin contracts/csharp/obj \
+    mikomai-desktop-win/Mikomai.Desktop.Core/bin mikomai-desktop-win/Mikomai.Desktop.Core/obj \
+    mikomai-desktop-win/Mikomai.Desktop.Core.Tests/bin mikomai-desktop-win/Mikomai.Desktop.Core.Tests/obj \
+    mikomai-desktop-win/Mikomai.Desktop.WinUI/bin mikomai-desktop-win/Mikomai.Desktop.WinUI/obj \
+    .eslintcache; do
     add_target "$PROJECT_ROOT/$path"
 done
 if [[ "$DEEP_CLEAN" == true ]]; then
@@ -48,21 +52,30 @@ if [[ "$DEEP_CLEAN" == true ]]; then
         add_target "$PROJECT_ROOT/$path"
     done
 fi
-# Do not traverse dependencies, Git internals, runtime assets or build trees.
+# Do not traverse dependencies, Git internals, runtime docs or build trees.
+# Keep traversing assets/ so Python __pycache__ / *.pyc artifacts are cleaned.
 while IFS= read -r -d '' path; do
     add_target "$PROJECT_ROOT/${path#./}"
 done < <(find . \( -type d \( -name .git -o -name .agents -o -name .codex \
     -o -name node_modules -o -name venv -o -name .fastembed_cache \
     -o -name target -o -name .build -o -name build -o -name dist \
-    -o -name coverage -o -name nw-docs -o -name assets \) \) -prune -o \
+    -o -name coverage -o -name nw-docs \) \) -prune -o \
     \( -type d \( -name __pycache__ -o -name .pytest_cache -o -name .mypy_cache \
     -o -name .ruff_cache \) \) -print0 -prune -o \
     \( -type f \( -name '*.pyc' -o -name '*.pyo' -o -name .DS_Store \) \) -print0)
 # Only allowlisted build scratch directories, never arbitrary mikomai-* data.
 TEMP_ROOTS=(/private/tmp)
+if [[ -d /tmp ]]; then
+    temp_root="$(cd /tmp && pwd -P)"
+    [[ "$temp_root" == /private/tmp ]] || TEMP_ROOTS+=("$temp_root")
+fi
 if [[ -n "${TMPDIR:-}" && -d "$TMPDIR" ]]; then
     temp_root="$(cd "$TMPDIR" && pwd -P)"
-    [[ "$temp_root" == /private/tmp ]] || TEMP_ROOTS+=("$temp_root")
+    seen=false
+    for existing in "${TEMP_ROOTS[@]}"; do
+        [[ "$temp_root" == "$existing" ]] && seen=true
+    done
+    [[ "$seen" == true ]] || TEMP_ROOTS+=("$temp_root")
 fi
 for temp_root in "${TEMP_ROOTS[@]}"; do
     for name in mikomai-swift-app-build mikomai-clang-cache mikomai-swiftpm-cache \
@@ -70,7 +83,8 @@ for temp_root in "${TEMP_ROOTS[@]}"; do
         path="$temp_root/$name"
         if [[ -O "$path" ]]; then add_target "$path"; fi
     done
-    for path in "$temp_root"/mikomai-generated.*; do
+    for path in "$temp_root"/mikomai-generated.* "$temp_root"/mikomai-test-contracts.* \
+        "$temp_root"/mikomai-check.*; do
         if [[ -d "$path" && -O "$path" ]]; then add_target "$path"; fi
     done
 done

@@ -153,7 +153,8 @@ pub(super) fn emit_token<F: FnMut(&str, bool)>(
         Err(error) => {
             let valid_len = error.valid_up_to();
             if valid_len > 0 {
-                let valid_str = std::str::from_utf8(&pending_utf8[..valid_len]).expect("valid prefix");
+                let valid_str =
+                    std::str::from_utf8(&pending_utf8[..valid_len]).expect("valid prefix");
                 out.push_str(valid_str);
                 *emitted_any = true;
                 on_token(valid_str, false);

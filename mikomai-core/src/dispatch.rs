@@ -12,8 +12,10 @@ pub enum DispatchMode {
 pub fn fast_route(message: &str) -> Option<LegacyShortcut> {
     if crate::network::ndp::is_command(message) {
         return Some(LegacyShortcut {
-            tool: Some("get_state".into()), target: Some("localhost".into()),
-            args: serde_json::json!({"device":"localhost","resource":"ndp"}), reply: None,
+            tool: Some("get_state".into()),
+            target: Some("localhost".into()),
+            args: serde_json::json!({"device":"localhost","resource":"ndp"}),
+            reply: None,
         });
     }
     if let Some(shortcut) = explicit_probe_shortcut(message) {
@@ -43,7 +45,9 @@ pub fn fast_route(message: &str) -> Option<LegacyShortcut> {
         return None;
     }
     if shortcut.tool.as_deref() == Some("self_network_test_connection")
-        && !shortcut.args["port"].as_u64().is_some_and(|port| (1..=65535).contains(&port))
+        && !shortcut.args["port"]
+            .as_u64()
+            .is_some_and(|port| (1..=65535).contains(&port))
     {
         return None;
     }
@@ -57,14 +61,25 @@ pub fn fast_route(message: &str) -> Option<LegacyShortcut> {
                 index += 1;
                 continue;
             }
-            let key = if option.starts_with("size") || option.starts_with("サイズ") { "size" } else { "count" };
+            let key = if option.starts_with("size") || option.starts_with("サイズ") {
+                "size"
+            } else {
+                "count"
+            };
             if !seen.insert(key) || shortcut.args[key].as_u64().is_none() {
                 return None;
             }
             // The legacy parser supports values joined to Japanese option names.
-            index += if option.chars().any(|ch| ch.is_ascii_digit()) { 1 } else { 2 };
+            index += if option.chars().any(|ch| ch.is_ascii_digit()) {
+                1
+            } else {
+                2
+            };
         }
-        shortcut.args["dont_fragment"] = serde_json::json!(command.split_whitespace().last().is_some_and(|token| token.eq_ignore_ascii_case("df")));
+        shortcut.args["dont_fragment"] = serde_json::json!(command
+            .split_whitespace()
+            .last()
+            .is_some_and(|token| token.eq_ignore_ascii_case("df")));
     }
     Some(shortcut)
 }
@@ -74,50 +89,100 @@ fn explicit_probe_shortcut(message: &str) -> Option<LegacyShortcut> {
     let tokens = message.split_whitespace().collect::<Vec<_>>();
     let command = tokens.first()?.to_ascii_lowercase();
     let trace = matches!(command.as_str(), "trace" | "traceroute" | "トレースルート");
-    if (!trace && !matches!(command.as_str(), "ping" | "ピング" | "ピン")) || tokens.len() < 2 {
+    if (!trace && !matches!(command.as_str(), "ping" | "ピング" | "ピン")) || tokens.len() < 2
+    {
         return None;
     }
-    let start = if command == "trace" && tokens.get(1).is_some_and(|s| s.eq_ignore_ascii_case("route")) { 2 } else { 1 };
+    let start = if command == "trace"
+        && tokens
+            .get(1)
+            .is_some_and(|s| s.eq_ignore_ascii_case("route"))
+    {
+        2
+    } else {
+        1
+    };
     // Extract the destination before interpreting options. Numeric option values
     // must never become hosts, and an IP literal takes precedence over DNS text.
-    let candidates = tokens.iter().enumerate().skip(start).filter(|(i, token)| {
-        let lower = token.to_ascii_lowercase();
-        !token.starts_with('-') && token.len() <= 255 && !token.contains('%')
-            && !token.chars().all(|ch| ch.is_ascii_digit())
-            && token.chars().all(|ch| ch.is_ascii_alphanumeric() || ".-:".contains(ch))
-            && !matches!(lower.as_str(), "df" | "count" | "size" | "dont-fragment")
-            && !matches!(tokens[i - 1].to_ascii_lowercase().as_str(), "-c" | "count" | "-s" | "size")
-    }).collect::<Vec<_>>();
-    let ips = candidates.iter().filter(|(_, token)| token.parse::<std::net::IpAddr>().is_ok()).collect::<Vec<_>>();
-    let (host_index, host) = if ips.len() == 1 { **ips.first()? } else if ips.is_empty() && candidates.len() == 1 { *candidates.first()? } else { return None; };
+    let candidates = tokens
+        .iter()
+        .enumerate()
+        .skip(start)
+        .filter(|(i, token)| {
+            let lower = token.to_ascii_lowercase();
+            !token.starts_with('-')
+                && token.len() <= 255
+                && !token.contains('%')
+                && !token.chars().all(|ch| ch.is_ascii_digit())
+                && token
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || ".-:".contains(ch))
+                && !matches!(lower.as_str(), "df" | "count" | "size" | "dont-fragment")
+                && !matches!(
+                    tokens[i - 1].to_ascii_lowercase().as_str(),
+                    "-c" | "count" | "-s" | "size"
+                )
+        })
+        .collect::<Vec<_>>();
+    let ips = candidates
+        .iter()
+        .filter(|(_, token)| token.parse::<std::net::IpAddr>().is_ok())
+        .collect::<Vec<_>>();
+    let (host_index, host) = if ips.len() == 1 {
+        **ips.first()?
+    } else if ips.is_empty() && candidates.len() == 1 {
+        *candidates.first()?
+    } else {
+        return None;
+    };
     // Keep prose, multiple operations and shell syntax out of direct execution.
-    if tokens.iter().skip(start).any(|token| token.chars().any(|ch| ch.is_control() || ";|&$`()<>\\\"'".contains(ch))
-        || token.chars().any(|ch| !ch.is_ascii()) && !matches!(*token, "回数" | "回" | "サイズ" | "フラグメント禁止")) { return None; }
+    if tokens.iter().skip(start).any(|token| {
+        token
+            .chars()
+            .any(|ch| ch.is_control() || ";|&$`()<>\\\"'".contains(ch))
+            || token.chars().any(|ch| !ch.is_ascii())
+                && !matches!(*token, "回数" | "回" | "サイズ" | "フラグメント禁止")
+    }) {
+        return None;
+    }
     let mut count = None;
     let mut size = None;
     let mut dont_fragment = false;
     let mut index = start;
     while index < tokens.len() {
-        if index == host_index { index += 1; continue; }
+        if index == host_index {
+            index += 1;
+            continue;
+        }
         let token = tokens[index];
         let option = token.to_ascii_lowercase();
         match option.as_str() {
             "-df" | "-d" | "df" | "dont-fragment" | "フラグメント禁止" => {
-                if dont_fragment { return None; }
+                if dont_fragment {
+                    return None;
+                }
                 dont_fragment = true;
                 index += 1;
             }
             "-c" | "count" | "回数" | "回" => {
-                if count.is_some() { return None; }
+                if count.is_some() {
+                    return None;
+                }
                 let value = tokens.get(index + 1)?.parse::<u32>().ok()?;
-                if value == 0 || value > 10 { return None; }
+                if value == 0 || value > 10 {
+                    return None;
+                }
                 count = Some(value);
                 index += 2;
             }
             "-s" | "size" | "サイズ" => {
-                if size.is_some() { return None; }
+                if size.is_some() {
+                    return None;
+                }
                 let value = tokens.get(index + 1)?.parse::<u32>().ok()?;
-                if !(1..=65_500).contains(&value) { return None; }
+                if !(1..=65_500).contains(&value) {
+                    return None;
+                }
                 size = Some(value);
                 index += 2;
             }
@@ -128,7 +193,14 @@ fn explicit_probe_shortcut(message: &str) -> Option<LegacyShortcut> {
         }
     }
     Some(LegacyShortcut {
-        tool: Some(if trace { "self_network_traceroute" } else { "self_network_ping" }.into()),
+        tool: Some(
+            if trace {
+                "self_network_traceroute"
+            } else {
+                "self_network_ping"
+            }
+            .into(),
+        ),
         target: Some("localhost".into()),
         args: serde_json::json!({
             "host":host, "count":count, "size":size, "dont_fragment":dont_fragment,
@@ -145,17 +217,22 @@ pub fn port_check_shortcut(message: &str) -> Option<LegacyShortcut> {
     let captures = pattern.captures(message.trim())?;
     let host = captures.get(1)?.as_str();
     let spec = captures.get(2)?.as_str();
-    let label = regex::Regex::new(r"(?i)^(?:(tcp|udp)\s*)?(?:ポート|port)\s*([a-z0-9_-]+)$").ok()?;
+    let label =
+        regex::Regex::new(r"(?i)^(?:(tcp|udp)\s*)?(?:ポート|port)\s*([a-z0-9_-]+)$").ok()?;
     let resolved = if let Some(parts) = label.captures(spec) {
         crate::service_ports::resolve(&parts[2], parts.get(1).map(|p| p.as_str())).ok()?
     } else {
         crate::service_ports::resolve(spec, None).ok()?
     };
-    if resolved.protocol != "tcp" { return None; }
+    if resolved.protocol != "tcp" {
+        return None;
+    }
     let port = resolved.port;
     Some(LegacyShortcut {
-        tool: Some("self_network_test_connection".into()), target: Some("localhost".into()),
-        args: serde_json::json!({"host":host,"port":port,"protocol":"tcp"}), reply: None,
+        tool: Some("self_network_test_connection".into()),
+        target: Some("localhost".into()),
+        args: serde_json::json!({"host":host,"port":port,"protocol":"tcp"}),
+        reply: None,
     })
 }
 
@@ -191,8 +268,10 @@ pub fn local_next_hop_shortcut(message: &str) -> Option<LegacyShortcut> {
     let captures = pattern.captures(message.trim())?;
     let destination = captures.get(1)?.as_str().parse::<std::net::IpAddr>().ok()?;
     Some(LegacyShortcut {
-        tool: Some("self_network_route".into()), target: Some("localhost".into()),
-        args: serde_json::json!({"scope":"destination", "destination":destination.to_string()}), reply: None,
+        tool: Some("self_network_route".into()),
+        target: Some("localhost".into()),
+        args: serde_json::json!({"scope":"destination", "destination":destination.to_string()}),
+        reply: None,
     })
 }
 
@@ -351,9 +430,7 @@ pub fn legacy_shortcut(goal: &str) -> Option<LegacyShortcut> {
             serde_json::json!({"host":host,"port":port}),
         ));
     }
-    if lower.contains("traceroute")
-        || lower.contains("trace")
-        || lower.contains("トレースルート")
+    if lower.contains("traceroute") || lower.contains("trace") || lower.contains("トレースルート")
     {
         let host = regex::Regex::new(
             r"(?i)(?:traceroute|trace\s+route|trace|トレースルート)\s*(?::|=|：)?\s*([a-z0-9_.:-]+)",
@@ -432,7 +509,11 @@ pub fn legacy_shortcut(goal: &str) -> Option<LegacyShortcut> {
 }
 
 fn is_greeting(message: &str) -> bool {
-    let lower = message.trim().trim_end_matches(['!', '！', '?', '？', '。', '.', '〜', '～']).trim().to_ascii_lowercase();
+    let lower = message
+        .trim()
+        .trim_end_matches(['!', '！', '?', '？', '。', '.', '〜', '～'])
+        .trim()
+        .to_ascii_lowercase();
     [
         "やっほー",
         "やっほ",
@@ -471,16 +552,28 @@ fn is_greeting(message: &str) -> bool {
 }
 
 /// Stored-state operations use the shared agent executor rather than a worker answer.
-pub fn is_stored_state_request(message:&str)->bool {
-    let lower=message.to_lowercase();
-    if is_explanatory_request(&lower) || ["使い方", "説明", "usage", "how to"].iter().any(|word|lower.contains(word)) {return false;}
-    lower.contains("query_state") || lower.contains("diff_state") ||
-        (lower.contains("保存済み") && (lower.contains("snapshot") || lower.contains("状態")) &&
-            ["調べ", "検索", "抽出", "比較", "差分", "確認"].iter().any(|word|lower.contains(word)))
+pub fn is_stored_state_request(message: &str) -> bool {
+    let lower = message.to_lowercase();
+    if is_explanatory_request(&lower)
+        || ["使い方", "説明", "usage", "how to"]
+            .iter()
+            .any(|word| lower.contains(word))
+    {
+        return false;
+    }
+    lower.contains("query_state")
+        || lower.contains("diff_state")
+        || (lower.contains("保存済み")
+            && (lower.contains("snapshot") || lower.contains("状態"))
+            && ["調べ", "検索", "抽出", "比較", "差分", "確認"]
+                .iter()
+                .any(|word| lower.contains(word)))
 }
 
 pub fn select_dispatch_mode(message: &str) -> DispatchMode {
-    if is_stored_state_request(message) {return DispatchMode::Agent;}
+    if is_stored_state_request(message) {
+        return DispatchMode::Agent;
+    }
     if crate::attachment_transfer::upload_protocol(message).is_some() {
         return DispatchMode::Agent;
     }
@@ -599,28 +692,66 @@ mod tests {
 
     #[test]
     fn service_port_checks_resolve_names_and_preserve_tcp_only_execution() {
-        for (goal, port) in [("router のsshを確認して",22),("router のDNSが開いているかチェック",53),("router のtcp/22をチェック",22),("router のTCPポートhttpsを確認",443),("router のdns/tcpをチェック",53)] {
+        for (goal, port) in [
+            ("router のsshを確認して", 22),
+            ("router のDNSが開いているかチェック", 53),
+            ("router のtcp/22をチェック", 22),
+            ("router のTCPポートhttpsを確認", 443),
+            ("router のdns/tcpをチェック", 53),
+        ] {
             let route = super::fast_route(goal).unwrap_or_else(|| panic!("{goal}"));
             assert_eq!(route.args["port"], port);
             assert_eq!(route.args["protocol"], "tcp");
         }
-        for goal in ["router のudp/22をチェック", "router のdns/udpを確認", "router のntpをチェック", "router のunknownを確認", "router のsshとhttpsを確認", "router のsshの設定方法を教えて"] {
+        for goal in [
+            "router のudp/22をチェック",
+            "router のdns/udpを確認",
+            "router のntpをチェック",
+            "router のunknownを確認",
+            "router のsshとhttpsを確認",
+            "router のsshの設定方法を教えて",
+        ] {
             assert!(super::fast_route(goal).is_none(), "{goal}");
         }
     }
 
     #[test]
     fn port_checks_are_complete_tcp_requests_only() {
-        for goal in ["NakaokuGW の22/tcpが空いているかチェック", "NakaokuGW  の22/tcpって空いてますか？", "NakaokuGWの22/tcpは開いていますか？", "192.0.2.1のTCPポート443を確認して", "::1 の80/tcpをチェック", "router-1 のポート65535を確認"] {
+        for goal in [
+            "NakaokuGW の22/tcpが空いているかチェック",
+            "NakaokuGW  の22/tcpって空いてますか？",
+            "NakaokuGWの22/tcpは開いていますか？",
+            "192.0.2.1のTCPポート443を確認して",
+            "::1 の80/tcpをチェック",
+            "router-1 のポート65535を確認",
+        ] {
             let route = super::fast_route(goal).expect(goal);
             assert_eq!(route.tool.as_deref(), Some("self_network_test_connection"));
-            assert_eq!(super::select_dispatch_mode(goal), super::DispatchMode::FastRouter);
+            assert_eq!(
+                super::select_dispatch_mode(goal),
+                super::DispatchMode::FastRouter
+            );
         }
-        assert_eq!(super::fast_route("NakaokuGW の22/tcpが空いているかチェック").unwrap().args["port"], 22);
-        for goal in ["NakaokuGW の22/tcpが空いているかチェックして、Pingも実行して", "router のポート22と443を確認して", "router のポート0を確認", "router のポート65536を確認", "router の53/udpをチェック", "router の22/tcpの確認方法を教えて"] {
+        assert_eq!(
+            super::fast_route("NakaokuGW の22/tcpが空いているかチェック")
+                .unwrap()
+                .args["port"],
+            22
+        );
+        for goal in [
+            "NakaokuGW の22/tcpが空いているかチェックして、Pingも実行して",
+            "router のポート22と443を確認して",
+            "router のポート0を確認",
+            "router のポート65536を確認",
+            "router の53/udpをチェック",
+            "router の22/tcpの確認方法を教えて",
+        ] {
             assert!(super::fast_route(goal).is_none(), "{goal}");
         }
-        assert_eq!(super::select_dispatch_mode("NakaokuGW の22/tcpと443/tcpをチェックし、原因も調査"), super::DispatchMode::Agent);
+        assert_eq!(
+            super::select_dispatch_mode("NakaokuGW の22/tcpと443/tcpをチェックし、原因も調査"),
+            super::DispatchMode::Agent
+        );
     }
 
     use super::*;
@@ -656,26 +787,67 @@ mod tests {
 
     #[test]
     fn fast_router_requires_a_complete_unambiguous_command() {
-        for command in ["traceroute 8.8.8.8", "trace route example.com", "trace 8.8.8.8", "TRACE 192.0.2.1", "ping 127.0.0.1 count 3 size 64 df", "tnc example.com -port 443"] {
+        for command in [
+            "traceroute 8.8.8.8",
+            "trace route example.com",
+            "trace 8.8.8.8",
+            "TRACE 192.0.2.1",
+            "ping 127.0.0.1 count 3 size 64 df",
+            "tnc example.com -port 443",
+        ] {
             assert!(fast_route(command).is_some(), "{command}");
-            assert_eq!(select_dispatch_mode_for_devices(command, &["8.8.8.8".into()]), DispatchMode::FastRouter);
+            assert_eq!(
+                select_dispatch_mode_for_devices(command, &["8.8.8.8".into()]),
+                DispatchMode::FastRouter
+            );
         }
-        for command in ["traceroute 8.8.8.8 の結果を分析して", "R1から traceroute 8.8.8.8", "tracerouteとは", "traceroute 8.8.8.8; ping 1.1.1.1", "ping fe80::1%en0", "ping 8.8.8.8 と 1.1.1.1", "ping 8.8.8.8 count 999999999999", "ping 8.8.8.8 count 3 count 4", "tnc example.com -port 0", "tnc example.com -port 65536", "__MIKOMAI_RESUME__id\ntraceroute 8.8.8.8"] {
+        for command in [
+            "traceroute 8.8.8.8 の結果を分析して",
+            "R1から traceroute 8.8.8.8",
+            "tracerouteとは",
+            "traceroute 8.8.8.8; ping 1.1.1.1",
+            "ping fe80::1%en0",
+            "ping 8.8.8.8 と 1.1.1.1",
+            "ping 8.8.8.8 count 999999999999",
+            "ping 8.8.8.8 count 3 count 4",
+            "tnc example.com -port 0",
+            "tnc example.com -port 65536",
+            "__MIKOMAI_RESUME__id\ntraceroute 8.8.8.8",
+        ] {
             assert!(fast_route(command).is_none(), "{command}");
             assert_ne!(select_dispatch_mode(command), DispatchMode::FastRouter);
         }
-        assert_eq!(fast_route("ping df.example.com").unwrap().args["dont_fragment"], false);
+        assert_eq!(
+            fast_route("ping df.example.com").unwrap().args["dont_fragment"],
+            false
+        );
     }
     #[test]
     fn probe_destination_precedes_options() {
         for (input, host, tool) in [
             ("ping -df 5000 8.8.8.8", "8.8.8.8", "self_network_ping"),
-            ("ping -unknown 5000 example.com", "example.com", "self_network_ping"),
+            (
+                "ping -unknown 5000 example.com",
+                "example.com",
+                "self_network_ping",
+            ),
             ("ping -df 5000 NakaokuGW", "NakaokuGW", "self_network_ping"),
             ("ping 8.8.8.8 -unknown 5000", "8.8.8.8", "self_network_ping"),
-            ("trace -m 5 192.0.2.1", "192.0.2.1", "self_network_traceroute"),
-            ("trace route -w 2 example.com", "example.com", "self_network_traceroute"),
-            ("ping -x label 2001:db8::1", "2001:db8::1", "self_network_ping"),
+            (
+                "trace -m 5 192.0.2.1",
+                "192.0.2.1",
+                "self_network_traceroute",
+            ),
+            (
+                "trace route -w 2 example.com",
+                "example.com",
+                "self_network_traceroute",
+            ),
+            (
+                "ping -x label 2001:db8::1",
+                "2001:db8::1",
+                "self_network_ping",
+            ),
         ] {
             for parsed in [fast_route(input), legacy_shortcut(input)] {
                 let parsed = parsed.expect(input);
@@ -683,7 +855,10 @@ mod tests {
                 assert_eq!(parsed.tool.as_deref(), Some(tool));
             }
         }
-        assert_eq!(fast_route("ping -df 5000 8.8.8.8").unwrap().args["size"], serde_json::Value::Null);
+        assert_eq!(
+            fast_route("ping -df 5000 8.8.8.8").unwrap().args["size"],
+            serde_json::Value::Null
+        );
         let options = fast_route("ping -c 3 -s 5000 -df 8.8.8.8").unwrap();
         assert_eq!(options.args["count"], 3);
         assert_eq!(options.args["size"], 5000);
@@ -779,14 +954,24 @@ mod next_hop_tests {
     #[test]
     fn local_next_hops_use_agent_and_preserve_valid_destinations() {
         for (goal, ip) in [
-            ("localhost の8.8.8.8 のネクストホップはどこですか？", "8.8.8.8"),
+            (
+                "localhost の8.8.8.8 のネクストホップはどこですか？",
+                "8.8.8.8",
+            ),
             ("自機の2001:db8::1への経路を教えて", "2001:db8::1"),
         ] {
             assert_eq!(select_dispatch_mode(goal), DispatchMode::Agent);
-            assert_eq!(local_next_hop_shortcut(goal).unwrap().args["destination"], ip);
+            assert_eq!(
+                local_next_hop_shortcut(goal).unwrap().args["destination"],
+                ip
+            );
             assert!(fast_route(goal).is_none());
         }
-        for goal in ["R1の8.8.8.8のネクストホップはどこ？", "localhost の999.8.8.8の経路はどこ？", "localhost の8.8.8.8;touchの経路はどこ？"] {
+        for goal in [
+            "R1の8.8.8.8のネクストホップはどこ？",
+            "localhost の999.8.8.8の経路はどこ？",
+            "localhost の8.8.8.8;touchの経路はどこ？",
+        ] {
             assert!(local_next_hop_shortcut(goal).is_none());
         }
     }
@@ -797,10 +982,18 @@ mod stored_state_dispatch_tests {
     use super::*;
     #[test]
     fn stored_state_operations_and_paraphrases_use_agent_but_explanations_use_worker() {
-        for goal in ["query_stateでR1のinterfacesを検索して", "diff_stateで比較して", "保存済みの状態からeth1だけを抽出して"] {
-            assert!(is_stored_state_request(goal));assert_eq!(select_dispatch_mode(goal),DispatchMode::Agent);
+        for goal in [
+            "query_stateでR1のinterfacesを検索して",
+            "diff_stateで比較して",
+            "保存済みの状態からeth1だけを抽出して",
+        ] {
+            assert!(is_stored_state_request(goal));
+            assert_eq!(select_dispatch_mode(goal), DispatchMode::Agent);
         }
         assert!(!is_stored_state_request("query_stateの使い方を教えて"));
-        assert_eq!(select_dispatch_mode("query_stateの使い方を教えて"),DispatchMode::Worker);
+        assert_eq!(
+            select_dispatch_mode("query_stateの使い方を教えて"),
+            DispatchMode::Worker
+        );
     }
 }

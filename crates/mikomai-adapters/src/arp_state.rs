@@ -302,11 +302,17 @@ mod tests {
         };
         struct LlamaDecisionPort(crate::local_llama::LocalInference);
         impl DecisionPort for LlamaDecisionPort {
-            fn score_choice(&self, q: &ChoiceQuestion, threshold: f32) -> Result<ChoiceDecision, String> {
+            fn score_choice(
+                &self,
+                q: &ChoiceQuestion,
+                threshold: f32,
+            ) -> Result<ChoiceDecision, String> {
                 let started = std::time::Instant::now();
                 let prompt = format_choice_prompt(q);
                 let keys: Vec<String> = q.options.iter().map(|o| o.key.to_string()).collect();
-                let logits = self.0.score_choice_logits(NEV_CHOICE_SYSTEM_PROMPT, &prompt, &keys)?;
+                let logits =
+                    self.0
+                        .score_choice_logits(NEV_CHOICE_SYSTEM_PROMPT, &prompt, &keys)?;
                 let decision = softmax_choices(
                     q.task,
                     &q.options,

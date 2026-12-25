@@ -68,6 +68,7 @@ impl KnowledgeStore {
                         title: doc.title,
                         content: doc.content,
                         score: Some(matched as f32 / terms.len() as f32),
+                        source: Some(doc.source),
                     },
                 ));
             }
@@ -226,6 +227,10 @@ mod tests {
             futures_lite::future::block_on(store.search("F220のVLAN設定方法を教えて", 3)).unwrap();
         assert_eq!(hits.len(), 1);
         assert!(hits[0].content.contains("VLAN"));
+        assert!(hits[0]
+            .source
+            .as_deref()
+            .is_some_and(|s| s.ends_with("f220.md")));
         let _ = std::fs::remove_dir_all(root);
     }
 

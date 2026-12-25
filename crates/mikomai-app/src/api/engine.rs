@@ -233,7 +233,12 @@ impl Engine {
         }
         Ok(snapshot)
     }
-    pub(super) fn event(&self, id: &str, kind: TaskEventKind, payload: String) -> Result<(), String> {
+    pub(super) fn event(
+        &self,
+        id: &str,
+        kind: TaskEventKind,
+        payload: String,
+    ) -> Result<(), String> {
         let payload = TaskEventPayload::from_legacy(kind, payload)?;
         self.event_payload(id, kind, payload)
     }
@@ -408,7 +413,8 @@ impl Engine {
         let watch_reservation = matches!(
             &command,
             Command::StartWatch | Command::StopWatch | Command::MutateWatch { .. }
-        ).then(|| self.service.reserve_watch_control());
+        )
+        .then(|| self.service.reserve_watch_control());
         if let Err(error) = self.event(&id, TaskEventKind::Queued, String::new()) {
             crate::sync::lock_recover(&self.tasks).remove(&id);
             return Err(AppError::storage(error));

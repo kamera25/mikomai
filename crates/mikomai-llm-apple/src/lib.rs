@@ -10,6 +10,4 @@
 mod backend;
 mod ffi;
 
-pub use backend::{
-    AppleFoundationModel, AppleInference, CONTEXT_WINDOW,
-};
+pub use backend::{AppleFoundationModel, AppleInference, CONTEXT_WINDOW};

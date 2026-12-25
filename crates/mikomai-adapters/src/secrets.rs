@@ -69,7 +69,8 @@ pub fn fingerprint(id: &str) -> Result<String, String> {
     feature = "test-memory-secrets",
     not(any(target_os = "macos", target_os = "windows"))
 ))]
-fn memory_store() -> &'static std::sync::Mutex<std::collections::HashMap<String, (String, String)>> {
+fn memory_store() -> &'static std::sync::Mutex<std::collections::HashMap<String, (String, String)>>
+{
     static STORE: std::sync::OnceLock<
         std::sync::Mutex<std::collections::HashMap<String, (String, String)>>,
     > = std::sync::OnceLock::new();

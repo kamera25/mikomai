@@ -193,21 +193,52 @@ fn redact_payload(value: &mut Value, secrets: &[String]) {
     }
 }
 
+pub fn bundled_worker_filename_for(os: &str, arch: &str) -> String {
+    let arch_tag = match arch {
+        "aarch64" | "arm64" => "arm64",
+        _ => "x64",
+    };
+    match os {
+        "windows" => format!("mikomai-device-worker-windows-{arch_tag}.exe"),
+        "macos" => format!("mikomai-device-worker-macos-{arch_tag}"),
+        "linux" => format!("mikomai-device-worker-linux-{arch_tag}"),
+        other => format!("mikomai-device-worker-{other}-{arch_tag}"),
+    }
+}
+
+pub fn bundled_worker_filename() -> &'static str {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("windows", "aarch64") => "mikomai-device-worker-windows-arm64.exe",
+        ("windows", _) => "mikomai-device-worker-windows-x64.exe",
+        ("macos", "aarch64") => "mikomai-device-worker-macos-arm64",
+        ("macos", _) => "mikomai-device-worker-macos-x64",
+        ("linux", "aarch64") => "mikomai-device-worker-linux-arm64",
+        ("linux", _) => "mikomai-device-worker-linux-x64",
+        _ => "mikomai-device-worker-unknown-x64",
+    }
+}
+
 pub fn bundled_path() -> Result<PathBuf, String> {
     if let Some(path) = std::env::var_os("MIKOMAI_DEVICE_WORKER") {
         return Ok(PathBuf::from(path));
     }
     let executable = std::env::current_exe().map_err(|e| e.to_string())?;
     let parent = executable.parent().ok_or("executable path unavailable")?;
+    let filename = bundled_worker_filename();
     #[cfg(target_os = "windows")]
     let candidates = [
-        parent.join("mikomai-device-worker-windows-x64.exe"),
-        parent.join("resources/mikomai-device-worker-windows-x64.exe"),
+        parent.join(filename),
+        parent.join("resources").join(filename),
     ];
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
     let candidates = [
-        parent.join("../Resources/mikomai-device-worker-macos-arm64"),
-        parent.join("mikomai-device-worker-macos-arm64"),
+        parent.join("../Resources").join(filename),
+        parent.join(filename),
+    ];
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let candidates = [
+        parent.join(filename),
+        parent.join("resources").join(filename),
     ];
     candidates.into_iter().find(|p|p.is_file()).ok_or_else(||"bundled device worker is missing; configure an explicit absolute MIKOMAI_DEVICE_WORKER path for development".into())
 }
@@ -301,5 +332,42 @@ for line in sys.stdin:
             "cancelled"
         );
         std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod naming_tests {
+    use super::*;
+
+    #[test]
+    fn bundled_worker_filename_matches_platform() {
+        assert_eq!(
+            bundled_worker_filename_for("macos", "aarch64"),
+            "mikomai-device-worker-macos-arm64"
+        );
+        assert_eq!(
+            bundled_worker_filename_for("macos", "x86_64"),
+            "mikomai-device-worker-macos-x64"
+        );
+        assert_eq!(
+            bundled_worker_filename_for("windows", "x86_64"),
+            "mikomai-device-worker-windows-x64.exe"
+        );
+        assert_eq!(
+            bundled_worker_filename_for("windows", "aarch64"),
+            "mikomai-device-worker-windows-arm64.exe"
+        );
+        assert_eq!(
+            bundled_worker_filename_for("linux", "x86_64"),
+            "mikomai-device-worker-linux-x64"
+        );
+        assert_eq!(
+            bundled_worker_filename_for("linux", "aarch64"),
+            "mikomai-device-worker-linux-arm64"
+        );
+        assert_eq!(
+            bundled_worker_filename(),
+            bundled_worker_filename_for(std::env::consts::OS, std::env::consts::ARCH)
+        );
     }
 }

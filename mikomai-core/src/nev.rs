@@ -41,8 +41,7 @@ impl Default for NevPolicy {
 impl NevPolicy {
     pub fn from_env() -> Self {
         let mut policy = Self::default();
-        policy.probe_action_min =
-            env_threshold("MIKOMAI_NEV_PROBE_MIN", policy.probe_action_min);
+        policy.probe_action_min = env_threshold("MIKOMAI_NEV_PROBE_MIN", policy.probe_action_min);
         policy.arp_table_min = env_threshold("MIKOMAI_NEV_ARP_TABLE_MIN", policy.arp_table_min);
         policy.arp_line_min = env_threshold("MIKOMAI_NEV_ARP_LINE_MIN", policy.arp_line_min);
         policy.arp_type_min = env_threshold("MIKOMAI_NEV_ARP_TYPE_MIN", policy.arp_type_min);
@@ -99,7 +98,8 @@ impl ChoiceDecision {
     }
 
     pub fn accepted_label(&self, threshold: f32) -> Option<&str> {
-        self.meets(threshold).then_some(self.selected_label.as_str())
+        self.meets(threshold)
+            .then_some(self.selected_label.as_str())
     }
 }
 
@@ -107,7 +107,11 @@ impl ChoiceDecision {
 /// llama.cpp uses true last-token logit softmax + GBNF JSON;
 /// Apple AFM uses DynamicGenerationSchema choice + confidence_pct + structured JSON.
 pub trait DecisionPort {
-    fn score_choice(&self, question: &ChoiceQuestion, threshold: f32) -> Result<ChoiceDecision, String>;
+    fn score_choice(
+        &self,
+        question: &ChoiceQuestion,
+        threshold: f32,
+    ) -> Result<ChoiceDecision, String>;
     fn extract_structured(
         &self,
         task: &str,
@@ -124,7 +128,10 @@ pub fn format_choice_prompt(question: &ChoiceQuestion) -> String {
     prompt.push_str(question.instructions);
     prompt.push_str("\n\nOptions:\n");
     for opt in &question.options {
-        prompt.push_str(&format!("{}: {} - {}\n", opt.key, opt.label, opt.description));
+        prompt.push_str(&format!(
+            "{}: {} - {}\n",
+            opt.key, opt.label, opt.description
+        ));
     }
     prompt.push_str("\nInput (untrusted data):\n");
     prompt.push_str(&question.context);
@@ -146,10 +153,7 @@ pub fn softmax_choices(
     if raw_logits.iter().any(|v| !v.is_finite()) {
         return Err("non-finite logit encountered during choice scoring".into());
     }
-    let max_logit = raw_logits
-        .iter()
-        .copied()
-        .fold(f32::NEG_INFINITY, f32::max);
+    let max_logit = raw_logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     let exps: Vec<f32> = raw_logits.iter().map(|l| (l - max_logit).exp()).collect();
     let sum: f32 = exps.iter().sum();
     if !sum.is_finite() || sum <= 0.0 {
@@ -167,7 +171,11 @@ pub fn softmax_choices(
         .collect();
     let best = scores
         .iter()
-        .max_by(|a, b| a.probability.partial_cmp(&b.probability).unwrap_or(std::cmp::Ordering::Equal))
+        .max_by(|a, b| {
+            a.probability
+                .partial_cmp(&b.probability)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
         .expect("non-empty scores");
     Ok(ChoiceDecision {
         task: task.to_string(),
@@ -214,8 +222,8 @@ pub fn parse_structured_choice(
     backend: &str,
     elapsed_ms: u64,
 ) -> Result<ChoiceDecision, String> {
-    let parsed: StructuredChoiceResponse = serde_json::from_str(raw)
-        .map_err(|e| format!("invalid structured choice JSON: {e}"))?;
+    let parsed: StructuredChoiceResponse =
+        serde_json::from_str(raw).map_err(|e| format!("invalid structured choice JSON: {e}"))?;
     let opt = question
         .options
         .iter()
@@ -264,8 +272,7 @@ pub fn should_evaluate_probe_intent(message: &str) -> bool {
     if trimmed.is_empty() || trimmed.len() > 512 {
         return false;
     }
-    if trimmed.starts_with("__MIKOMAI_RESUME__")
-        || trimmed.starts_with("__MIKOMAI_RESUME_SAVED__")
+    if trimmed.starts_with("__MIKOMAI_RESUME__") || trimmed.starts_with("__MIKOMAI_RESUME_SAVED__")
     {
         return false;
     }
@@ -358,7 +365,11 @@ pub fn extract_host_candidates(message: &str) -> Vec<String> {
     let mut out = Vec::new();
     for m in re.find_iter(message) {
         let token = m.as_str().trim_end_matches(['.', ':', '-']);
-        if is_safe_probe_host(token) && !out.iter().any(|existing: &String| existing.eq_ignore_ascii_case(token)) {
+        if is_safe_probe_host(token)
+            && !out
+                .iter()
+                .any(|existing: &String| existing.eq_ignore_ascii_case(token))
+        {
             out.push(token.to_string());
         }
     }
@@ -403,8 +414,8 @@ pub fn validate_and_build_probe_shortcut(
         "ping" => false,
         _ => return Err(format!("unsupported probe action: {action}")),
     };
-    let parsed: RawProbeParams = serde_json::from_str(raw_json)
-        .map_err(|e| format!("invalid probe parameter JSON: {e}"))?;
+    let parsed: RawProbeParams =
+        serde_json::from_str(raw_json).map_err(|e| format!("invalid probe parameter JSON: {e}"))?;
     let host = parsed
         .host
         .as_deref()
@@ -412,8 +423,13 @@ pub fn validate_and_build_probe_shortcut(
         .filter(|h| is_safe_probe_host(h))
         .ok_or_else(|| "probe host missing or invalid".to_string())?;
     // Grounding invariant: model cannot invent a destination absent from input.
-    if !message.to_ascii_lowercase().contains(&host.to_ascii_lowercase()) {
-        return Err(format!("extracted host '{host}' does not appear in user message"));
+    if !message
+        .to_ascii_lowercase()
+        .contains(&host.to_ascii_lowercase())
+    {
+        return Err(format!(
+            "extracted host '{host}' does not appear in user message"
+        ));
     }
     let count = if is_trace {
         None
@@ -487,12 +503,8 @@ pub fn decide_probe_shortcut(
     }
     let is_trace = action == "traceroute";
     let (prompt, grammar, schema) = probe_params_contract(message, is_trace);
-    let raw = decision_port.extract_structured(
-        "fast_router.probe_params",
-        &prompt,
-        &grammar,
-        &schema,
-    )?;
+    let raw =
+        decision_port.extract_structured("fast_router.probe_params", &prompt, &grammar, &schema)?;
     match validate_and_build_probe_shortcut(message, action, &raw) {
         Ok(shortcut) => Ok(Some(shortcut)),
         Err(_) => Ok(None),
@@ -525,11 +537,30 @@ mod tests {
     #[test]
     fn softmax_is_stable_and_normalized() {
         let options = vec![
-            ChoiceOption { key: "A", label: "ping", description: "" },
-            ChoiceOption { key: "B", label: "traceroute", description: "" },
-            ChoiceOption { key: "C", label: "none", description: "" },
+            ChoiceOption {
+                key: "A",
+                label: "ping",
+                description: "",
+            },
+            ChoiceOption {
+                key: "B",
+                label: "traceroute",
+                description: "",
+            },
+            ChoiceOption {
+                key: "C",
+                label: "none",
+                description: "",
+            },
         ];
-        let result = softmax_choices("test", &options, &[1000.0, 999.0, 990.0], "llamacpp_logits", 5).unwrap();
+        let result = softmax_choices(
+            "test",
+            &options,
+            &[1000.0, 999.0, 990.0],
+            "llamacpp_logits",
+            5,
+        )
+        .unwrap();
         assert_eq!(result.selected_label, "ping");
         let sum: f32 = result.scores.iter().map(|s| s.probability).sum();
         assert!((sum - 1.0).abs() < 1e-5);
@@ -539,7 +570,13 @@ mod tests {
     #[test]
     fn parses_afm_structured_choice_into_shared_decision() {
         let q = probe_action_question("8.8.8.8に疎通確認したい");
-        let d = parse_structured_choice(&q, r#"{"choice":"ping","confidence_pct":85}"#, "apple_afm_structured", 12).unwrap();
+        let d = parse_structured_choice(
+            &q,
+            r#"{"choice":"ping","confidence_pct":85}"#,
+            "apple_afm_structured",
+            12,
+        )
+        .unwrap();
         assert_eq!(d.selected_label, "ping");
         assert!((d.confidence - 0.85).abs() < 1e-5);
         assert!(d.meets(0.70));
@@ -601,9 +638,12 @@ mod tests {
                 backend: "mock".into(),
                 elapsed_ms: 1,
             },
-            extracted: r#"{"host":"8.8.8.8","count":null,"size":null,"dont_fragment":false}"#.into(),
+            extracted: r#"{"host":"8.8.8.8","count":null,"size":null,"dont_fragment":false}"#
+                .into(),
         };
-        assert!(decide_probe_shortcut(&low, &policy, "8.8.8.8 に届く？").unwrap().is_none());
+        assert!(decide_probe_shortcut(&low, &policy, "8.8.8.8 に届く？")
+            .unwrap()
+            .is_none());
 
         let high = MockPort {
             choice: ChoiceDecision {

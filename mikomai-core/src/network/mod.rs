@@ -6,8 +6,8 @@ pub mod canonicalization;
 pub mod interface;
 pub mod interface_check;
 pub mod interface_state;
+pub mod ndp;
 pub mod packet;
 pub mod route;
-pub mod ndp;
 
 pub mod state;

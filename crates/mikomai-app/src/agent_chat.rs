@@ -224,7 +224,8 @@ pub(crate) fn run_agent_chat(
             // configuration manuals. Do not require downloading an embedding model to draw it.
             let fetch_references = !mikomai_core::plotter::is_diagram_request(&goal)
                 && !mikomai_core::network::ndp::is_local_request(&goal)
-                && mikomai_core::agent::registered_manual_query(&goal, registry.devices()).is_none()
+                && mikomai_core::agent::registered_manual_query(&goal, registry.devices())
+                    .is_none()
                 && mikomai_core::reference_context::needs_selected_references(&goal);
             let reference_start = std::time::Instant::now();
             let reference_material = if fetch_references && documents.is_dir() {
@@ -279,7 +280,8 @@ pub(crate) fn run_agent_chat(
                     "network_tftp_upload".to_string(),
                 ])
                 .collect::<Vec<_>>();
-            let reference_material = llm_runtime::selected_references_for_model(&reference_material)?;
+            let reference_material =
+                llm_runtime::selected_references_for_model(&reference_material)?;
             let planner = FfiAgentPlanner {
                 inventory: registry.devices().to_vec(),
                 devices,
@@ -329,7 +331,8 @@ pub(crate) fn run_agent_chat(
                 .map_err(|_| "agent task snapshot state is unavailable".to_string())?
                 .insert(task_id, task.clone());
             let service = ChatService::new(&planner, &executor, &reporter).with_max_steps(10);
-            let mut response = match portable_runtime()?.block_on(manager.run_chat(&service, task)) {
+            let mut response = match portable_runtime()?.block_on(manager.run_chat(&service, task))
+            {
                 Ok(response) => response,
                 Err(error) => {
                     let failed = task_snapshots.lock().ok().and_then(|mut snapshots| {
@@ -388,8 +391,7 @@ pub(crate) fn run_agent_chat(
                     } else {
                         format!("### ❓ 確認要求\n{response}")
                     };
-                    let payload =
-                        serde_json::json!({"task_id": task_id, "text": display, "question": question});
+                    let payload = serde_json::json!({"task_id": task_id, "text": display, "question": question});
                     response = format!("__MIKOMAI_CHOICE__{}", payload);
                 }
             }

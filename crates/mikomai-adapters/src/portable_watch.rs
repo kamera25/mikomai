@@ -305,7 +305,9 @@ impl PortableWatchService {
 
 pub fn next_occurrence_after(schedule: &TaskSchedule, now: DateTime<Utc>) -> DateTime<Utc> {
     match schedule {
-        TaskSchedule::Interval { every_seconds } => next_boundary_after(now, (*every_seconds).max(1)),
+        TaskSchedule::Interval { every_seconds } => {
+            next_boundary_after(now, (*every_seconds).max(1))
+        }
         TaskSchedule::Daily { hour, minute } => next_daily_after(now, *hour, *minute),
         TaskSchedule::Weekly {
             weekdays,
@@ -343,12 +345,7 @@ fn next_daily_after(now: DateTime<Utc>, hour: u8, minute: u8) -> DateTime<Utc> {
     now + chrono::Duration::days(1)
 }
 
-fn next_weekly_after(
-    now: DateTime<Utc>,
-    weekdays: &[u8],
-    hour: u8,
-    minute: u8,
-) -> DateTime<Utc> {
+fn next_weekly_after(now: DateTime<Utc>, weekdays: &[u8], hour: u8, minute: u8) -> DateTime<Utc> {
     let local_now = now.with_timezone(&Local);
     let time = NaiveTime::from_hms_opt(hour as u32, minute as u32, 0).unwrap_or(NaiveTime::MIN);
     let mut date = local_now.date_naive();
@@ -401,8 +398,8 @@ async fn execute_task(
                 });
             }
             Err(err) => {
-                let is_cancelled = err.eq_ignore_ascii_case("cancelled")
-                    || err.contains("中止しました");
+                let is_cancelled =
+                    err.eq_ignore_ascii_case("cancelled") || err.contains("中止しました");
                 step_records.push(StepRunRecord {
                     step_id: step.id.clone(),
                     tool: step.tool,
@@ -444,7 +441,9 @@ async fn execute_task(
                 reason,
                 condition_matched,
             ),
-            DeterministicEvaluation::NeedsNev { reason: fallback_reason } => {
+            DeterministicEvaluation::NeedsNev {
+                reason: fallback_reason,
+            } => {
                 let criterion = watch
                     .ir
                     .semantic_criterion
@@ -695,7 +694,10 @@ mod tests {
             nev_label: None,
             nev_confidence: 0.0,
         };
-        let r1 = rt.block_on(service.run_now(created.id, &ok_exec)).unwrap().unwrap();
+        let r1 = rt
+            .block_on(service.run_now(created.id, &ok_exec))
+            .unwrap()
+            .unwrap();
         assert_eq!(r1.outcome, RunOutcome::Succeeded);
         assert_eq!(r1.judgment_source, JudgmentSource::Deterministic);
         assert!(r1.notifications.is_empty());
@@ -706,7 +708,10 @@ mod tests {
             nev_label: None,
             nev_confidence: 0.0,
         };
-        let r2 = rt.block_on(service.run_now(created.id, &fail_exec)).unwrap().unwrap();
+        let r2 = rt
+            .block_on(service.run_now(created.id, &fail_exec))
+            .unwrap()
+            .unwrap();
         assert_eq!(r2.outcome, RunOutcome::Failed);
         assert_eq!(r2.notifications.len(), 1);
         assert_eq!(service.get(created.id).unwrap().unread_notifications, 1);
@@ -781,7 +786,10 @@ mod tests {
         };
         let record = rt.block_on(service.run_now(created.id, &exec)).unwrap();
         assert!(record.is_some());
-        assert_eq!(service.get(created.id).unwrap().status, WatchStatus::Completed);
+        assert_eq!(
+            service.get(created.id).unwrap().status,
+            WatchStatus::Completed
+        );
         assert!(service.due_at(Utc::now()).unwrap().is_empty());
     }
 }

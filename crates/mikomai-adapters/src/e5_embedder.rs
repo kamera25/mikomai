@@ -31,7 +31,8 @@ impl FastEmbedE5 {
                 .map(PathBuf::from)
                 .unwrap_or_else(std::env::temp_dir);
             let canonical = home.join("Library/Application Support/Mikomai/models/fastembed");
-            let legacy = home.join("Library/Application Support/MikomaiDesktopMac/models/fastembed");
+            let legacy =
+                home.join("Library/Application Support/MikomaiDesktopMac/models/fastembed");
             if !canonical.exists() && legacy.exists() {
                 legacy
             } else {

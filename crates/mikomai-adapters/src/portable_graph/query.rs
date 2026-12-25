@@ -46,7 +46,9 @@ pub(super) fn mac_table_ports(raw: &str, mac: &str) -> Vec<String> {
 impl PortableGraph {
     pub async fn query_network(&self, query: GraphQuery) -> Result<GraphQueryResult, String> {
         #[cfg(unix)]
-        if let Some(socket)=&self.remote {return socket.call("query_network",json!({"query":query})).await;}
+        if let Some(socket) = &self.remote {
+            return socket.call("query_network", json!({"query":query})).await;
+        }
 
         let citations = if let Some(device) = &query.device_name {
             let mut res = self.db.query("SELECT * FROM observation WHERE device_name = $device ORDER BY collected_at DESC LIMIT 10;")
@@ -72,13 +74,17 @@ impl PortableGraph {
             );
             if router_schema::resource_schema(query.query.trim()).is_ok() {
                 let resources = self.router_facts(query.query.trim(), device).await?;
-                fresh = !resources.is_empty() && resources.iter().all(|row| {
-                    row["observed_at"].as_str().and_then(|t| DateTime::parse_from_rfc3339(t).ok())
-                        .is_some_and(|t| {
-                            let age = Utc::now() - t.with_timezone(&Utc);
-                            age >= Duration::zero() && age <= Duration::minutes(GRAPH_TTL_MINUTES)
-                        })
-                });
+                fresh = !resources.is_empty()
+                    && resources.iter().all(|row| {
+                        row["observed_at"]
+                            .as_str()
+                            .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
+                            .is_some_and(|t| {
+                                let age = Utc::now() - t.with_timezone(&Utc);
+                                age >= Duration::zero()
+                                    && age <= Duration::minutes(GRAPH_TTL_MINUTES)
+                            })
+                    });
                 facts.extend(resources);
             }
         }
@@ -200,7 +206,14 @@ impl PortableGraph {
         device: Option<&str>,
     ) -> Result<Value, String> {
         #[cfg(unix)]
-        if let Some(socket)=&self.remote {return socket.call("find_endpoint",json!({"lookup":lookup,"value":value,"device":device})).await;}
+        if let Some(socket) = &self.remote {
+            return socket
+                .call(
+                    "find_endpoint",
+                    json!({"lookup":lookup,"value":value,"device":device}),
+                )
+                .await;
+        }
 
         let needle = match lookup {
             EndpointLookup::MacByIp => value
@@ -282,7 +295,11 @@ impl PortableGraph {
 
     pub async fn get_subgraph(&self, request: SubgraphRequest) -> Result<SubgraphResult, String> {
         #[cfg(unix)]
-        if let Some(socket)=&self.remote {return socket.call("get_subgraph",json!({"request":request})).await;}
+        if let Some(socket) = &self.remote {
+            return socket
+                .call("get_subgraph", json!({"request":request}))
+                .await;
+        }
 
         request.validate()?;
         let mut result = SubgraphResult {
@@ -341,8 +358,14 @@ impl PortableGraph {
                 );
             }
         }
-        for table in ["device", "interface", "bgp", "vrf", "route"].into_iter()
-            .chain(ROUTER_RESOURCES.iter().map(|resource| resource.table.as_str())) {
+        for table in ["device", "interface", "bgp", "vrf", "route"]
+            .into_iter()
+            .chain(
+                ROUTER_RESOURCES
+                    .iter()
+                    .map(|resource| resource.table.as_str()),
+            )
+        {
             let sql=format!("SELECT *, record::id(id) AS traversal_id FROM {table} WHERE record::id(id) IN $ids ORDER BY key;");
             let mut response = self
                 .db
@@ -364,4 +387,3 @@ impl PortableGraph {
         Ok(result)
     }
 }
-

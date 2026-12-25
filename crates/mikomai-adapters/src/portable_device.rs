@@ -252,14 +252,29 @@ impl ReadOnlyToolRegistry {
     ) -> Result<ToolResult, String> {
         let tool = ReadOnlyDeviceTool::parse(tool_id)?;
         let mut resolved_args = args.clone();
-        if matches!(tool, ReadOnlyDeviceTool::SelfNetworkPing | ReadOnlyDeviceTool::SelfNetworkTraceroute | ReadOnlyDeviceTool::SelfNetworkTestConnection) {
+        if matches!(
+            tool,
+            ReadOnlyDeviceTool::SelfNetworkPing
+                | ReadOnlyDeviceTool::SelfNetworkTraceroute
+                | ReadOnlyDeviceTool::SelfNetworkTestConnection
+        ) {
             if let Some(host) = args.get("host").and_then(Value::as_str) {
-                let matches = self.devices.iter().filter(|device| {
-                    device.hostname.trim().eq_ignore_ascii_case(host.trim()) || device.id.as_deref() == Some(host.trim())
-                }).collect::<Vec<_>>();
-                if matches.len() > 1 { return Err("registered diagnostic target is ambiguous".into()); }
+                let matches = self
+                    .devices
+                    .iter()
+                    .filter(|device| {
+                        device.hostname.trim().eq_ignore_ascii_case(host.trim())
+                            || device.id.as_deref() == Some(host.trim())
+                    })
+                    .collect::<Vec<_>>();
+                if matches.len() > 1 {
+                    return Err("registered diagnostic target is ambiguous".into());
+                }
                 if let Some(device) = matches.first() {
-                    let ip = device.ip.as_deref().filter(|ip| !ip.trim().is_empty())
+                    let ip = device
+                        .ip
+                        .as_deref()
+                        .filter(|ip| !ip.trim().is_empty())
                         .ok_or("registered diagnostic target has no IP address")?;
                     let ip = ip.trim().parse::<std::net::IpAddr>()
                         .map_err(|_| "registered diagnostic target has an invalid IP address; DNS lookup is disabled for registered devices")?;
@@ -269,11 +284,22 @@ impl ReadOnlyToolRegistry {
         }
         let args = &resolved_args;
         validate_tool_args(tool, args)?;
-        if tool == ReadOnlyDeviceTool::GetState && args["resource"] == "ndp" && args["device"] == "localhost" && target_id != "localhost" {
+        if tool == ReadOnlyDeviceTool::GetState
+            && args["resource"] == "ndp"
+            && args["device"] == "localhost"
+            && target_id != "localhost"
+        {
             return Err("NDP target does not match requested localhost".into());
         }
-        let local_ndp = tool == ReadOnlyDeviceTool::GetState && args["resource"] == "ndp" && target_id == "localhost";
-        if local_ndp && (target_id != "localhost" || args["device"].as_str().is_some_and(|device| device != "localhost")) {
+        let local_ndp = tool == ReadOnlyDeviceTool::GetState
+            && args["resource"] == "ndp"
+            && target_id == "localhost";
+        if local_ndp
+            && (target_id != "localhost"
+                || args["device"]
+                    .as_str()
+                    .is_some_and(|device| device != "localhost"))
+        {
             return Err("NDP observation is supported only on localhost".into());
         }
         let target = if is_local_tool_id(tool_id) || local_ndp {
@@ -326,7 +352,10 @@ fn validate_tool_args(tool: ReadOnlyDeviceTool, args: &Value) -> Result<(), Stri
             return Err("host must be a DNS name or IP address".into());
         }
         if tool == ReadOnlyDeviceTool::SelfNetworkTestConnection {
-            if args.get("protocol").is_some_and(|p| p.as_str().is_none_or(|p| !p.eq_ignore_ascii_case("tcp"))) {
+            if args
+                .get("protocol")
+                .is_some_and(|p| p.as_str().is_none_or(|p| !p.eq_ignore_ascii_case("tcp")))
+            {
                 return Err("port check supports TCP only".into());
             }
             let port = args
@@ -433,18 +462,53 @@ mod tests {
     fn ndp_accepts_localhost_and_registered_remote_targets_with_matching_scope() {
         struct Capture(std::sync::Mutex<Vec<String>>);
         impl CredentialedReadOnlyTransport for Capture {
-            fn execute_read_only(&self, target: &RegisteredDevice, _: &DeviceCredentials, _: ReadOnlyDeviceTool, _: &Value) -> Result<String, String> {
-                self.0.lock().unwrap().push(target.hostname.clone()); Ok("observed".into())
+            fn execute_read_only(
+                &self,
+                target: &RegisteredDevice,
+                _: &DeviceCredentials,
+                _: ReadOnlyDeviceTool,
+                _: &Value,
+            ) -> Result<String, String> {
+                self.0.lock().unwrap().push(target.hostname.clone());
+                Ok("observed".into())
             }
         }
         let registry = ReadOnlyToolRegistry::from_json(r#"[{"hostname":"router"}]"#).unwrap();
         let transport = Capture(std::sync::Mutex::new(vec![]));
         let args = serde_json::json!({"resource":"ndp","device":"localhost"});
-        registry.execute(&transport, "get_state", "localhost", &args, &creds()).unwrap();
-        assert!(registry.execute(&transport, "get_state", "router", &args, &creds()).is_err());
-        assert!(registry.execute(&transport, "get_state", "localhost", &serde_json::json!({"resource":"ndp","device":"router"}), &creds()).is_err());
-        registry.execute(&transport, "get_state", "router", &serde_json::json!({"resource":"ndp","device":"router"}), &creds()).unwrap();
-        assert!(registry.execute(&transport, "get_state", "unregistered", &serde_json::json!({"resource":"ndp"}), &creds()).is_err());
+        registry
+            .execute(&transport, "get_state", "localhost", &args, &creds())
+            .unwrap();
+        assert!(registry
+            .execute(&transport, "get_state", "router", &args, &creds())
+            .is_err());
+        assert!(registry
+            .execute(
+                &transport,
+                "get_state",
+                "localhost",
+                &serde_json::json!({"resource":"ndp","device":"router"}),
+                &creds()
+            )
+            .is_err());
+        registry
+            .execute(
+                &transport,
+                "get_state",
+                "router",
+                &serde_json::json!({"resource":"ndp","device":"router"}),
+                &creds(),
+            )
+            .unwrap();
+        assert!(registry
+            .execute(
+                &transport,
+                "get_state",
+                "unregistered",
+                &serde_json::json!({"resource":"ndp"}),
+                &creds()
+            )
+            .is_err());
         assert_eq!(*transport.0.lock().unwrap(), vec!["localhost", "router"]);
     }
 
@@ -452,24 +516,77 @@ mod tests {
     fn registered_hosts_take_priority_for_all_local_network_probes() {
         struct Capture(std::sync::Mutex<Vec<Value>>);
         impl CredentialedReadOnlyTransport for Capture {
-            fn execute_read_only(&self, _: &RegisteredDevice, _: &DeviceCredentials, _: ReadOnlyDeviceTool, args: &Value) -> Result<String, String> {
-                self.0.lock().unwrap().push(args.clone()); Ok("observed".into())
+            fn execute_read_only(
+                &self,
+                _: &RegisteredDevice,
+                _: &DeviceCredentials,
+                _: ReadOnlyDeviceTool,
+                args: &Value,
+            ) -> Result<String, String> {
+                self.0.lock().unwrap().push(args.clone());
+                Ok("observed".into())
             }
         }
-        let registry = ReadOnlyToolRegistry::from_json(r#"[{"id":"gateway-id","hostname":"NakaokuGW","ip":"192.168.50.1"}]"#).unwrap();
+        let registry = ReadOnlyToolRegistry::from_json(
+            r#"[{"id":"gateway-id","hostname":"NakaokuGW","ip":"192.168.50.1"}]"#,
+        )
+        .unwrap();
         let transport = Capture(std::sync::Mutex::new(vec![]));
-        for tool in ["self_network_ping", "self_network_traceroute", "self_network_test_connection", "self_network_test_net_connection"] {
+        for tool in [
+            "self_network_ping",
+            "self_network_traceroute",
+            "self_network_test_connection",
+            "self_network_test_net_connection",
+        ] {
             for host in ["NakaokuGW", "nakaokugw", "gateway-id"] {
-                registry.execute(&transport, tool, "localhost", &serde_json::json!({"host":host,"port":22}), &creds()).unwrap();
-                assert_eq!(transport.0.lock().unwrap().last().unwrap()["host"], "192.168.50.1");
+                registry
+                    .execute(
+                        &transport,
+                        tool,
+                        "localhost",
+                        &serde_json::json!({"host":host,"port":22}),
+                        &creds(),
+                    )
+                    .unwrap();
+                assert_eq!(
+                    transport.0.lock().unwrap().last().unwrap()["host"],
+                    "192.168.50.1"
+                );
             }
         }
-        registry.execute(&transport, "self_network_ping", "localhost", &serde_json::json!({"host":"unregistered.example"}), &creds()).unwrap();
-        assert_eq!(transport.0.lock().unwrap().last().unwrap()["host"], "unregistered.example");
+        registry
+            .execute(
+                &transport,
+                "self_network_ping",
+                "localhost",
+                &serde_json::json!({"host":"unregistered.example"}),
+                &creds(),
+            )
+            .unwrap();
+        assert_eq!(
+            transport.0.lock().unwrap().last().unwrap()["host"],
+            "unregistered.example"
+        );
         let missing = ReadOnlyToolRegistry::from_json(r#"[{"hostname":"NakaokuGW"}]"#).unwrap();
-        assert!(missing.execute(&transport, "self_network_ping", "localhost", &serde_json::json!({"host":"NakaokuGW"}), &creds()).is_err());
+        assert!(missing
+            .execute(
+                &transport,
+                "self_network_ping",
+                "localhost",
+                &serde_json::json!({"host":"NakaokuGW"}),
+                &creds()
+            )
+            .is_err());
         let ambiguous = ReadOnlyToolRegistry::from_json(r#"[{"hostname":"NakaokuGW","ip":"192.0.2.1"},{"hostname":"nakaokugw","ip":"192.0.2.2"}]"#).unwrap();
-        assert!(ambiguous.execute(&transport, "self_network_ping", "localhost", &serde_json::json!({"host":"NakaokuGW"}), &creds()).is_err());
+        assert!(ambiguous
+            .execute(
+                &transport,
+                "self_network_ping",
+                "localhost",
+                &serde_json::json!({"host":"NakaokuGW"}),
+                &creds()
+            )
+            .is_err());
         assert_eq!(transport.0.lock().unwrap().len(), 13);
     }
 
@@ -477,16 +594,44 @@ mod tests {
     fn port_check_resolves_inventory_names_and_rejects_udp_before_transport() {
         struct Capture(std::sync::Mutex<Vec<Value>>);
         impl CredentialedReadOnlyTransport for Capture {
-            fn execute_read_only(&self, _: &RegisteredDevice, _: &DeviceCredentials, _: ReadOnlyDeviceTool, args: &Value) -> Result<String, String> {
-                self.0.lock().unwrap().push(args.clone()); Ok("observed".into())
+            fn execute_read_only(
+                &self,
+                _: &RegisteredDevice,
+                _: &DeviceCredentials,
+                _: ReadOnlyDeviceTool,
+                args: &Value,
+            ) -> Result<String, String> {
+                self.0.lock().unwrap().push(args.clone());
+                Ok("observed".into())
             }
         }
-        let registry = ReadOnlyToolRegistry::from_json(r#"[{"hostname":"NakaokuGW","ip":"192.168.50.1"}]"#).unwrap();
+        let registry =
+            ReadOnlyToolRegistry::from_json(r#"[{"hostname":"NakaokuGW","ip":"192.168.50.1"}]"#)
+                .unwrap();
         let transport = Capture(std::sync::Mutex::new(vec![]));
-        registry.execute(&transport, "self_network_test_connection", "localhost", &serde_json::json!({"host":"NakaokuGW","port":22}), &creds()).unwrap();
+        registry
+            .execute(
+                &transport,
+                "self_network_test_connection",
+                "localhost",
+                &serde_json::json!({"host":"NakaokuGW","port":22}),
+                &creds(),
+            )
+            .unwrap();
         assert_eq!(transport.0.lock().unwrap()[0]["host"], "192.168.50.1");
-        for args in [serde_json::json!({"host":"NakaokuGW","port":53,"protocol":"udp"}), serde_json::json!({"host":"NakaokuGW","port":65536})] {
-            assert!(registry.execute(&transport, "self_network_test_connection", "localhost", &args, &creds()).is_err());
+        for args in [
+            serde_json::json!({"host":"NakaokuGW","port":53,"protocol":"udp"}),
+            serde_json::json!({"host":"NakaokuGW","port":65536}),
+        ] {
+            assert!(registry
+                .execute(
+                    &transport,
+                    "self_network_test_connection",
+                    "localhost",
+                    &args,
+                    &creds()
+                )
+                .is_err());
         }
         assert_eq!(transport.0.lock().unwrap().len(), 1);
     }

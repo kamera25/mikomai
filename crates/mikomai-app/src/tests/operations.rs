@@ -8,11 +8,19 @@ fn approved_write_claim_survives_runtime_reinitialization() {
     let root = std::env::temp_dir().join(format!("mikomai-claims-{}", uuid::Uuid::new_v4()));
     let claim = uuid::Uuid::new_v4().to_string();
     let first = crate::MikomaiService::at(&root);
-    first.save_internal("claims", &serde_json::json!([claim])).unwrap();
+    first
+        .save_internal("claims", &serde_json::json!([claim]))
+        .unwrap();
     drop(first);
-    let next = std::sync::Arc::new(crate::api::Engine::new(std::sync::Arc::new(crate::MikomaiService::at(&root))));
+    let next = std::sync::Arc::new(crate::api::Engine::new(std::sync::Arc::new(
+        crate::MikomaiService::at(&root),
+    )));
     next.with_scope(|| {
-        assert!(crate::operations::generic_execution_claims().unwrap().lock().unwrap().contains(&claim));
+        assert!(crate::operations::generic_execution_claims()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .contains(&claim));
     });
 }
 
@@ -21,7 +29,10 @@ fn claim_operation_fixture(id: &str, hash: &str) -> Result<(), String> {
     let graph = service.graph()?;
     let claimed = service.run(graph.claim_operation(id, hash))??;
     let plan = serde_json::from_value(claimed).map_err(|e| e.to_string())?;
-    crate::operations::operation_plans()?.lock().map_err(|_| "fixture operation state unavailable")?.insert(id.to_owned(), plan);
+    crate::operations::operation_plans()?
+        .lock()
+        .map_err(|_| "fixture operation state unavailable")?
+        .insert(id.to_owned(), plan);
     Ok(())
 }
 
@@ -201,7 +212,14 @@ fn async_upload_worker(ftp: bool) {
         .collect();
     let args = CString::new(serde_json::json!({"port":port, "remote_path":"config.txt", "local_path":source, "attachment_sha256": expected_hash}).to_string()).unwrap();
     let reason = CString::new("worker acceptance check").unwrap();
-    let created = crate::operations::create_generic_plan(target.to_str().unwrap(), tool.to_str().unwrap(), serde_json::from_str(snapshot.to_str().unwrap()).unwrap(), serde_json::from_str(args.to_str().unwrap()).unwrap(), reason.to_str().unwrap()).unwrap();
+    let created = crate::operations::create_generic_plan(
+        target.to_str().unwrap(),
+        tool.to_str().unwrap(),
+        serde_json::from_str(snapshot.to_str().unwrap()).unwrap(),
+        serde_json::from_str(args.to_str().unwrap()).unwrap(),
+        reason.to_str().unwrap(),
+    )
+    .unwrap();
     let plan = serde_json::to_value(created).unwrap();
     let id = CString::new(plan["id"].as_str().unwrap()).unwrap();
     let hash = CString::new(plan["planHash"].as_str().unwrap()).unwrap();
@@ -290,14 +308,9 @@ fn opaque_attachment_upload(protocol: &str, expected_tool: &'static str, port: u
         plans: AtomicUsize::new(0),
     });
     let stream_state = state.clone();
-    let listener: Arc<dyn crate::chat::ChatListener> =
-        Arc::new(move |chunk: &str, _done: bool| {
-            stream_state
-                .records
-                .lock()
-                .unwrap()
-                .push(chunk.to_owned());
-        });
+    let listener: Arc<dyn crate::chat::ChatListener> = Arc::new(move |chunk: &str, _done: bool| {
+        stream_state.records.lock().unwrap().push(chunk.to_owned());
+    });
     let tool_state = state.clone();
     let transport: Arc<dyn CredentialedReadOnlyTransport> =
         Arc::new(FnTransport::new(move |_, _, _| {
@@ -305,14 +318,25 @@ fn opaque_attachment_upload(protocol: &str, expected_tool: &'static str, port: u
             Err("unexpected tool execution".into())
         }));
     impl mikomai_core::port::OperationProposalPort for State {
-        fn propose<'a>(&'a self, target: &'a str, tool: &'a str, args: &'a serde_json::Value, reason: &'a str) -> mikomai_core::port::PortFuture<'a, mikomai_core::OperationPlan> {
+        fn propose<'a>(
+            &'a self,
+            target: &'a str,
+            tool: &'a str,
+            args: &'a serde_json::Value,
+            reason: &'a str,
+        ) -> mikomai_core::port::PortFuture<'a, mikomai_core::OperationPlan> {
             Box::pin(async move {
                 self.plans.fetch_add(1, Ordering::SeqCst);
                 assert_eq!(target, "192.168.50.200");
                 assert_eq!(tool, self.expected_tool);
                 *self.args.lock().unwrap() = Some(args.clone());
-                crate::operations::create_generic_plan(target, tool,
-                    serde_json::json!({"id":"test-server","host":"192.168.50.200"}), args.clone(), reason)
+                crate::operations::create_generic_plan(
+                    target,
+                    tool,
+                    serde_json::json!({"id":"test-server","host":"192.168.50.200"}),
+                    args.clone(),
+                    reason,
+                )
             })
         }
     }
@@ -322,11 +346,13 @@ fn opaque_attachment_upload(protocol: &str, expected_tool: &'static str, port: u
     let name = "スクリーンショット 2026-10-03 23.29.37.png";
     let question = format!("添付を192.168.50.200へ{protocol}へアップロード");
     let mut request = agent_request(&question, vec![]);
-    request.attachments.push(crate::chat_input::ChatAttachment::Image {
-        name: name.into(),
-        mime_type: "image/png".into(),
-        data: png.clone(),
-    });
+    request
+        .attachments
+        .push(crate::chat_input::ChatAttachment::Image {
+            name: name.into(),
+            mime_type: "image/png".into(),
+            data: png.clone(),
+        });
     let answer = crate::agent_chat::run_agent_chat(
         &request,
         Some(listener.clone()),

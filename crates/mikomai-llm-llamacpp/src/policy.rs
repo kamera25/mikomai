@@ -68,7 +68,10 @@ fn find_mtp_in_dir(dir: &Path, size_tag: Option<&str>) -> Option<PathBuf> {
     candidates.into_iter().next().map(|(_, path)| path)
 }
 
-pub(super) fn resolve_mtp_draft_path(model_path: &Path, explicit: Option<&Path>) -> Option<PathBuf> {
+pub(super) fn resolve_mtp_draft_path(
+    model_path: &Path,
+    explicit: Option<&Path>,
+) -> Option<PathBuf> {
     if let Some(path) = explicit {
         return path
             .is_file()

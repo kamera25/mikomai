@@ -102,7 +102,11 @@ pub(crate) fn cpu_command(connection: &Value) -> &str {
         "show processes cpu"
     }
 }
-pub(super) fn resource_command(resource: &str, connection: &Value, args: &Value) -> Result<String, String> {
+pub(super) fn resource_command(
+    resource: &str,
+    connection: &Value,
+    args: &Value,
+) -> Result<String, String> {
     if resource == "interfaces" {
         return crate::native_features::interface_command(
             connection["deviceType"].as_str().unwrap_or(""),

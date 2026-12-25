@@ -6,19 +6,19 @@
 
 mod ftp;
 mod serial;
-mod tftp;
-mod validation;
 #[cfg(test)]
 mod tests;
+mod tftp;
+mod validation;
 
 pub use serial::{send_serial_console, SerialConsoleRequest, SerialConsoleResult};
 
 use ftp::{ftp_download, ftp_upload};
-use tftp::{tftp_download, tftp_upload};
-use validation::{resolve_target, save_download, validate_transfer_request};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
+use tftp::{tftp_download, tftp_upload};
+use validation::{resolve_target, save_download, validate_transfer_request};
 use zeroize::{Zeroize, Zeroizing};
 
 pub(super) const MAX_TRANSFER_BYTES: usize = 16 * 1024 * 1024;

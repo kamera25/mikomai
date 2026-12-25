@@ -52,7 +52,10 @@ pub(crate) fn maybe_propose_from_chat(
             task_id: Some(task.id),
             name: task.name.clone(),
             ir: None,
-            summary: format!("タスク「{}」を削除し、スケジュールと履歴を消去します。", task.name),
+            summary: format!(
+                "タスク「{}」を削除し、スケジュールと履歴を消去します。",
+                task.name
+            ),
         });
     }
     if trimmed.contains("停止") || trimmed.contains("一時停止") {
@@ -145,7 +148,8 @@ pub(crate) fn maybe_propose_from_chat(
     };
     ir.validate().ok()?;
 
-    let action = if matched_task.is_some() && (trimmed.contains("変更") || trimmed.contains("更新")) {
+    let action = if matched_task.is_some() && (trimmed.contains("変更") || trimmed.contains("更新"))
+    {
         domain::TaskProposalAction::Update
     } else {
         domain::TaskProposalAction::Create
@@ -156,15 +160,13 @@ pub(crate) fn maybe_propose_from_chat(
         .or(step.host.as_deref())
         .unwrap_or("localhost");
     let cmd_label = step.display_command();
-    let name = matched_task
-        .map(|t| t.name.clone())
-        .unwrap_or_else(|| {
-            if cmd_label.contains(target_label) {
-                cmd_label
-            } else {
-                format!("{target_label} {cmd_label}")
-            }
-        });
+    let name = matched_task.map(|t| t.name.clone()).unwrap_or_else(|| {
+        if cmd_label.contains(target_label) {
+            cmd_label
+        } else {
+            format!("{target_label} {cmd_label}")
+        }
+    });
     let summary = format!(
         "{}タスク「{}」を提案します。内容を確認して承認してください。",
         if action == domain::TaskProposalAction::Update {

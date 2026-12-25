@@ -144,7 +144,12 @@ pub(crate) fn legacy_locations() -> Vec<String> {
     let paths: Vec<std::path::PathBuf> = std::env::var_os("APPDATA")
         .map(std::path::PathBuf::from)
         .into_iter()
-        .flat_map(|appdata| [appdata.join("com.mikomai.agent"), appdata.join("mikomai-legacy")])
+        .flat_map(|appdata| {
+            [
+                appdata.join("com.mikomai.agent"),
+                appdata.join("mikomai-legacy"),
+            ]
+        })
         .collect();
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let paths: Vec<std::path::PathBuf> = crate::runtime_support::home_dir()
@@ -215,9 +220,8 @@ mod tests {
         // If active dir resolves to canonical Mikomai, it must never be reported as legacy.
         let found_with_active_canonical = macos_legacy_locations(&home.0, Some(&canonical_dir));
         if is_same_dir(&lowercase_dir, &canonical_dir) {
-            assert!(
-                !found_with_active_canonical.contains(&lowercase_dir.to_string_lossy().into_owned())
-            );
+            assert!(!found_with_active_canonical
+                .contains(&lowercase_dir.to_string_lossy().into_owned()));
         } else {
             assert!(
                 found_with_active_canonical.contains(&lowercase_dir.to_string_lossy().into_owned())

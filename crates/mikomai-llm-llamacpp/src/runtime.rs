@@ -65,7 +65,8 @@ fn native_backend() -> Result<Arc<LlamaBackend>, String> {
         return Ok(existing.clone());
     }
     let initialized = Arc::new(
-        LlamaBackend::init().map_err(|e| format!("llama.cpp backend initialization failed: {e}"))?,
+        LlamaBackend::init()
+            .map_err(|e| format!("llama.cpp backend initialization failed: {e}"))?,
     );
     lifetime.backend = Some(initialized.clone());
     Ok(initialized)
@@ -183,7 +184,8 @@ impl Worker {
                 reply: tx,
             })
             .map_err(|_| "inference worker stopped")?;
-        rx.recv().map_err(|_| "inference worker stopped".to_string())?
+        rx.recv()
+            .map_err(|_| "inference worker stopped".to_string())?
     }
 }
 impl Drop for Worker {
@@ -367,7 +369,11 @@ fn run(rx: Receiver<Request>, state: Arc<InferenceState>) {
                         failed_mtp_path = None;
                     } else if let Some(mtp_path) = wanted_mtp {
                         if failed_mtp_path.as_deref() != Some(mtp_path.as_path()) {
-                            match load_mtp_model(model.backend.as_ref(), mtp_path.clone(), model.gpu_layers) {
+                            match load_mtp_model(
+                                model.backend.as_ref(),
+                                mtp_path.clone(),
+                                model.gpu_layers,
+                            ) {
                                 Ok(mtp) => {
                                     failed_mtp_path = None;
                                     loaded_mtp = Some(mtp);

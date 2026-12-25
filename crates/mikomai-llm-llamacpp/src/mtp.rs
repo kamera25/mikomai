@@ -1,4 +1,6 @@
-use super::context::{build_sampler, create_mtp_context, emit_token, reusable_prefix, CachedContext};
+use super::context::{
+    build_sampler, create_mtp_context, emit_token, reusable_prefix, CachedContext,
+};
 use super::{InferenceState, InferenceStats, LoadedModel, LoadedMtpModel};
 use llama_cpp_2::llama_batch::LlamaBatch;
 use llama_cpp_2::token::LlamaToken;
@@ -53,8 +55,12 @@ pub(super) fn infer_with_mtp<'a, F: FnMut(&str, bool)>(
         );
     if !context_reused {
         *cached = None;
-        let spec = create_mtp_context(loaded, mtp, n_ctx, flash_attn)
-            .map_err(|reason| MtpAttemptError::Retryable { reason, emitted_any: false })?;
+        let spec = create_mtp_context(loaded, mtp, n_ctx, flash_attn).map_err(|reason| {
+            MtpAttemptError::Retryable {
+                reason,
+                emitted_any: false,
+            }
+        })?;
         *cached = Some(CachedContext::Mtp {
             spec,
             mtp_path: mtp.path.clone(),
@@ -112,16 +118,17 @@ pub(super) fn infer_with_mtp<'a, F: FnMut(&str, bool)>(
                     emitted_any: false,
                 })?;
         }
-        spec.target_context_mut().decode(&mut batch).map_err(|e| {
-            MtpAttemptError::Retryable {
+        spec.target_context_mut()
+            .decode(&mut batch)
+            .map_err(|e| MtpAttemptError::Retryable {
                 reason: format!("prompt evaluation failed: {e}"),
                 emitted_any: false,
-            }
-        })?;
-        spec.process(&batch).map_err(|e| MtpAttemptError::Retryable {
-            reason: format!("MTP prefill process failed: {e}"),
-            emitted_any: false,
-        })?;
+            })?;
+        spec.process(&batch)
+            .map_err(|e| MtpAttemptError::Retryable {
+                reason: format!("MTP prefill process failed: {e}"),
+                emitted_any: false,
+            })?;
     }
     spec.begin(tokens).map_err(|e| MtpAttemptError::Retryable {
         reason: format!("MTP begin failed: {e}"),
@@ -142,7 +149,9 @@ pub(super) fn infer_with_mtp<'a, F: FnMut(&str, bool)>(
     let first_token = sampler.sample(spec.target_context(), -1);
     if vocab.is_eog(first_token) || Some(first_token) == end {
         on_token("", true);
-        return Err(MtpAttemptError::Fatal("model returned an empty response".into()));
+        return Err(MtpAttemptError::Fatal(
+            "model returned an empty response".into(),
+        ));
     }
     stats.first_token_ms = started.elapsed().as_secs_f64() * 1000.0;
     emit_token(
@@ -170,7 +179,9 @@ pub(super) fn infer_with_mtp<'a, F: FnMut(&str, bool)>(
             break;
         }
         let pos0 = pos;
-        let draft_cap = (actual_max_new - generated).saturating_sub(1).min(MTP_N_MAX);
+        let draft_cap = (actual_max_new - generated)
+            .saturating_sub(1)
+            .min(MTP_N_MAX);
         let mut drafts = if draft_cap > 0 {
             let mut prompt_for_draft = kv_tokens.clone();
             prompt_for_draft.push(cur_token);
@@ -202,16 +213,17 @@ pub(super) fn infer_with_mtp<'a, F: FnMut(&str, bool)>(
                     emitted_any,
                 })?;
         }
-        spec.target_context_mut().decode(&mut batch).map_err(|e| {
-            MtpAttemptError::Retryable {
+        spec.target_context_mut()
+            .decode(&mut batch)
+            .map_err(|e| MtpAttemptError::Retryable {
                 reason: format!("MTP verify decode failed: {e}"),
                 emitted_any,
-            }
-        })?;
-        spec.process(&batch).map_err(|e| MtpAttemptError::Retryable {
-            reason: format!("MTP verify process failed: {e}"),
-            emitted_any,
-        })?;
+            })?;
+        spec.process(&batch)
+            .map_err(|e| MtpAttemptError::Retryable {
+                reason: format!("MTP verify process failed: {e}"),
+                emitted_any,
+            })?;
         if cache_enabled {
             kv_tokens.push(cur_token);
         }
@@ -294,7 +306,9 @@ pub(super) fn infer_with_mtp<'a, F: FnMut(&str, bool)>(
     }
     on_token("", true);
     if out.trim().is_empty() {
-        return Err(MtpAttemptError::Fatal("model returned an empty response".into()));
+        return Err(MtpAttemptError::Fatal(
+            "model returned an empty response".into(),
+        ));
     }
     if cache_enabled {
         // Keep only tokens actually evaluated into the KV cache.

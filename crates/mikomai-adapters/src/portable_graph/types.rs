@@ -1,11 +1,11 @@
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use chrono::{DateTime, Utc};
 use surrealdb::types::SurrealValue;
 
 pub const GRAPH_TTL_MINUTES: i64 = 20;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq,Serialize,Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EndpointLookup {
     IpByMac,
     MacByIp,
@@ -171,13 +171,13 @@ pub struct RagDocumentChunk {
     pub summary: String,
 }
 
-#[derive(Debug, Clone, Serialize,Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SubgraphRequest {
     pub roots: Vec<String>,
     pub depth: u8,
     pub relations: Vec<SubgraphRelation>,
 }
-#[derive(Debug, Clone, Copy, Serialize,Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SubgraphRelation {
     Interface,
@@ -259,7 +259,7 @@ impl SubgraphRelation {
     }
 }
 
-#[derive(Debug, Clone, Serialize,Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SubgraphResult {
     pub nodes: Vec<Value>,
     pub edges: Vec<Value>,

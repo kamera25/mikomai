@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import platform
 import queue
 import sys
 import threading
@@ -10,10 +11,34 @@ from pathlib import Path
 
 VERSION = 1
 ROOT = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parents[2] / 'mikomai-core' / 'assets'))
-sys.path.insert(0, str(ROOT / 'network'))
+if str(ROOT / 'network') not in sys.path:
+    sys.path.insert(0, str(ROOT / 'network'))
 requests = queue.Queue()
 cancelled = set()
 output_lock = threading.Lock()
+
+
+class WorkerError(Exception):
+    """Safe, credential-free worker diagnostic error."""
+
+    def __init__(self, code, reason, safe_message):
+        super().__init__(safe_message)
+        self.code = code
+        self.reason = reason
+        self.safe_message = safe_message
+
+
+def platform_worker_name(platform_name=None, machine=None):
+    plat = (platform_name or sys.platform).lower()
+    raw_arch = (machine or platform.machine() or '').lower()
+    arch = 'arm64' if raw_arch in ('arm64', 'aarch64') else 'x64'
+    if plat == 'win32':
+        return f'mikomai-device-worker-windows-{arch}.exe'
+    if plat == 'darwin':
+        return f'mikomai-device-worker-macos-{arch}'
+    if plat.startswith('linux'):
+        return f'mikomai-device-worker-linux-{arch}'
+    return f'mikomai-device-worker-{plat}-{arch}'
 
 
 def emit(message):
@@ -45,8 +70,35 @@ def classify_connection_error(error, transport):
     return 'connect_failed'
 
 
+def build_error_response(req_id, error, op=None):
+    if isinstance(error, WorkerError):
+        error_code = error.code
+        reason = error.reason
+        safe_message = error.safe_message
+    else:
+        # Exceptions from network/library layers can contain credentials or command contents.
+        error_code = type(error).__name__
+        reason = classify_connection_error(error, '')
+        safe_message = 'Worker operation failed'
+    return {
+        'version': VERSION,
+        'id': req_id,
+        'status': 'failed',
+        'error': safe_message,
+        'error_code': error_code,
+        'reason': reason,
+        'payload': {
+            'success': False,
+            'error': safe_message,
+            'error_code': error_code,
+            'reason': reason,
+            'op': op,
+        },
+    }
+
+
 def execute(req):
-    op = req['op']
+    op = req.get('op')
     if op == 'dry_run':
         commands = req.get('commands', [])
         results = [{'command': c, 'ok': bool(c.strip()) and '\n' not in c and '\r' not in c and '\x00' not in c} for c in commands]
@@ -59,6 +111,7 @@ def execute(req):
     if op == 'nwdiag_render':
         import tempfile
         import nwdiag_wrapper
+        nwdiag_wrapper.apply_compat_patches()
         from blockdiag.utils import bootstrap
         from types import SimpleNamespace
         from nwdiag import parser, builder, drawer
@@ -66,11 +119,12 @@ def execute(req):
         diagram = builder.ScreenNodeBuilder.build(tree)
         font = ROOT / 'fonts' / 'NotoSansJP-Regular.ttf'
         if not font.is_file():
-            raise RuntimeError('Bundled Japanese font is missing')
+            raise WorkerError('RuntimeError', 'missing_asset', 'Bundled Japanese font is missing')
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory) / 'network.svg'
-            image = drawer.DiagramDraw('SVG', diagram, filename=str(target), fontmap=bootstrap.create_fontmap(SimpleNamespace(fontmap=None,font=[str(font)])))
-            image.draw(); image.save()
+            image = drawer.DiagramDraw('SVG', diagram, filename=str(target), fontmap=bootstrap.create_fontmap(SimpleNamespace(fontmap=None, font=[str(font)])))
+            image.draw()
+            image.save()
             svg = target.read_text()
             # SVG embeds only the glyphs it uses, so rendering needs no OS font.
             import base64
@@ -79,30 +133,36 @@ def execute(req):
             from xml.etree import ElementTree
             text = ''.join(ElementTree.fromstring(svg).itertext())
             subset_font = TTFont(font)
-            subsetter = subset.Subsetter(); subsetter.populate(text=text)
+            subsetter = subset.Subsetter()
+            subsetter.populate(text=text)
             subsetter.subset(subset_font)
-            buffer = io.BytesIO(); subset_font.save(buffer); subset_font.close()
+            buffer = io.BytesIO()
+            subset_font.save(buffer)
+            subset_font.close()
             encoded = base64.b64encode(buffer.getvalue()).decode('ascii')
             style = '<style>@font-face{font-family:MikomaiDiagram;src:url(data:font/ttf;base64,' + encoded + ')}text{font-family:MikomaiDiagram!important}</style>'
             start = svg.index('>', svg.index('<svg')) + 1
             svg = svg[:start] + style + svg[start:]
             if len(svg.encode()) > 4 * 1024 * 1024:
-                raise RuntimeError('Diagram exceeds 4 MiB')
+                raise WorkerError('RuntimeError', 'diagram_too_large', 'Diagram exceeds 4 MiB')
             return {'success': True, 'svg': svg}
     if op not in ('show', 'config', 'console', 'test_connection'):
-        raise ValueError('Unknown worker operation')
+        raise WorkerError('ValueError', 'unknown_operation', 'Unknown worker operation')
     import netmiko_patches
+    netmiko_patches.apply_patches()
     import netmiko.base_connection
     import stat
     # Explicit Unix character-device paths include PTYs and valid ports that
     # pySerial discovery does not enumerate. Keep the normal name resolver.
     if not getattr(netmiko.base_connection, '_mikomai_serial_paths', False):
         original_port = netmiko.base_connection.check_serial_port
+
         def resolve_port(name):
             path = Path(name)
             if path.is_absolute() and str(path).startswith('/dev/') and '..' not in path.parts and stat.S_ISCHR(path.stat().st_mode):
                 return str(path)
             return original_port(name)
+
         netmiko.base_connection.check_serial_port = resolve_port
         netmiko.base_connection._mikomai_serial_paths = True
     from netmiko import ConnectHandler
@@ -127,7 +187,7 @@ def execute(req):
             try:
                 net = ConnectHandler(**connection)
                 if req['id'] in cancelled:
-                    raise RuntimeError('Cancelled before completing login test')
+                    raise WorkerError('CancelledError', 'cancelled', 'Cancelled before completing login test')
                 try:
                     prompt = net.find_prompt()
                 except Exception as error:
@@ -141,7 +201,7 @@ def execute(req):
                 enable_checked = False
                 if connection['secret']:
                     if req['id'] in cancelled:
-                        raise RuntimeError('Cancelled before enable check')
+                        raise WorkerError('CancelledError', 'cancelled', 'Cancelled before enable check')
                     try:
                         net.enable()
                         enable_checked = True
@@ -178,7 +238,7 @@ def execute(req):
         net = ConnectHandler(**connection)
         try:
             if req['id'] in cancelled:
-                raise RuntimeError('Cancelled before sending')
+                raise WorkerError('CancelledError', 'cancelled', 'Cancelled before sending')
             if op == 'show':
                 texts = [net.send_command(c, read_timeout=req['timeout'], cmd_verify=False) for c in req['commands']]
                 return {'success': True, 'output': '\n'.join(texts)}
@@ -193,7 +253,10 @@ def execute(req):
                 text = net.send_config_set(req['commands'], read_timeout=req['timeout'], cmd_verify=False)
             return {'success': True, 'output': text}
         finally:
-            net.disconnect()
+            try:
+                net.disconnect()
+            except Exception:
+                pass
 
 
 def run():
@@ -201,29 +264,31 @@ def run():
         req = requests.get()
         if req is None:
             return
-        response = {'version': VERSION, 'id': req.get('id', ''), 'status': 'failed'}
+        req_id = req.get('id', '')
+        op = req.get('op')
+        response = {'version': VERSION, 'id': req_id, 'status': 'failed'}
         try:
-            if req.get('version') != VERSION or not req.get('id'):
-                raise ValueError('Invalid protocol version/id')
+            if req.get('version') != VERSION or not req_id:
+                raise WorkerError('ValueError', 'invalid_protocol', 'Invalid protocol version/id')
             if not isinstance(req.get('timeout'), (int, float)) or not 0 < req['timeout'] <= 300:
-                raise ValueError('Invalid timeout')
-            if req['id'] in cancelled:
+                raise WorkerError('ValueError', 'invalid_timeout', 'Invalid timeout')
+            if req_id in cancelled:
                 response['status'] = 'cancelled'
             else:
                 with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                     payload = execute(req)
                 response.update(status='completed' if payload.get('success', True) else 'failed', payload=payload)
         except Exception as error:
-            # Exceptions can contain credentials or command contents.
-            response['error'] = 'Worker operation failed'
-            response['error_code'] = type(error).__name__
+            response = build_error_response(req_id, error, op)
+        finally:
+            cancelled.discard(req_id)
+            req.clear()
         emit(response)
-        cancelled.discard(req.get('id'))
-        req.clear()
 
 
 if __name__ == '__main__':
-    thread = threading.Thread(target=run, daemon=True); thread.start()
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
     for line in sys.stdin:
         try:
             request = json.loads(line)
@@ -232,5 +297,6 @@ if __name__ == '__main__':
             else:
                 requests.put(request)
         except (ValueError, TypeError):
-            emit({'version': VERSION, 'id': '', 'status': 'failed', 'error': 'Invalid JSON request'})
-    requests.put(None); thread.join()
+            emit(build_error_response('', WorkerError('ValueError', 'invalid_json', 'Invalid JSON request')))
+    requests.put(None)
+    thread.join()

@@ -9,8 +9,8 @@ pub mod portable_device;
 pub mod portable_graph;
 pub mod portable_rag;
 pub mod portable_watch;
-pub mod router_schema;
 pub mod router_canonicalization;
+pub mod router_schema;
 pub mod router_state;
 pub mod transfer;
 

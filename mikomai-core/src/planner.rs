@@ -33,8 +33,14 @@ impl PlannerDecision {
                 value = inner.clone();
             }
         }
-        let top_device = value.get("device").and_then(serde_json::Value::as_str).map(str::to_owned);
-        let top_resource = value.get("resource").and_then(serde_json::Value::as_str).map(str::to_owned);
+        let top_device = value
+            .get("device")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned);
+        let top_resource = value
+            .get("resource")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned);
         let mut decision: Self = serde_json::from_value(value)
             .map_err(|error| format!("invalid planner decision: {error}"))?;
         if decision.objective.trim().is_empty() {
@@ -49,24 +55,57 @@ impl PlannerDecision {
         // Some local models nest read-only probe tools alongside their arguments.
         // Recover these known tools; the normal allow-list still validates them.
         if matches!(decision.action, ActionType::Observe | ActionType::Verify) {
-            let nested = decision.parameters.get("tool").and_then(serde_json::Value::as_str);
-            if decision.tool.is_none() && matches!(nested, Some("self_network_test_connection" | "self_network_test_net_connection" | "self_network_ping" | "self_network_traceroute" | "get_state")) {
+            let nested = decision
+                .parameters
+                .get("tool")
+                .and_then(serde_json::Value::as_str);
+            if decision.tool.is_none()
+                && matches!(
+                    nested,
+                    Some(
+                        "self_network_test_connection"
+                            | "self_network_test_net_connection"
+                            | "self_network_ping"
+                            | "self_network_traceroute"
+                            | "get_state"
+                    )
+                )
+            {
                 decision.tool = nested.map(str::to_owned);
                 if let Some(map) = decision.parameters.as_object_mut() {
                     map.remove("tool");
                 }
             }
-            if decision.tool.as_deref() == Some("get_state") && decision.target.is_none() && decision.parameters.get("device").is_none() {
+            if decision.tool.as_deref() == Some("get_state")
+                && decision.target.is_none()
+                && decision.parameters.get("device").is_none()
+            {
                 if let Some(device) = top_device {
-                    if decision.parameters.is_null() {decision.parameters=serde_json::json!({});}
-                    decision.parameters["device"]=device.into();
+                    if decision.parameters.is_null() {
+                        decision.parameters = serde_json::json!({});
+                    }
+                    decision.parameters["device"] = device.into();
                 }
             }
-            if decision.tool.as_deref() == Some("get_state") && decision.parameters.get("resource").is_none() {
+            if decision.tool.as_deref() == Some("get_state")
+                && decision.parameters.get("resource").is_none()
+            {
                 if let Some(resource) = top_resource {
-                    if ["arp","routes","interfaces","lldp","mac_table","bgp","ospf"].contains(&resource.as_str()) {
-                        if decision.parameters.is_null() {decision.parameters=serde_json::json!({});}
-                        decision.parameters["resource"]=resource.into();
+                    if [
+                        "arp",
+                        "routes",
+                        "interfaces",
+                        "lldp",
+                        "mac_table",
+                        "bgp",
+                        "ospf",
+                    ]
+                    .contains(&resource.as_str())
+                    {
+                        if decision.parameters.is_null() {
+                            decision.parameters = serde_json::json!({});
+                        }
+                        decision.parameters["resource"] = resource.into();
                     }
                 }
             }
@@ -78,18 +117,50 @@ impl PlannerDecision {
                     }
                 }
             }
-            if matches!(decision.tool.as_deref(), Some("self_network_ping" | "self_network_traceroute")) && decision.parameters.get("host").is_none() {
-                let host = decision.parameters.get("device").and_then(serde_json::Value::as_str)
-                    .or(decision.target.as_deref()).filter(|host| !host.trim().is_empty() && *host != "localhost").map(str::to_owned);
-                if let Some(host) = host { decision.parameters["host"] = host.into(); }
+            if matches!(
+                decision.tool.as_deref(),
+                Some("self_network_ping" | "self_network_traceroute")
+            ) && decision.parameters.get("host").is_none()
+            {
+                let host = decision
+                    .parameters
+                    .get("device")
+                    .and_then(serde_json::Value::as_str)
+                    .or(decision.target.as_deref())
+                    .filter(|host| !host.trim().is_empty() && *host != "localhost")
+                    .map(str::to_owned);
+                if let Some(host) = host {
+                    decision.parameters["host"] = host.into();
+                }
             }
-            if matches!(decision.tool.as_deref(), Some("self_network_test_connection" | "self_network_test_net_connection")) {
-                if decision.parameters.is_null() { decision.parameters = serde_json::json!({}); }
-                let host = decision.parameters.get("host").and_then(serde_json::Value::as_str)
-                    .or_else(|| decision.parameters.get("ip").and_then(serde_json::Value::as_str))
-                    .or_else(|| decision.parameters.get("device").and_then(serde_json::Value::as_str))
-                    .or(decision.target.as_deref()).map(str::to_owned);
-                if let Some(host) = host { decision.parameters["host"] = host.into(); }
+            if matches!(
+                decision.tool.as_deref(),
+                Some("self_network_test_connection" | "self_network_test_net_connection")
+            ) {
+                if decision.parameters.is_null() {
+                    decision.parameters = serde_json::json!({});
+                }
+                let host = decision
+                    .parameters
+                    .get("host")
+                    .and_then(serde_json::Value::as_str)
+                    .or_else(|| {
+                        decision
+                            .parameters
+                            .get("ip")
+                            .and_then(serde_json::Value::as_str)
+                    })
+                    .or_else(|| {
+                        decision
+                            .parameters
+                            .get("device")
+                            .and_then(serde_json::Value::as_str)
+                    })
+                    .or(decision.target.as_deref())
+                    .map(str::to_owned);
+                if let Some(host) = host {
+                    decision.parameters["host"] = host.into();
+                }
                 crate::service_ports::normalize_parameters(&mut decision.parameters)?;
             }
         }
@@ -105,22 +176,48 @@ impl PlannerDecision {
                 return Err(format!("unknown tool: {tool}"));
             }
         }
-        if matches!(self.tool.as_deref(), Some("self_network_test_connection" | "self_network_test_net_connection")) {
-            if !self.parameters["port"].as_u64().is_some_and(|p| (1..=65535).contains(&p)) {
+        if matches!(
+            self.tool.as_deref(),
+            Some("self_network_test_connection" | "self_network_test_net_connection")
+        ) {
+            if !self.parameters["port"]
+                .as_u64()
+                .is_some_and(|p| (1..=65535).contains(&p))
+            {
                 return Err("TCP port check requires port between 1 and 65535".into());
             }
-            if self.parameters.get("protocol").is_some_and(|p| p.as_str().is_none_or(|p| !p.eq_ignore_ascii_case("tcp"))) {
-                return Err("port check supports TCP only; UDP cannot be checked with a TCP connection".into());
+            if self
+                .parameters
+                .get("protocol")
+                .is_some_and(|p| p.as_str().is_none_or(|p| !p.eq_ignore_ascii_case("tcp")))
+            {
+                return Err(
+                    "port check supports TCP only; UDP cannot be checked with a TCP connection"
+                        .into(),
+                );
             }
-            if self.parameters["host"].as_str().is_none_or(|host| host.trim().is_empty()) {
+            if self.parameters["host"]
+                .as_str()
+                .is_none_or(|host| host.trim().is_empty())
+            {
                 return Err("TCP port check requires a host".into());
             }
         }
-        if matches!(self.action, ActionType::Observe | ActionType::Verify) && self.tool.as_deref() == Some("get_state") && self.parameters["resource"].as_str().is_none() {
+        if matches!(self.action, ActionType::Observe | ActionType::Verify)
+            && self.tool.as_deref() == Some("get_state")
+            && self.parameters["resource"].as_str().is_none()
+        {
             return Err("state observation requires a resource".into());
         }
-        if matches!(self.action, ActionType::Observe | ActionType::Verify) && self.tool.as_deref() == Some("get_state") && self.parameters["resource"] == "interfaces"
-            && self.target.as_deref().or_else(|| self.parameters["device"].as_str()).is_none_or(|target| target.trim().is_empty()) {
+        if matches!(self.action, ActionType::Observe | ActionType::Verify)
+            && self.tool.as_deref() == Some("get_state")
+            && self.parameters["resource"] == "interfaces"
+            && self
+                .target
+                .as_deref()
+                .or_else(|| self.parameters["device"].as_str())
+                .is_none_or(|target| target.trim().is_empty())
+        {
             return Err("interface state requires a target device".into());
         }
         match self.action {
@@ -229,7 +326,7 @@ pub fn build_decision_schema(devices: &[String], tools: &[String]) -> String {
         },
         "required":["action_type","objective"]
     });
-    let state_properties=serde_json::json!({
+    let state_properties = serde_json::json!({
         "device":{"type":"string","minLength":1,"maxLength":256},
         "snapshot_id":{"type":"string"},"before":{"type":"string"},"after":{"type":"string"},
         "scope":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":1000},
@@ -250,7 +347,11 @@ pub fn build_decision_schema(devices: &[String], tools: &[String]) -> String {
 pub fn build_goal_decision_schema(devices: &[String], tools: &[String], goal: &str) -> String {
     let lower = goal.to_lowercase();
     let mut targets = devices.to_vec();
-    if ["ndp", "近隣", "隣接", "neighbor"].iter().any(|term| lower.contains(term)) && !targets.iter().any(|target| target == "localhost") {
+    if ["ndp", "近隣", "隣接", "neighbor"]
+        .iter()
+        .any(|term| lower.contains(term))
+        && !targets.iter().any(|target| target == "localhost")
+    {
         targets.push("localhost".into());
     }
     let mut schema: serde_json::Value =
@@ -305,7 +406,11 @@ mod tests {
     #[test]
     fn normalizes_service_names_in_planner_arguments() {
         let allowed = vec!["self_network_test_connection".into()];
-        for parameters in [serde_json::json!({"host":"router","port":"ssh"}), serde_json::json!({"host":"router","query":"tcp/22"}), serde_json::json!({"host":"router","service":"SSH"})] {
+        for parameters in [
+            serde_json::json!({"host":"router","port":"ssh"}),
+            serde_json::json!({"host":"router","query":"tcp/22"}),
+            serde_json::json!({"host":"router","service":"SSH"}),
+        ] {
             let raw = serde_json::json!({"action_type":"VERIFY","objective":"check","tool":allowed[0],"parameters":parameters}).to_string();
             let decision = super::PlannerDecision::parse(&raw).unwrap();
             decision.validate(&allowed).unwrap();
@@ -323,15 +428,25 @@ mod tests {
         let allowed = vec!["self_network_test_connection".into()];
         let decision = super::PlannerDecision::parse(r#"{"action_type":"VERIFY","objective":"check","parameters":{"device":"NakaokuGW","tool":"self_network_test_connection","ip":null,"query":"22/tcp"}}"#).unwrap();
         decision.validate(&allowed).unwrap();
-        assert_eq!(decision.tool.as_deref(), Some("self_network_test_connection"));
+        assert_eq!(
+            decision.tool.as_deref(),
+            Some("self_network_test_connection")
+        );
         assert_eq!(decision.parameters["host"], "NakaokuGW");
         assert_eq!(decision.parameters["port"], 22);
         for (port, protocol) in [(0, "tcp"), (65536, "tcp"), (53, "udp")] {
             let raw = serde_json::json!({"action_type":"VERIFY","objective":"check","tool":"self_network_test_connection","parameters":{"host":"router","port":port,"protocol":protocol}}).to_string();
-            assert!(super::PlannerDecision::parse(&raw).unwrap().validate(&allowed).is_err());
+            assert!(super::PlannerDecision::parse(&raw)
+                .unwrap()
+                .validate(&allowed)
+                .is_err());
         }
-        let schema: serde_json::Value = serde_json::from_str(&super::build_decision_schema(&[], &allowed)).unwrap();
-        assert_eq!(schema["properties"]["parameters"]["properties"]["port"]["maximum"], 65535);
+        let schema: serde_json::Value =
+            serde_json::from_str(&super::build_decision_schema(&[], &allowed)).unwrap();
+        assert_eq!(
+            schema["properties"]["parameters"]["properties"]["port"]["maximum"],
+            65535
+        );
     }
 
     use super::*;
@@ -342,10 +457,26 @@ mod tests {
         decision.validate(&["self_network_ping".into()]).unwrap();
         assert_eq!(decision.tool.as_deref(), Some("self_network_ping"));
         assert_eq!(decision.parameters["host"], "127.0.0.1");
-        let schema: serde_json::Value = serde_json::from_str(&build_goal_decision_schema(&[], &["self_network_ping".into(), "self_network_test_connection".into()], "127.0.0.1への疎通を調べて、損失率を教えてください")).unwrap();
-        assert_eq!(schema["properties"]["tool"]["enum"], serde_json::json!(["self_network_ping", null]));
-        assert_eq!(schema["properties"]["parameters"]["properties"]["host"]["enum"], serde_json::json!(["127.0.0.1"]));
-        assert!(schema["properties"]["parameters"]["properties"].get("port").is_none());
+        let schema: serde_json::Value = serde_json::from_str(&build_goal_decision_schema(
+            &[],
+            &[
+                "self_network_ping".into(),
+                "self_network_test_connection".into(),
+            ],
+            "127.0.0.1への疎通を調べて、損失率を教えてください",
+        ))
+        .unwrap();
+        assert_eq!(
+            schema["properties"]["tool"]["enum"],
+            serde_json::json!(["self_network_ping", null])
+        );
+        assert_eq!(
+            schema["properties"]["parameters"]["properties"]["host"]["enum"],
+            serde_json::json!(["127.0.0.1"])
+        );
+        assert!(schema["properties"]["parameters"]["properties"]
+            .get("port")
+            .is_none());
     }
 
     #[test]
@@ -373,14 +504,14 @@ mod tests {
     #[test]
     fn nested_read_only_state_tool_and_target_are_normalized_then_validated() {
         let d = PlannerDecision::parse(r#"{"action_type":"OBSERVE","objective":"link state","resource":"interfaces","parameters":{"tool":"get_state","target":"gw","interface":"LAN2","refresh":true}}"#).unwrap();
-        assert_eq!(d.tool.as_deref(),Some("get_state"));
-        assert_eq!(d.target.as_deref(),Some("gw"));
-        assert_eq!(d.parameters["resource"],"interfaces");
+        assert_eq!(d.tool.as_deref(), Some("get_state"));
+        assert_eq!(d.target.as_deref(), Some("gw"));
+        assert_eq!(d.parameters["resource"], "interfaces");
         assert!(d.parameters.get("tool").is_none() && d.parameters.get("target").is_none());
         assert!(d.validate(&["get_state".into()]).is_ok());
         assert!(d.validate(&["self_network_ping".into()]).is_err());
         let d=PlannerDecision::parse(r#"{"action_type":"OBSERVE","objective":"link state","device":"gw","resource":"interfaces","tool":"get_state","parameters":{"interface":"LAN2"}}"#).unwrap();
-        assert_eq!(d.parameters["device"],"gw");
+        assert_eq!(d.parameters["device"], "gw");
         assert!(d.validate(&["get_state".into()]).is_ok());
         let finished=PlannerDecision::parse(r#"{"action_type":"FINISH","objective":"observed link","tool":"get_state","parameters":{"resource":"interfaces"},"final_answer":"upです"}"#).unwrap();
         assert!(finished.validate(&["get_state".into()]).is_ok());

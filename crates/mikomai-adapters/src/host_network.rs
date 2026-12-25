@@ -130,8 +130,8 @@ mod windows_impl {
         FreeMibTable, GetIpForwardTable2, GetIpNetTable2, MIB_IPFORWARD_TABLE2, MIB_IPNET_TABLE2,
     };
     use windows::Win32::Networking::WinSock::{
-        AF_INET, AF_INET6, AF_UNSPEC, NL_NEIGHBOR_STATE, NlnsDelay, NlnsIncomplete, NlnsPermanent,
-        NlnsProbe, NlnsReachable, NlnsStale, NlnsUnreachable, SOCKADDR_INET,
+        NlnsDelay, NlnsIncomplete, NlnsPermanent, NlnsProbe, NlnsReachable, NlnsStale,
+        NlnsUnreachable, AF_INET, AF_INET6, AF_UNSPEC, NL_NEIGHBOR_STATE, SOCKADDR_INET,
     };
 
     fn sockaddr_to_ip(addr: &SOCKADDR_INET) -> Option<IpAddr> {
@@ -216,7 +216,10 @@ mod windows_impl {
                 };
                 let mac = format_mac(&row.PhysicalAddress, row.PhysicalAddressLength);
                 let state = neighbor_state_label(row.State);
-                lines.push(format!("{ip} at {mac} on if{} [{state}]", row.InterfaceIndex));
+                lines.push(format!(
+                    "{ip} at {mac} on if{} [{state}]",
+                    row.InterfaceIndex
+                ));
             }
             FreeMibTable(table_ptr.cast());
         }

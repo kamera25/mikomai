@@ -283,7 +283,18 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
         }
         Some("chat") => chat(args.into_iter().skip(1).collect::<Vec<_>>().join(" "), json, debug_jsonl),
         Some("rag-ingest") => { let path = args.get(1).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("nw-docs")); let store = knowledge_store(); let chunks = store.ingest(path)?; Ok(if json { serde_json::json!({"ok": true, "data": {"chunks": chunks}}).to_string() } else { format!("Ingested {chunks} knowledge documents.") }) }
-        Some("rag-search") => { let query = args.get(1..).unwrap_or(&[]).join(" "); if query.trim().is_empty() { return Err("rag-search query is required".into()); } let hits = futures_lite::future::block_on(knowledge_store().search(&query, 8))?; Ok(if json { serde_json::json!({"ok": true, "data": hits}).to_string() } else { hits.into_iter().map(|hit| format!("## {}\n{}", hit.title, hit.content)).collect::<Vec<_>>().join("\n\n") }) }
+        Some("rag-search") => {
+            let (limit, query) = parse_rag_search_args(&args[1..])?;
+            let hits = futures_lite::future::block_on(knowledge_store().search(&query, limit))?;
+            Ok(if json {
+                serde_json::json!({"ok": true, "data": hits}).to_string()
+            } else {
+                hits.into_iter()
+                    .map(|hit| format!("## {}\n{}", hit.title, hit.content))
+                    .collect::<Vec<_>>()
+                    .join("\n\n")
+            })
+        }
         Some("devices") => {
             let mikomai_app::queries::QueryResponse::Connections {connections:devices}=mikomai_app::api::current_engine().query_request(mikomai_app::queries::Query::LoadConnections)? else {return Err("connection query contract mismatch".into());};
             Ok(if json {
@@ -508,19 +519,20 @@ fn chat(goal: String, json: bool, debug_jsonl: bool) -> Result<String, String> {
                     },
                 })?;
                 let mut seq = 0;
-                let emit_event = |trace: &mut debug_trace::Trace<_>, event: &mikomai_app::api::TaskEvent| {
-                    use mikomai_app::api::TaskEventPayload as P;
-                    match &event.payload {
-                        P::Stream { text, done } => trace.stream(text, *done),
-                        P::Diagnostic { record } => {
-                            trace.emit(record.kind.as_str(), record.data.clone().into())
+                let emit_event =
+                    |trace: &mut debug_trace::Trace<_>, event: &mikomai_app::api::TaskEvent| {
+                        use mikomai_app::api::TaskEventPayload as P;
+                        match &event.payload {
+                            P::Stream { text, done } => trace.stream(text, *done),
+                            P::Diagnostic { record } => {
+                                trace.emit(record.kind.as_str(), record.data.clone().into())
+                            }
+                            P::Progress { .. } => {
+                                trace.emit("agent_event", event.payload.trace_value())
+                            }
+                            _ => trace.emit(event.kind.as_str(), event.payload.trace_value()),
                         }
-                        P::Progress { .. } => {
-                            trace.emit("agent_event", event.payload.trace_value())
-                        }
-                        _ => trace.emit(event.kind.as_str(), event.payload.trace_value()),
-                    }
-                };
+                    };
                 loop {
                     while let Ok(event) = rx.try_recv() {
                         if event.task_id == id && event.seq > seq {
@@ -619,8 +631,15 @@ fn configured_model_path() -> Result<Option<String>, String> {
     let configured = if let Some(path) = std::env::var_os("MIKOMAI_MODEL_PATH") {
         Some(PathBuf::from(path))
     } else {
-        let mikomai_app::queries::QueryResponse::Settings {settings}=mikomai_app::api::current_engine().query_request(mikomai_app::queries::Query::LoadSettings)? else {return Err("settings query contract mismatch".into());};
-        settings.and_then(|settings|settings.model_path).map(PathBuf::from)
+        let mikomai_app::queries::QueryResponse::Settings { settings } =
+            mikomai_app::api::current_engine()
+                .query_request(mikomai_app::queries::Query::LoadSettings)?
+        else {
+            return Err("settings query contract mismatch".into());
+        };
+        settings
+            .and_then(|settings| settings.model_path)
+            .map(PathBuf::from)
     };
     Ok(configured.and_then(|path| {
         let text = path.to_string_lossy();
@@ -676,5 +695,82 @@ mod event_wait_tests {
 
         engine.shutdown();
         let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+fn parse_rag_search_args(args: &[String]) -> Result<(usize, String), String> {
+    let mut limit = 8usize;
+    let mut query_parts = Vec::new();
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        if arg == "--limit" || arg == "-l" {
+            let value = args
+                .get(index + 1)
+                .ok_or_else(|| "rag-search --limit requires a positive integer".to_string())?;
+            limit = parse_rag_limit(value)?;
+            index += 2;
+            continue;
+        }
+        if let Some(value) = arg.strip_prefix("--limit=") {
+            limit = parse_rag_limit(value)?;
+            index += 1;
+            continue;
+        }
+        query_parts.push(arg);
+        index += 1;
+    }
+    let query = query_parts.join(" ");
+    if query.trim().is_empty() {
+        return Err("rag-search query is required".into());
+    }
+    Ok((limit, query))
+}
+
+fn parse_rag_limit(value: &str) -> Result<usize, String> {
+    let parsed = value
+        .parse::<usize>()
+        .map_err(|_| format!("invalid rag-search limit: {value}"))?;
+    if parsed == 0 {
+        return Err("rag-search --limit must be at least 1".into());
+    }
+    Ok(parsed)
+}
+
+#[cfg(test)]
+mod rag_search_arg_tests {
+    use super::*;
+
+    fn s(items: &[&str]) -> Vec<String> {
+        items.iter().map(|v| (*v).to_string()).collect()
+    }
+
+    #[test]
+    fn parses_default_and_explicit_limit_forms() {
+        assert_eq!(
+            parse_rag_search_args(&s(&["F220", "VLAN"])).unwrap(),
+            (8, "F220 VLAN".into())
+        );
+        assert_eq!(
+            parse_rag_search_args(&s(&["--limit", "3", "F220"])).unwrap(),
+            (3, "F220".into())
+        );
+        assert_eq!(
+            parse_rag_search_args(&s(&["-l", "5", "VLAN", "trunk"])).unwrap(),
+            (5, "VLAN trunk".into())
+        );
+        assert_eq!(
+            parse_rag_search_args(&s(&["VLAN", "--limit=2"])).unwrap(),
+            (2, "VLAN".into())
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_limit_or_empty_query() {
+        assert!(parse_rag_search_args(&s(&[])).is_err());
+        assert!(parse_rag_search_args(&s(&["--limit", "0", "VLAN"])).is_err());
+        assert!(parse_rag_search_args(&s(&["--limit", "abc", "VLAN"])).is_err());
+        assert!(parse_rag_search_args(&s(&["--limit"])).is_err());
+        assert!(parse_rag_search_args(&s(&["--limit", "3"])).is_err());
     }
 }

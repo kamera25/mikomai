@@ -97,7 +97,9 @@ pub fn execute_approved_with_cancel(
     let _permit = crate::shared_service()
         .run(crate::api::current_engine().scheduler.acquire(&mut cancel))??;
     let refreshed = crate::native_execution::connection(
-        approved["id"].as_str().ok_or("approved device ID missing")?,
+        approved["id"]
+            .as_str()
+            .ok_or("approved device ID missing")?,
     )?;
     let refreshed_snapshot = snapshot(&refreshed)?;
     for key in [
@@ -174,9 +176,8 @@ pub fn execute_approved_with_cancel(
             ))
             .and_then(|result| result)
     } else {
-        let secrets = mikomai_adapters::secrets::load(
-            connection["id"].as_str().ok_or("device ID missing")?,
-        )?;
+        let secrets =
+            mikomai_adapters::secrets::load(connection["id"].as_str().ok_or("device ID missing")?)?;
         crate::shared_service()
             .run(crate::operations::execute_approved_operation(
                 id.into(),

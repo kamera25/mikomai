@@ -230,7 +230,10 @@ pub async fn test_connection_task(
         "timeout": request.timeout_seconds as f64
     });
     mikomai_adapters::secrets::wipe(&mut credentials);
-    let result = pool()?.next().execute(worker_request, &secrets, cancel.clone()).await?;
+    let result = pool()?
+        .next()
+        .execute(worker_request, &secrets, cancel.clone())
+        .await?;
     if result.status == "cancelled" {
         return Err("cancelled".into());
     }

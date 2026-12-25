@@ -218,13 +218,13 @@ impl TryFrom<TaskStep> for domain::TaskStep {
     type Error = crate::AppError;
     fn try_from(v: TaskStep) -> Result<Self, Self::Error> {
         let params = match v.params_json {
-            Some(raw) if !raw.trim().is_empty() => {
-                Some(serde_json::from_str(&raw).map_err(|error| crate::AppError::Failure {
+            Some(raw) if !raw.trim().is_empty() => Some(serde_json::from_str(&raw).map_err(
+                |error| crate::AppError::Failure {
                     code: crate::ErrorCode::InvalidInput,
                     retryable: false,
                     user_message: format!("invalid task step params_json: {error}"),
-                })?)
-            }
+                },
+            )?),
             _ => None,
         };
         Ok(Self {
@@ -878,7 +878,10 @@ mod tests {
         assert_eq!(back.version, 1);
         assert_eq!(back.steps.len(), 1);
         assert!(back.notification.enabled);
-        assert!(matches!(back.success_rules[0], SuccessRule::Contains { .. }));
+        assert!(matches!(
+            back.success_rules[0],
+            SuccessRule::Contains { .. }
+        ));
         assert_eq!(
             back.semantic_criterion.as_deref(),
             Some("interface stays up")

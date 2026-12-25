@@ -13,11 +13,20 @@ fn typed_dispatch_matches_shared_agent_policy_and_device_context() {
         ("router-aの現在状態", DispatchMode::Agent),
         ("traceroute 8.8.8.8", DispatchMode::FastRouter),
         ("trace 8.8.8.8", DispatchMode::FastRouter),
-        ("router-aの状態を確認して、必要なら設定して", DispatchMode::Agent),
+        (
+            "router-aの状態を確認して、必要なら設定して",
+            DispatchMode::Agent,
+        ),
     ] {
-        let QueryResponse::Dispatch { mode } = engine.query_request(Query::Dispatch {
-            message: message.into(), device_names: vec!["router-a".into(), "192.0.2.1".into()],
-        }).unwrap() else { panic!("wrong dispatch response") };
+        let QueryResponse::Dispatch { mode } = engine
+            .query_request(Query::Dispatch {
+                message: message.into(),
+                device_names: vec!["router-a".into(), "192.0.2.1".into()],
+            })
+            .unwrap()
+        else {
+            panic!("wrong dispatch response")
+        };
         assert_eq!(mode, expected);
     }
 }
@@ -123,7 +132,6 @@ fn rust_chat_callback_streams_answer_and_does_not_outlive_request() {
         assert_eq!(crate::chat::assistant_chat(&request, None).unwrap(), answer);
     });
 }
-
 
 #[test]
 fn worker_greeting_uses_the_same_legacy_reply_without_model_or_rag() {
@@ -239,7 +247,9 @@ fn test_tcp_connection_reports_success_and_failure() {
     let report = test_tcp_connection_core("127.0.0.1", port, 200).unwrap();
     assert!(report.contains("接続成功"));
     drop(listener);
-    assert!(test_tcp_connection_core("127.0.0.1", port, 200).unwrap_err().contains("接続失敗"));
+    assert!(test_tcp_connection_core("127.0.0.1", port, 200)
+        .unwrap_err()
+        .contains("接続失敗"));
     assert!(test_tcp_connection_core("", port, 200).is_err());
     assert!(test_tcp_connection_core("127.0.0.1", 0, 200).is_err());
 }
@@ -248,7 +258,10 @@ fn test_tcp_connection_reports_success_and_failure() {
 fn test_set_inference_params() {
     let test_engine = crate::api::test_engine();
     test_engine.with_scope(|| {
-        crate::shared_service().llama.set_params(0.7, 1.2, 4096, 1024).unwrap();
+        crate::shared_service()
+            .llama
+            .set_params(0.7, 1.2, 4096, 1024)
+            .unwrap();
     })
 }
 

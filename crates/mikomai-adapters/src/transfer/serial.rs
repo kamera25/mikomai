@@ -48,7 +48,10 @@ pub fn send_serial_console(req: SerialConsoleRequest) -> Result<SerialConsoleRes
     })
 }
 
-pub(super) fn write_console_message(writer: &mut impl Write, message: &str) -> Result<usize, String> {
+pub(super) fn write_console_message(
+    writer: &mut impl Write,
+    message: &str,
+) -> Result<usize, String> {
     let mut bytes = message.as_bytes().to_vec();
     if !bytes.ends_with(b"\n") && !bytes.ends_with(b"\r") {
         bytes.push(b'\r');
