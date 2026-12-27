@@ -26,6 +26,7 @@ impl CredentialUpdate {
             self.password.as_deref(),
             self.enable_password.as_deref(),
         )
+        .map_err(Into::into)
     }
 }
 impl Drop for CredentialUpdate {
@@ -68,6 +69,7 @@ impl SnmpCredentialUpdate {
             self.auth_passphrase.as_deref(),
             self.priv_passphrase.as_deref(),
         )
+        .map_err(Into::into)
     }
 }
 impl Drop for SnmpCredentialUpdate {
@@ -164,20 +166,17 @@ mod os_contract_tests {
             Some("fixture-password 日本語"),
             Some("fixture-enable"),
         );
-        let mut stored = mikomai_adapters::secrets::load(&id).unwrap();
+        let stored = mikomai_adapters::secrets::load(&id).unwrap();
         assert!(
-            stored["password"] == "fixture-password 日本語"
-                && stored["enablePassword"] == "fixture-enable"
+            stored.password == "fixture-password 日本語"
+                && stored.enable_password == "fixture-enable"
         );
-        mikomai_adapters::secrets::wipe(&mut stored);
         update(&engine, &id, None, Some(""));
-        let mut stored = mikomai_adapters::secrets::load(&id).unwrap();
-        assert!(stored["password"] == "fixture-password 日本語" && stored["enablePassword"] == "");
-        mikomai_adapters::secrets::wipe(&mut stored);
+        let stored = mikomai_adapters::secrets::load(&id).unwrap();
+        assert!(stored.password == "fixture-password 日本語" && stored.enable_password == "");
         update(&engine, &id, Some(""), None);
-        let mut stored = mikomai_adapters::secrets::load(&id).unwrap();
-        assert!(stored["password"] == "" && stored["enablePassword"] == "");
-        mikomai_adapters::secrets::wipe(&mut stored);
+        let stored = mikomai_adapters::secrets::load(&id).unwrap();
+        assert!(stored.password == "" && stored.enable_password == "");
         let all_tasks = engine
             .service
             .load_document("tasks")

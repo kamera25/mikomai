@@ -7,6 +7,7 @@ pub mod audit;
 pub mod config_snmp;
 pub mod dispatch;
 pub mod domain;
+pub mod error;
 pub mod graph_identity;
 pub mod intent;
 pub mod mib;

@@ -4,6 +4,7 @@
 //! Nev decision adapters. This module persists task definitions and run
 //! history through the host's canonical store and never creates a runtime.
 
+use crate::error::{AdapterError, AdapterResult};
 use chrono::{DateTime, Datelike, Local, NaiveTime, TimeZone, Utc};
 use mikomai_core::nev::DecisionPort;
 use std::{
@@ -45,7 +46,7 @@ struct WatchStore {
     running: HashSet<Uuid>,
 }
 
-type WatchPersistence = dyn Fn(&[WatchDefinition]) -> Result<(), String> + Send + Sync;
+type WatchPersistence = dyn Fn(&[WatchDefinition]) -> AdapterResult<()> + Send + Sync;
 
 pub struct PortableWatchService {
     persist: Arc<WatchPersistence>,
@@ -57,9 +58,12 @@ impl PortableWatchService {
     pub fn with_store(
         watches: Vec<WatchDefinition>,
         persist: Arc<WatchPersistence>,
-    ) -> Result<Self, String> {
+    ) -> AdapterResult<Self> {
         for watch in &watches {
-            watch.ir.validate()?;
+            watch
+                .ir
+                .validate()
+                .map_err(AdapterError::invalid_input)?;
         }
         Ok(Self {
             persist,
@@ -70,24 +74,24 @@ impl PortableWatchService {
         })
     }
 
-    pub fn list(&self) -> Result<Vec<WatchDefinition>, String> {
+    pub fn list(&self) -> AdapterResult<Vec<WatchDefinition>> {
         Ok(self.lock()?.watches.clone())
     }
 
-    pub fn get(&self, id: Uuid) -> Result<WatchDefinition, String> {
+    pub fn get(&self, id: Uuid) -> AdapterResult<WatchDefinition> {
         self.lock()?
             .watches
             .iter()
             .find(|watch| watch.id == id)
             .cloned()
-            .ok_or_else(|| "Task was not found".into())
+            .ok_or_else(|| AdapterError::not_found("Task was not found"))
     }
 
-    pub fn create(&self, request: CreateWatchRequest) -> Result<WatchDefinition, String> {
+    pub fn create(&self, request: CreateWatchRequest) -> AdapterResult<WatchDefinition> {
         if request.name.trim().is_empty() {
-            return Err("Task name is required".into());
+            return Err(AdapterError::invalid_input("Task name is required"));
         }
-        request.ir.validate()?;
+        request.ir.validate().map_err(AdapterError::invalid_input)?;
         let watch = WatchDefinition {
             id: Uuid::new_v4(),
             name: request.name,
@@ -103,11 +107,11 @@ impl PortableWatchService {
         Ok(watch)
     }
 
-    pub fn update(&self, id: Uuid, request: UpdateWatchRequest) -> Result<WatchDefinition, String> {
+    pub fn update(&self, id: Uuid, request: UpdateWatchRequest) -> AdapterResult<WatchDefinition> {
         if request.name.trim().is_empty() {
-            return Err("Task name is required".into());
+            return Err(AdapterError::invalid_input("Task name is required"));
         }
-        request.ir.validate()?;
+        request.ir.validate().map_err(AdapterError::invalid_input)?;
         let mut updated = None;
         self.mutate(|store| {
             if let Some(watch) = store.watches.iter_mut().find(|watch| watch.id == id) {
@@ -117,18 +121,18 @@ impl PortableWatchService {
                 store.next_due.remove(&id);
             }
         })?;
-        updated.ok_or_else(|| "Task was not found".into())
+        updated.ok_or_else(|| AdapterError::not_found("Task was not found"))
     }
 
-    pub fn enable(&self, id: Uuid) -> Result<WatchDefinition, String> {
+    pub fn enable(&self, id: Uuid) -> AdapterResult<WatchDefinition> {
         self.set_status(id, WatchStatus::Enabled)
     }
 
-    pub fn disable(&self, id: Uuid) -> Result<WatchDefinition, String> {
+    pub fn disable(&self, id: Uuid) -> AdapterResult<WatchDefinition> {
         self.set_status(id, WatchStatus::Paused)
     }
 
-    pub fn delete(&self, id: Uuid) -> Result<(), String> {
+    pub fn delete(&self, id: Uuid) -> AdapterResult<()> {
         let mut removed = false;
         self.mutate(|store| {
             let before = store.watches.len();
@@ -139,11 +143,11 @@ impl PortableWatchService {
         if removed {
             Ok(())
         } else {
-            Err("Task was not found".into())
+            Err(AdapterError::not_found("Task was not found"))
         }
     }
 
-    pub fn delete_run(&self, task_id: Uuid, run_id: Uuid) -> Result<WatchDefinition, String> {
+    pub fn delete_run(&self, task_id: Uuid, run_id: Uuid) -> AdapterResult<WatchDefinition> {
         let mut updated = None;
         let mut found_run = false;
         self.mutate(|store| {
@@ -157,15 +161,15 @@ impl PortableWatchService {
             }
         })?;
         let Some(def) = updated else {
-            return Err("Task was not found".into());
+            return Err(AdapterError::not_found("Task was not found"));
         };
         if !found_run {
-            return Err("Task run record was not found".into());
+            return Err(AdapterError::not_found("Task run record was not found"));
         }
         Ok(def)
     }
 
-    pub fn clear_unread(&self, task_id: Uuid) -> Result<WatchDefinition, String> {
+    pub fn clear_unread(&self, task_id: Uuid) -> AdapterResult<WatchDefinition> {
         let mut updated = None;
         self.mutate(|store| {
             if let Some(watch) = store.watches.iter_mut().find(|watch| watch.id == task_id) {
@@ -173,7 +177,7 @@ impl PortableWatchService {
                 updated = Some(watch.clone());
             }
         })?;
-        updated.ok_or_else(|| "Task was not found".into())
+        updated.ok_or_else(|| AdapterError::not_found("Task was not found"))
     }
 
     /// Run one enabled task immediately (used by the scheduler and tests).
@@ -181,12 +185,12 @@ impl PortableWatchService {
         &self,
         id: Uuid,
         executor: &dyn WatchPrimitiveExecutor,
-    ) -> Result<Option<WatchRunRecord>, String> {
+    ) -> AdapterResult<Option<WatchRunRecord>> {
         self.run_one(id, executor).await
     }
 
     /// Arm and advance due times; the application submits each run as a task.
-    pub fn due_at(&self, now: DateTime<Utc>) -> Result<Vec<Uuid>, String> {
+    pub fn due_at(&self, now: DateTime<Utc>) -> AdapterResult<Vec<Uuid>> {
         let mut store = self.lock()?;
         let enabled: Vec<(Uuid, TaskSchedule)> = store
             .watches
@@ -218,7 +222,7 @@ impl PortableWatchService {
         Ok(due)
     }
 
-    fn set_status(&self, id: Uuid, status: WatchStatus) -> Result<WatchDefinition, String> {
+    fn set_status(&self, id: Uuid, status: WatchStatus) -> AdapterResult<WatchDefinition> {
         let mut updated = None;
         self.mutate(|store| {
             if let Some(watch) = store.watches.iter_mut().find(|watch| watch.id == id) {
@@ -227,18 +231,18 @@ impl PortableWatchService {
                 store.next_due.remove(&id);
             }
         })?;
-        updated.ok_or_else(|| "Task was not found".into())
+        updated.ok_or_else(|| AdapterError::not_found("Task was not found"))
     }
 
     async fn run_one(
         &self,
         id: Uuid,
         executor: &dyn WatchPrimitiveExecutor,
-    ) -> Result<Option<WatchRunRecord>, String> {
+    ) -> AdapterResult<Option<WatchRunRecord>> {
         let watch = {
             let mut store = self.lock()?;
             let Some(watch) = store.watches.iter().find(|watch| watch.id == id).cloned() else {
-                return Err("Task was not found".into());
+                return Err(AdapterError::not_found("Task was not found"));
             };
             if watch.status != WatchStatus::Enabled || !store.running.insert(id) {
                 return Ok(None);
@@ -274,7 +278,7 @@ impl PortableWatchService {
         Ok(Some(record))
     }
 
-    fn mutate(&self, update: impl FnOnce(&mut WatchStore)) -> Result<(), String> {
+    fn mutate(&self, update: impl FnOnce(&mut WatchStore)) -> AdapterResult<()> {
         let mut store = self.lock()?;
         let previous = store.watches.clone();
         let previous_due = store.next_due.clone();
@@ -287,10 +291,10 @@ impl PortableWatchService {
         Ok(())
     }
 
-    fn lock(&self) -> Result<std::sync::MutexGuard<'_, WatchStore>, String> {
+    fn lock(&self) -> AdapterResult<std::sync::MutexGuard<'_, WatchStore>> {
         self.store
             .lock()
-            .map_err(|_| "Task service state is unavailable".to_owned())
+            .map_err(|_| AdapterError::lock_poisoned("Task service state is unavailable"))
     }
 }
 

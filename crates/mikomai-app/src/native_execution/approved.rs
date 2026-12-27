@@ -176,11 +176,13 @@ pub fn execute_approved_with_cancel(
     } else {
         let secrets =
             mikomai_adapters::secrets::load(connection["id"].as_str().ok_or("device ID missing")?)?;
+        let secrets_json = secrets.to_zeroized_json_string();
+        drop(secrets);
         service
             .run(crate::operations::execute_approved_operation(
                 id.into(),
                 hash.into(),
-                secrets.to_string(),
+                secrets_json.to_string(),
             ))?
             .map(|output| WorkerResult {
                 status: "completed".into(),

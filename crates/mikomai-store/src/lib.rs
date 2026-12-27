@@ -6,12 +6,14 @@
 //! macOS, Windows, and Linux.
 
 pub mod app;
+pub mod error;
 pub mod graph;
 pub mod mib;
 pub mod rag;
 
 pub use rusqlite::Connection;
 
+use crate::error::{StoreError, StoreResult};
 use chrono::Utc;
 use rusqlite::{params, OptionalExtension};
 use serde_json::Value;
@@ -47,14 +49,18 @@ impl SqliteStore {
     /// working cleanly. If `path` ends in `.sqlite3` or `.db` (or does not yet
     /// exist as a directory and has an extension), its parent directory is
     /// created and `path` itself is opened as the file.
-    pub fn open(path: &Path) -> Result<Self, String> {
+    pub fn open(path: &Path) -> StoreResult<Self> {
         let db_file = resolve_db_file(path)?;
         if let Some(parent) = db_file.parent() {
             std::fs::create_dir_all(parent)
-                .map_err(|e| format!("Failed to create SQLite directory: {e}"))?;
+                .map_err(|e| StoreError::io(format!("Failed to create SQLite directory: {e}")))?;
         }
-        let conn = Connection::open(&db_file)
-            .map_err(|e| format!("Failed to open SQLite database {}: {e}", db_file.display()))?;
+        let conn = Connection::open(&db_file).map_err(|e| {
+            StoreError::sqlite(format!(
+                "Failed to open SQLite database {}: {e}",
+                db_file.display()
+            ))
+        })?;
         configure_connection(&conn, true)?;
         migrate(&conn)?;
         Ok(Self {
@@ -64,9 +70,10 @@ impl SqliteStore {
     }
 
     /// Open an isolated in-memory SQLite database (for fast unit/integration tests).
-    pub fn in_memory() -> Result<Self, String> {
-        let conn = Connection::open_in_memory()
-            .map_err(|e| format!("Failed to open in-memory SQLite database: {e}"))?;
+    pub fn in_memory() -> StoreResult<Self> {
+        let conn = Connection::open_in_memory().map_err(|e| {
+            StoreError::sqlite(format!("Failed to open in-memory SQLite database: {e}"))
+        })?;
         configure_connection(&conn, false)?;
         migrate(&conn)?;
         Ok(Self {
@@ -194,7 +201,7 @@ pub fn load_document_on(conn: &Connection, collection: &str) -> Result<Option<Va
     }
 }
 
-fn resolve_db_file(path: &Path) -> Result<PathBuf, String> {
+fn resolve_db_file(path: &Path) -> StoreResult<PathBuf> {
     if path.exists() && path.is_file() {
         // Explicit check: if caller passes a plain file that is NOT sqlite when
         // tests intentionally test "not a directory" failure, let SQLite reject it.
@@ -208,30 +215,31 @@ fn resolve_db_file(path: &Path) -> Result<PathBuf, String> {
         Ok(path.to_path_buf())
     } else {
         std::fs::create_dir_all(path)
-            .map_err(|e| format!("Failed to create SQLite directory: {e}"))?;
+            .map_err(|e| StoreError::io(format!("Failed to create SQLite directory: {e}")))?;
         Ok(path.join("mikomai.sqlite3"))
     }
 }
 
-fn configure_connection(conn: &Connection, persistent: bool) -> Result<(), String> {
+fn configure_connection(conn: &Connection, persistent: bool) -> StoreResult<()> {
     conn.busy_timeout(Duration::from_secs(10))
-        .map_err(|e| format!("Failed to set SQLite busy_timeout: {e}"))?;
+        .map_err(|e| StoreError::sqlite(format!("Failed to set SQLite busy_timeout: {e}")))?;
     conn.pragma_update(None, "foreign_keys", "ON")
-        .map_err(|e| format!("Failed to enable SQLite foreign_keys: {e}"))?;
+        .map_err(|e| StoreError::sqlite(format!("Failed to enable SQLite foreign_keys: {e}")))?;
     if persistent {
         conn.pragma_update(None, "journal_mode", "WAL")
-            .map_err(|e| format!("Failed to enable SQLite WAL mode: {e}"))?;
-        conn.pragma_update(None, "synchronous", "NORMAL")
-            .map_err(|e| format!("Failed to set SQLite synchronous mode: {e}"))?;
+            .map_err(|e| StoreError::sqlite(format!("Failed to enable SQLite WAL mode: {e}")))?;
+        conn.pragma_update(None, "synchronous", "NORMAL").map_err(|e| {
+            StoreError::sqlite(format!("Failed to set SQLite synchronous mode: {e}"))
+        })?;
     }
     Ok(())
 }
 
-fn migrate(conn: &Connection) -> Result<(), String> {
+fn migrate(conn: &Connection) -> StoreResult<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);",
     )
-    .map_err(|e| format!("Failed to initialize schema_migrations: {e}"))?;
+    .map_err(|e| StoreError::sqlite(format!("Failed to initialize schema_migrations: {e}")))?;
     for &(version, sql) in MIGRATIONS {
         let existing: Option<i64> = conn
             .query_row(
@@ -240,16 +248,19 @@ fn migrate(conn: &Connection) -> Result<(), String> {
                 |r| r.get(0),
             )
             .optional()
-            .map_err(|e| format!("Failed to read schema_migrations: {e}"))?;
+            .map_err(|e| StoreError::sqlite(format!("Failed to read schema_migrations: {e}")))?;
         if existing.is_none() {
-            conn.execute_batch(sql)
-                .map_err(|e| format!("Failed to apply SQLite migration v{version}: {e}"))?;
+            conn.execute_batch(sql).map_err(|e| {
+                StoreError::sqlite(format!("Failed to apply SQLite migration v{version}: {e}"))
+            })?;
             let now = Utc::now().to_rfc3339();
             conn.execute(
                 "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
                 params![version, now],
             )
-            .map_err(|e| format!("Failed to record schema migration v{version}: {e}"))?;
+            .map_err(|e| {
+                StoreError::sqlite(format!("Failed to record schema migration v{version}: {e}"))
+            })?;
         }
     }
     Ok(())

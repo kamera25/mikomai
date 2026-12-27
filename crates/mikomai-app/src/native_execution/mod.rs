@@ -189,37 +189,22 @@ pub async fn test_connection_task(
         .await?;
     let _permit = scheduler.acquire(cancel).await?;
 
-    let mut credentials = mikomai_adapters::secrets::load(&connection.id)?;
-    let mut secret_values = Vec::new();
-    if let Some(value) = credentials["password"].as_str().filter(|s| !s.is_empty()) {
-        secret_values.push(value.to_owned());
-    }
-    if let Some(value) = credentials["enablePassword"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-    {
-        secret_values.push(value.to_owned());
-    }
+    let mut loaded = mikomai_adapters::secrets::load(&connection.id)?;
     if let Some(override_password) = request.password.as_deref() {
-        if !override_password.is_empty() {
-            secret_values.push(override_password.to_owned());
-        }
-        credentials["password"] = json!(override_password);
+        loaded.password = override_password.to_owned();
     }
     if let Some(override_enable) = request.enable_password.as_deref() {
-        if !override_enable.is_empty() {
-            secret_values.push(override_enable.to_owned());
-        }
-        credentials["enablePassword"] = json!(override_enable);
+        loaded.enable_password = override_enable.to_owned();
     }
-    let secrets = zeroize::Zeroizing::new(secret_values);
+    let secrets = zeroize::Zeroizing::new(loaded.secret_values());
+    let credentials = loaded.to_worker_json();
     let port = connection
         .port
         .parse::<u16>()
         .ok()
         .filter(|p| *p > 0)
         .unwrap_or(if transport == "telnet" { 23 } else { 22 });
-    let worker_request = json!({
+    let mut worker_request = json!({
         "op": "test_connection",
         "transport": transport,
         "device_type": crate::native_features::canonical_device_id(&connection.device_type),
@@ -229,11 +214,12 @@ pub async fn test_connection_task(
         "credentials": credentials,
         "timeout": request.timeout_seconds as f64
     });
-    mikomai_adapters::secrets::wipe(&mut credentials);
+    drop(loaded);
     let result = pool()?
         .next()
-        .execute(worker_request, &secrets, cancel.clone())
+        .execute(worker_request.clone(), &secrets, cancel.clone())
         .await?;
+    mikomai_adapters::secrets::wipe(&mut worker_request);
     if result.status == "cancelled" {
         return Err("cancelled".into());
     }
@@ -338,18 +324,9 @@ pub(super) async fn device_locked(
     let id = connection["id"]
         .as_str()
         .ok_or("credential reference missing")?;
-    let mut credentials = mikomai_adapters::secrets::load(id)?;
-    let secrets = zeroize::Zeroizing::new(
-        credentials
-            .as_object()
-            .map(|obj| {
-                obj.values()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default(),
-    );
+    let loaded = mikomai_adapters::secrets::load(id)?;
+    let secrets = zeroize::Zeroizing::new(loaded.secret_values());
+    let mut credentials = loaded.to_worker_json();
     let transport = match connection["connectionType"]
         .as_str()
         .unwrap_or("SSH")
@@ -362,6 +339,7 @@ pub(super) async fn device_locked(
     };
     let request = json!({"op":op,"transport":transport,"device_type":crate::native_features::canonical_device_id(connection["deviceType"].as_str().unwrap_or("cisco_ios")),"host":connection["host"],"username":connection["username"],"port":connection["port"].as_str().and_then(|s|s.parse::<u16>().ok()).unwrap_or(if transport=="telnet" {23} else {22}),"commands":commands,"credentials":credentials,"timeout":timeout});
     mikomai_adapters::secrets::wipe(&mut credentials);
+    drop(loaded);
     pool()?.next().execute(request, &secrets, cancel).await
 }
 

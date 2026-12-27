@@ -12,7 +12,7 @@ pub(crate) use context::{
     TaskContext,
 };
 pub use engine::Engine;
-pub use types::{Command, EventListener, Snapshot, TaskEvent, TaskState};
+pub use types::{Command, EventListener, Snapshot, TaskEvent, TaskOutcome, TaskState};
 
 /// Each test owns its canonical database and app data directory.
 #[cfg(test)]

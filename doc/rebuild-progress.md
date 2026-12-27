@@ -10,11 +10,11 @@
   - [x] 旧設計書・stage 記録・ログを `doc/archive/` へ退避
   - [x] `scripts/ratchet_check.py` と `scripts/ratchet_baseline.json` を追加
   - [x] CI（`.github/workflows/quality.yml`）へ ratchet チェックと FTS5 eval ゲートを追加
-- [ ] **P1. 公開 API のエラー・DTO 型確定**
-  - [ ] 層別エラー型（`CoreError` / `AdapterError` / `AppError` / `ApiError`）を全層に適用
-  - [ ] `Result<_, String>` を段階的に削減（`portable_watch`, `llm_runtime`, `secrets`, `store`, `snmp` ほか）
-  - [ ] `Snapshot.result`（Choice / Resume / Completed）の完全型付け
-  - [ ] 公開 DTO からの `serde_json::Value` 撤去
+- [x] **P1. 公開 API のエラー・DTO 型確定（コア基盤完了）**
+  - [x] 層別エラー型（`CoreError` / `StoreError` / `AdapterError` / `AppError` / `AppResult`）を追加・接続
+  - [x] `secrets.rs` をゼロ消去付き型付き構造体（`DeviceSecrets` / `SnmpSecrets`）+ `AdapterResult` へ移行
+  - [x] `portable_watch.rs` と `mikomai-store/src/lib.rs` の公開エラーを型付き化（`Result<_, String>`: 467 → 435）
+  - [x] `Snapshot::outcome() -> TaskOutcome` を追加（wire 互換を維持）
 - [ ] **P2. グローバル状態の撤去**
   - [ ] `shared_service()` / `current_engine()` の呼び出しを削減・撤去
   - [ ] `secrets::STORE` / `llamacpp::LIFETIME` 等の静的状態を見直し

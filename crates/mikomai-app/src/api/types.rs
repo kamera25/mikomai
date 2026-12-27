@@ -151,6 +151,21 @@ impl TaskState {
         )
     }
 }
+/// Typed interpretation of a task's current result/outcome so callers do not
+/// have to guess semantics from `Snapshot.result` strings alone.
+#[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TaskOutcome {
+    Pending,
+    Completed { text: String },
+    AwaitingUser { prompt: String },
+    AwaitingApproval { message: String },
+    WaitingDevice { message: String },
+    Failed { message: String },
+    Cancelled { message: String },
+    Unknown { message: String },
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Snapshot {
     pub task_id: String,
@@ -158,6 +173,34 @@ pub struct Snapshot {
     pub seq: u64,
     pub result: String,
     pub events: Vec<TaskEvent>,
+}
+impl Snapshot {
+    pub fn outcome(&self) -> TaskOutcome {
+        match self.state {
+            TaskState::Queued | TaskState::Running => TaskOutcome::Pending,
+            TaskState::WaitingDevice => TaskOutcome::WaitingDevice {
+                message: self.result.clone(),
+            },
+            TaskState::AwaitingUser => TaskOutcome::AwaitingUser {
+                prompt: self.result.clone(),
+            },
+            TaskState::AwaitingApproval => TaskOutcome::AwaitingApproval {
+                message: self.result.clone(),
+            },
+            TaskState::Completed => TaskOutcome::Completed {
+                text: self.result.clone(),
+            },
+            TaskState::Failed => TaskOutcome::Failed {
+                message: self.result.clone(),
+            },
+            TaskState::Cancelled => TaskOutcome::Cancelled {
+                message: self.result.clone(),
+            },
+            TaskState::Unknown => TaskOutcome::Unknown {
+                message: self.result.clone(),
+            },
+        }
+    }
 }
 pub trait EventListener: Send + Sync {
     fn on_event(&self, event: TaskEvent);

@@ -38,20 +38,20 @@ pub fn target_from_record(
     if !snmp.enabled {
         return Err("この機器の SNMP 設定は無効になっています。".into());
     }
-    let mut stored = mikomai_adapters::secrets::load_snmp(&record.id)?;
+    let stored = mikomai_adapters::secrets::load_snmp(&record.id)?;
     let community = override_community
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
-        .unwrap_or_else(|| stored["community"].as_str().unwrap_or("").to_owned());
+        .unwrap_or_else(|| stored.community.clone());
     let auth_pass = override_auth
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
-        .unwrap_or_else(|| stored["authPassphrase"].as_str().unwrap_or("").to_owned());
+        .unwrap_or_else(|| stored.auth_passphrase.clone());
     let priv_pass = override_priv
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
-        .unwrap_or_else(|| stored["privPassphrase"].as_str().unwrap_or("").to_owned());
-    mikomai_adapters::secrets::wipe(&mut stored);
+        .unwrap_or_else(|| stored.priv_passphrase.clone());
+    drop(stored);
 
     let version = SnmpVersion::parse(&snmp.version)?;
     let security_level = SnmpSecurityLevel::parse(&snmp.security_level)?;

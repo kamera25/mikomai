@@ -98,13 +98,17 @@ pub(crate) fn start() -> Result<(), String> {
         mikomai_adapters::portable_watch::PortableWatchService::with_store(
             watches,
             Arc::new(move |watches| {
+                let value = serde_json::to_value(watches)
+                    .map_err(|e| mikomai_adapters::error::AdapterError::serialization(e.to_string()))?;
                 weak_owner
                     .upgrade()
-                    .ok_or("Task service has been released")?
-                    .save_internal(
-                        STORE_DOC_KEY,
-                        &serde_json::to_value(watches).map_err(|e| e.to_string())?,
-                    )
+                    .ok_or_else(|| {
+                        mikomai_adapters::error::AdapterError::unavailable(
+                            "Task service has been released",
+                        )
+                    })?
+                    .save_internal(STORE_DOC_KEY, &value)
+                    .map_err(mikomai_adapters::error::AdapterError::storage)
             }),
         )?,
     );

@@ -14,6 +14,8 @@ pub enum ErrorCode {
     Internal,
 }
 
+pub type AppResult<T> = Result<T, AppError>;
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AppError {
     pub code: ErrorCode,
@@ -70,6 +72,33 @@ impl std::fmt::Display for AppError {
     }
 }
 impl std::error::Error for AppError {}
+impl From<mikomai_core::error::CoreError> for AppError {
+    fn from(error: mikomai_core::error::CoreError) -> Self {
+        use mikomai_core::error::CoreErrorKind as C;
+        match error.kind {
+            C::InvalidInput | C::Validation => Self::invalid_input(error.message),
+            C::NotFound => Self::not_found(error.message),
+            C::Unsupported => Self::invalid_state(error.message),
+            C::Protocol | C::Internal => Self::internal(error.message),
+        }
+    }
+}
+impl From<mikomai_adapters::error::AdapterError> for AppError {
+    fn from(error: mikomai_adapters::error::AdapterError) -> Self {
+        use mikomai_adapters::error::AdapterErrorKind as A;
+        match error.kind {
+            A::InvalidInput => Self::invalid_input(error.message),
+            A::NotFound => Self::not_found(error.message),
+            A::InvalidState => Self::invalid_state(error.message),
+            A::Cancelled => Self::cancelled(error.message),
+            A::Timeout => Self::timeout(error.message),
+            A::Storage => Self::storage(error.message),
+            A::Unavailable | A::Secret | A::Network | A::Device | A::Serialization | A::LockPoisoned | A::Internal => {
+                Self::internal(error.message)
+            }
+        }
+    }
+}
 // Transitional conversion for legacy native execution and CLI display callers.
 impl From<AppError> for String {
     fn from(error: AppError) -> Self {
