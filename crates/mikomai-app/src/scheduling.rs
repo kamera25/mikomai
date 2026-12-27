@@ -233,26 +233,23 @@ impl DeviceLockManager {
 }
 
 pub fn inference_lease(priority: Priority) -> Result<InferenceLease, String> {
-    let queue = crate::shared_service().inference_queue.clone();
+    let service = crate::shared_service();
+    let queue = service.inference_queue.clone();
     let (_sender, default) = watch::channel(false);
     let mut cancel = current_cancellation().unwrap_or(default);
-    let mut lease = crate::shared_service().run(queue.acquire(priority, &mut cancel))??;
+    let mut lease = service.run(queue.acquire(priority, &mut cancel))??;
     crate::llm_runtime::reset_cancellation();
     let active_id = lease.1;
     let observed = queue.clone();
     let context = crate::api::TaskContext::current().ok_or("inference context missing")?;
-    lease.2 = Some(
-        crate::shared_service()
-            .runtime()?
-            .spawn(context.scope(async move {
-                if cancel.changed().await.is_ok() && *cancel.borrow() {
-                    let state = crate::sync::lock_recover(&observed.state);
-                    if state.active && state.active_id == active_id {
-                        crate::llm_runtime::cancel();
-                    }
-                }
-            })),
-    );
+    lease.2 = Some(service.runtime()?.spawn(context.scope(async move {
+        if cancel.changed().await.is_ok() && *cancel.borrow() {
+            let state = crate::sync::lock_recover(&observed.state);
+            if state.active && state.active_id == active_id {
+                crate::llm_runtime::cancel();
+            }
+        }
+    })));
     Ok(lease)
 }
 

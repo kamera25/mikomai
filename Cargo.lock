@@ -2200,6 +2200,7 @@ dependencies = [
 name = "mikomai-topology"
 version = "0.1.0"
 dependencies = [
+ "mikomai-core",
  "serde",
 ]
 

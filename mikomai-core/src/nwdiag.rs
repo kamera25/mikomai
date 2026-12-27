@@ -169,22 +169,23 @@ pub fn validate_nwdiag_schema(schema: &str) -> Result<(), NwdiagValidationError>
     Ok(())
 }
 
-fn strip_comments(line: &str) -> String {
-    let mut result = String::new();
+pub fn strip_comments(line: &str) -> String {
+    let mut result = String::with_capacity(line.len());
     let mut in_quote = false;
     let chars: Vec<char> = line.chars().collect();
     let mut i = 0;
 
     while i < chars.len() {
-        if chars[i] == '"' {
+        let ch = chars[i];
+        if ch == '"' && (i == 0 || chars[i - 1] != '\\') {
             in_quote = !in_quote;
-            result.push(chars[i]);
+            result.push(ch);
         } else if !in_quote
-            && ((i + 1 < chars.len() && chars[i] == '/' && chars[i + 1] == '/') || chars[i] == '#')
+            && ((i + 1 < chars.len() && ch == '/' && chars[i + 1] == '/') || ch == '#')
         {
             break;
         } else {
-            result.push(chars[i]);
+            result.push(ch);
         }
         i += 1;
     }
@@ -192,7 +193,7 @@ fn strip_comments(line: &str) -> String {
     result
 }
 
-fn validate_balanced_tokens(schema: &str) -> Result<(), NwdiagValidationError> {
+pub fn validate_balanced_tokens(schema: &str) -> Result<(), NwdiagValidationError> {
     let mut brace_count = 0;
     let mut bracket_count = 0;
     let mut in_quote = false;

@@ -348,6 +348,92 @@ mod app_document_tests {
             .unwrap_err()
             .contains("999"));
     }
+
+    #[tokio::test]
+    async fn normalized_v2_tables_stay_synced_with_app_writes() {
+        let db = PortableGraph::in_memory().await.unwrap();
+        db.save_app_document(
+            "connections",
+            &json!([{
+                "id": "conn-1",
+                "name": "core-r1",
+                "host": "192.0.2.1",
+                "port": 22,
+                "deviceType": "cisco",
+                "username": "admin",
+                "hasPassword": true
+            }]),
+        )
+        .await
+        .unwrap();
+        db.save_app_document(
+            "sessions",
+            &json!({
+                "activeSessionID": "s-1",
+                "sessions": [{
+                    "id": "s-1",
+                    "title": "VLAN inquiry",
+                    "messages": [
+                        {"id": "m-1", "role": "user", "text": "VLAN設定"},
+                        {"id": "m-2", "role": "assistant", "text": "手順です"}
+                    ]
+                }]
+            }),
+        )
+        .await
+        .unwrap();
+        db.merge_app_document(
+            "tasks",
+            &json!({}),
+            &json!({
+                "agent": {
+                    "t-1": {
+                        "snapshot": {"state": "completed", "kind": "agent", "result": "ok"},
+                        "events": [{"kind": "started"}, {"kind": "finished"}]
+                    }
+                }
+            }),
+        )
+        .await
+        .unwrap();
+        db.save_app_document(
+            "audit",
+            &json!([{
+                "id": "a-1",
+                "taskId": "t-1",
+                "eventType": "approved",
+                "integrityHash": "abc123"
+            }]),
+        )
+        .await
+        .unwrap();
+        let plan = mikomai_core::OperationPlan::new(
+            "network_config",
+            Some("core-r1".into()),
+            json!({"commands":["show version"]}),
+            "sync test",
+        )
+        .unwrap();
+        let id = plan.id.to_string();
+        let hash = plan.plan_hash.clone();
+        db.save_operation_state(&json!({id.clone(): plan}))
+            .await
+            .unwrap();
+        db.approve_operation(&id, &hash).await.unwrap();
+
+        let counts = db
+            .store
+            .with_conn(mikomai_store::app::normalized_table_counts)
+            .unwrap();
+        assert_eq!(counts["connections"], 1);
+        assert_eq!(counts["sessions"], 1);
+        assert_eq!(counts["messages"], 2);
+        assert_eq!(counts["tasks"], 1);
+        assert_eq!(counts["task_events"], 2);
+        assert_eq!(counts["operations"], 1);
+        assert_eq!(counts["approvals"], 1);
+        assert_eq!(counts["audit_logs"], 1);
+    }
 }
 
 #[cfg(test)]

@@ -1,6 +1,5 @@
 use super::PortableGraph;
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
 
 pub(super) fn validate_app_table(table: &str) -> Result<(), String> {
     if [
@@ -22,7 +21,10 @@ pub(super) fn validate_app_table(table: &str) -> Result<(), String> {
     }
 }
 
-pub(super) fn merge_document(
+/// Applies a conflict-checked update to a collection inside an SQLite IMMEDIATE
+/// transaction without generic recursive 3-way JSON merging.
+fn apply_collection_delta(
+    table: &str,
     current: &Value,
     previous: &Value,
     changed: &Value,
@@ -33,52 +35,122 @@ pub(super) fn merge_document(
     if current == previous {
         return Ok(changed.clone());
     }
-    let empty = serde_json::Map::new();
-    let previous_object = if previous.is_null() {
-        Some(&empty)
-    } else {
-        previous.as_object()
-    };
-    if let (Some(current), Some(previous), Some(changed)) =
-        (current.as_object(), previous_object, changed.as_object())
-    {
-        let mut merged = current.clone();
-        let keys = previous
-            .keys()
-            .chain(changed.keys())
-            .collect::<BTreeSet<_>>();
-        for key in keys {
-            if previous.get(key) == changed.get(key) {
-                continue;
-            }
-            if let Some(value) = changed.get(key) {
-                merged.insert(
-                    key.clone(),
-                    merge_document(
-                        current.get(key).unwrap_or(&Value::Null),
-                        previous.get(key).unwrap_or(&Value::Null),
-                        value,
-                    )?,
-                );
-            } else {
-                if current.get(key) != previous.get(key) {
-                    return Err("canonical document changed; reload before editing".into());
+    match table {
+        "audit" => {
+            if let (Some(curr), Some(prev), Some(next)) =
+                (current.as_array(), previous.as_array(), changed.as_array())
+            {
+                if curr.starts_with(prev) && next.starts_with(prev) {
+                    let mut out = curr.clone();
+                    out.extend_from_slice(&next[prev.len()..]);
+                    return Ok(Value::Array(out));
                 }
-                merged.remove(key);
             }
+            if (current.is_null() || current == &json!({})) && changed.is_array() {
+                return Ok(changed.clone());
+            }
+            Err("canonical audit log changed; reload before appending".into())
         }
-        return Ok(Value::Object(merged));
-    }
-    if let (Some(current), Some(previous), Some(changed)) =
-        (current.as_array(), previous.as_array(), changed.as_array())
-    {
-        if current.starts_with(previous) && changed.starts_with(previous) {
-            let mut merged = current.clone();
-            merged.extend_from_slice(&changed[previous.len()..]);
-            return Ok(Value::Array(merged));
+        "tasks" => {
+            let empty = serde_json::Map::new();
+            let prev_obj = if previous.is_null() {
+                Some(&empty)
+            } else {
+                previous.as_object()
+            };
+            if let (Some(curr), Some(prev), Some(next)) =
+                (current.as_object(), prev_obj, changed.as_object())
+            {
+                let mut merged = curr.clone();
+                // Tasks store disjoint buckets (`agent`, `scheduled`) keyed by task ID.
+                for bucket in prev.keys().chain(next.keys()) {
+                    let p_bucket = prev.get(bucket).unwrap_or(&Value::Null);
+                    let n_bucket = next.get(bucket).unwrap_or(&Value::Null);
+                    if p_bucket == n_bucket {
+                        continue;
+                    }
+                    let c_bucket = curr.get(bucket).unwrap_or(&Value::Null);
+                    let c_map = c_bucket.as_object();
+                    let p_map = if p_bucket.is_null() {
+                        Some(&empty)
+                    } else {
+                        p_bucket.as_object()
+                    };
+                    let n_map = n_bucket.as_object();
+                    match (c_map, p_map, n_map) {
+                        (Some(cm), Some(pm), Some(nm)) => {
+                            let mut next_bucket = cm.clone();
+                            apply_map_delta(&mut next_bucket, pm, nm)?;
+                            merged.insert(bucket.clone(), Value::Object(next_bucket));
+                        }
+                        (None, Some(pm), Some(nm)) if c_bucket.is_null() => {
+                            let mut next_bucket = serde_json::Map::new();
+                            apply_map_delta(&mut next_bucket, pm, nm)?;
+                            merged.insert(bucket.clone(), Value::Object(next_bucket));
+                        }
+                        _ => {
+                            if c_bucket == p_bucket {
+                                if let Some(v) = next.get(bucket) {
+                                    merged.insert(bucket.clone(), v.clone());
+                                } else {
+                                    merged.remove(bucket);
+                                }
+                            } else {
+                                return Err(
+                                    "canonical document changed; reload before editing".into()
+                                );
+                            }
+                        }
+                    }
+                }
+                return Ok(Value::Object(merged));
+            }
+            Err("canonical document changed; reload before editing".into())
+        }
+        _ => {
+            let empty = serde_json::Map::new();
+            let prev_obj = if previous.is_null() {
+                Some(&empty)
+            } else {
+                previous.as_object()
+            };
+            if let (Some(curr), Some(prev), Some(next)) =
+                (current.as_object(), prev_obj, changed.as_object())
+            {
+                let mut merged = curr.clone();
+                apply_map_delta(&mut merged, prev, next)?;
+                return Ok(Value::Object(merged));
+            }
+            Err("canonical document changed; reload before editing".into())
         }
     }
-    Err("canonical document changed; reload before editing".into())
+}
+
+fn apply_map_delta(
+    merged: &mut serde_json::Map<String, Value>,
+    previous: &serde_json::Map<String, Value>,
+    changed: &serde_json::Map<String, Value>,
+) -> Result<(), String> {
+    for (key, next_val) in changed {
+        if previous.get(key) == Some(next_val) {
+            continue;
+        }
+        let curr_val = merged.get(key).unwrap_or(&Value::Null);
+        let prev_val = previous.get(key).unwrap_or(&Value::Null);
+        if curr_val != prev_val {
+            return Err("canonical document changed; reload before editing".into());
+        }
+        merged.insert(key.clone(), next_val.clone());
+    }
+    for key in previous.keys() {
+        if !changed.contains_key(key) {
+            if merged.get(key) != previous.get(key) {
+                return Err("canonical document changed; reload before editing".into());
+            }
+            merged.remove(key);
+        }
+    }
+    Ok(())
 }
 
 impl PortableGraph {
@@ -106,7 +178,7 @@ impl PortableGraph {
         validate_app_table(table)?;
         self.store.with_transaction(|conn| {
             let current = mikomai_store::load_document_on(conn, table)?.unwrap_or(json!({}));
-            let merged = merge_document(&current, previous, changed)?;
+            let merged = apply_collection_delta(table, &current, previous, changed)?;
             mikomai_store::save_document_on(conn, table, &merged)
         })
     }

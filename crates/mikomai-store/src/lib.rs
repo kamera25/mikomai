@@ -5,6 +5,7 @@
 //! concurrent multi-process access from GUI, CLI, and background tasks on
 //! macOS, Windows, and Linux.
 
+pub mod app;
 pub mod graph;
 pub mod mib;
 pub mod rag;
@@ -111,54 +112,12 @@ impl SqliteStore {
 
     /// Atomically upsert a JSON application document by collection name.
     pub fn save_document(&self, collection: &str, value: &Value) -> Result<(), String> {
-        let payload = serde_json::to_string(value).map_err(|e| e.to_string())?;
-        let now = Utc::now().to_rfc3339();
-        self.with_transaction(|conn| {
-            // Preserve newer schema safety check.
-            let _ = load_document_on(conn, collection)?;
-            conn.execute(
-                "INSERT INTO app_documents (collection, schema_version, payload, updated_at)
-                 VALUES (?1, 1, ?2, ?3)
-                 ON CONFLICT(collection) DO UPDATE SET
-                     schema_version = 1,
-                     payload = excluded.payload,
-                     updated_at = excluded.updated_at",
-                params![collection, payload, now],
-            )
-            .map_err(|e| format!("Failed to save document '{collection}': {e}"))?;
-            Ok(())
-        })
+        self.with_transaction(|conn| save_document_on(conn, collection, value))
     }
 
     /// Atomically persist `operations` and derived `approvals` in one transaction.
     pub fn commit_operation_state(&self, plans: &Value, approvals: &Value) -> Result<(), String> {
-        let plans_json = serde_json::to_string(plans).map_err(|e| e.to_string())?;
-        let approvals_json = serde_json::to_string(approvals).map_err(|e| e.to_string())?;
-        let now = Utc::now().to_rfc3339();
-        self.with_transaction(|conn| {
-            let _ = load_document_on(conn, "approvals")?;
-            conn.execute(
-                "INSERT INTO app_documents (collection, schema_version, payload, updated_at)
-                 VALUES ('operations', 1, ?1, ?2)
-                 ON CONFLICT(collection) DO UPDATE SET
-                     schema_version = 1,
-                     payload = excluded.payload,
-                     updated_at = excluded.updated_at",
-                params![plans_json, now],
-            )
-            .map_err(|e| format!("Failed to save operations state: {e}"))?;
-            conn.execute(
-                "INSERT INTO app_documents (collection, schema_version, payload, updated_at)
-                 VALUES ('approvals', 1, ?1, ?2)
-                 ON CONFLICT(collection) DO UPDATE SET
-                     schema_version = 1,
-                     payload = excluded.payload,
-                     updated_at = excluded.updated_at",
-                params![approvals_json, now],
-            )
-            .map_err(|e| format!("Failed to save approvals state: {e}"))?;
-            Ok(())
-        })
+        self.with_transaction(|conn| commit_operation_state_on(conn, plans, approvals))
     }
 
     /// Returns all user table names (useful for diagnostics & schema tests).
@@ -190,6 +149,7 @@ pub fn save_document_on(conn: &Connection, collection: &str, value: &Value) -> R
         params![collection, payload, now],
     )
     .map_err(|e| format!("Failed to save document '{collection}': {e}"))?;
+    app::sync_collection_on(conn, collection, value)?;
     Ok(())
 }
 
@@ -222,6 +182,7 @@ pub fn commit_operation_state_on(
         params![approvals_json, now],
     )
     .map_err(|e| format!("Failed to save approvals state: {e}"))?;
+    app::sync_operations_on(conn, plans, approvals)?;
     Ok(())
 }
 

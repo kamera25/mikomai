@@ -29,10 +29,11 @@ pub fn execute_approved_with_cancel(
     if *cancel.borrow() {
         return Err("cancelled".into());
     }
+    let service = crate::shared_service();
     let canonical_id = crate::operations::validate_plan_id(id)?;
     let id = canonical_id.as_str();
-    let plan = crate::operations::stored_plan(&crate::shared_service(), id)?;
-    crate::operations::operation_plans()?
+    let plan = crate::operations::stored_plan(&service, id)?;
+    crate::operations::operation_plans_for(&service)?
         .lock()
         .map_err(|_| "operation state unavailable")?
         .insert(id.to_owned(), plan.clone());
@@ -72,12 +73,9 @@ pub fn execute_approved_with_cancel(
                 .map_err(|_| "invalid device ID")?
         )
     };
-    let locks = crate::shared_service()
-        .device_locks
-        .get_or_init(Default::default)
-        .clone();
+    let locks = service.device_locks.get_or_init(Default::default).clone();
     let _lease = if let Some(task_id) = crate::api::current_task_id() {
-        crate::shared_service().run(crate::api::current_engine().wait_device(
+        service.run(crate::api::current_engine().wait_device(
             &task_id,
             &key,
             true,
@@ -85,7 +83,7 @@ pub fn execute_approved_with_cancel(
             &mut cancel,
         ))??
     } else {
-        crate::shared_service().run(locks.acquire(
+        service.run(locks.acquire(
             &key,
             true,
             serial,
@@ -94,8 +92,7 @@ pub fn execute_approved_with_cancel(
             &mut cancel,
         ))??
     };
-    let _permit = crate::shared_service()
-        .run(crate::api::current_engine().scheduler.acquire(&mut cancel))??;
+    let _permit = service.run(crate::api::current_engine().scheduler.acquire(&mut cancel))??;
     let refreshed = crate::native_execution::connection(
         approved["id"]
             .as_str()
@@ -128,7 +125,7 @@ pub fn execute_approved_with_cancel(
     }
     // A failed preflight/read cannot claim or send a configuration change.
     let before = if plan.tool_id == "network_config" {
-        let result = crate::shared_service().run(device_locked(
+        let result = service.run(device_locked(
             &connection,
             "show",
             json!([show_config(&connection)]),
@@ -143,22 +140,23 @@ pub fn execute_approved_with_cancel(
         String::new()
     };
     {
-        let plans_owner = crate::operations::operation_plans()?;
+        let plans_owner = crate::operations::operation_plans_for(&service)?;
         let mut plans = plans_owner
             .lock()
             .map_err(|_| "operation state unavailable")?;
         claim_operation(&mut plans, id, hash, |_| {
-            crate::shared_service()
-                .run(crate::shared_service().graph()?.claim_operation(id, hash))??;
+            service.run(service.graph()?.claim_operation(id, hash))??;
             Ok(())
         })?;
-        crate::audit::operation_audit_log()?.append(&mikomai_core::audit::record(
-            plan.tool_id.clone(),
-            plan.target.clone(),
-            plan.operation_class,
-            "started",
-            &json!({"plan_hash":hash}),
-        ))?;
+        crate::audit::CanonicalAudit::for_service(service.clone()).append(
+            &mikomai_core::audit::record(
+                plan.tool_id.clone(),
+                plan.target.clone(),
+                plan.operation_class,
+                "started",
+                &json!({"plan_hash":hash}),
+            ),
+        )?;
     }
     let mut outcome = if plan.tool_id == "network_config" {
         for command in plan.args["commands"].as_array().ok_or("commands missing")? {
@@ -166,7 +164,7 @@ pub fn execute_approved_with_cancel(
                 command.as_str().ok_or("invalid command")?,
             )?;
         }
-        crate::shared_service()
+        service
             .run(device_locked(
                 &connection,
                 "config",
@@ -178,7 +176,7 @@ pub fn execute_approved_with_cancel(
     } else {
         let secrets =
             mikomai_adapters::secrets::load(connection["id"].as_str().ok_or("device ID missing")?)?;
-        crate::shared_service()
+        service
             .run(crate::operations::execute_approved_operation(
                 id.into(),
                 hash.into(),
@@ -194,7 +192,7 @@ pub fn execute_approved_with_cancel(
             if result.status == "completed" {
                 let output = result.payload["output"].as_str().unwrap_or("").to_owned();
                 let rejected = is_config_output_rejected(&output);
-                let after = crate::shared_service()
+                let after = service
                     .run(device_locked(
                         &connection,
                         "show",

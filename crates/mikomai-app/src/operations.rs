@@ -7,12 +7,13 @@ use mikomai_core::domain::{ChangePlanner, OperationGate, OperationPlan};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-pub(super) fn operation_plans(
+pub(super) fn operation_plans_for(
+    service: &crate::MikomaiService,
 ) -> Result<std::sync::Arc<Mutex<HashMap<String, OperationPlan>>>, String> {
-    shared_service()
+    service
         .operation_plans
         .get_or_init(|| {
-            let value = shared_service()
+            let value = service
                 .load_document("operations")?
                 .unwrap_or(serde_json::json!({}));
             let plans: HashMap<String, OperationPlan> = serde_json::from_value(value)
@@ -24,12 +25,18 @@ pub(super) fn operation_plans(
         .map_err(Clone::clone)
 }
 
-pub(super) fn generic_execution_claims(
+pub(super) fn operation_plans(
+) -> Result<std::sync::Arc<Mutex<HashMap<String, OperationPlan>>>, String> {
+    operation_plans_for(&shared_service())
+}
+
+pub(super) fn generic_execution_claims_for(
+    service: &crate::MikomaiService,
 ) -> Result<std::sync::Arc<Mutex<std::collections::HashSet<String>>>, String> {
-    shared_service()
+    service
         .generic_execution_claims
         .get_or_init(|| {
-            let value = shared_service()
+            let value = service
                 .load_document("claims")?
                 .unwrap_or(serde_json::json!([]));
             serde_json::from_value(value)
@@ -39,6 +46,11 @@ pub(super) fn generic_execution_claims(
         .as_ref()
         .cloned()
         .map_err(Clone::clone)
+}
+
+pub(super) fn generic_execution_claims(
+) -> Result<std::sync::Arc<Mutex<std::collections::HashSet<String>>>, String> {
+    generic_execution_claims_for(&shared_service())
 }
 
 fn persist_generic_execution_claims(
@@ -53,8 +65,9 @@ fn persist_generic_execution_claims(
 pub(super) fn persist_operation_plans(
     plans: &HashMap<String, OperationPlan>,
 ) -> Result<(), String> {
-    shared_service().run(
-        shared_service()
+    let service = shared_service();
+    service.run(
+        service
             .graph()?
             .save_operation_state(&serde_json::to_value(plans).map_err(|e| e.to_string())?),
     )?
@@ -305,7 +318,7 @@ pub(crate) fn approve_plan(id: &str, hash: &str) -> Result<(), String> {
     let value = service.run(service.graph()?.approve_operation(&id, hash))??;
     let plan: OperationPlan = serde_json::from_value(value).map_err(|e| e.to_string())?;
     // Native execution still uses this service's cache; update only this plan.
-    operation_plans()?
+    operation_plans_for(&service)?
         .lock()
         .map_err(|_| "operation plan state is unavailable")?
         .insert(id, plan.clone());
@@ -322,7 +335,7 @@ pub(crate) fn reject_plan(id: &str, hash: &str) -> Result<(), String> {
     let service = shared_service();
     let value = service.run(service.graph()?.reject_operation(&id, hash))??;
     let plan: OperationPlan = serde_json::from_value(value).map_err(|e| e.to_string())?;
-    operation_plans()?
+    operation_plans_for(&service)?
         .lock()
         .map_err(|_| "operation plan state is unavailable")?
         .insert(id, plan.clone());

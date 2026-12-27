@@ -1,6 +1,7 @@
 //! Lenient parser for `nwdiag { ... }` DSL schemas.
 
 use crate::{NetworkMembership, PeerLink, TopologyGraph, TopologyGroup, TopologyNetwork};
+use mikomai_core::nwdiag::{strip_comments, validate_balanced_tokens};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,6 +16,7 @@ pub fn parse_nwdiag(input: &str) -> Result<TopologyGraph, String> {
     if trimmed.is_empty() {
         return Err("Topology schema cannot be empty".into());
     }
+    validate_balanced_tokens(trimmed).map_err(|e| e.to_string())?;
 
     let mut graph = TopologyGraph::default();
     let mut stack: Vec<BlockKind> = Vec::new();
@@ -286,26 +288,6 @@ fn split_peer_link(stmt: &str) -> Option<(&str, &str)> {
         i += 1;
     }
     None
-}
-
-fn strip_comments(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut in_quote = false;
-    let chars: Vec<char> = line.chars().collect();
-    let mut i = 0;
-    while i < chars.len() {
-        let ch = chars[i];
-        if ch == '"' && (i == 0 || chars[i - 1] != '\\') {
-            in_quote = !in_quote;
-            out.push(ch);
-        } else if !in_quote && ((ch == '/' && chars.get(i + 1) == Some(&'/')) || ch == '#') {
-            break;
-        } else {
-            out.push(ch);
-        }
-        i += 1;
-    }
-    out
 }
 
 fn split_structural_tokens(line: &str) -> Vec<String> {
