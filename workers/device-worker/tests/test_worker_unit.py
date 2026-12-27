@@ -90,6 +90,48 @@ class DeviceWorkerUnitTests(unittest.TestCase):
                 wrapper.apply_compat_patches()
             self.assertIn("Pillow", str(ctx.exception))
 
+    def test_session_pool_reuses_and_evicts_expired_sessions(self):
+        class FakeConn:
+            def __init__(self):
+                self.disconnected = False
+
+            def disconnect(self):
+                self.disconnected = True
+
+        now = [0.0]
+        pool = self.worker.SessionPool(idle_ttl_seconds=10.0, max_sessions=2, clock=lambda: now[0])
+        key_a = self.worker.SessionPool.key_for(
+            {"device_type": "cisco_ios", "host": "192.0.2.1", "port": 22, "username": "admin", "password": "pw"},
+            "ssh",
+        )
+        conn_a = FakeConn()
+        pool.checkin(key_a, conn_a)
+        self.assertIs(pool.checkout(key_a), conn_a)
+        pool.checkin(key_a, conn_a)
+        now[0] = 20.0
+        self.assertIsNone(pool.checkout(key_a))
+        self.assertTrue(conn_a.disconnected)
+
+        # Verify max_sessions eviction
+        conn_1, conn_2, conn_3 = FakeConn(), FakeConn(), FakeConn()
+        k1 = ("ssh", "cisco_ios", "10.0.0.1", 22, "u", "1")
+        k2 = ("ssh", "cisco_ios", "10.0.0.2", 22, "u", "2")
+        k3 = ("ssh", "cisco_ios", "10.0.0.3", 22, "u", "3")
+        pool.checkin(k1, conn_1)
+        now[0] = 21.0
+        pool.checkin(k2, conn_2)
+        now[0] = 22.0
+        pool.checkin(k3, conn_3)
+        self.assertTrue(conn_1.disconnected)
+        pool.close_all()
+        self.assertTrue(conn_2.disconnected)
+        self.assertTrue(conn_3.disconnected)
+
+    def test_nwdiag_render_reports_moved_to_rust(self):
+        with self.assertRaises(self.worker.WorkerError) as ctx:
+            self.worker.execute({"op": "nwdiag_render", "schema": "nwdiag { network lan { a; } }"})
+        self.assertEqual(ctx.exception.reason, "moved_to_rust")
+
     def test_subprocess_jsonl_protocol(self):
         payloads = [
             {"version": 1, "id": "ok-1", "op": "dry_run", "timeout": 5, "commands": ["show version"]},

@@ -10,6 +10,8 @@ vulkan = ["mikomai-adapters/vulkan"]
 
 [dependencies]
 mikomai-core = { path = "../../mikomai-core" }
+mikomai-vendors = { path = "../mikomai-vendors" }
+mikomai-topology = { path = "../mikomai-topology" }
 mikomai-adapters = { path = "../mikomai-adapters" }
 mikomai-rag-ingest = { path = "../mikomai-rag-ingest", default-features = false }
 serde_json = "1"

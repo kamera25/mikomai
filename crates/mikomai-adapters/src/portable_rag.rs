@@ -745,15 +745,13 @@ fn split_chunks(content: &str, chunk_size: usize, overlap: usize) -> Result<Vec<
 }
 
 fn normalize_brand(input: &str) -> Option<String> {
+    if let Some(brand) = mikomai_vendors::normalize_brand(input) {
+        if brand != "generic" && brand != "openconfig" {
+            return Some(brand.to_owned());
+        }
+    }
     let normalized = input.trim().to_lowercase().replace([' ', '-', '/'], "_");
     let brand = match normalized.as_str() {
-        "cisco" | "cisco_ios" | "cisco_xe" | "cisco_xr" | "cisco_nxos" | "ios" => "cisco_ios",
-        "juniper" | "junos" | "juniper_junos" => "juniper_junos",
-        "arista" | "eos" | "arista_eos" => "arista_eos",
-        "yamaha" => "yamaha",
-        "furukawa" | "fitelnet" | "furukawa_fitelnet" => "furukawa_fitelnet",
-        "nec" | "nec_ix" | "univerge_ix" | "ix2000" | "ix3000" | "ix2107" | "ix2215"
-        | "ix2235" | "ix2310" | "ix3315" => "nec_ix",
         "fortinet" | "fortigate" | "fortios" => "fortinet",
         "a10" | "a10_ax" | "a10_vthreads" => "a10",
         "paloalto" | "palo_alto" | "panos" | "paloalto_panos" => "paloalto_panos",

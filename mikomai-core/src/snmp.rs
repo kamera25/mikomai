@@ -1079,6 +1079,7 @@ mod tests {
     #[test]
     fn mock_udp_v2c_get_and_walk() {
         let server = UdpSocket::bind("127.0.0.1:0").unwrap();
+        server.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
         let addr = server.local_addr().unwrap();
         let tree = vec![
             (
@@ -1096,7 +1097,7 @@ mod tests {
         ];
         let handle = thread::spawn(move || {
             let mut buf = [0u8; 4096];
-            for _ in 0..3 {
+            for _ in 0..2 {
                 let (n, peer) = server.recv_from(&mut buf).unwrap();
                 let (_, body, _) = decode_tlv(&buf[..n]).unwrap();
                 let (_, _, rest) = decode_tlv(body).unwrap();
@@ -1162,6 +1163,7 @@ mod tests {
     #[test]
     fn mock_udp_v3_auth_priv_get() {
         let server = UdpSocket::bind("127.0.0.1:0").unwrap();
+        server.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
         let addr = server.local_addr().unwrap();
         let engine_id = vec![0x80, 0x00, 0x1f, 0x88, 0x01, 0x02, 0x03, 0x04];
         let target = SnmpTarget {

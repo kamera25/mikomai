@@ -218,18 +218,7 @@ pub(crate) fn interface_command(
     device_type: &str,
     interface: Option<&str>,
 ) -> Result<String, String> {
-    if canonical_device_id(device_type) == "yamaha" {
-        let name = interface.unwrap_or("").to_ascii_lowercase();
-        if !regex::Regex::new(r"^lan[1-9][0-9]{0,2}$")
-            .unwrap()
-            .is_match(&name)
-        {
-            return Err("ヤマハルータの確認対象LAN名（例: LAN1）を1つ指定してください。".into());
-        }
-        Ok(format!("show status {name}"))
-    } else {
-        Ok("show interfaces".into())
-    }
+    mikomai_vendors::driver_for_device_type(device_type).interface_command(interface)
 }
 
 /// Individual connection registration; no bulk file import path.

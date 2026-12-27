@@ -255,63 +255,13 @@ fn extract_vendor_context(query: &str) -> (Option<String>, String) {
         }
     }
     if vendor.is_none() {
-        let lower = cleaned.to_ascii_lowercase();
-        if ["f220", "f221", "fx201", "fx310", "fitelnet", "furukawa"]
-            .iter()
-            .any(|kw| lower.contains(kw))
-        {
-            vendor = Some("furukawa_fitelnet".to_owned());
-        } else if ["rtx", "nvr", "vrx", "yamaha", "ヤマハ"]
-            .iter()
-            .any(|kw| lower.contains(kw))
-        {
-            vendor = Some("yamaha".to_owned());
-        } else if [
-            "ix2000",
-            "ix3000",
-            "ix2107",
-            "ix2215",
-            "ix2235",
-            "ix2310",
-            "ix3315",
-            "nec_ix",
-            "nec ix",
-            "ixルータ",
-            "ixルーター",
-            "univerge ix",
-        ]
-        .iter()
-        .any(|kw| lower.contains(kw))
-        {
-            vendor = Some("nec_ix".to_owned());
-        } else if ["cisco", "catalyst", "ios-xe", "ios xe"]
-            .iter()
-            .any(|kw| lower.contains(kw))
-        {
-            vendor = Some("cisco_ios".to_owned());
-        }
+        vendor = mikomai_vendors::infer_rag_brand(&cleaned).map(str::to_owned);
     }
     (vendor, cleaned)
 }
 
 fn normalize_knowledge_brand(raw: &str) -> Option<String> {
-    let lower = raw
-        .trim()
-        .to_ascii_lowercase()
-        .replace([' ', '-', '/'], "_");
-    match lower.as_str() {
-        "cisco" | "cisco_ios" | "cisco_xe" | "ios" | "ios_xe" | "catalyst" => {
-            Some("cisco_ios".to_owned())
-        }
-        "yamaha" | "yamaha_rtx" | "rtx" => Some("yamaha".to_owned()),
-        "fitelnet" | "furukawa" | "furukawa_fitelnet" | "f220" | "f221" | "fx201" | "fx310" => {
-            Some("furukawa_fitelnet".to_owned())
-        }
-        "nec" | "nec_ix" | "univerge_ix" | "ix" | "ix2000" | "ix3000" | "ix2107" | "ix2215"
-        | "ix2235" | "ix2310" | "ix3315" => Some("nec_ix".to_owned()),
-        "generic" | "openconfig" => Some("generic".to_owned()),
-        _ => None,
-    }
+    mikomai_vendors::normalize_brand(raw).map(str::to_owned)
 }
 
 fn infer_doc_brand(doc: &KnowledgeDocument) -> (Option<String>, bool) {
@@ -339,17 +289,10 @@ fn infer_doc_brand(doc: &KnowledgeDocument) -> (Option<String>, bool) {
     if norm_src.ends_with("/index.md") {
         is_index = true;
     }
-    if norm_src.contains("/cisco/") || norm_src.contains("cisco_ios") {
-        (Some("cisco_ios".to_owned()), is_index)
-    } else if norm_src.contains("/yamaha/") || norm_src.contains("/yamaha") {
-        (Some("yamaha".to_owned()), is_index)
-    } else if norm_src.contains("/fitelnet/") || norm_src.contains("furukawa_fitelnet") {
-        (Some("furukawa_fitelnet".to_owned()), is_index)
-    } else if norm_src.contains("/nec_ix") || norm_src.contains("nec_ix") {
-        (Some("nec_ix".to_owned()), is_index)
-    } else {
-        (None, is_index)
-    }
+    (
+        mikomai_vendors::infer_brand_from_path(&norm_src).map(str::to_owned),
+        is_index,
+    )
 }
 
 fn is_generic_query_word(term: &str) -> bool {

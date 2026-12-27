@@ -1,12 +1,19 @@
 #!/usr/bin/env python3
-"""Versioned, persistent stdin/stdout worker. Never accept credentials via argv/env."""
+"""Versioned, persistent stdin/stdout Netmiko worker with TTL session pooling.
+
+Never accept credentials via argv/env. Topology SVG rendering is now handled
+natively in Rust (`mikomai-topology`) — this worker is focused purely on device
+transport (SSH / Telnet / Serial) and Jinja2 config conversion helpers.
+"""
 import contextlib
+import hashlib
 import io
 import json
 import platform
 import queue
 import sys
 import threading
+import time
 from pathlib import Path
 
 VERSION = 1
@@ -26,6 +33,87 @@ class WorkerError(Exception):
         self.code = code
         self.reason = reason
         self.safe_message = safe_message
+
+
+class SessionPool:
+    """Thread-safe TTL session pool keyed by endpoint + credential digest.
+
+    Reusing SSH/Telnet/Serial sessions across consecutive read-only `show`
+    commands avoids repeated TCP/SSH handshake overhead while guaranteeing
+    prompt eviction on idle timeout, capacity limits, or transport errors.
+    """
+
+    def __init__(self, idle_ttl_seconds=120.0, max_sessions=16, clock=time.monotonic):
+        self._idle_ttl = float(idle_ttl_seconds)
+        self._max_sessions = int(max_sessions)
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._entries = {}  # key -> (net, last_used)
+
+    @staticmethod
+    def key_for(connection, transport):
+        digest_src = '\x00'.join([
+            str(connection.get('password', '')),
+            str(connection.get('secret', '')),
+        ]).encode('utf-8', errors='ignore')
+        cred_hash = hashlib.sha256(digest_src).hexdigest()[:16]
+        return (
+            transport,
+            connection.get('device_type', ''),
+            connection.get('host') or str(connection.get('serial_settings', {}).get('port', '')),
+            connection.get('port', 0),
+            connection.get('username', ''),
+            cred_hash,
+        )
+
+    def _safe_disconnect(self, net):
+        try:
+            net.disconnect()
+        except Exception:
+            pass
+
+    def evict_expired(self):
+        now = self._clock()
+        stale = []
+        with self._lock:
+            for key, (net, last_used) in list(self._entries.items()):
+                if now - last_used > self._idle_ttl:
+                    stale.append(net)
+                    del self._entries[key]
+        for net in stale:
+            self._safe_disconnect(net)
+
+    def checkout(self, key):
+        self.evict_expired()
+        with self._lock:
+            entry = self._entries.pop(key, None)
+            if entry is None:
+                return None
+            return entry[0]
+
+    def checkin(self, key, net):
+        now = self._clock()
+        evicted = None
+        with self._lock:
+            old = self._entries.pop(key, None)
+            if old is not None:
+                evicted = old[0]
+            if len(self._entries) >= self._max_sessions:
+                oldest_key = min(self._entries, key=lambda k: self._entries[k][1])
+                evicted = evicted or self._entries.pop(oldest_key)[0]
+            self._entries[key] = (net, now)
+        if evicted is not None and evicted is not net:
+            self._safe_disconnect(evicted)
+
+    def close_all(self):
+        with self._lock:
+            nets = [net for net, _ in self._entries.values()]
+            self._entries.clear()
+        for net in nets:
+            self._safe_disconnect(net)
+
+
+SESSION_POOL = SessionPool()
 
 
 def platform_worker_name(platform_name=None, machine=None):
@@ -76,7 +164,6 @@ def build_error_response(req_id, error, op=None):
         reason = error.reason
         safe_message = error.safe_message
     else:
-        # Exceptions from network/library layers can contain credentials or command contents.
         error_code = type(error).__name__
         reason = classify_connection_error(error, '')
         safe_message = 'Worker operation failed'
@@ -97,6 +184,14 @@ def build_error_response(req_id, error, op=None):
     }
 
 
+def _disconnect_quietly(net):
+    if net is not None:
+        try:
+            net.disconnect()
+        except Exception:
+            pass
+
+
 def execute(req):
     op = req.get('op')
     if op == 'dry_run':
@@ -109,51 +204,17 @@ def execute(req):
             return validate_config(req.get('config', ''))
         return convert_config(req.get('config', ''), req.get('target_vendor', 'juniper'), ROOT / 'templates')
     if op == 'nwdiag_render':
-        import tempfile
-        import nwdiag_wrapper
-        nwdiag_wrapper.apply_compat_patches()
-        from blockdiag.utils import bootstrap
-        from types import SimpleNamespace
-        from nwdiag import parser, builder, drawer
-        tree = parser.parse_string(req['schema'])
-        diagram = builder.ScreenNodeBuilder.build(tree)
-        font = ROOT / 'fonts' / 'NotoSansJP-Regular.ttf'
-        if not font.is_file():
-            raise WorkerError('RuntimeError', 'missing_asset', 'Bundled Japanese font is missing')
-        with tempfile.TemporaryDirectory() as directory:
-            target = Path(directory) / 'network.svg'
-            image = drawer.DiagramDraw('SVG', diagram, filename=str(target), fontmap=bootstrap.create_fontmap(SimpleNamespace(fontmap=None, font=[str(font)])))
-            image.draw()
-            image.save()
-            svg = target.read_text()
-            # SVG embeds only the glyphs it uses, so rendering needs no OS font.
-            import base64
-            from fontTools import subset
-            from fontTools.ttLib import TTFont
-            from xml.etree import ElementTree
-            text = ''.join(ElementTree.fromstring(svg).itertext())
-            subset_font = TTFont(font)
-            subsetter = subset.Subsetter()
-            subsetter.populate(text=text)
-            subsetter.subset(subset_font)
-            buffer = io.BytesIO()
-            subset_font.save(buffer)
-            subset_font.close()
-            encoded = base64.b64encode(buffer.getvalue()).decode('ascii')
-            style = '<style>@font-face{font-family:MikomaiDiagram;src:url(data:font/ttf;base64,' + encoded + ')}text{font-family:MikomaiDiagram!important}</style>'
-            start = svg.index('>', svg.index('<svg')) + 1
-            svg = svg[:start] + style + svg[start:]
-            if len(svg.encode()) > 4 * 1024 * 1024:
-                raise WorkerError('RuntimeError', 'diagram_too_large', 'Diagram exceeds 4 MiB')
-            return {'success': True, 'svg': svg}
+        raise WorkerError(
+            'NotImplementedError',
+            'moved_to_rust',
+            'Topology SVG rendering is now handled natively by mikomai-topology in Rust',
+        )
     if op not in ('show', 'config', 'console', 'test_connection'):
         raise WorkerError('ValueError', 'unknown_operation', 'Unknown worker operation')
     import netmiko_patches
     netmiko_patches.apply_patches()
     import netmiko.base_connection
     import stat
-    # Explicit Unix character-device paths include PTYs and valid ports that
-    # pySerial discovery does not enumerate. Keep the normal name resolver.
     if not getattr(netmiko.base_connection, '_mikomai_serial_paths', False):
         original_port = netmiko.base_connection.check_serial_port
 
@@ -173,14 +234,19 @@ def execute(req):
         driver = driver.removesuffix('_ssh') + '_telnet'
     if transport == 'serial' and not driver.endswith('_serial'):
         driver = driver.removesuffix('_ssh') + '_serial'
-    connection = {'device_type': driver, 'username': req.get('username', ''),
-                  'password': credentials.get('password', ''), 'secret': credentials.get('enablePassword', ''),
-                  'timeout': req['timeout'], 'conn_timeout': req['timeout'], 'auth_timeout': req['timeout']}
+    connection = {
+        'device_type': driver,
+        'username': req.get('username', ''),
+        'password': credentials.get('password', ''),
+        'secret': credentials.get('enablePassword', ''),
+        'timeout': req['timeout'],
+        'conn_timeout': req['timeout'],
+        'auth_timeout': req['timeout'],
+    }
     if transport == 'serial':
         connection['serial_settings'] = {'port': req['host'], 'baudrate': req.get('baud_rate', 9600)}
     else:
         connection.update(host=req['host'], port=req.get('port', 23 if transport == 'telnet' else 22))
-    # Library prints go to an in-memory sink, never the protocol stdout.
     with contextlib.redirect_stdout(io.StringIO()):
         if op == 'test_connection':
             net = None
@@ -230,21 +296,40 @@ def execute(req):
                     'transport': transport,
                 }
             finally:
-                if net is not None:
-                    try:
-                        net.disconnect()
-                    except Exception:
-                        pass
+                _disconnect_quietly(net)
+
+        if op == 'show':
+            pool_key = SessionPool.key_for(connection, transport)
+            net = SESSION_POOL.checkout(pool_key)
+            reused = net is not None
+            try:
+                if net is None:
+                    net = ConnectHandler(**connection)
+                if req['id'] in cancelled:
+                    _disconnect_quietly(net)
+                    raise WorkerError('CancelledError', 'cancelled', 'Cancelled before sending')
+                try:
+                    texts = [net.send_command(c, read_timeout=req['timeout'], cmd_verify=False) for c in req['commands']]
+                except Exception:
+                    _disconnect_quietly(net)
+                    if not reused:
+                        raise
+                    # One clean reconnect when a pooled read-only session went stale.
+                    net = ConnectHandler(**connection)
+                    texts = [net.send_command(c, read_timeout=req['timeout'], cmd_verify=False) for c in req['commands']]
+                SESSION_POOL.checkin(pool_key, net)
+                return {'success': True, 'output': '\n'.join(texts)}
+            except Exception:
+                _disconnect_quietly(net)
+                raise
+
+        # Mutating operations (`config` / `console`) always use a dedicated fresh session.
         net = ConnectHandler(**connection)
         try:
             if req['id'] in cancelled:
                 raise WorkerError('CancelledError', 'cancelled', 'Cancelled before sending')
-            if op == 'show':
-                texts = [net.send_command(c, read_timeout=req['timeout'], cmd_verify=False) for c in req['commands']]
-                return {'success': True, 'output': '\n'.join(texts)}
             if connection['secret']:
                 net.enable()
-            # Emit on the real protocol stream before the first mutating call.
             with contextlib.redirect_stdout(sys.__stdout__):
                 emit({'version': VERSION, 'id': req['id'], 'phase': 'sending'})
             if op == 'console':
@@ -253,37 +338,37 @@ def execute(req):
                 text = net.send_config_set(req['commands'], read_timeout=req['timeout'], cmd_verify=False)
             return {'success': True, 'output': text}
         finally:
-            try:
-                net.disconnect()
-            except Exception:
-                pass
+            _disconnect_quietly(net)
 
 
 def run():
-    while True:
-        req = requests.get()
-        if req is None:
-            return
-        req_id = req.get('id', '')
-        op = req.get('op')
-        response = {'version': VERSION, 'id': req_id, 'status': 'failed'}
-        try:
-            if req.get('version') != VERSION or not req_id:
-                raise WorkerError('ValueError', 'invalid_protocol', 'Invalid protocol version/id')
-            if not isinstance(req.get('timeout'), (int, float)) or not 0 < req['timeout'] <= 300:
-                raise WorkerError('ValueError', 'invalid_timeout', 'Invalid timeout')
-            if req_id in cancelled:
-                response['status'] = 'cancelled'
-            else:
-                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                    payload = execute(req)
-                response.update(status='completed' if payload.get('success', True) else 'failed', payload=payload)
-        except Exception as error:
-            response = build_error_response(req_id, error, op)
-        finally:
-            cancelled.discard(req_id)
-            req.clear()
-        emit(response)
+    try:
+        while True:
+            req = requests.get()
+            if req is None:
+                return
+            req_id = req.get('id', '')
+            op = req.get('op')
+            response = {'version': VERSION, 'id': req_id, 'status': 'failed'}
+            try:
+                if req.get('version') != VERSION or not req_id:
+                    raise WorkerError('ValueError', 'invalid_protocol', 'Invalid protocol version/id')
+                if not isinstance(req.get('timeout'), (int, float)) or not 0 < req['timeout'] <= 300:
+                    raise WorkerError('ValueError', 'invalid_timeout', 'Invalid timeout')
+                if req_id in cancelled:
+                    response['status'] = 'cancelled'
+                else:
+                    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                        payload = execute(req)
+                    response.update(status='completed' if payload.get('success', True) else 'failed', payload=payload)
+            except Exception as error:
+                response = build_error_response(req_id, error, op)
+            finally:
+                cancelled.discard(req_id)
+                req.clear()
+            emit(response)
+    finally:
+        SESSION_POOL.close_all()
 
 
 if __name__ == '__main__':

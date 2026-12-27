@@ -6,28 +6,30 @@ use tokio::sync::watch;
 pub fn execute_tool(tool: &str, target: &Value, args: &Value) -> Result<String, String> {
     let (_send, default) = watch::channel(false);
     let mut cancel = crate::scheduling::current_cancellation().unwrap_or(default);
-    if matches!(
-        tool,
-        "validate_cisco_config" | "convert_cisco_config" | "self_network_nwdiag"
-    ) {
+    if tool == "self_network_nwdiag" {
+        let schema = args
+            .get("schema")
+            .or_else(|| args.get("nwdiag"))
+            .and_then(Value::as_str)
+            .ok_or("nwdiag schema is required")?;
+        let svg = mikomai_topology::render_nwdiag_svg(schema)?;
+        use base64::Engine;
+        return Ok(format!(
+            "__PORTABLE_ARTIFACT__![Network Diagram](data:image/svg+xml;base64,{})",
+            base64::engine::general_purpose::STANDARD.encode(svg)
+        ));
+    }
+    if matches!(tool, "validate_cisco_config" | "convert_cisco_config") {
         let mut request = args.clone();
         request["op"] = json!(match tool {
             "validate_cisco_config" => "config_validate",
-            "convert_cisco_config" => "config_convert",
-            _ => "nwdiag_render",
+            _ => "config_convert",
         });
         request["timeout"] = json!(30);
         let result =
             crate::shared_service().run(pool()?.next().execute(request, &[], cancel))??;
         if result.status != "completed" {
             return Err(result.payload.to_string());
-        }
-        if let Some(svg) = result.payload["svg"].as_str() {
-            use base64::Engine;
-            return Ok(format!(
-                "__PORTABLE_ARTIFACT__![Network Diagram](data:image/svg+xml;base64,{})",
-                base64::engine::general_purpose::STANDARD.encode(svg)
-            ));
         }
         return Ok(result.payload.to_string());
     }
@@ -118,37 +120,16 @@ pub fn execute_tool(tool: &str, target: &Value, args: &Value) -> Result<String, 
     Ok(output)
 }
 pub(crate) fn show_config(connection: &Value) -> &str {
-    match crate::native_features::canonical_device_id(
-        connection["deviceType"].as_str().unwrap_or(""),
-    )
-    .as_str()
-    {
-        "juniper_junos" => "show configuration",
-        "yamaha" => "show config",
-        _ => "show running-config",
-    }
+    mikomai_vendors::driver_for_device_type(connection["deviceType"].as_str().unwrap_or(""))
+        .show_config_command()
 }
 pub(crate) fn arp_command(connection: &Value) -> &str {
-    let kind = connection["deviceType"].as_str().unwrap_or("");
-    if kind.contains("juniper") || kind.contains("yamaha") {
-        "show arp"
-    } else {
-        "show ip arp"
-    }
+    mikomai_vendors::driver_for_device_type(connection["deviceType"].as_str().unwrap_or(""))
+        .arp_command()
 }
 pub(crate) fn cpu_command(connection: &Value) -> &str {
-    let kind = connection["deviceType"].as_str().unwrap_or("");
-    if kind.contains("juniper") {
-        "show system processes extensive | match CPU"
-    } else if kind.contains("arista") {
-        "show processes top once"
-    } else if kind.contains("yamaha") {
-        "show status cpu"
-    } else if kind.contains("furukawa") || kind.contains("fitel") {
-        "show cpu"
-    } else {
-        "show processes cpu"
-    }
+    mikomai_vendors::driver_for_device_type(connection["deviceType"].as_str().unwrap_or(""))
+        .cpu_command()
 }
 pub(super) fn resource_command(
     resource: &str,
