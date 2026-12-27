@@ -17,7 +17,7 @@ pub struct RouterObservation {
 pub struct GraphRouterState<'a> {
     pub graph: &'a PortableGraph,
     pub collect: &'a (dyn Fn(&str, &str) -> Result<String, String> + Send + Sync),
-    pub infer: fn(&str, &str) -> Result<String, String>,
+    pub infer: &'a (dyn Fn(&str, &str) -> Result<String, String> + Send + Sync),
     pub os_type: &'a str,
 }
 
@@ -150,7 +150,7 @@ mod tests {
         let state = GraphRouterState {
             graph: &graph,
             collect: &collector,
-            infer: |_, _| Err("model unavailable".into()),
+            infer: &|_, _| Err("model unavailable".into()),
             os_type: "unknown",
         };
         assert!(state.get_state("r", "dns_server", false).await.is_err());
@@ -160,7 +160,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(observation.canonical.is_none());
-        let state = GraphRouterState { infer, ..state };
+        let state = GraphRouterState { infer: &infer, ..state };
         let canonical = state.get_state("r", "dns_server", false).await.unwrap();
         assert_eq!(calls.load(Ordering::Relaxed), 1);
         assert_eq!(
@@ -177,7 +177,7 @@ mod tests {
             "192.0.2.53"
         );
         let cached = GraphRouterState {
-            infer: no_inference,
+            infer: &no_inference,
             ..state
         };
         assert_eq!(

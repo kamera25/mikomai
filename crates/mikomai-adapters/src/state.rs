@@ -226,7 +226,7 @@ mod tests {
         let state = crate::interface_state::GraphInterfaceState {
             graph: &graph,
             collect: &|_| Err("collection failed".into()),
-            infer: |_, _| panic!("inference forbidden"),
+            infer: &|_, _| panic!("inference forbidden"),
             os_type: "fixture",
         };
         assert_eq!(

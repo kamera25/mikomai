@@ -50,7 +50,7 @@ pub fn emit(kind: &str, payload: serde_json::Value) {
     });
 }
 
-pub struct StreamingInference;
+pub struct StreamingInference(pub std::sync::Arc<crate::MikomaiService>);
 impl mikomai_core::port::StreamingInferencePort for StreamingInference {
     fn complete_streaming(
         &self,
@@ -63,7 +63,7 @@ impl mikomai_core::port::StreamingInferencePort for StreamingInference {
             serde_json::json!({"backend":"llamacpp", "prompt":prompt}),
         );
         let result = mikomai_core::port::StreamingInferencePort::complete_streaming(
-            crate::shared_service().llama.as_ref(),
+            self.0.llama.as_ref(),
             prompt,
             callback,
         );

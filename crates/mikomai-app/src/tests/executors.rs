@@ -63,7 +63,7 @@ fn named_yamaha_manual_query_executes_filtered_rag_without_device_io() {
             graph,
             rag,
             rag_sources: vec![],
-            canonical_inference: |_, _| unreachable!(),
+            canonical_inference: |_, _, _| unreachable!(),
             decision_port: None,
         };
         let result = runtime
@@ -118,7 +118,7 @@ fn plotter_validation_and_renderer_errors_remain_observations_for_repair() {
             ),
             graph,
             rag_sources: vec![],
-            canonical_inference: |_, _| unreachable!(),
+            canonical_inference: |_, _, _| unreachable!(),
             decision_port: None,
         };
         let invalid = serde_json::json!({"schema":"invalid"});
@@ -174,7 +174,7 @@ fn stored_state_executor_uses_no_transport_or_inference() {
         ),
         graph,
         rag_sources: vec![],
-        canonical_inference: |_, _| panic!("inference forbidden"),
+        canonical_inference: |_, _, _| panic!("inference forbidden"),
         decision_port: None,
     };
     let args =
@@ -242,7 +242,7 @@ fn interface_executor_canonicalizes_with_llm_and_reads_saved_graph_state() {
         graph: graph.clone(),
         rag_sources: vec![],
         decision_port: None,
-        canonical_inference: |prompt, grammar| {
+        canonical_inference: |_, prompt, grammar| {
             assert!(prompt.contains("PORT1") && grammar.contains("name ::="));
             Ok(r#"{"entries":[{"line_idx":0,"name_idx":0,"status":"up","ip_idxs":[],"prefix_len":null}]}"#.into())
         },
@@ -273,12 +273,12 @@ fn interface_executor_canonicalizes_with_llm_and_reads_saved_graph_state() {
         .nodes
         .iter()
         .any(|node| node["record"]["data"]["status"] == "up"));
-    executor.canonical_inference = |_, _| panic!("fresh graph state must not infer again");
+    executor.canonical_inference = |_, _, _| panic!("fresh graph state must not infer again");
     let cached = runtime
         .block_on(executor.execute(uuid::Uuid::new_v4(), "get_state", Some("gw"), &args))
         .unwrap();
     assert_eq!(cached.output, result.output);
-    executor.canonical_inference = |_, _| Err("model unavailable".into());
+    executor.canonical_inference = |_, _, _| Err("model unavailable".into());
     let mut refresh = args.clone();
     refresh["refresh"] = true.into();
     let failed = runtime
@@ -344,7 +344,7 @@ fn router_state_executor_canonicalizes_registered_target_and_reuses_graph() {
         graph: graph.clone(),
         rag_sources: vec![],
         decision_port: None,
-        canonical_inference: |prompt, grammar| {
+        canonical_inference: |_, prompt, grammar| {
             assert!(prompt.contains("dns_server") && grammar.contains("field0 ::="));
             let candidates: Vec<serde_json::Value> = serde_json::from_str(
                 prompt
@@ -378,13 +378,13 @@ fn router_state_executor_canonicalizes_registered_target_and_reuses_graph() {
             .unwrap()[0]["address"],
         "192.0.2.53"
     );
-    executor.canonical_inference = |_, _| panic!("cached state must not infer");
+    executor.canonical_inference = |_, _, _| panic!("cached state must not infer");
     let cached = runtime
         .block_on(executor.execute(uuid::Uuid::new_v4(), "get_state", Some("router-id"), &args))
         .unwrap();
     assert_eq!(cached.output, result.output);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    executor.canonical_inference = |_, _| Err("model unavailable".into());
+    executor.canonical_inference = |_, _, _| Err("model unavailable".into());
     let mut refresh = args.clone();
     refresh["refresh"] = true.into();
     let failed = runtime
@@ -441,7 +441,7 @@ fn arp_executor_hides_raw_canonicalizes_and_reuses_graph() {
         graph: graph.clone(),
         rag_sources: vec![],
         decision_port: None,
-        canonical_inference: |prompt, grammar| {
+        canonical_inference: |_, prompt, grammar| {
             assert!(prompt.contains("unusual0"));
             assert!(grammar.contains("ip ::= \"0\""));
             Ok(r#"{"is_arp_table":true,"entries":[{"ip_idx":0,"mac_idx":0,"interface_idx":0,"type":"dynamic","age_seconds":50}]}"#.into())

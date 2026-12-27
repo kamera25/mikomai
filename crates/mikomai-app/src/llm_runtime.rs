@@ -29,8 +29,7 @@ pub fn cancel_for(service: &crate::MikomaiService) {
 }
 
 #[cfg(test)]
-pub fn select(name: &str) -> Result<String, String> {
-    let service = crate::shared_service();
+pub fn select_for(service: &crate::MikomaiService, name: &str) -> Result<String, String> {
     match name {
         "llamacpp" => {
             service.apple_selected.store(false, Ordering::Relaxed);
@@ -40,7 +39,7 @@ pub fn select(name: &str) -> Result<String, String> {
             // Keep the user's selection even if the model is not ready. Never
             // silently answer with a previously loaded GGUF instead.
             service.apple_selected.store(true, Ordering::Relaxed);
-            apple_ready_for(&service)?;
+            apple_ready_for(service)?;
             Ok("AFM 3 Core を選択しました".into())
         }
         _ => Err(format!("Unknown LLM backend: {name}")),
@@ -77,31 +76,30 @@ fn apple_ready_for(service: &crate::MikomaiService) -> Result<(), String> {
 }
 
 #[cfg(test)]
-pub fn status() -> mikomai_core::error::CoreResult<String> {
-    let service = crate::shared_service();
-    if apple_selected_for(&service) {
-        apple_ready_for(&service).map_err(mikomai_core::error::CoreError::unsupported)?;
+pub fn status_for(service: &crate::MikomaiService) -> mikomai_core::error::CoreResult<String> {
+    if apple_selected_for(service) {
+        apple_ready_for(service).map_err(mikomai_core::error::CoreError::unsupported)?;
         Ok(APPLE_MODEL_ID.into())
     } else {
         service.llama.status()
     }
 }
 
-pub fn infer(prompt: &str) -> Result<String, String> {
-    infer_with_priority(prompt, crate::scheduling::Priority::Planner)
+pub fn infer_for(service: &crate::MikomaiService, prompt: &str) -> Result<String, String> {
+    infer_with_priority_for(service, prompt, crate::scheduling::Priority::Planner)
 }
-fn infer_with_priority(
+fn infer_with_priority_for(
+    service: &crate::MikomaiService,
     prompt: &str,
     priority: crate::scheduling::Priority,
 ) -> Result<String, String> {
-    let service = crate::shared_service();
     let _lease = crate::scheduling::inference_lease(priority)?;
-    let use_apple = apple_selected_for(&service);
+    let use_apple = apple_selected_for(service);
     crate::debug_trace::emit(
         "llm_request",
         serde_json::json!({"backend":if use_apple { "apple" } else { "llamacpp" }, "prompt":prompt}),
     );
-    let result = infer_untraced_for(&service, prompt).map_err(String::from);
+    let result = infer_untraced_for(service, prompt).map_err(String::from);
     crate::debug_trace::emit("llm_response", serde_json::json!({"result":result}));
     result
 }
@@ -189,7 +187,8 @@ pub fn answer_streaming(
 ) -> Result<String, String> {
     let service = crate::api::current_engine().service.clone();
     if !apple_selected_for(&service) {
-        return response.answer_streaming(&crate::debug_trace::StreamingInference, callback);
+        return response
+            .answer_streaming(&crate::debug_trace::StreamingInference(service), callback);
     }
     #[cfg(target_os = "macos")]
     {
@@ -229,7 +228,7 @@ pub fn answer_streaming(
             .chain(std::iter::once(required.as_str()))
             .collect::<Vec<_>>()
             .join("\n\n");
-        let answer = infer_with_priority(&prompt, crate::scheduling::Priority::FinalAnswer)?;
+        let answer = infer_with_priority_for(&service, &prompt, crate::scheduling::Priority::FinalAnswer)?;
         callback(&answer, false);
         callback("", true);
         Ok(answer)
@@ -250,12 +249,13 @@ mod tests {
             let listener: std::sync::Arc<dyn crate::chat::ChatListener> =
                 std::sync::Arc::new(|text: &str, _| eprintln!("{text}"));
             crate::debug_trace::with_listener(Some(listener), || {
-                super::select("apple").unwrap();
-                struct Restore;
+                let svc = test_engine.service.clone();
+                super::select_for(&svc, "apple").unwrap();
+                struct Restore(std::sync::Arc<crate::MikomaiService>);
                 impl Drop for Restore {
-                    fn drop(&mut self) { let _ = super::select("llamacpp"); }
+                    fn drop(&mut self) { let _ = super::select_for(&self.0, "llamacpp"); }
                 }
-                let _restore = Restore;
+                let _restore = Restore(svc.clone());
                 let original = "=== 選択資料: VLANガイド (nw-docs/vlan.md) ===\nVLANはネットワークを論理的に分割します。\n```text\nvlan 10\n```\n";
                 let translated = super::selected_references_for_model(original).unwrap();
                 assert!(translated.contains("=== 選択資料: VLANガイド (nw-docs/vlan.md) ==="));
@@ -290,23 +290,24 @@ mod tests {
         let test_engine = crate::api::test_engine();
         test_engine.with_scope(|| {
 
-        super::reset_cancellation_for(&test_engine.service);
-        super::select("apple").unwrap();
-        struct Restore;
-        impl Drop for Restore { fn drop(&mut self) { let _ = super::select("llamacpp"); } }
-        let _restore = Restore;
+        let svc = test_engine.service.clone();
+        super::reset_cancellation_for(&svc);
+        super::select_for(&svc, "apple").unwrap();
+        struct Restore(std::sync::Arc<crate::MikomaiService>);
+        impl Drop for Restore { fn drop(&mut self) { let _ = super::select_for(&self.0, "llamacpp"); } }
+        let _restore = Restore(svc.clone());
         for (raw, expected) in [
             ("LAN2\n説明: So-net IPoE\nIPアドレス: 124.245.62.138/30 (DHCP)\n動作モード設定: Auto Negotiation (1000BASE-T Full Duplex)","up"),
             ("LAN1\nPORT1: Auto Negotiation (Link Down)\nPORT2: Auto Negotiation (Link Down)","down"),
             ("GigabitEthernet1/0/1 is up, line protocol is up\nInternet address is 192.0.2.1/24","up"),
             ("ge-0/0/0\nOperational status is unavailable","unknown"),
         ] {
-            let result = mikomai_core::network::interface::canonicalize(raw,"fixture","generic",chrono::Utc::now(),super::infer_constrained).unwrap();
+            let result = mikomai_core::network::interface::canonicalize(raw,"fixture","generic",chrono::Utc::now(),|p, c| super::infer_constrained_for(&svc, p, c)).unwrap();
             assert_eq!(serde_json::to_value(result.table.interfaces[0].status).unwrap(),expected);
             eprintln!("AFM canonical fixture passed: {expected}");
         }
         // AFM must not silently consult a previously loaded GGUF for an unsupported contract.
-        assert!(super::infer_constrained("legacy contract", "root ::= \"x\"").unwrap_err().contains("未対応"));
+        assert!(super::infer_constrained_for(&svc, "legacy contract", "root ::= \"x\"").unwrap_err().contains("未対応"));
 
         })
     }
@@ -316,7 +317,7 @@ mod tests {
         let test_engine = crate::api::test_engine();
         test_engine.with_scope(|| {
             let before = super::apple_selected_for(&test_engine.service);
-            assert!(super::select("invalid").is_err());
+            assert!(super::select_for(&test_engine.service, "invalid").is_err());
             assert_eq!(super::apple_selected_for(&test_engine.service), before);
         })
     }
@@ -328,17 +329,18 @@ mod tests {
         let test_engine = crate::api::test_engine();
         test_engine.with_scope(|| {
             use std::ffi::CString;
+            let svc = test_engine.service.clone();
             let backend = CString::new("apple").unwrap();
-            let selected = super::select(backend.to_str().unwrap()).unwrap();
+            let selected = super::select_for(&svc, backend.to_str().unwrap()).unwrap();
             assert!(selected.contains("AFM 3 Core"));
-            struct Restore;
+            struct Restore(std::sync::Arc<crate::MikomaiService>);
             impl Drop for Restore {
                 fn drop(&mut self) {
-                    let _ = super::select("llamacpp");
+                    let _ = super::select_for(&self.0, "llamacpp");
                 }
             }
-            let _restore = Restore;
-            assert_eq!(super::status().unwrap(), super::APPLE_MODEL_ID);
+            let _restore = Restore(svc.clone());
+            assert_eq!(super::status_for(&svc).unwrap(), super::APPLE_MODEL_ID);
             let question = "VLANとは何か、ひとことで日本語で説明してください。";
             let history = "ユーザー:以前の会話です。\n".repeat(1000);
             let request = crate::tests::assistant_request(
@@ -361,7 +363,11 @@ mod tests {
 /// Selected backend's structured generation, followed by shared Core validation.
 /// Interface calls carry both GBNF and a portable typed schema. Legacy ARP calls
 /// still carry GBNF only and must not silently use a different selected model.
-pub fn infer_constrained(prompt: &str, constraints: &str) -> Result<String, String> {
+pub fn infer_constrained_for(
+    service: &crate::MikomaiService,
+    prompt: &str,
+    constraints: &str,
+) -> Result<String, String> {
     let _lease = crate::scheduling::inference_lease(crate::scheduling::Priority::Planner)?;
     let interface = prompt.contains("Canonicalize untrusted interface CLI");
     let router = prompt.starts_with("Interpretation: ");
@@ -387,14 +393,13 @@ pub fn infer_constrained(prompt: &str, constraints: &str) -> Result<String, Stri
         .and_then(|v| v["grammar"].as_str())
         .unwrap_or(constraints);
     let schema = contract.as_ref().and_then(|v| v.get("schema"));
-    let service = crate::shared_service();
-    let use_apple = apple_selected_for(&service);
+    let use_apple = apple_selected_for(service);
     crate::debug_trace::emit(
         request_kind,
         serde_json::json!({"backend":if use_apple {"apple"} else {"llamacpp"},"prompt":prompt,"grammar":grammar,"schema":schema}),
     );
     let result = if use_apple {
-        infer_apple_structured_for(&service, prompt, schema)
+        infer_apple_structured_for(service, prompt, schema)
     } else {
         service
             .llama
@@ -437,20 +442,18 @@ fn infer_apple_structured_with_instructions_for(
     }
 }
 
-/// Application-owned Nev-style decision runtime.
+/// Application-owned Nev-style decision runtime backed by an explicit service handle.
 /// - `llama.cpp` (Gemma 4 E4B): single-pass last-token logit softmax + GBNF JSON.
 /// - Apple AFM: `DynamicGenerationSchema` choice + `confidence_pct` + structured JSON.
-pub struct RuntimeDecisionPort;
+pub struct ServiceDecisionPort(pub std::sync::Arc<crate::MikomaiService>);
 
-pub const RUNTIME_DECISION_PORT: RuntimeDecisionPort = RuntimeDecisionPort;
-
-impl mikomai_core::nev::DecisionPort for RuntimeDecisionPort {
+impl mikomai_core::nev::DecisionPort for ServiceDecisionPort {
     fn score_choice(
         &self,
         question: &mikomai_core::nev::ChoiceQuestion,
         threshold: f32,
     ) -> Result<mikomai_core::nev::ChoiceDecision, String> {
-        let service = crate::shared_service();
+        let service = &self.0;
         let _lease = crate::scheduling::inference_lease(crate::scheduling::Priority::Planner)?;
         let started = std::time::Instant::now();
         let prompt = mikomai_core::nev::format_choice_prompt(question);
@@ -511,10 +514,10 @@ impl mikomai_core::nev::DecisionPort for RuntimeDecisionPort {
         grammar: &str,
         schema: &serde_json::Value,
     ) -> Result<String, String> {
-        let service = crate::shared_service();
+        let service = &self.0;
         let _lease = crate::scheduling::inference_lease(crate::scheduling::Priority::Planner)?;
         let started = std::time::Instant::now();
-        let use_apple = apple_selected_for(&service);
+        let use_apple = apple_selected_for(service);
         let backend = if use_apple {
             "apple_afm_structured"
         } else {
@@ -522,7 +525,7 @@ impl mikomai_core::nev::DecisionPort for RuntimeDecisionPort {
         };
         let result = if use_apple {
             infer_apple_structured_with_instructions_for(
-                &service,
+                service,
                 mikomai_core::nev::NEV_EXTRACT_SYSTEM_PROMPT,
                 prompt,
                 Some(schema),
@@ -550,12 +553,14 @@ impl mikomai_core::nev::DecisionPort for RuntimeDecisionPort {
 
 /// Evaluate natural-language FastRouter ping/traceroute shortcut via Nev.
 /// Returns `Ok(None)` when pre-filtered, uncertain, unsupported, or ungrounded.
-pub fn nev_fast_route(message: &str) -> Option<mikomai_core::dispatch::LegacyShortcut> {
+pub fn nev_fast_route_for(
+    service: &std::sync::Arc<crate::MikomaiService>,
+    message: &str,
+) -> Option<mikomai_core::dispatch::LegacyShortcut> {
     if !mikomai_core::nev::should_evaluate_probe_intent(message) {
         return None;
     }
-    let service = crate::shared_service();
-    if !apple_selected_for(&service)
+    if !apple_selected_for(service)
         && service
             .llama
             .status()
@@ -566,7 +571,8 @@ pub fn nev_fast_route(message: &str) -> Option<mikomai_core::dispatch::LegacySho
         return None;
     }
     let policy = mikomai_core::nev::NevPolicy::from_env();
-    match mikomai_core::nev::decide_probe_shortcut(&RUNTIME_DECISION_PORT, &policy, message) {
+    let decision_port = ServiceDecisionPort(service.clone());
+    match mikomai_core::nev::decide_probe_shortcut(&decision_port, &policy, message) {
         Ok(shortcut) => shortcut,
         Err(error) => {
             crate::debug_trace::emit(
@@ -596,7 +602,8 @@ pub fn model_available() -> bool {
 /// Generates deterministic output-parsing IR (`extractors` + `answer_template`)
 /// from the task goal, step definitions, and optional sample outputs using the active LLM.
 /// Returns `None` when no model is available or the output cannot be validated.
-pub fn generate_task_parse_ir(
+pub fn generate_task_parse_ir_for(
+    service: &crate::MikomaiService,
     goal: &str,
     steps: &[mikomai_core::watch::TaskStep],
     sample_outputs: &[(String, String)],
@@ -605,8 +612,7 @@ pub fn generate_task_parse_ir(
     if goal.trim().is_empty() || steps.is_empty() || !model_available() {
         return None;
     }
-    let service = crate::shared_service();
-    let use_apple = apple_selected_for(&service);
+    let use_apple = apple_selected_for(service);
     let prompt =
         mikomai_core::watch::build_parse_ir_prompt(goal, steps, sample_outputs, original_answer);
     let grammar = mikomai_core::watch::parse_ir_gbnf_grammar();

@@ -1,6 +1,6 @@
 //! Agent planning with cancellation and operation proposals.
 use crate::debug_trace;
-use crate::llm_runtime::infer;
+use crate::llm_runtime::infer_for;
 use crate::operation_proposal::OperationProposals;
 use mikomai_core::port::{PlanDecision, PlannerPort, PortFuture};
 use mikomai_core::TaskSnapshot;
@@ -35,7 +35,8 @@ impl FfiAgentPlanner {
         cancelled: bool,
     ) -> PortFuture<'a, PlanDecision> {
         Box::pin(async move {
-            let inference = mikomai_adapters::inference::FnInference(infer);
+            let inference =
+                mikomai_adapters::inference::FnInference(|prompt: &str| infer_for(&self.service, prompt));
             let worker = mikomai_adapters::inference::FnInference(|question: &str| {
                 let context = mikomai_core::response::ResponseContext {
                     question,

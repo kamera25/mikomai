@@ -14,7 +14,7 @@ pub struct GraphArpState<'a> {
     pub collect: &'a (dyn Fn(&str) -> Result<String, String> + Send + Sync),
     pub infer: &'a (dyn Fn(&str, &str) -> Result<String, String> + Send + Sync),
     pub os_type: &'a str,
-    pub decision: Option<&'a (dyn mikomai_core::nev::DecisionPort + Sync)>,
+    pub decision: Option<&'a (dyn mikomai_core::nev::DecisionPort + Send + Sync)>,
     pub policy: mikomai_core::nev::NevPolicy,
 }
 impl ArpStatePort for GraphArpState<'_> {

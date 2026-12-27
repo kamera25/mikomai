@@ -22,7 +22,7 @@ struct ConnectionsWorkspace: View {
                 VStack(spacing: 9) {
                     Image(systemName: "point.3.connected.trianglepath.dotted").font(.system(size: 24)).foregroundStyle(.secondary)
                     Text("登録した機器はありません").font(.system(size: 16, weight: .semibold))
-                    Text("ネットワーク機器の接続情報を登録できます。資格情報はKeychainに安全に保存します。").font(.system(size: 14)).foregroundStyle(.secondary)
+                    Text("ネットワーク機器の接続情報を登録できます。").font(.system(size: 14)).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 Table(model.connections, selection: $selectedConnectionID) {
@@ -107,11 +107,6 @@ struct ConnectionsWorkspace: View {
                 }
             }
             Spacer(minLength: 0)
-            HStack {
-                Text("接続情報は機器ごとに登録・編集できます。資格情報は macOS Keychain に暗号化保存されます。")
-                    .font(.system(size: 13)).foregroundStyle(.secondary)
-                Spacer()
-            }.padding(12).background(Color(nsColor: .controlBackgroundColor).opacity(0.5))
         }
     }
 }

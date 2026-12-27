@@ -140,7 +140,7 @@ pub(crate) fn maybe_propose_from_chat(
     let notify_enabled = trimmed.contains("通知") || trimmed.contains("アラート");
     let steps = vec![step.clone()];
     let (extractors, answer_template) =
-        match crate::llm_runtime::generate_task_parse_ir(trimmed, &steps, &[], None) {
+        match crate::llm_runtime::generate_task_parse_ir_for(service, trimmed, &steps, &[], None) {
             Some(gen) => (gen.extractors, gen.answer_template),
             None => (Vec::new(), None),
         };

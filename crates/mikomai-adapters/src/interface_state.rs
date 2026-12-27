@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 pub struct GraphInterfaceState<'a> {
     pub graph: &'a PortableGraph,
     pub collect: &'a (dyn Fn(&str) -> Result<String, String> + Send + Sync),
-    pub infer: fn(&str, &str) -> Result<String, String>,
+    pub infer: &'a (dyn Fn(&str, &str) -> Result<String, String> + Send + Sync),
     pub os_type: &'a str,
 }
 impl InterfaceStatePort for GraphInterfaceState<'_> {

@@ -4,7 +4,9 @@ use crate::api::TaskContext;
 use std::sync::{atomic::Ordering, Arc};
 use tokio::sync::watch;
 
-pub(super) struct NativeProbe;
+pub(super) struct NativeProbe {
+    pub(super) decision: crate::llm_runtime::ServiceDecisionPort,
+}
 impl mikomai_adapters::portable_watch::WatchPrimitiveExecutor for NativeProbe {
     fn execute<'a>(
         &'a self,
@@ -36,7 +38,7 @@ impl mikomai_adapters::portable_watch::WatchPrimitiveExecutor for NativeProbe {
     }
 
     fn decision_port(&self) -> Option<&dyn mikomai_core::nev::DecisionPort> {
-        Some(&crate::llm_runtime::RUNTIME_DECISION_PORT)
+        Some(&self.decision)
     }
 }
 
@@ -292,10 +294,8 @@ pub(crate) fn register_task_from_history(
     if history.deterministic_steps.is_empty() {
         return Err("この履歴からは定期実行可能な読み取り専用ステップを抽出できません。".into());
     }
-    let schedule = domain::resolve_schedule_with_nev(
-        schedule_text,
-        Some(&crate::llm_runtime::RUNTIME_DECISION_PORT),
-    )?;
+    let decision = crate::llm_runtime::ServiceDecisionPort(service.clone());
+    let schedule = domain::resolve_schedule_with_nev(schedule_text, Some(&decision))?;
     let name = history.summary.goal.trim();
     let name = if name.is_empty() {
         history
@@ -313,7 +313,8 @@ pub(crate) fn register_task_from_history(
     };
     let (sample_outputs, original_answer) =
         crate::history::extract_history_parse_context(&history.events);
-    let generated_parse = crate::llm_runtime::generate_task_parse_ir(
+    let generated_parse = crate::llm_runtime::generate_task_parse_ir_for(
+        service,
         goal_for_parse,
         &history.deterministic_steps,
         &sample_outputs,
@@ -393,11 +394,11 @@ impl WatchRunResult {
     }
 }
 pub(crate) async fn run(
-    service: &crate::MikomaiService,
+    service: Arc<crate::MikomaiService>,
     watch_id: String,
     cancel: &watch::Receiver<bool>,
 ) -> Result<(WatchRunResult, RunGuard), String> {
-    let runtime = active_runtime_for(service)?;
+    let runtime = active_runtime_for(&service)?;
     let task_id = TaskContext::current().ok_or("task context missing")?.id;
     runtime
         .jobs
@@ -412,7 +413,15 @@ pub(crate) async fn run(
         return Err("cancelled".into());
     }
     let id = uuid::Uuid::parse_str(&watch_id).map_err(|e| e.to_string())?;
-    let record = runtime.service.run_now(id, &NativeProbe).await?;
+    let record = runtime
+        .service
+        .run_now(
+            id,
+            &NativeProbe {
+                decision: crate::llm_runtime::ServiceDecisionPort(service.clone()),
+            },
+        )
+        .await?;
     let outcome = if *cancel.borrow() {
         WatchRunOutcome::Cancelled
     } else if let Some(ref rec) = record {

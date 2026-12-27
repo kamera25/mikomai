@@ -282,7 +282,8 @@ impl Engine {
             }
             Command::RunWatch { watch_id } => {
                 permit.take();
-                let (result, _watch_guard) = crate::watch::run(&self.service, watch_id, &cancel)
+                let (result, _watch_guard) =
+                    crate::watch::run(self.service.clone(), watch_id, &cancel)
                     .await
                     .map_err(AppError::from_legacy_message)?;
                 let terminal = result.terminal_kind();

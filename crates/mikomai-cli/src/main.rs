@@ -839,7 +839,7 @@ fn chat(
                     }
                 });
             let nev_shortcut = mikomai_app::with_debug_listener(Some(listener), || {
-                mikomai_app::nev_fast_route(&goal)
+                mikomai_app::nev_fast_route_for(engine.service(), &goal)
             });
             if let Ok(events) = captured.lock() {
                 for event in events.iter() {

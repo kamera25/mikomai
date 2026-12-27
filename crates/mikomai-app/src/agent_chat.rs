@@ -176,7 +176,7 @@ fn run_agent_chat_inner(
                     next_hop
                         .clone()
                         .or_else(|| mikomai_core::dispatch::fast_route(&incoming))
-                        .or_else(|| llm_runtime::nev_fast_route(&incoming))
+                        .or_else(|| llm_runtime::nev_fast_route_for(&app_service, &incoming))
                 })
                 .flatten()
             {
@@ -383,8 +383,10 @@ fn run_agent_chat_inner(
                 graph,
                 rag,
                 rag_sources: vec![documents.clone(), knowledge.clone()],
-                canonical_inference: llm_runtime::infer_constrained,
-                decision_port: Some(&llm_runtime::RUNTIME_DECISION_PORT),
+                canonical_inference: llm_runtime::infer_constrained_for,
+                decision_port: Some(Arc::new(llm_runtime::ServiceDecisionPort(
+                    app_service.clone(),
+                ))),
             };
             let task_snapshots = Arc::new(Mutex::new(HashMap::new()));
             let reporter = AgentReporter {

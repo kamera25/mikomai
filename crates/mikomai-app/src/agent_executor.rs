@@ -15,8 +15,9 @@ pub(super) struct AgentExecutor {
     pub(super) graph: mikomai_adapters::portable_graph::PortableGraph,
     pub(super) rag: mikomai_adapters::portable_rag::PortableRag,
     pub(super) rag_sources: Vec<PathBuf>,
-    pub(super) canonical_inference: fn(&str, &str) -> Result<String, String>,
-    pub(super) decision_port: Option<&'static (dyn mikomai_core::nev::DecisionPort + Sync)>,
+    pub(super) canonical_inference:
+        fn(&crate::MikomaiService, &str, &str) -> Result<String, String>,
+    pub(super) decision_port: Option<Arc<dyn mikomai_core::nev::DecisionPort + Send + Sync>>,
 }
 
 impl ToolExecutorPort for AgentExecutor {
@@ -88,12 +89,15 @@ impl ToolExecutorPort for AgentExecutor {
                     .find(|item| item.hostname == device)
                     .and_then(|item| item.device_type.as_deref())
                     .unwrap_or("local");
+                let infer = |prompt: &str, grammar: &str| {
+                    (self.canonical_inference)(&self.service, prompt, grammar)
+                };
                 let state = mikomai_adapters::arp_state::GraphArpState {
                     graph: &self.graph,
                     collect: &collector,
-                    infer: &self.canonical_inference,
+                    infer: &infer,
                     os_type,
-                    decision: self.decision_port,
+                    decision: self.decision_port.as_deref(),
                     policy: mikomai_core::nev::NevPolicy::from_env(),
                 };
                 return Ok(
@@ -131,7 +135,9 @@ impl ToolExecutorPort for AgentExecutor {
                 let state = mikomai_adapters::interface_state::GraphInterfaceState {
                     graph: &self.graph,
                     collect: &collector,
-                    infer: self.canonical_inference,
+                    infer: &|prompt, grammar| {
+                        (self.canonical_inference)(&self.service, prompt, grammar)
+                    },
                     os_type: device.device_type.as_deref().unwrap_or("unknown"),
                 };
                 return Ok(
@@ -184,7 +190,9 @@ impl ToolExecutorPort for AgentExecutor {
                         let state = mikomai_adapters::router_state::GraphRouterState {
                             graph: &self.graph,
                             collect: &collector,
-                            infer: self.canonical_inference,
+                            infer: &|prompt, grammar| {
+                                (self.canonical_inference)(&self.service, prompt, grammar)
+                            },
                             os_type: device.device_type.as_deref().unwrap_or("unknown"),
                         };
                         debug_trace::emit(
@@ -645,12 +653,16 @@ pub fn local_arp_state() -> Result<serde_json::Value, String> {
         }
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     };
+    let service = crate::api::current_engine().service.clone();
+    let decision = llm_runtime::ServiceDecisionPort(service.clone());
     let state = mikomai_adapters::arp_state::GraphArpState {
         graph: &graph,
         collect: &collector,
-        infer: &llm_runtime::infer_constrained,
+        infer: &|prompt: &str, grammar: &str| {
+            llm_runtime::infer_constrained_for(&service, prompt, grammar)
+        },
         os_type: std::env::consts::OS,
-        decision: Some(&llm_runtime::RUNTIME_DECISION_PORT),
+        decision: Some(&decision),
         policy: mikomai_core::nev::NevPolicy::from_env(),
     };
     portable_runtime()?.block_on(mikomai_core::network::arp_state::get_state(
