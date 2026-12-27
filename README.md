@@ -156,9 +156,8 @@ flowchart TD
 | **UniFFI** (`uniffi` / `uniffi-bindgen-cs`) | `0.32.2` / `v0.12.1+v0.32.2` | C# バインディング対応の最新安定版 |
 | **RustCrypto** (`aes`, `hmac`, `md-5`, `sha1`, `sha2`) | `0.8` / `0.12` / `0.10` | SNMPv3 USM 監査済み暗号プリミティブ |
 | **llama.cpp** (`llama-cpp-2` / `llama-cpp-sys-2`) | `0.1.161` | ローカル GGUF 推論（`mtmd` 有効） |
-| **ONNX Runtime** (任意: `--features onnx-embedding`) | `ort 2.0.0-rc.15` | 既定ビルドからは分離済み |
 | **Keyring** (`keyring`) | `4.2.0` | macOS Keychain（`apple-native-keyring-store`）/ Windows Credential Manager |
-| **Netmiko / PyInstaller / Jinja2** | `4.8.0` / `6.22.3` / `3.1.6` | `workers/device-worker/requirements-build.txt`（`nwdiag`/`fonttools` 撤去済み） |
+| **Netmiko / PyInstaller / Jinja2** | `4.8.0` / `6.22.3` / `3.1.6` | `workers/device-worker/requirements-build.txt`|
 | **swift-testing** | `6.2.x` | macOS 26.5 CLT 互換維持のため固定 |
 
 ### 2. macOS デスクトップアプリの起動
