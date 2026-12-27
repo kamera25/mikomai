@@ -43,27 +43,70 @@ pub(super) fn resume_pending_agent_task(
     Ok(task)
 }
 
+pub(crate) struct ExplicitResume {
+    pub(crate) resume_id: Option<uuid::Uuid>,
+    pub(crate) saved_resume_id: Option<uuid::Uuid>,
+    pub(crate) goal: String,
+    pub(crate) selection: Option<String>,
+}
+
 /// Runs a portable multi-step agent loop using the native read-only transport
 /// and operation proposal adapter.
 pub(crate) fn invoke_agent(
     request: &ChatRequest,
     listener: Option<Arc<dyn ChatListener>>,
 ) -> Result<String, String> {
-    run_agent_chat(
+    run_agent_chat_inner(
         request,
         listener,
         Arc::new(NativeReadOnlyTransport),
         Some(Arc::new(crate::operation_proposal::NativeOperationProposal)),
+        None,
+    )
+}
+
+/// Runs a portable multi-step agent loop resuming an explicit task ID without
+/// legacy `__MIKOMAI_RESUME__*` text framing.
+pub(crate) fn invoke_agent_with_resume(
+    request: &ChatRequest,
+    listener: Option<Arc<dyn ChatListener>>,
+    resume_id: Option<uuid::Uuid>,
+    saved_resume_id: Option<uuid::Uuid>,
+    goal: String,
+    selection: Option<String>,
+) -> Result<String, String> {
+    run_agent_chat_inner(
+        request,
+        listener,
+        Arc::new(NativeReadOnlyTransport),
+        Some(Arc::new(crate::operation_proposal::NativeOperationProposal)),
+        Some(ExplicitResume {
+            resume_id,
+            saved_resume_id,
+            goal,
+            selection,
+        }),
     )
 }
 
 /// Runs a portable multi-step agent loop with caller-supplied transport and
 /// optional operation proposal ports.
+#[cfg(test)]
 pub(crate) fn run_agent_chat(
     request: &ChatRequest,
     listener: Option<Arc<dyn ChatListener>>,
     transport: Arc<dyn CredentialedReadOnlyTransport>,
     proposal: Option<Arc<dyn OperationProposalPort>>,
+) -> Result<String, String> {
+    run_agent_chat_inner(request, listener, transport, proposal, None)
+}
+
+fn run_agent_chat_inner(
+    request: &ChatRequest,
+    listener: Option<Arc<dyn ChatListener>>,
+    transport: Arc<dyn CredentialedReadOnlyTransport>,
+    proposal: Option<Arc<dyn OperationProposalPort>>,
+    explicit_resume: Option<ExplicitResume>,
 ) -> Result<String, String> {
     request.validate().map_err(|error| error.user_message)?;
     debug_trace::with_listener(listener.clone(), || {
@@ -194,7 +237,14 @@ pub(crate) fn run_agent_chat(
                 return Ok(reply);
             }
             let (resume_id, saved_resume_id, goal, selection) =
-                if let Some(rest) = incoming.strip_prefix("__MIKOMAI_RESUME__") {
+                if let Some(resume) = explicit_resume {
+                    (
+                        resume.resume_id,
+                        resume.saved_resume_id,
+                        resume.goal,
+                        resume.selection,
+                    )
+                } else if let Some(rest) = incoming.strip_prefix("__MIKOMAI_RESUME__") {
                     let (id, selection) = rest
                         .split_once('\n')
                         .ok_or_else(|| "agent resume payload is malformed".to_string())?;
@@ -213,7 +263,10 @@ pub(crate) fn run_agent_chat(
                 } else {
                     (None, None, incoming, None)
                 };
-            if goal.trim().is_empty() && selection.as_deref().unwrap_or_default().is_empty() {
+            if saved_resume_id.is_none()
+                && goal.trim().is_empty()
+                && selection.as_deref().unwrap_or_default().is_empty()
+            {
                 return Err("chat message is required".into());
             }
             let history = request.history_text();

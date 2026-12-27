@@ -637,7 +637,18 @@ mod tests {
         );
         engine
             .service
-            .save_internal("tasks", &serde_json::json!([]))
+            .graph()
+            .unwrap()
+            .store()
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO tasks (id, bucket, raw_id, state, kind, result, record_json, updated_at)
+                     VALUES ('agent:corrupt', 'agent', 'corrupt', 'failed', 'agent', '', '{invalid', '2026-01-01T00:00:00Z')",
+                    [],
+                )
+                .map_err(|e| e.to_string())?;
+                Ok(())
+            })
             .unwrap();
         assert_eq!(
             query(uuid::Uuid::new_v4().to_string()),

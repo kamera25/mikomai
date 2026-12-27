@@ -59,6 +59,11 @@ pub enum Command {
     Chat {
         request: crate::chat_input::ChatRequest,
     },
+    ResumeTask {
+        request: crate::chat_input::ChatRequest,
+        task_id: String,
+        saved: bool,
+    },
     ReadDevice {
         target: String,
         commands: Vec<String>,

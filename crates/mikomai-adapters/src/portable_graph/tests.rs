@@ -307,7 +307,7 @@ mod app_document_tests {
     async fn documents_share_the_graph_store_and_reject_unknown_collections() {
         let db = PortableGraph::in_memory().await.unwrap();
         assert!(db.load_app_document("sessions").await.unwrap().is_none());
-        let payload = json!({"sessions":[{"id":"test","messages":[{"text":"日本語\nquoted"}]}], "activeSessionID":"test"});
+        let payload = json!({"sessions":[{"id":"test","title":"","updatedAt":0.0,"messages":[{"text":"日本語\nquoted"}]}], "activeSessionID":"test"});
         db.save_app_document("sessions", &payload).await.unwrap();
         assert_eq!(
             db.clone().load_app_document("sessions").await.unwrap(),
@@ -433,6 +433,21 @@ mod app_document_tests {
         assert_eq!(counts["operations"], 1);
         assert_eq!(counts["approvals"], 1);
         assert_eq!(counts["audit_logs"], 1);
+        let app_doc_count: i64 = db
+            .store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM app_documents WHERE collection IN ('connections','sessions','tasks','operations','approvals','audit')",
+                    [],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())
+            })
+            .unwrap();
+        assert_eq!(
+            app_doc_count, 0,
+            "normalized collections must not double-write to app_documents"
+        );
     }
 }
 

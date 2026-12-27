@@ -554,6 +554,7 @@ final class DesktopModel: ObservableObject {
         knowledge: String,
         attachments: [ChatAttachment],
         connections: [SavedConnection],
+        resume: (taskID: String, saved: Bool)? = nil,
         service: any MikomaiServiceProtocol = desktopService,
         onTaskState: @escaping (String) -> Void = { _ in },
         onTaskID: @escaping (String) -> Void = { _ in },
@@ -569,7 +570,12 @@ final class DesktopModel: ObservableObject {
             let devices = connections.map { RegisteredDevice(id: $0.id.uuidString, hostname: $0.name, ip: $0.host, deviceType: $0.deviceType) }
             let request = ChatRequest(version: 1, message: prompt, history: history, documentsDir: documents, knowledgeDir: knowledge, attachments: attachments, devices: devices, agent: true)
             let waiter = TaskEventStreamWaiter()
-            let taskID = try service.submit(command: .chat(request: request))
+            let taskID: String
+            if let resume {
+                taskID = try service.submit(command: .resumeTask(request: request, taskId: resume.taskID, saved: resume.saved))
+            } else {
+                taskID = try service.submit(command: .chat(request: request))
+            }
             hub.register(waiter, for: taskID)
             defer { hub.unregister(taskId: taskID) }
             onTaskID(taskID)

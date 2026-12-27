@@ -441,6 +441,14 @@ impl Engine {
         if let Command::Chat { request } = &command {
             request.validate()?;
         }
+        if let Command::ResumeTask {
+            request, task_id, ..
+        } = &command
+        {
+            request.validate()?;
+            uuid::Uuid::parse_str(task_id.trim())
+                .map_err(|e| AppError::invalid_input(format!("invalid agent task id: {e}")))?;
+        }
         let runtime = self.service.runtime().map_err(AppError::internal)?;
         let id = uuid::Uuid::new_v4().to_string();
         let (sender, receiver) = watch::channel(false);

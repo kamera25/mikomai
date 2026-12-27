@@ -54,6 +54,11 @@ pub enum Command {
     Chat {
         request: ChatRequest,
     },
+    ResumeTask {
+        request: ChatRequest,
+        task_id: String,
+        saved: bool,
+    },
     ReadDevice {
         target: String,
         commands: Vec<String>,
@@ -149,6 +154,15 @@ impl MikomaiService {
             },
             Command::Chat { request } => C::Chat {
                 request: request.into(),
+            },
+            Command::ResumeTask {
+                request,
+                task_id,
+                saved,
+            } => C::ResumeTask {
+                request: request.into(),
+                task_id,
+                saved,
             },
             Command::ReadDevice {
                 target,

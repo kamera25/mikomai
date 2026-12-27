@@ -12,6 +12,7 @@ extension DesktopModel {
         let assistantID: UUID
         let userText: String
         let submissionText: String
+        let resume: (taskID: String, saved: Bool)?
         let history: [HistoryEntry]
         let chatAttachments: [ChatAttachment]
         let documents: String
@@ -75,6 +76,7 @@ extension DesktopModel {
                 knowledge: prepared.knowledge,
                 attachments: prepared.chatAttachments,
                 connections: prepared.agentConnections,
+                resume: prepared.resume,
                 service: service,
                 onTaskState: { state in
                     DispatchQueue.main.async {
@@ -178,14 +180,15 @@ extension DesktopModel {
         let chatAttachments = NativeAttachmentRecords.prepare(attachments)
         let attachedNames = attachments.map(\.name)
         let userText = prompt.isEmpty ? "添付ファイルを確認してください。" : prompt
-        let submissionText: String
+        let resume: (taskID: String, saved: Bool)?
         if let taskID = pendingSavedAgentTaskIDs.removeValue(forKey: id) {
-            submissionText = "__MIKOMAI_RESUME_SAVED__\(taskID)"
+            resume = (taskID: taskID, saved: true)
         } else if let taskID = pendingAgentTaskIDs.removeValue(forKey: id) {
-            submissionText = "__MIKOMAI_RESUME__\(taskID)\n\(userText)"
+            resume = (taskID: taskID, saved: false)
         } else {
-            submissionText = userText
+            resume = nil
         }
+        let submissionText = userText
 
         let assistantMsg = ChatMessage(role: .assistant, text: "")
         let assistantID = assistantMsg.id
@@ -199,14 +202,18 @@ extension DesktopModel {
 
         let agentConnections = connectionStore.connections
         let dispatchMode: DispatchMode
-        do {
-            dispatchMode = try Self.dispatchMode(submissionText, connections: agentConnections, service: service)
-        } catch {
-            if let messageIndex = sessionStore.sessions[index].messages.firstIndex(where: { $0.id == assistantID }) {
-                sessionStore.sessions[index].messages[messageIndex].text = "実行方式の確認エラー: \(NativeModel.errorMessage(error))"
-                sessionStore.persist()
+        if resume != nil {
+            dispatchMode = .agent
+        } else {
+            do {
+                dispatchMode = try Self.dispatchMode(submissionText, connections: agentConnections, service: service)
+            } catch {
+                if let messageIndex = sessionStore.sessions[index].messages.firstIndex(where: { $0.id == assistantID }) {
+                    sessionStore.sessions[index].messages[messageIndex].text = "実行方式の確認エラー: \(NativeModel.errorMessage(error))"
+                    sessionStore.persist()
+                }
+                return nil
             }
-            return nil
         }
 
         let showsAgentProgress = dispatchMode == .agent && !GreetingPresentation.isGreeting(userText)
@@ -215,6 +222,7 @@ extension DesktopModel {
             assistantID: assistantID,
             userText: userText,
             submissionText: submissionText,
+            resume: resume,
             history: history,
             chatAttachments: chatAttachments,
             documents: (settingsStore.documentsDirectory as NSString).expandingTildeInPath,

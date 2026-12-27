@@ -38,9 +38,9 @@ pub fn sync_connections_on(conn: &Connection, value: &Value) -> Result<(), Strin
     let mut stmt = conn
         .prepare(
             "INSERT OR REPLACE INTO connections
-             (id, name, host, port, connection_type, device_type, username,
-              has_password, has_enable, snmp_json, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+             (id, source_id, name, host, port, connection_type, device_type, username,
+              has_password, has_enable, snmp_json, snmp_prompted, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         )
         .map_err(|e| format!("Failed to prepare connections insert: {e}"))?;
     for (idx, item) in items.iter().enumerate() {
@@ -52,6 +52,11 @@ pub fn sync_connections_on(conn: &Connection, value: &Value) -> Result<(), Strin
             .and_then(Value::as_str)
             .map(str::to_owned)
             .unwrap_or_else(|| format!("conn-{idx}"));
+        let source_id = obj
+            .get("sourceID")
+            .or_else(|| obj.get("source_id"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         let name = obj
             .get("name")
             .and_then(Value::as_str)
@@ -97,7 +102,8 @@ pub fn sync_connections_on(conn: &Connection, value: &Value) -> Result<(), Strin
             })
             .unwrap_or(false) as i64;
         let has_enable = obj
-            .get("hasEnable")
+            .get("hasEnablePassword")
+            .or_else(|| obj.get("hasEnable"))
             .or_else(|| obj.get("has_enable"))
             .and_then(Value::as_bool)
             .or_else(|| {
@@ -112,8 +118,14 @@ pub fn sync_connections_on(conn: &Connection, value: &Value) -> Result<(), Strin
             .map(serde_json::to_string)
             .transpose()
             .map_err(|e| format!("Failed to encode connection snmp metadata: {e}"))?;
+        let snmp_prompted = obj
+            .get("snmpPrompted")
+            .or_else(|| obj.get("snmp_prompted"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false) as i64;
         stmt.execute(params![
             id,
+            source_id,
             name,
             host,
             port,
@@ -123,6 +135,7 @@ pub fn sync_connections_on(conn: &Connection, value: &Value) -> Result<(), Strin
             has_password,
             has_enable,
             snmp_json,
+            snmp_prompted,
             now
         ])
         .map_err(|e| format!("Failed to upsert connection '{id}': {e}"))?;
@@ -144,8 +157,8 @@ pub fn sync_sessions_on(conn: &Connection, value: &Value) -> Result<(), String> 
         .map_err(|e| format!("Failed to clear sessions table: {e}"))?;
     let mut sess_stmt = conn
         .prepare(
-            "INSERT OR REPLACE INTO sessions (id, title, is_active, updated_at)
-             VALUES (?1, ?2, ?3, ?4)",
+            "INSERT OR REPLACE INTO sessions (id, title, is_active, updated_at, updated_at_epoch)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
         )
         .map_err(|e| format!("Failed to prepare sessions insert: {e}"))?;
     let mut msg_stmt = conn
@@ -170,13 +183,18 @@ pub fn sync_sessions_on(conn: &Connection, value: &Value) -> Result<(), String> 
             .unwrap_or("")
             .to_owned();
         let is_active = if active_id == Some(id.as_str()) { 1 } else { 0 };
+        let updated_at_epoch = obj
+            .get("updatedAt")
+            .or_else(|| obj.get("updated_at"))
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
         let updated_at = obj
             .get("updatedAt")
             .or_else(|| obj.get("updated_at"))
             .and_then(Value::as_str)
             .unwrap_or(&now);
         sess_stmt
-            .execute(params![id, title, is_active, updated_at])
+            .execute(params![id, title, is_active, updated_at, updated_at_epoch])
             .map_err(|e| format!("Failed to upsert session '{id}': {e}"))?;
         if let Some(messages) = obj.get("messages").and_then(Value::as_array) {
             for (m_idx, msg) in messages.iter().enumerate() {
@@ -228,8 +246,8 @@ pub fn sync_tasks_on(conn: &Connection, value: &Value) -> Result<(), String> {
         .map_err(|e| format!("Failed to clear tasks table: {e}"))?;
     let mut task_stmt = conn
         .prepare(
-            "INSERT OR REPLACE INTO tasks (id, state, kind, result, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT OR REPLACE INTO tasks (id, bucket, raw_id, state, kind, result, record_json, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         )
         .map_err(|e| format!("Failed to prepare tasks insert: {e}"))?;
     let mut event_stmt = conn
@@ -270,8 +288,19 @@ pub fn sync_tasks_on(conn: &Connection, value: &Value) -> Result<(), String> {
                 .and_then(Value::as_str)
                 .unwrap_or(&now);
             let stored_id = format!("{bucket}:{task_id}");
+            let record_json = serde_json::to_string(entry)
+                .map_err(|e| format!("Failed to encode task record '{stored_id}': {e}"))?;
             task_stmt
-                .execute(params![stored_id, state, kind, result, updated_at])
+                .execute(params![
+                    stored_id,
+                    bucket,
+                    task_id,
+                    state,
+                    kind,
+                    result,
+                    record_json,
+                    updated_at
+                ])
                 .map_err(|e| format!("Failed to upsert task '{stored_id}': {e}"))?;
             if let Some(events) = entry.get("events").and_then(Value::as_array) {
                 for (seq, ev) in events.iter().enumerate() {
@@ -436,21 +465,184 @@ pub fn sync_audit_on(conn: &Connection, value: &Value) -> Result<(), String> {
 }
 
 /// Returns true for collections whose canonical source of truth is a
-/// normalized v2 table (never written to `app_documents`).
+/// normalized v2/v3 table (never written to `app_documents`).
 pub fn is_normalized_only_collection(collection: &str) -> bool {
-    matches!(collection, "operations" | "approvals" | "audit")
+    matches!(
+        collection,
+        "connections" | "sessions" | "tasks" | "operations" | "approvals" | "audit"
+    )
 }
 
-/// Load a normalized-only collection directly from its v2 table.
+/// Load a normalized-only collection directly from its v2/v3 table(s).
 pub fn load_normalized_collection_on(
     conn: &Connection,
     collection: &str,
 ) -> Result<Option<Value>, String> {
     match collection {
+        "connections" => load_connections_on(conn),
+        "sessions" => load_sessions_on(conn),
+        "tasks" => load_tasks_on(conn),
         "operations" => load_operations_on(conn),
         "approvals" => load_approvals_on(conn),
         "audit" => load_audit_on(conn),
         _ => Ok(None),
+    }
+}
+
+pub fn load_connections_on(conn: &Connection) -> Result<Option<Value>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, source_id, name, host, port, connection_type, device_type,
+                    username, has_password, has_enable, snmp_json, snmp_prompted
+             FROM connections ORDER BY rowid ASC",
+        )
+        .map_err(|e| format!("Failed to prepare connections query: {e}"))?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, Option<String>>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, String>(7)?,
+                r.get::<_, i64>(8)? != 0,
+                r.get::<_, i64>(9)? != 0,
+                r.get::<_, Option<String>>(10)?,
+                r.get::<_, i64>(11)? != 0,
+            ))
+        })
+        .map_err(|e| format!("Failed to query connections: {e}"))?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (
+            id,
+            source_id,
+            name,
+            host,
+            port,
+            connection_type,
+            device_type,
+            username,
+            has_password,
+            has_enable,
+            snmp_json,
+            snmp_prompted,
+        ) = row.map_err(|e| format!("Failed to read connection row: {e}"))?;
+        let snmp: Option<Value> = snmp_json
+            .map(|s| serde_json::from_str(&s))
+            .transpose()
+            .map_err(|e| format!("Failed to decode connection snmp metadata: {e}"))?;
+        out.push(json!({
+            "id": id,
+            "sourceID": source_id,
+            "name": name,
+            "host": host,
+            "port": port,
+            "connectionType": connection_type,
+            "deviceType": device_type,
+            "username": username,
+            "hasPassword": has_password,
+            "hasEnablePassword": has_enable,
+            "snmp": snmp,
+            "snmpPrompted": snmp_prompted,
+        }));
+    }
+    if out.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(Value::Array(out)))
+    }
+}
+
+pub fn load_sessions_on(conn: &Connection) -> Result<Option<Value>, String> {
+    let mut sess_stmt = conn
+        .prepare("SELECT id, title, is_active, updated_at_epoch FROM sessions ORDER BY rowid ASC")
+        .map_err(|e| format!("Failed to prepare sessions query: {e}"))?;
+    let sess_rows = sess_stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)? != 0,
+                r.get::<_, f64>(3)?,
+            ))
+        })
+        .map_err(|e| format!("Failed to query sessions: {e}"))?;
+    let mut msg_stmt = conn
+        .prepare("SELECT metadata_json FROM messages WHERE session_id = ?1 ORDER BY seq ASC")
+        .map_err(|e| format!("Failed to prepare messages query: {e}"))?;
+    let mut sessions = Vec::new();
+    let mut active_id: Option<String> = None;
+    for row in sess_rows {
+        let (id, title, is_active, updated_at_epoch) =
+            row.map_err(|e| format!("Failed to read session row: {e}"))?;
+        if is_active {
+            active_id = Some(id.clone());
+        }
+        let msg_rows = msg_stmt
+            .query_map(params![id], |r| r.get::<_, Option<String>>(0))
+            .map_err(|e| format!("Failed to query messages for session '{id}': {e}"))?;
+        let mut messages = Vec::new();
+        for msg_row in msg_rows {
+            if let Some(meta) = msg_row.map_err(|e| format!("Failed to read message row: {e}"))? {
+                let decoded: Value = serde_json::from_str(&meta)
+                    .map_err(|e| format!("Failed to decode message metadata: {e}"))?;
+                messages.push(decoded);
+            }
+        }
+        sessions.push(json!({
+            "id": id,
+            "title": title,
+            "messages": messages,
+            "updatedAt": updated_at_epoch,
+        }));
+    }
+    if sessions.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(json!({
+            "sessions": sessions,
+            "activeSessionID": active_id,
+        })))
+    }
+}
+
+pub fn load_tasks_on(conn: &Connection) -> Result<Option<Value>, String> {
+    let mut stmt = conn
+        .prepare("SELECT bucket, raw_id, record_json FROM tasks ORDER BY rowid ASC")
+        .map_err(|e| format!("Failed to prepare tasks query: {e}"))?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+            ))
+        })
+        .map_err(|e| format!("Failed to query tasks: {e}"))?;
+    let mut root = serde_json::Map::new();
+    for row in rows {
+        let (bucket, raw_id, record_json) =
+            row.map_err(|e| format!("Failed to read task row: {e}"))?;
+        let Some(record_json) = record_json else {
+            continue;
+        };
+        let entry: Value = serde_json::from_str(&record_json)
+            .map_err(|e| format!("Failed to decode task record '{bucket}:{raw_id}': {e}"))?;
+        let bucket_map = root
+            .entry(bucket)
+            .or_insert_with(|| Value::Object(serde_json::Map::new()));
+        if let Some(map) = bucket_map.as_object_mut() {
+            map.insert(raw_id, entry);
+        }
+    }
+    if root.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(Value::Object(root)))
     }
 }
 

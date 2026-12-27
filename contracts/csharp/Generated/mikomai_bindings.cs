@@ -5064,6 +5064,12 @@ internal record Command {
         ChatRequest Request
     ) : Command {}
 
+    public record ResumeTask (
+        ChatRequest Request,
+        string TaskId,
+        bool Saved
+    ) : Command {}
+
     public record ReadDevice (
         string Target,
         string[] Commands,
@@ -5168,21 +5174,27 @@ class FfiConverterTypeCommand : FfiConverterRustBuffer<Command>{
                     FfiConverterTypeChatRequest.INSTANCE.Read(stream)
                 );
             case 19:
+                return new Command.ResumeTask(
+                    FfiConverterTypeChatRequest.INSTANCE.Read(stream),
+                    FfiConverterString.INSTANCE.Read(stream),
+                    FfiConverterBoolean.INSTANCE.Read(stream)
+                );
+            case 20:
                 return new Command.ReadDevice(
                     FfiConverterString.INSTANCE.Read(stream),
                     FfiConverterSequenceString.INSTANCE.Read(stream),
                     FfiConverterUInt32.INSTANCE.Read(stream)
                 );
-            case 20:
+            case 21:
                 return new Command.TestConnection(
                     FfiConverterTypeConnectionTestRequest.INSTANCE.Read(stream)
                 );
-            case 21:
+            case 22:
                 return new Command.ExecuteApproved(
                     FfiConverterString.INSTANCE.Read(stream),
                     FfiConverterString.INSTANCE.Read(stream)
                 );
-            case 22:
+            case 23:
                 return new Command.Contract(
                     FfiConverterString.INSTANCE.Read(stream)
                 );
@@ -5249,6 +5261,11 @@ class FfiConverterTypeCommand : FfiConverterRustBuffer<Command>{
             case Command.Chat variant_value:
                 return 4
                     + FfiConverterTypeChatRequest.INSTANCE.AllocationSize(variant_value.Request);
+            case Command.ResumeTask variant_value:
+                return 4
+                    + FfiConverterTypeChatRequest.INSTANCE.AllocationSize(variant_value.Request)
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.TaskId)
+                    + FfiConverterBoolean.INSTANCE.AllocationSize(variant_value.Saved);
             case Command.ReadDevice variant_value:
                 return 4
                     + FfiConverterString.INSTANCE.AllocationSize(variant_value.Target)
@@ -5345,23 +5362,29 @@ class FfiConverterTypeCommand : FfiConverterRustBuffer<Command>{
                 stream.WriteInt(18);
                 FfiConverterTypeChatRequest.INSTANCE.Write(variant_value.Request, stream);
                 break;
-            case Command.ReadDevice variant_value:
+            case Command.ResumeTask variant_value:
                 stream.WriteInt(19);
+                FfiConverterTypeChatRequest.INSTANCE.Write(variant_value.Request, stream);
+                FfiConverterString.INSTANCE.Write(variant_value.TaskId, stream);
+                FfiConverterBoolean.INSTANCE.Write(variant_value.Saved, stream);
+                break;
+            case Command.ReadDevice variant_value:
+                stream.WriteInt(20);
                 FfiConverterString.INSTANCE.Write(variant_value.Target, stream);
                 FfiConverterSequenceString.INSTANCE.Write(variant_value.Commands, stream);
                 FfiConverterUInt32.INSTANCE.Write(variant_value.TimeoutSeconds, stream);
                 break;
             case Command.TestConnection variant_value:
-                stream.WriteInt(20);
+                stream.WriteInt(21);
                 FfiConverterTypeConnectionTestRequest.INSTANCE.Write(variant_value.Request, stream);
                 break;
             case Command.ExecuteApproved variant_value:
-                stream.WriteInt(21);
+                stream.WriteInt(22);
                 FfiConverterString.INSTANCE.Write(variant_value.PlanId, stream);
                 FfiConverterString.INSTANCE.Write(variant_value.PlanHash, stream);
                 break;
             case Command.Contract variant_value:
-                stream.WriteInt(22);
+                stream.WriteInt(23);
                 FfiConverterString.INSTANCE.Write(variant_value.FixtureJson, stream);
                 break;
             default:

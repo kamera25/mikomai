@@ -21,7 +21,12 @@ use std::time::Duration;
 
 const INITIAL_SCHEMA_SQL: &str = include_str!("../migrations/0001_initial.sql");
 const NORMALIZED_APP_SQL: &str = include_str!("../migrations/0002_normalized_app.sql");
-const MIGRATIONS: &[(i64, &str)] = &[(1, INITIAL_SCHEMA_SQL), (2, NORMALIZED_APP_SQL)];
+const COMPLETE_NORMALIZED_SQL: &str = include_str!("../migrations/0003_complete_normalized.sql");
+const MIGRATIONS: &[(i64, &str)] = &[
+    (1, INITIAL_SCHEMA_SQL),
+    (2, NORMALIZED_APP_SQL),
+    (3, COMPLETE_NORMALIZED_SQL),
+];
 
 /// Thread-safe handle to a SQLite database opened in WAL mode.
 ///

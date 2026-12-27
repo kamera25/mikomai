@@ -4911,6 +4911,8 @@ public enum Command: Equatable, Hashable {
     )
     case chat(request: ChatRequest
     )
+    case resumeTask(request: ChatRequest, taskId: String, saved: Bool
+    )
     case readDevice(target: String, commands: [String], timeoutSeconds: UInt32
     )
     case testConnection(request: ConnectionTestRequest
@@ -4991,16 +4993,19 @@ public struct FfiConverterTypeCommand: FfiConverterRustBuffer {
         case 18: return .chat(request: try FfiConverterTypeChatRequest.read(from: &buf)
         )
 
-        case 19: return .readDevice(target: try FfiConverterString.read(from: &buf), commands: try FfiConverterSequenceString.read(from: &buf), timeoutSeconds: try FfiConverterUInt32.read(from: &buf)
+        case 19: return .resumeTask(request: try FfiConverterTypeChatRequest.read(from: &buf), taskId: try FfiConverterString.read(from: &buf), saved: try FfiConverterBool.read(from: &buf)
         )
 
-        case 20: return .testConnection(request: try FfiConverterTypeConnectionTestRequest.read(from: &buf)
+        case 20: return .readDevice(target: try FfiConverterString.read(from: &buf), commands: try FfiConverterSequenceString.read(from: &buf), timeoutSeconds: try FfiConverterUInt32.read(from: &buf)
         )
 
-        case 21: return .executeApproved(planId: try FfiConverterString.read(from: &buf), planHash: try FfiConverterString.read(from: &buf)
+        case 21: return .testConnection(request: try FfiConverterTypeConnectionTestRequest.read(from: &buf)
         )
 
-        case 22: return .contract(fixtureJson: try FfiConverterString.read(from: &buf)
+        case 22: return .executeApproved(planId: try FfiConverterString.read(from: &buf), planHash: try FfiConverterString.read(from: &buf)
+        )
+
+        case 23: return .contract(fixtureJson: try FfiConverterString.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -5103,26 +5108,33 @@ public struct FfiConverterTypeCommand: FfiConverterRustBuffer {
             FfiConverterTypeChatRequest.write(request, into: &buf)
 
 
-        case let .readDevice(target,commands,timeoutSeconds):
+        case let .resumeTask(request,taskId,saved):
             writeInt(&buf, Int32(19))
+            FfiConverterTypeChatRequest.write(request, into: &buf)
+            FfiConverterString.write(taskId, into: &buf)
+            FfiConverterBool.write(saved, into: &buf)
+
+
+        case let .readDevice(target,commands,timeoutSeconds):
+            writeInt(&buf, Int32(20))
             FfiConverterString.write(target, into: &buf)
             FfiConverterSequenceString.write(commands, into: &buf)
             FfiConverterUInt32.write(timeoutSeconds, into: &buf)
 
 
         case let .testConnection(request):
-            writeInt(&buf, Int32(20))
+            writeInt(&buf, Int32(21))
             FfiConverterTypeConnectionTestRequest.write(request, into: &buf)
 
 
         case let .executeApproved(planId,planHash):
-            writeInt(&buf, Int32(21))
+            writeInt(&buf, Int32(22))
             FfiConverterString.write(planId, into: &buf)
             FfiConverterString.write(planHash, into: &buf)
 
 
         case let .contract(fixtureJson):
-            writeInt(&buf, Int32(22))
+            writeInt(&buf, Int32(23))
             FfiConverterString.write(fixtureJson, into: &buf)
 
         }

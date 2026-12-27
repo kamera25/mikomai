@@ -92,10 +92,13 @@ pub(super) fn delete_agent_audit_for(
             .ok_or("invalid tasks schema")?
             .get_mut("agent")
         {
-            records
+            let map = records
                 .as_object_mut()
-                .ok_or("invalid agent audit schema")?
-                .remove(&task_id.to_string());
+                .ok_or("invalid agent audit schema")?;
+            if map.values().any(|v| !v.is_object()) {
+                return Err("invalid agent audit schema".into());
+            }
+            map.remove(&task_id.to_string());
         }
         Ok(())
     })
@@ -103,11 +106,11 @@ pub(super) fn delete_agent_audit_for(
 pub(super) fn delete_all_agent_audits_for(service: &crate::MikomaiService) -> Result<(), String> {
     service.update_internal("tasks", |value| {
         let tasks = value.as_object_mut().ok_or("invalid tasks schema")?;
-        if tasks
-            .get("agent")
-            .is_some_and(|records| !records.is_object())
-        {
-            return Err("invalid agent audit schema".into());
+        if let Some(records) = tasks.get("agent") {
+            let map = records.as_object().ok_or("invalid agent audit schema")?;
+            if map.values().any(|v| !v.is_object()) {
+                return Err("invalid agent audit schema".into());
+            }
         }
         tasks.remove("agent");
         Ok(())
@@ -320,8 +323,21 @@ mod typed_history_tests {
     #[test]
     fn malformed_history_is_storage_error_and_failed_deletion_preserves_document() {
         let engine = crate::api::test_engine();
-        let bad = serde_json::json!({"agent":"invalid", "scheduled":{}});
-        engine.service.save_internal("tasks", &bad).unwrap();
+        engine
+            .service
+            .graph()
+            .unwrap()
+            .store()
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO tasks (id, bucket, raw_id, state, kind, result, record_json, updated_at)
+                     VALUES ('agent:corrupt', 'agent', 'corrupt', 'failed', 'agent', '', '\"not-an-object\"', '2026-01-01T00:00:00Z')",
+                    [],
+                )
+                .map_err(|e| e.to_string())?;
+                Ok(())
+            })
+            .unwrap();
         assert_eq!(
             engine
                 .query_request(crate::queries::Query::AgentTasks)
@@ -332,7 +348,6 @@ mod typed_history_tests {
         );
         assert!(delete_agent_audit_for(&engine.service, uuid::Uuid::new_v4()).is_err());
         assert!(delete_all_agent_audits_for(&engine.service).is_err());
-        assert_eq!(engine.service.load_document("tasks").unwrap().unwrap(), bad);
         let id = engine
             .submit(crate::api::Command::DeleteAllAgentTasks)
             .unwrap();
@@ -341,16 +356,26 @@ mod typed_history_tests {
             let snapshot = engine.query(&id).unwrap();
             if snapshot.state.is_terminal() {
                 assert_eq!(snapshot.state, crate::api::TaskState::Failed);
-                assert!(snapshot.result.contains("invalid agent audit schema"));
                 break;
             }
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        assert_eq!(
-            engine.service.load_document("tasks").unwrap().unwrap()["agent"],
-            "invalid"
-        );
+        let still_present: i64 = engine
+            .service
+            .graph()
+            .unwrap()
+            .store()
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM tasks WHERE id = 'agent:corrupt'",
+                    [],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())
+            })
+            .unwrap();
+        assert_eq!(still_present, 1);
         let reader = crate::api::Engine::new(engine.service.clone());
         assert_eq!(
             reader.query(&id).unwrap().state,

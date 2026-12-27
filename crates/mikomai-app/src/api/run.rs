@@ -461,6 +461,63 @@ impl Engine {
                 crate::sync::lock_recover(&slot).take();
                 Ok((state, response))
             }
+            Command::ResumeTask {
+                request,
+                task_id,
+                saved,
+            } => {
+                let parsed_id = uuid::Uuid::parse_str(task_id.trim())
+                    .map_err(|e| AppError::invalid_input(format!("invalid agent task id: {e}")))?;
+                permit.take();
+                permit = Some(
+                    self.scheduler
+                        .acquire(&mut cancel)
+                        .await
+                        .map_err(AppError::from_legacy_message)?,
+                );
+                let sink: Arc<dyn crate::chat::ChatListener> = Arc::new(ChatSink {
+                    engine: self.clone(),
+                    id: id.into(),
+                });
+                let slot = Arc::new(Mutex::new(permit.take()));
+                let mut context = TaskContext::current()
+                    .ok_or_else(|| AppError::internal("task context missing"))?;
+                context.slot = Some(slot.clone());
+                let mut job = tokio::task::spawn_blocking(move || {
+                    context.scope_sync(|| {
+                        let (resume_id, saved_resume_id, goal, selection) = if saved {
+                            (None, Some(parsed_id), String::new(), None)
+                        } else {
+                            (
+                                Some(parsed_id),
+                                None,
+                                String::new(),
+                                Some(request.message.trim().to_string()),
+                            )
+                        };
+                        crate::agent_chat::invoke_agent_with_resume(
+                            &request,
+                            Some(sink),
+                            resume_id,
+                            saved_resume_id,
+                            goal,
+                            selection,
+                        )
+                    })
+                });
+                let response = tokio::select! {
+                    response = &mut job => response
+                        .map_err(|_| AppError::internal("resume task worker failed"))?
+                        .map_err(AppError::from_legacy_message)?,
+                    _ = cancel.changed() => {
+                        let _ = job.await;
+                        return Err(AppError::cancelled("cancelled"));
+                    }
+                };
+                let state = classify_chat_response_state(&response);
+                crate::sync::lock_recover(&slot).take();
+                Ok((state, response))
+            }
         }
     }
 }
