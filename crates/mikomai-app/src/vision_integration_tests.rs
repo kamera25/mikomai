@@ -7,11 +7,13 @@ fn real_image_reaches_core_through_native_chat() {
         let model = std::env::var("MIKOMAI_TEST_VISION_MODEL").expect("vision model path");
         let projector = std::env::var("MIKOMAI_TEST_VISION_PROJECTOR").expect("projector path");
         load_local_model(&model).unwrap();
-        crate::shared_service()
+        test_engine
+            .service
             .llama
             .configure_vision(true, Some(std::path::Path::new(&projector)))
             .unwrap();
-        crate::shared_service()
+        test_engine
+            .service
             .llama
             .set_params(0.0, 1.1, 8192, 128)
             .unwrap();
@@ -55,11 +57,13 @@ fn real_large_image_with_tftp_prompt_does_not_abort_native_decode() {
         load_local_model(&std::env::var("MIKOMAI_TEST_VISION_MODEL").expect("vision model path"))
             .unwrap();
         let projector = std::env::var("MIKOMAI_TEST_VISION_PROJECTOR").expect("projector path");
-        crate::shared_service()
+        test_engine
+            .service
             .llama
             .configure_vision(true, Some(std::path::Path::new(&projector)))
             .unwrap();
-        crate::shared_service()
+        test_engine
+            .service
             .llama
             .set_params(0.0, 1.1, 8192, 128)
             .unwrap();

@@ -231,7 +231,7 @@ fn real_model_smoke_when_local_gguf_is_configured() {
     )
     .unwrap();
     let question = CString::new("F220のVLAN設定方法を教えて").unwrap();
-    crate::model::load(&crate::shared_service(), model_path.to_str().unwrap()).unwrap();
+    crate::model::load(&test_engine.service, model_path.to_str().unwrap()).unwrap();
     let request = assistant_request(question.to_str().unwrap(), history.to_str().unwrap(), docs.to_str().unwrap(), index.to_str().unwrap());
     let text = crate::chat::assistant_chat(&request, None).unwrap();
     assert!(!text.trim().is_empty());
@@ -258,7 +258,8 @@ fn test_tcp_connection_reports_success_and_failure() {
 fn test_set_inference_params() {
     let test_engine = crate::api::test_engine();
     test_engine.with_scope(|| {
-        crate::shared_service()
+        test_engine
+            .service
             .llama
             .set_params(0.7, 1.2, 4096, 1024)
             .unwrap();

@@ -75,7 +75,7 @@ fn old_agent_events_are_rejected_while_native_audits_can_resume() {
         let resumed = crate::audit::resume_saved_agent_task(snapshot.task.id).unwrap();
         assert_ne!(resumed.task.id, snapshot.task.id);
         assert_eq!(resumed.evidence[0].content, "CPU usage 91%");
-        crate::audit::delete_agent_audit_for(&crate::shared_service(), snapshot.task.id).unwrap();
+        crate::audit::delete_agent_audit_for(&test_engine.service, snapshot.task.id).unwrap();
     });
     drop(test_engine);
     let _ = std::fs::remove_dir_all(root);
@@ -85,7 +85,7 @@ fn old_agent_events_are_rejected_while_native_audits_can_resume() {
 fn agent_task_deletion_removes_single_and_all_audits() {
     let test_engine = crate::api::test_engine();
     test_engine.with_scope(|| {
-        crate::audit::delete_all_agent_audits_for(&crate::shared_service()).unwrap();
+        crate::audit::delete_all_agent_audits_for(&test_engine.service).unwrap();
 
         let id1 = uuid::Uuid::new_v4();
         let id2 = uuid::Uuid::new_v4();
@@ -100,7 +100,7 @@ fn agent_task_deletion_removes_single_and_all_audits() {
             .unwrap();
 
         assert_eq!(
-            crate::audit::list_agent_audits_for(&crate::shared_service())
+            crate::audit::list_agent_audits_for(&test_engine.service)
                 .unwrap()
                 .len(),
             2
@@ -141,13 +141,13 @@ fn agent_task_deletion_removes_single_and_all_audits() {
         wait(crate::api::Command::DeleteAgentTask {
             task_id: id1.to_string(),
         });
-        let listed = crate::audit::list_agent_audits_for(&crate::shared_service()).unwrap();
+        let listed = crate::audit::list_agent_audits_for(&test_engine.service).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].snapshot.task.id, id2);
 
         wait(crate::api::Command::DeleteAllAgentTasks);
         assert_eq!(
-            crate::audit::list_agent_audits_for(&crate::shared_service())
+            crate::audit::list_agent_audits_for(&test_engine.service)
                 .unwrap()
                 .len(),
             0

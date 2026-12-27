@@ -24,12 +24,15 @@ fn approved_write_claim_survives_runtime_reinitialization() {
     });
 }
 
-fn claim_operation_fixture(id: &str, hash: &str) -> Result<(), String> {
-    let service = crate::shared_service();
+fn claim_operation_fixture(
+    service: &crate::MikomaiService,
+    id: &str,
+    hash: &str,
+) -> Result<(), String> {
     let graph = service.graph()?;
     let claimed = service.run(graph.claim_operation(id, hash))??;
     let plan = serde_json::from_value(claimed).map_err(|e| e.to_string())?;
-    crate::operations::operation_plans()?
+    crate::operations::operation_plans_for(service)?
         .lock()
         .map_err(|_| "fixture operation state unavailable")?
         .insert(id.to_owned(), plan);
@@ -44,13 +47,13 @@ fn operation_plan_binds_hash_approval_and_single_execution_claim() {
         let plan = crate::operations::create_config_plan("edge-01", snapshot.clone(), vec!["hostname edge-01".into()], "Approved maintenance window").unwrap();
         let id = plan.id.to_string();
         let hash = &plan.plan_hash;
-        assert!(claim_operation_fixture(&id, hash).is_err());
+        assert!(claim_operation_fixture(&test_engine.service, &id, hash).is_err());
         assert!(crate::operations::approve_plan(&id, "wrong-hash").is_err());
         let fetched = test_engine.query_request(crate::queries::Query::OperationPlan { plan_id: id.clone() }).unwrap();
         assert!(matches!(fetched, crate::queries::QueryResponse::OperationPlan { record } if record.status == mikomai_core::OperationStatus::Pending));
         crate::operations::approve_plan(&id, hash).unwrap();
-        claim_operation_fixture(&id, hash).unwrap();
-        assert!(claim_operation_fixture(&id, hash).is_err());
+        claim_operation_fixture(&test_engine.service, &id, hash).unwrap();
+        assert!(claim_operation_fixture(&test_engine.service, &id, hash).is_err());
         let generic_plan = crate::operations::create_generic_plan("edge-01", "network_config", snapshot, serde_json::json!({"commands":["hostname edge-01"]}), "Approved maintenance window").unwrap();
         assert_eq!(generic_plan.tool_id, "network_config");
         assert!(crate::operations::validate_native_config_command("hostname edge-01").is_ok());
@@ -62,7 +65,7 @@ fn operation_plan_binds_hash_approval_and_single_execution_claim() {
 fn async_approved_operation_transfers_on_worker_without_blocking_and_rejects_replays() {
     let test_engine = crate::api::test_engine();
     test_engine.with_scope(|| {
-        async_upload_worker(false);
+        async_upload_worker(&test_engine.service, false);
     })
 }
 
@@ -70,11 +73,11 @@ fn async_approved_operation_transfers_on_worker_without_blocking_and_rejects_rep
 fn async_approved_ftp_operation_transfers_on_worker_without_blocking_and_rejects_replays() {
     let test_engine = crate::api::test_engine();
     test_engine.with_scope(|| {
-        async_upload_worker(true);
+        async_upload_worker(&test_engine.service, true);
     })
 }
 
-fn async_upload_worker(ftp: bool) {
+fn async_upload_worker(service: &crate::MikomaiService, ftp: bool) {
     use std::sync::{
         atomic::{AtomicUsize, Ordering},
         mpsc, Arc,
@@ -94,9 +97,8 @@ fn async_upload_worker(ftp: bool) {
             tx,
             calls: AtomicUsize::new(0),
         });
-        let service = crate::shared_service();
-        let runtime = service.runtime().unwrap();
         let context = crate::api::TaskContext::current().unwrap();
+        let runtime = service.runtime().unwrap();
         let job = runtime.spawn(context.clone().scope(
             crate::operations::execute_approved_operation(
                 id.to_str().unwrap().to_owned(),
@@ -229,7 +231,7 @@ fn async_upload_worker(ftp: bool) {
     assert!(text.contains("not been claimed"));
     assert_eq!(unapproved.calls.load(Ordering::SeqCst), 1);
     crate::operations::approve_plan(id.to_str().unwrap(), hash.to_str().unwrap()).unwrap();
-    claim_operation_fixture(id.to_str().unwrap(), hash.to_str().unwrap()).unwrap();
+    claim_operation_fixture(service, id.to_str().unwrap(), hash.to_str().unwrap()).unwrap();
     let (wrong_hash, rx) = submit(&id, &CString::new("wrong").unwrap());
     assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap().0, 1);
     assert_eq!(wrong_hash.calls.load(Ordering::SeqCst), 1);

@@ -25,7 +25,8 @@ fn named_yamaha_manual_query_executes_filtered_rag_without_device_io() {
             Arc::new(FnTransport::new(|_, _, _| {
                 Err("device I/O forbidden".into())
             }));
-        crate::shared_service()
+        test_engine
+            .service
             .llama
             .cancellation_flag()
             .store(false, std::sync::atomic::Ordering::Relaxed);
@@ -88,7 +89,8 @@ fn plotter_validation_and_renderer_errors_remain_observations_for_repair() {
     test_engine.with_scope(|| {
         use mikomai_core::port::ToolExecutorPort;
         use std::sync::atomic::{AtomicUsize, Ordering};
-        crate::shared_service()
+        test_engine
+            .service
             .llama
             .cancellation_flag()
             .store(false, std::sync::atomic::Ordering::Relaxed);
@@ -142,7 +144,10 @@ fn stored_state_executor_uses_no_transport_or_inference() {
     test_engine.with_scope(|| {
 
     use mikomai_core::port::ToolExecutorPort;
-    crate::shared_service().llama.cancellation_flag()
+    test_engine
+        .service
+        .llama
+        .cancellation_flag()
         .store(false, std::sync::atomic::Ordering::Relaxed);
     let forbidden: Arc<dyn CredentialedReadOnlyTransport> =
         Arc::new(FnTransport::new(|_, _, _| panic!("transport forbidden")));
@@ -199,7 +204,10 @@ fn interface_executor_canonicalizes_with_llm_and_reads_saved_graph_state() {
     test_engine.with_scope(|| {
 
     use mikomai_core::port::ToolExecutorPort;
-    crate::shared_service().llama.cancellation_flag()
+    test_engine
+        .service
+        .llama
+        .cancellation_flag()
         .store(false, std::sync::atomic::Ordering::Relaxed);
     let read_lan: Arc<dyn CredentialedReadOnlyTransport> =
         Arc::new(FnTransport::new(|target, tool, args| {
@@ -294,7 +302,10 @@ fn router_state_executor_canonicalizes_registered_target_and_reuses_graph() {
 
     use mikomai_core::port::ToolExecutorPort;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    crate::shared_service().llama.cancellation_flag()
+    test_engine
+        .service
+        .llama
+        .cancellation_flag()
         .store(false, std::sync::atomic::Ordering::Relaxed);
     let calls = Arc::new(AtomicUsize::new(0));
     let recorded_calls = calls.clone();
@@ -398,7 +409,7 @@ fn arp_executor_hides_raw_canonicalizes_and_reuses_graph() {
 
     use mikomai_core::port::ToolExecutorPort;
     use std::sync::Arc;
-    crate::shared_service().llama.reset_cancellation();
+    test_engine.service.llama.reset_cancellation();
     let root = std::env::temp_dir().join(format!("mikomai-arp-executor-{}", uuid::Uuid::new_v4()));
     let graph = crate::runtime_support::portable_runtime()
         .unwrap()
