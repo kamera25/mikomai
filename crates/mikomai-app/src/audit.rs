@@ -1,5 +1,6 @@
 //! Operation audit records and persisted agent task history.
 use crate::error::{AppError, AppResult};
+#[cfg(test)]
 use crate::service::shared_service;
 use mikomai_core::domain::OperationPlan;
 use mikomai_core::TaskSnapshot;
@@ -120,6 +121,7 @@ pub(super) fn delete_all_agent_audits_for(service: &crate::MikomaiService) -> Re
         Ok(())
     })
 }
+#[cfg(test)]
 pub(super) fn persist_agent_audit(
     snapshot: &TaskSnapshot,
     event: serde_json::Value,

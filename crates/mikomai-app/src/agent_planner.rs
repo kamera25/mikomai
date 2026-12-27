@@ -7,6 +7,7 @@ use mikomai_core::TaskSnapshot;
 use std::sync::atomic::Ordering;
 
 pub(super) struct FfiAgentPlanner {
+    pub(super) service: std::sync::Arc<crate::MikomaiService>,
     pub(super) inventory: Vec<mikomai_adapters::portable_device::RegisteredDevice>,
     pub(super) devices: Vec<String>,
     pub(super) tools: Vec<String>,
@@ -20,7 +21,7 @@ impl PlannerPort for FfiAgentPlanner {
     fn plan<'a>(&'a self, task: &'a TaskSnapshot) -> PortFuture<'a, PlanDecision> {
         self.plan_with_cancellation(
             task,
-            crate::shared_service()
+            self.service
                 .llama
                 .cancellation_flag()
                 .load(Ordering::Relaxed),

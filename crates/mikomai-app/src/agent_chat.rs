@@ -349,6 +349,7 @@ fn run_agent_chat_inner(
             let reference_material =
                 llm_runtime::selected_references_for_model(&reference_material)?;
             let planner = FfiAgentPlanner {
+                service: app_service.clone(),
                 inventory: registry.devices().to_vec(),
                 devices,
                 tools,
@@ -363,6 +364,7 @@ fn run_agent_chat_inner(
                 crate::runtime_support::portable_embedder_for(&app_service),
             );
             let executor = AgentExecutor {
+                service: app_service.clone(),
                 registry,
                 transport,
                 graph,
@@ -373,6 +375,7 @@ fn run_agent_chat_inner(
             };
             let task_snapshots = Arc::new(Mutex::new(HashMap::new()));
             let reporter = AgentReporter {
+                service: app_service.clone(),
                 listener: listener.clone(),
                 snapshots: task_snapshots.clone(),
             };

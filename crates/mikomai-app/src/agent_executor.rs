@@ -9,6 +9,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 pub(super) struct AgentExecutor {
+    pub(super) service: Arc<crate::MikomaiService>,
     pub(super) registry: mikomai_adapters::portable_device::ReadOnlyToolRegistry,
     pub(super) transport: Arc<dyn CredentialedReadOnlyTransport>,
     pub(super) graph: mikomai_adapters::portable_graph::PortableGraph,
@@ -27,7 +28,8 @@ impl ToolExecutorPort for AgentExecutor {
         args: &'a serde_json::Value,
     ) -> PortFuture<'a, ToolResult> {
         Box::pin(async move {
-            if crate::shared_service()
+            if self
+                .service
                 .llama
                 .cancellation_flag()
                 .load(Ordering::Relaxed)

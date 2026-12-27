@@ -30,6 +30,7 @@ fn choice_resume_keeps_agent_task_and_continues_to_the_next_tool() {
     );
 
     let planner = crate::agent_planner::FfiAgentPlanner {
+        service: test_engine.service.clone(),
         inventory: Vec::new(),
         devices: Vec::new(),
         tools: vec!["network_packet_safety".into()],
@@ -162,6 +163,7 @@ fn agent_reporter_streams_structured_phases_separately_from_answer() {
         use mikomai_core::port::{ReportEvent, ReporterPort};
         let (listener, chunks) = capture_listener();
         let reporter = crate::agent_reporter::AgentReporter {
+            service: test_engine.service.clone(),
             listener: Some(listener),
             snapshots: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         };
@@ -536,6 +538,7 @@ fn agent_planner_stops_before_planning_another_tool() {
     let test_engine = crate::api::test_engine();
     test_engine.with_scope(|| {
         let planner = crate::agent_planner::FfiAgentPlanner {
+            service: test_engine.service.clone(),
             inventory: Vec::new(),
             devices: vec!["router-01".into()],
             tools: vec!["get_state".into()],

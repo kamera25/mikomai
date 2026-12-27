@@ -1,5 +1,5 @@
 //! Agent progress reporting and audit persistence.
-use crate::audit::persist_agent_audit;
+use crate::audit::persist_agent_audit_for;
 use crate::chat::ChatListener;
 use crate::debug_trace;
 use mikomai_core::port::{ReportEvent, ReporterPort};
@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 pub(super) struct AgentReporter {
+    pub(super) service: Arc<crate::MikomaiService>,
     pub(super) listener: Option<Arc<dyn ChatListener>>,
     pub(super) snapshots: Arc<Mutex<HashMap<uuid::Uuid, TaskSnapshot>>>,
 }
@@ -78,7 +79,7 @@ impl ReporterPort for AgentReporter {
             };
             debug_trace::emit("agent_event", record.clone());
             let safe_record = mikomai_core::audit::redact(&record);
-            if let Err(error) = persist_agent_audit(&snapshot, safe_record) {
+            if let Err(error) = persist_agent_audit_for(&self.service, &snapshot, safe_record) {
                 eprintln!("agent audit persistence failed: {error}");
             }
         }

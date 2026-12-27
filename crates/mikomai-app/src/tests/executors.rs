@@ -57,6 +57,7 @@ fn named_yamaha_manual_query_executes_filtered_rag_without_device_io() {
         )
         .unwrap();
         let executor = crate::agent_executor::AgentExecutor {
+            service: test_engine.service.clone(),
             registry,
             transport: no_device_io,
             graph,
@@ -108,6 +109,7 @@ fn plotter_validation_and_renderer_errors_remain_observations_for_repair() {
                 Err("nwdiag syntax error".into())
             }));
         let executor = crate::agent_executor::AgentExecutor {
+            service: test_engine.service.clone(),
             registry: mikomai_adapters::portable_device::ReadOnlyToolRegistry::new(vec![]).unwrap(),
             transport,
             rag: mikomai_adapters::portable_rag::PortableRag::new(
@@ -163,6 +165,7 @@ fn stored_state_executor_uses_no_transport_or_inference() {
         canonical:Some(serde_json::json!({"version":"1.0","metadata":{"source_device":"R1","generated_at":"2026-10-08T00:00:00Z","os_type":"fixture"},"interfaces":[{"name":"eth1","status":"up","ipv4_addresses":[],"prefix_len":null}]})),
     })).unwrap();
     let executor = crate::agent_executor::AgentExecutor {
+        service: test_engine.service.clone(),
         registry: mikomai_adapters::portable_device::ReadOnlyToolRegistry::default(),
         transport: forbidden,
         rag: mikomai_adapters::portable_rag::PortableRag::new(
@@ -226,6 +229,7 @@ fn interface_executor_canonicalizes_with_llm_and_reads_saved_graph_state() {
         .block_on(mikomai_adapters::portable_graph::PortableGraph::initialize_at(&root))
         .unwrap();
     let mut executor = crate::agent_executor::AgentExecutor {
+        service: test_engine.service.clone(),
         registry: mikomai_adapters::portable_device::ReadOnlyToolRegistry::from_json(
             r#"[{"hostname":"gw","deviceType":"yamaha"}]"#,
         )
@@ -327,6 +331,7 @@ fn router_state_executor_canonicalizes_registered_target_and_reuses_graph() {
         .block_on(mikomai_adapters::portable_graph::PortableGraph::initialize_at(&root))
         .unwrap();
     let mut executor = crate::agent_executor::AgentExecutor {
+        service: test_engine.service.clone(),
         registry: mikomai_adapters::portable_device::ReadOnlyToolRegistry::from_json(
             r#"[{"id":"router-id","hostname":"gw","deviceType":"cisco"}]"#,
         )
@@ -426,6 +431,7 @@ fn arp_executor_hides_raw_canonicalizes_and_reuses_graph() {
     .unwrap();
     let calls: Arc<Mutex<Vec<ToolCallRecord>>> = Arc::new(Mutex::new(vec![]));
     let executor = crate::agent_executor::AgentExecutor {
+        service: test_engine.service.clone(),
         registry,
         transport: fake_raw_arp_transport(calls.clone()),
         rag: mikomai_adapters::portable_rag::PortableRag::new(
@@ -476,6 +482,7 @@ fn local_arp_mac_planner_reads_native_observation_without_llm() {
     test_engine.with_scope(|| {
 
     let planner = crate::agent_planner::FfiAgentPlanner {
+        service: test_engine.service.clone(),
         inventory: vec![],
         devices: vec![],
         tools: vec!["get_state".into()],
