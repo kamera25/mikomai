@@ -264,11 +264,14 @@ struct ChatComposer: NSViewRepresentable {
             editor.scheduleMentionReport()
             editor.needsDisplay = true
         }
-        editor.font = editorFont
-        editor.submitsOnReturn = submitsOnReturn
-        editor.placeholder = placeholder
-        editor.isEditable = enabled
-        editor.isSelectable = enabled
+        if editor.font != editorFont { editor.font = editorFont }
+        if editor.submitsOnReturn != submitsOnReturn { editor.submitsOnReturn = submitsOnReturn }
+        if editor.placeholder != placeholder {
+            editor.placeholder = placeholder
+            if editor.string.isEmpty { editor.needsDisplay = true }
+        }
+        if editor.isEditable != enabled { editor.isEditable = enabled }
+        if editor.isSelectable != enabled { editor.isSelectable = enabled }
         editor.onSubmit = onSubmit
         editor.onEscape = onEscape
         editor.onSuggestionKey = onSuggestionKey
@@ -293,28 +296,79 @@ struct ChatComposer: NSViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
-        guard let editor = nsView.documentView as? NSTextView,
-              let container = editor.textContainer, let layout = editor.layoutManager else { return nil }
-        let width = proposal.width ?? 300
-        container.containerSize = NSSize(width: max(1, width - 8), height: CGFloat.greatestFiniteMagnitude)
-        layout.ensureLayout(for: container)
-        let lineHeight = layout.defaultLineHeight(for: editor.font ?? .systemFont(ofSize: 15))
-        let contentHeight = layout.usedRect(for: container).height + layout.extraLineFragmentRect.height
-        return CGSize(width: width, height: min(lineHeight * 6 + 8, max(lineHeight + 8, contentHeight + 8)))
+        guard let editor = nsView.documentView as? NSTextView else { return nil }
+        let proposedWidth = proposal.width
+        let measureWidth: CGFloat
+        if let proposedWidth, proposedWidth.isFinite, proposedWidth > 0 {
+            measureWidth = proposedWidth
+        } else if nsView.bounds.width > 1 {
+            measureWidth = nsView.bounds.width
+        } else {
+            measureWidth = 300
+        }
+        let font = editor.font ?? .systemFont(ofSize: 15)
+        let horizontalInset = editor.textContainerInset.width * 2
+        let verticalInset = editor.textContainerInset.height * 2
+        // Measure using an offscreen TextKit stack so SwiftUI probing never
+        // mutates the live NSTextContainer while widthTracksTextView is active.
+        let height = context.coordinator.measureHeight(
+            text: editor.string,
+            font: font,
+            containerWidth: max(1, measureWidth - horizontalInset),
+            verticalInset: verticalInset
+        )
+        let returnWidth = proposedWidth ?? measureWidth
+        return CGSize(width: returnWidth, height: height)
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         var owner: ChatComposer
         var requestedFocus = false
         var lastCompletionID: UUID?
-        init(_ owner: ChatComposer) { self.owner = owner }
+        private let measureStorage = NSTextStorage()
+        private let measureLayout = NSLayoutManager()
+        private let measureContainer = NSTextContainer(size: NSSize(width: 300, height: CGFloat.greatestFiniteMagnitude))
+        private var cachedText: String?
+        private var cachedFont: NSFont?
+        private var cachedContainerWidth: CGFloat?
+        private var cachedVerticalInset: CGFloat?
+        private var cachedHeight: CGFloat = 0
+
+        init(_ owner: ChatComposer) {
+            self.owner = owner
+            super.init()
+            measureContainer.lineFragmentPadding = 0
+            measureLayout.addTextContainer(measureContainer)
+            measureStorage.addLayoutManager(measureLayout)
+        }
+
+        func measureHeight(text: String, font: NSFont, containerWidth: CGFloat, verticalInset: CGFloat) -> CGFloat {
+            if cachedText == text, cachedFont == font,
+               cachedContainerWidth == containerWidth, cachedVerticalInset == verticalInset {
+                return cachedHeight
+            }
+            measureContainer.containerSize = NSSize(width: containerWidth, height: CGFloat.greatestFiniteMagnitude)
+            let attributes: [NSAttributedString.Key: Any] = [.font: font]
+            measureStorage.setAttributedString(NSAttributedString(string: text, attributes: attributes))
+            measureLayout.ensureLayout(for: measureContainer)
+            let lineHeight = measureLayout.defaultLineHeight(for: font)
+            let contentHeight = measureLayout.usedRect(for: measureContainer).height + measureLayout.extraLineFragmentRect.height
+            let result = ceil(min(lineHeight * 6 + verticalInset, max(lineHeight + verticalInset, contentHeight + verticalInset)))
+            cachedText = text
+            cachedFont = font
+            cachedContainerWidth = containerWidth
+            cachedVerticalInset = verticalInset
+            cachedHeight = result
+            return result
+        }
 
         func textDidChange(_ notification: Notification) {
             guard let editor = notification.object as? ChatComposerTextView else { return }
-            owner.text = editor.string
+            if owner.text != editor.string {
+                owner.text = editor.string
+            }
             editor.reportMentionQuery()
             editor.needsDisplay = true
-            editor.enclosingScrollView?.invalidateIntrinsicContentSize()
         }
 
         func textDidBeginEditing(_ notification: Notification) { owner.isFocused = true }

@@ -51,10 +51,10 @@ struct AccessibleButton<Label: View>: NSViewRepresentable {
     func updateNSView(_ button: KeyboardActionButton, context: Context) {
         context.coordinator.action = action
         let wasEnabled = button.isEnabled
-        button.isEnabled = isEnabled
-        button.appearanceKind = appearance
-        button.showsHoverHighlight = hoverHighlight
-        button.hoverCornerRadius = hoverCornerRadius
+        if button.isEnabled != isEnabled { button.isEnabled = isEnabled }
+        if button.appearanceKind != appearance { button.appearanceKind = appearance }
+        if button.showsHoverHighlight != hoverHighlight { button.showsHoverHighlight = hoverHighlight }
+        if button.hoverCornerRadius != hoverCornerRadius { button.hoverCornerRadius = hoverCornerRadius }
         button.onRename = onRename
         button.setAccessibilityCustomActions(accessibilityActions.map { item in
             NSAccessibilityCustomAction(name: item.title) { [weak button] in
@@ -63,10 +63,11 @@ struct AccessibleButton<Label: View>: NSViewRepresentable {
                 return true
             }
         })
-        button.keyEquivalent = keyEquivalent
-        button.keyEquivalentModifierMask = []
-        button.setAccessibilityLabel(title)
-        button.setAccessibilityRole(toggleValue == nil ? .button : .checkBox)
+        if button.keyEquivalent != keyEquivalent { button.keyEquivalent = keyEquivalent }
+        if !button.keyEquivalentModifierMask.isEmpty { button.keyEquivalentModifierMask = [] }
+        if button.accessibilityLabel() != title { button.setAccessibilityLabel(title) }
+        let accessibilityRole: NSAccessibility.Role = toggleValue == nil ? .button : .checkBox
+        if button.accessibilityRole() != accessibilityRole { button.setAccessibilityRole(accessibilityRole) }
         if let toggleValue { button.setAccessibilityValue(NSNumber(value: toggleValue)) }
         else { button.setAccessibilityValue(value) }
         let content = AnyView(label
@@ -78,12 +79,13 @@ struct AccessibleButton<Label: View>: NSViewRepresentable {
         if let hosting = button.labelView { hosting.rootView = content }
         else {
             let hosting = ButtonLabelHostingView(rootView: content)
+            hosting.translatesAutoresizingMaskIntoConstraints = true
+            hosting.sizingOptions = [.intrinsicContentSize]
             hosting.setAccessibilityElement(false)
             button.labelView = hosting
             button.addSubview(hosting)
         }
-        button.invalidateLabelSize()
-        button.needsLayout = true
+        button.updateLabelSizeIfNeeded()
         if wasEnabled != isEnabled {
             KeyboardNavigation.schedule(in: button.window)
         }
@@ -172,6 +174,15 @@ final class KeyboardActionButton: NSButton {
         cachedLabelSize = nil
         invalidateIntrinsicContentSize()
     }
+    func updateLabelSizeIfNeeded() {
+        let nextSize = labelView?.fittingSize ?? NSSize(width: 24, height: 24)
+        let changed = cachedLabelSize != nextSize
+        cachedLabelSize = nextSize
+        if changed {
+            invalidateIntrinsicContentSize()
+            needsLayout = true
+        }
+    }
     var showsHoverHighlight = false {
         didSet {
             if showsHoverHighlight != oldValue {
@@ -198,8 +209,11 @@ final class KeyboardActionButton: NSButton {
 
     var appearanceKind = AccessibleButtonAppearance.standard {
         didSet {
+            guard appearanceKind != oldValue else { return }
             isBordered = appearanceKind != .plain
             bezelColor = appearanceKind == .prominent ? .controlAccentColor : nil
+            invalidateIntrinsicContentSize()
+            needsLayout = true
             needsDisplay = true
         }
     }
