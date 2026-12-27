@@ -124,20 +124,21 @@ pub(crate) fn prepare_typed_attachments_for(
             ChatAttachment::Text { .. } | ChatAttachment::File { .. } => None,
         })
         .collect::<Vec<_>>();
-    if llm_runtime::apple_selected() && !images.is_empty() {
+    let service = crate::api::current_engine().service.clone();
+    if llm_runtime::apple_selected_for(&service) && !images.is_empty() {
         return Err("AFM 3 Core は現在、画像添付に対応していません。Gemma の Vision モデルを選択してください。".into());
     }
     mikomai_core::block_on(mikomai_core::vision::analyze_attachments(
         question,
         &text,
         images,
-        &crate::shared_service().llama,
+        &service.llama,
     ))
 }
 
 /// The CLI model commands still use the service-scoped model adapter.
 pub fn load_local_model(path: &str) -> Result<(), String> {
-    crate::model::load(&crate::shared_service(), path).map(|_| ())
+    crate::model::load(&crate::api::current_engine().service, path).map(|_| ())
 }
 
 pub(super) fn chat_with_paths(

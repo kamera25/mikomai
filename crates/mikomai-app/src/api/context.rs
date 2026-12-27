@@ -37,7 +37,8 @@ pub fn current_engine() -> Arc<Engine> {
         .engine
 }
 pub(crate) fn lock_audit(key: &str, phase: &str, waited_ms: u64) -> Result<(), String> {
-    crate::audit::operation_audit_log()?.append(&mikomai_core::audit::record(
+    let service = current_engine().service.clone();
+    crate::audit::CanonicalAudit::for_service(service).append(&mikomai_core::audit::record(
         "device_lock",
         Some(key.into()),
         mikomai_core::domain::OperationClass::ReadOnly,

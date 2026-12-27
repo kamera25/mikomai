@@ -87,24 +87,24 @@ fn engines_isolate_journals_listeners_and_legacy_model_state() {
     );
     assert_eq!(listener.0.lock().unwrap().len(), 1);
     first.with_scope(|| {
-        crate::shared_service()
-            .llama
-            .set_params(0.3, 1.1, 1024, 32)
-            .unwrap();
-        crate::llm_runtime::cancel();
-        assert!(crate::shared_service()
+        first.service.llama.set_params(0.3, 1.1, 1024, 32).unwrap();
+        crate::llm_runtime::cancel_for(&first.service);
+        assert!(first
+            .service
             .llama
             .cancellation_flag()
             .load(std::sync::atomic::Ordering::Relaxed));
     });
     second.with_scope(|| {
         use mikomai_core::port::InferencePort;
-        assert!(!crate::shared_service()
+        assert!(!second
+            .service
             .llama
             .cancellation_flag()
             .load(std::sync::atomic::Ordering::Relaxed));
         assert_eq!(
-            crate::shared_service()
+            second
+                .service
                 .llama
                 .capabilities()
                 .token_limits
@@ -135,7 +135,7 @@ async fn final_service_owner_can_drop_on_an_async_thread() {
     let owned = Arc::new(Engine::default());
     let weak = Arc::downgrade(&owned.service);
     owned.with_scope(|| {
-        crate::shared_service().runtime().unwrap();
+        owned.service.runtime().unwrap();
     });
     drop(owned);
     assert!(weak.upgrade().is_none());
@@ -170,7 +170,8 @@ async fn context_survives_async_blocking_round_trips_without_cross_task_leaks() 
             tokio::task::spawn_blocking(move || {
                 assert!(TaskContext::current().is_none());
                 context.scope_sync(|| {
-                    crate::shared_service()
+                    engine
+                        .service
                         .run(async {
                             tokio::task::yield_now().await;
                             assert_eq!(current_task_id().as_deref(), Some(id.as_str()));
@@ -292,7 +293,7 @@ async fn lock_timeout_releases_all_slots_and_requires_explicit_resume_or_cancel(
     let test_engine = crate::api::test_engine();
     test_engine
         .with_async_scope(async {
-            let service = crate::shared_service();
+            let service = test_engine.service.clone();
             let previous = service.load_document("settings").unwrap();
             service
                 .save_document("settings", &json!({"deviceReadLockWaitSeconds":1}))

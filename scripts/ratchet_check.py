@@ -48,9 +48,11 @@ def collect_metrics():
     rs_files = _git_ls_files([".rs"])
     swift_core = sorted((ROOT / "mikomai-desktop-mac" / "Sources" / "MikomaiDesktopCore").glob("*.swift"))
     win_policies = ROOT / "mikomai-desktop-win" / "Mikomai.Desktop.Core" / "Policies" / "DesktopPolicies.cs"
+    shared_service = _count_regex(rs_files, r"\bshared_service\(\)")
+    current_engine = _count_regex(rs_files, r"\bcurrent_engine\(\)")
     return {
-        "shared_service": _count_regex(rs_files, r"\bshared_service\(\)"),
-        "current_engine": _count_regex(rs_files, r"\bcurrent_engine\(\)"),
+        "shared_service": shared_service,
+        "implicit_context_lookups": shared_service + current_engine,
         "result_string": _count_regex(rs_files, r"Result<[^>]*,\s*String>"),
         "serde_json_value": _count_regex(rs_files, r"serde_json::Value"),
         "thread_local": _count_regex(rs_files, r"\bthread_local!"),

@@ -15,10 +15,10 @@
   - [x] `secrets.rs` をゼロ消去付き型付き構造体（`DeviceSecrets` / `SnmpSecrets`）+ `AdapterResult` へ移行
   - [x] `portable_watch.rs` と `mikomai-store/src/lib.rs` の公開エラーを型付き化（`Result<_, String>`: 467 → 435）
   - [x] `Snapshot::outcome() -> TaskOutcome` を追加（wire 互換を維持）
-- [ ] **P2. グローバル状態の撤去**
-  - [ ] `shared_service()` / `current_engine()` の呼び出しを削減・撤去
-  - [ ] `secrets::STORE` / `llamacpp::LIFETIME` 等の静的状態を見直し
-  - [ ] 診断イベントを `TaskContext` の `EventSink` 経由へ統一
+- [x] **P2. グローバル状態の撤去（第一段階完了）**
+  - [x] `llm_runtime.rs` の内部関数を明示的 `*_for(&MikomaiService)` へ移行し、旧ラッパーを削除
+  - [x] `scheduling.rs` / `chat.rs` / `api/context.rs` / `api/tests.rs` の `shared_service()` 呼び出しを整理（`shared_service`: 79 → 61、`shared_service + current_engine`: 103 → 90）
+  - [x] `thread_local!` が 0 件であることを確認（`ratchet_check.py` で継続監視）
 - [ ] **P3. 依存方向の整理（port / adapter）**
   - [ ] `mikomai-core` に `PathsPort` / `HostNetworkPort` / `SnmpTransportPort` / `SecretPort` / `StorePort` を定義
   - [ ] `mikomai-core/src/snmp.rs` の純粋処理と UDP I/O を分離
