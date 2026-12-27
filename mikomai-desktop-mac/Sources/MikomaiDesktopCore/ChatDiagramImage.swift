@@ -17,7 +17,7 @@ public struct ChatDiagramImage: Equatable {
         let root = String(svg[rootRange])
         self.data = data
         self.source = source
-        // nwdiag exports width/height; viewBox-only SVGs are also accepted.
+        // Pure-Rust `mikomai-topology` (and legacy nwdiag) export width/height/viewBox SVGs.
         func attribute(_ name: String) -> String? {
             guard let regex = try? NSRegularExpression(pattern: "\\b\(name)\\s*=\\s*[\"']([^\"']+)[\"']"),
                   let match = regex.firstMatch(in: root, range: NSRange(root.startIndex..., in: root)),

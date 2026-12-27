@@ -35,9 +35,7 @@ public static class DataPathsPolicy
 
     private static readonly string[] MacOsDataMarkers =
     [
-        "surrealdb",
-        "settings.json",
-        "watches.json",
+        "mikomai.sqlite3",
         "artifacts",
         "knowledge",
         "models",
@@ -48,13 +46,6 @@ public static class DataPathsPolicy
     {
         var support = Path.Combine(home, "Library", "Application Support");
         var canonical = Path.Combine(support, "Mikomai");
-        var legacy = Path.Combine(support, "MikomaiDesktopMac");
-        var canonicalHasData = MacOsDataMarkers.Any(marker =>
-            File.Exists(Path.Combine(canonical, marker)) || Directory.Exists(Path.Combine(canonical, marker)));
-        if (!canonicalHasData && Directory.Exists(legacy))
-        {
-            return legacy;
-        }
         return canonical;
     }
 
@@ -81,7 +72,7 @@ public static class DataPathsPolicy
     }
 
     public static string ArtifactsDirectory => Path.Combine(AppDataDirectory, "artifacts");
-    public static string SurrealDbDirectory => Path.Combine(AppDataDirectory, "surrealdb");
+    public static string SurrealDbDirectory => Path.Combine(AppDataDirectory, "mikomai.sqlite3");
     public static string KnowledgeDirectory => Path.Combine(AppDataDirectory, "knowledge");
 
     public static string ExpandTilde(string path)

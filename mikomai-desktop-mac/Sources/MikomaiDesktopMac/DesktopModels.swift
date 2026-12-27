@@ -78,7 +78,7 @@ enum AppDataPaths {
     static let canonicalDirectoryName = "Mikomai"
     static let legacyDirectoryName = "MikomaiDesktopMac"
     private static let dataMarkers = [
-        "surrealdb",
+        "mikomai.sqlite3",
         "settings.json",
         "watches.json",
         "artifacts",
@@ -107,7 +107,7 @@ enum AppDataPaths {
 enum SettingsManager {
     static var settingsURL: URL {
         if let path = ProcessInfo.processInfo.environment["MIKOMAI_GRAPH_DB_PATH"] { return URL(fileURLWithPath: path) }
-        return AppDataPaths.appDataDirectory().appendingPathComponent("surrealdb")
+        return AppDataPaths.appDataDirectory().appendingPathComponent("mikomai.sqlite3")
     }
 
     static func load(service: any MikomaiServiceProtocol = desktopService) throws -> (settings: AppSettings, url: URL, source: String?) {

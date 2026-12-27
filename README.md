@@ -45,15 +45,18 @@ flowchart TD
 
   subgraph CoreLayer ["コア・アプリケーション層 (Rust)"]
     App["crates/mikomai-app<br/>(MikomaiService, タスク管理, 状態統合, Tokio Runtime)"]
-    Core["mikomai-core<br/>(ドメインモデル, 承認ゲート, エージェントループ, 共通スキーマ)"]
+    Core["mikomai-core<br/>(ドメインモデル, 承認ゲート, エージェントループ, RustCrypto SNMP)"]
+    Vendors["crates/mikomai-vendors<br/>(宣言的マルチベンダードライバ)"]
+    Topology["crates/mikomai-topology<br/>(純 Rust トポロジレイアウト・SVG 生成)"]
+    Store["crates/mikomai-store<br/>(SQLite WAL + FTS5 + ベクトル検索)"]
     LLMContract["crates/mikomai-llm<br/>(InferencePort 共通契約)"]
   end
 
   subgraph Adapters ["インフラ・アダプター層 (Rust / Python)"]
-    AdaptersCrate["crates/mikomai-adapters<br/>(SurrealDB/RocksDB, FastEmbed RAG, Keychain, シリアル)"]
+    AdaptersCrate["crates/mikomai-adapters<br/>(SQLite Graph/RAG, Keychain, シリアル)"]
     LlamaBackend["crates/mikomai-llm-llamacpp<br/>(llama.cpp: Metal / Vulkan / CPU)"]
     AppleBackend["crates/mikomai-llm-apple<br/>(Apple Foundation Models)"]
-    Worker["Python Netmiko Worker<br/>(SSH / Telnet / Serial, nwdiag, 設定変換)"]
+    Worker["Python Netmiko Worker<br/>(SSH / Telnet / Serial TTL SessionPool, 設定変換)"]
   end
 
   SwiftUI --> UniFFI
@@ -63,8 +66,12 @@ flowchart TD
   CLI --> AdaptersCrate
   CLI --> Core
   App --> Core
+  App --> Vendors
+  App --> Topology
   App --> AdaptersCrate
   AdaptersCrate --> Core
+  AdaptersCrate --> Vendors
+  AdaptersCrate --> Store
   AdaptersCrate --> LlamaBackend
   AdaptersCrate -.->|macOS| AppleBackend
   AdaptersCrate --> Worker
@@ -79,12 +86,13 @@ flowchart TD
 
 | 機能 | 内容 |
 | --- | --- |
-| **日本語対話 & RAG 検索** | 技術ドキュメント（`nw-docs/` 等）を FastEmbed (E5) でベクトル化し、SurrealDB を通じて高精度な文脈付き回答を提供。 |
-| **自律エージェント診断** | Ping、経路・ARP テーブル調査、機器設定取得、パケット解析などを自動で複数ステップ実行し、障害原因を究明。 |
-| **安全な変更承認ゲート** | 設定投入やファイル転送などの変更操作は、SHA-256 ハッシュ付きの変更計画（`OperationPlan`）を作成。ユーザー承認なしには 1 バイトも送信しません。 |
+| **日本語対話 & ハイブリッド RAG 検索** | SQLite WAL + FTS5 (BM25) + RRF ハイブリッド検索（ベクトル検索は任意拡張）。フロントマターや内部抽出指示を除外し、ベンダー単位で高精度な根拠付き回答を提供。 |
+| **自律エージェント診断** | Ping、経路・ARP テーブル調査、機器設定取得、SNMPv2c/v3 (RustCrypto) 監視、パケット解析などを自動で複数ステップ実行し、障害原因を究明。 |
+| **安全な変更承認ゲート** | 設定投入やファイル転送などの変更操作は、SHA-256 ハッシュ・有効期限付きの変更計画（`OperationPlan`）を作成。ユーザー承認なしには 1 バイトも送信しません。 |
 | **ローカル推論 (GGUF / Apple FM)** | llama.cpp（GGUF、Metal / Vulkan / CPU）および Apple Foundation Models に対応。画像対応モデル（Gemma 4 mmproj）によるトポロジ図解析もサポート。 |
-| **構成図の自動生成** | 自然言語や会話履歴から nwdiag DSL を自動生成し、SVG 形式のネットワーク構成図をチャット内に表示・保存。 |
-| **機密情報の保護** | ログインパスワードや Enable パスワードは OS Keychain / Credential Manager に暗号化保存。LLM プロンプトやログへの流出を自動遮断。 |
+| **ネイティブ構成図生成** | 純 Rust の `mikomai-topology` が `nwdiag` DSL / ネットワーク情報から直接レイアウトし、日本語対応 SVG 構成図を高速生成（Python / `nwdiag` 非依存）。 |
+| **マルチベンダー拡張基盤** | `mikomai-vendors` の宣言的ドライバにより、Cisco IOS / Juniper Junos / Yamaha RTX / Furukawa FITELnet / NEC UNIVERGE IX / Arista EOS を一元管理。 |
+| **機密情報の保護** | ログインパスワードや Enable パスワード、SNMP 認証情報は OS Keychain / Credential Manager に暗号化保存。LLM プロンプトやログへの流出を自動遮断。 |
 
 ### コア・アーキテクチャの強み
 
@@ -110,13 +118,16 @@ flowchart TD
 
 | ディレクトリ | 役割 | README |
 | --- | --- | --- |
-| [`mikomai-core/`](mikomai-core/) | OS・UI・I/O に依存しない純粋なドメイン層 | [詳細](mikomai-core/README.md) |
+| [`mikomai-core/`](mikomai-core/) | OS・UI・I/O に依存しない純粋なドメイン層（RustCrypto SNMP 含む） | [詳細](mikomai-core/README.md) |
+| [`crates/mikomai-store/`](crates/mikomai-store/) | SQLite WAL + FTS5 + ベクトル検索・マイグレーション基盤 | - |
+| [`crates/mikomai-vendors/`](crates/mikomai-vendors/) | 宣言的マルチベンダードライバ・CLI コマンド・SNMP ヒント抽出 | - |
+| [`crates/mikomai-topology/`](crates/mikomai-topology/) | 純 Rust ネットワーク構成図パーサ・レイアウト・SVG レンダラー | - |
 | [`crates/`](crates/) | アプリケーション、アダプター、UniFFI、CLI、LLM 実装 | [詳細](crates/README.md) |
 | [`mikomai-desktop-mac/`](mikomai-desktop-mac/) | macOS 向け SwiftUI デスクトップアプリケーション | [詳細](mikomai-desktop-mac/README.md) |
 | [`mikomai-desktop-win/`](mikomai-desktop-win/) | Windows 向け WinUI 3 デスクトップアプリケーション | [詳細](mikomai-desktop-win/README.md) |
-| [`workers/device-worker/`](workers/device-worker/) | SSH / Telnet / Serial・設定変換・nwdiag 描画の Python ワーカー | - |
+| [`workers/device-worker/`](workers/device-worker/) | TTL セッションプール付き SSH / Telnet / Serial・設定変換の Python ワーカー | - |
 | [`contracts/`](contracts/) | Rust / Swift / C# 間の UniFFI 契約テストと生成 C# バインディング | - |
-| [`mikomai-core/assets/`](mikomai-core/assets/) | 設定変換・nwdiag 描画等の Python アセット・テンプレート・フォント | [詳細](mikomai-core/assets/README.md) |
+| [`mikomai-core/assets/`](mikomai-core/assets/) | 設定変換テンプレート等の Python アセット | [詳細](mikomai-core/assets/README.md) |
 | [`nw-docs/`](nw-docs/) | ネットワーク機器の技術資料（Markdown / テキスト） | - |
 
 ---
@@ -131,12 +142,13 @@ flowchart TD
 #### 主要ミドルウェア・依存バージョン
 | コンポーネント | バージョン | 備考 |
 | --- | --- | --- |
-| **SurrealDB** (`surrealdb`) | `3.3.5` | `kv-rocksdb` 互換維持のため 3.x 系に固定（4.x で削除） |
+| **SQLite** (`rusqlite`) | `0.44` (`bundled`) | WAL モード + FTS5 + ベクトル検索（ブローカー不要・マルチプロセス対応） |
 | **UniFFI** (`uniffi` / `uniffi-bindgen-cs`) | `0.32.2` / `v0.12.1+v0.32.2` | C# バインディング対応の最新安定版 |
-| **FastEmbed** (`fastembed`) | `8.0.0` | ベクトル RAG（Multilingual E5-Large） |
+| **RustCrypto** (`aes`, `hmac`, `md-5`, `sha1`, `sha2`) | `0.8` / `0.12` / `0.10` | SNMPv3 USM 監査済み暗号プリミティブ |
 | **llama.cpp** (`llama-cpp-2` / `llama-cpp-sys-2`) | `0.1.161` | ローカル GGUF 推論（`mtmd` 有効） |
+| **ONNX Runtime** (任意: `--features onnx-embedding`) | `ort 2.0.0-rc.15` | 既定ビルドからは分離済み |
 | **Keyring** (`keyring`) | `4.2.0` | macOS Keychain（`apple-native-keyring-store`）/ Windows Credential Manager |
-| **Netmiko / PyInstaller / fonttools** | `4.8.0` / `6.22.3` / `4.69.1` | `workers/device-worker/requirements-build.txt` |
+| **Netmiko / PyInstaller / Jinja2** | `4.8.0` / `6.22.3` / `3.1.6` | `workers/device-worker/requirements-build.txt`（`nwdiag`/`fonttools` 撤去済み） |
 | **swift-testing** | `6.2.x` | macOS 26.5 CLT 互換維持のため固定 |
 
 ### 2. macOS デスクトップアプリの起動
