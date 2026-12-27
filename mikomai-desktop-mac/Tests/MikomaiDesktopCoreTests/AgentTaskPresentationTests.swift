@@ -110,6 +110,34 @@ struct AgentTaskPresentationTests {
         #expect(AgentTaskHistoryPresentation.taskUpdateTimeLabel("not-a-date", calendar: calendar, locale: Locale(identifier: "ja_JP")) == "時刻不明")
         #expect(AgentTaskHistoryPresentation.dateLabel(try #require(groups[0].date), now: time, calendar: calendar, locale: Locale(identifier: "ja_JP")) == "10月2日")
     }
+
+    @Test func replacesPortableArtifactsAndEmbeddedDataURIsWithReadableLabels() {
+        let svgPayload = "data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiPz4KPHN2Zz48L3N2Zz4="
+        let record = history([
+            .observation(output: "__PORTABLE_ARTIFACT__![Network Diagram](\(svgPayload))", data: .null),
+            .result(tool: "self_network_nwdiag", success: true, error: nil, output: "![NW図](\(svgPayload))", data: .null),
+            .finished(answer: "図を生成しました。\n\n![Network Diagram](\(svgPayload))", error: nil),
+            .observation(output: nil, data: .object(fields: ["content": .text(value: "__PORTABLE_ARTIFACT__![社内LAN](data:image/png;base64,iVBORw0KGgo=)")])),
+            .observation(output: "![](data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=)", data: .null),
+            .observation(output: "添付: data:application/pdf;base64,JVBERi0=", data: .null),
+            .observation(output: "raw: data:image/jpeg;base64,AA==", data: .null),
+            .observation(output: "説明文に data:image/png と data:application/pdf を含みます。", data: .null),
+            .observation(output: "生データ: data:application/octet-stream;base64,AAAA", data: .null)
+        ])
+
+        let items = AgentTaskHistoryPresentation.items(from: record)
+        #expect(items[0].detail == "[NW図（SVG画像データを省略）]")
+        #expect(items[1].detail == "[NW図（SVG画像データを省略）]")
+        #expect(items[2].detail == "図を生成しました。\n\n[NW図（SVG画像データを省略）]")
+        #expect(items[3].detail.contains("[社内LAN（PNG画像データを省略）]"))
+        #expect(!items[3].detail.contains("iVBORw0KGgo="))
+        #expect(!items[3].detail.contains("__PORTABLE_ARTIFACT__"))
+        #expect(items[4].detail == "[SVG画像データを省略]")
+        #expect(items[5].detail == "添付: [PDFデータを省略]")
+        #expect(items[6].detail == "raw: [JPEG画像データを省略]")
+        #expect(items[7].detail == "説明文に data:image/png と data:application/pdf を含みます。")
+        #expect(items[8].detail == "生データ: [埋め込みデータを省略]")
+    }
 }
 
 @Suite struct AgentProgressTests {

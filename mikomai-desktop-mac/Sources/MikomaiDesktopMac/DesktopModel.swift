@@ -211,7 +211,6 @@ final class DesktopModel: ObservableObject {
         sessionStore.renameSession(id, title: title)
     }
 
-    func persistSessions() { sessionStore.persist() }
     func flushSessionsSynchronously() { sessionStore.flushSynchronously() }
 
     // MARK: - Connections

@@ -1,7 +1,6 @@
 //! Portable structured planner decisions used by native and web runtimes.
 use crate::domain::ActionType;
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PlannerDecision {
@@ -233,18 +232,6 @@ impl PlannerDecision {
                 Err(format!("action {:?} requires a target device", self.action))
             }
             _ => Ok(()),
-        }
-    }
-
-    pub fn to_core_decision(&self) -> crate::domain::Decision {
-        crate::domain::Decision {
-            id: Uuid::new_v4(),
-            action: self.action,
-            objective: self.objective.clone(),
-            tool: self.tool.clone(),
-            target: self.target.clone(),
-            arguments: self.parameters.clone(),
-            final_answer: self.final_answer.clone(),
         }
     }
 }

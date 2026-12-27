@@ -5,7 +5,7 @@ use crate::domain::{
     TaskSnapshot, TaskStatus,
 };
 use crate::port::{
-    HistoryRepository, OperationRepository, PlanDecision, PlannerPort, ReportEvent, ReporterPort,
+    HistoryRepository, PlanDecision, PlannerPort, ReportEvent, ReporterPort,
     ToolExecutorPort, ToolResult,
 };
 use crate::TaskRepository;
@@ -250,27 +250,6 @@ impl<'a, E: ToolExecutorPort> ChangeService<'a, E> {
         OperationGate::approve(plan, plan_hash)
     }
 
-    pub fn create_and_store_plan<O: OperationRepository>(
-        repository: &O,
-        tool: impl Into<String>,
-        target: Option<String>,
-        args: serde_json::Value,
-        rationale: impl Into<String>,
-    ) -> Result<OperationPlan, String> {
-        repository.prepare().map_err(|error| error.to_string())?;
-        let plan = Self::create_plan(tool, target, args, rationale)?;
-        repository.save(&plan).map_err(|error| error.to_string())?;
-        Ok(plan)
-    }
-
-    pub fn approve_and_store_plan<O: OperationRepository>(
-        repository: &O,
-        plan: &mut OperationPlan,
-        plan_hash: &str,
-    ) -> Result<(), String> {
-        Self::approve_plan(plan, plan_hash)?;
-        repository.save(plan).map_err(|error| error.to_string())
-    }
     pub async fn execute(
         &self,
         task_id: Uuid,
@@ -302,32 +281,6 @@ impl<'a, E: ToolExecutorPort> ChangeService<'a, E> {
             .prepare(task_id)
             .map_err(|error| error.to_string())?;
         let result = self.execute(task_id, plan, approved_hash).await?;
-        let evidence = Evidence::from_tool(
-            result.output.clone(),
-            plan.target.clone(),
-            Some(plan.tool_id.clone()),
-        );
-        history
-            .append(task_id, &evidence)
-            .map_err(|error| error.to_string())?;
-        Ok(result)
-    }
-
-    pub async fn execute_and_record_with_store<O: OperationRepository, H: HistoryRepository>(
-        &self,
-        task_id: Uuid,
-        plan: &mut OperationPlan,
-        approved_hash: &str,
-        operations: &O,
-        history: &H,
-    ) -> Result<ToolResult, String> {
-        operations.prepare().map_err(|error| error.to_string())?;
-        history
-            .prepare(task_id)
-            .map_err(|error| error.to_string())?;
-        let result = self.execute(task_id, plan, approved_hash).await;
-        operations.save(plan).map_err(|error| error.to_string())?;
-        let result = result?;
         let evidence = Evidence::from_tool(
             result.output.clone(),
             plan.target.clone(),

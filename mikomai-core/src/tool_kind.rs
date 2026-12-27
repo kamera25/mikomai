@@ -133,62 +133,10 @@ impl ToolKind {
         }
     }
 
-    pub fn is_choice_tool(&self) -> bool {
-        matches!(
-            self,
-            Self::AskUserChoice | Self::AskInterfaceChoice | Self::AskIpaddressChoice
-        )
-    }
-
-    pub fn is_builder_tool(&self) -> bool {
-        matches!(
-            self,
-            Self::AskUserChoice
-                | Self::AskInterfaceChoice
-                | Self::AskIpaddressChoice
-                | Self::ValidateCiscoConfig
-                | Self::ConvertCiscoConfig
-                | Self::GetOperationPlan
-                | Self::SelfNetworkNwdiag
-        )
-    }
-
-    pub fn is_rag_tool(&self) -> bool {
-        matches!(
-            self,
-            Self::QueryNwDb | Self::NetworkQueryNwDb | Self::QueryRag
-        )
-    }
-
     pub fn is_device_target_tool(&self) -> bool {
         matches!(
             self,
             Self::GetState | Self::FetchConfig | Self::FetchRouting | Self::FetchArp
-        )
-    }
-
-    pub fn is_host_target_tool(&self) -> bool {
-        matches!(
-            self,
-            Self::SelfNetworkPing
-                | Self::SelfNetworkTraceroute
-                | Self::SelfNetworkTestConnection
-                | Self::SelfNetworkTestNetConnection
-                | Self::NetworkFtpDownload
-                | Self::NetworkFtpUpload
-                | Self::NetworkTftpDownload
-                | Self::NetworkTftpUpload
-        )
-    }
-
-    pub fn is_heavy_network_tool(&self) -> bool {
-        matches!(
-            self,
-            Self::GetState
-                | Self::FetchConfig
-                | Self::FetchRouting
-                | Self::FetchArp
-                | Self::NetworkShow
         )
     }
 

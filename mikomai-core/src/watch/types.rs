@@ -74,19 +74,6 @@ impl TaskTool {
         }
     }
 
-    pub fn is_host_tool(self) -> bool {
-        matches!(
-            self,
-            Self::SelfNetworkPing
-                | Self::SelfNetworkTraceroute
-                | Self::SelfNetworkRoute
-                | Self::SelfNetworkNdp
-                | Self::NetworkGetIpInfo
-                | Self::NetworkListSerialPorts
-                | Self::SelfNetworkTestConnection
-        )
-    }
-
     pub fn requires_device(self) -> bool {
         matches!(
             self,

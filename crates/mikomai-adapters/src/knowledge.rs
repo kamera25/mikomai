@@ -94,11 +94,6 @@ impl<'a> KnowledgePlanner<'a> {
     pub fn new(store: &'a KnowledgeStore) -> Self {
         Self { store, limit: 3 }
     }
-
-    pub fn with_limit(mut self, limit: usize) -> Self {
-        self.limit = limit.max(1);
-        self
-    }
 }
 impl<'a> PlannerPort for KnowledgePlanner<'a> {
     fn plan<'b>(&'b self, task: &'b TaskSnapshot) -> PortFuture<'b, PlanDecision> {

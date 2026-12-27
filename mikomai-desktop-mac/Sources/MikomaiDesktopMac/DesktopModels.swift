@@ -149,14 +149,6 @@ struct NativeDeviceSnapshot: Codable, Equatable {
 
 }
 
-struct NetworkOperationOutput: Sendable {
-    let success: Bool
-    let stdout: String
-    let stderr: String
-    var command: String? = nil
-    var exitCode: Int32? = nil
-}
-
 
 extension NativeOperationPlan {
     init?(request: ApprovalRequest) {

@@ -63,19 +63,6 @@ public enum WatchStatusKind
     Completed
 }
 
-public enum TaskStatusKind
-{
-    Queued,
-    Running,
-    WaitingDevice,
-    AwaitingUser,
-    AwaitingApproval,
-    Completed,
-    Failed,
-    Cancelled,
-    Unknown
-}
-
 public sealed record SessionProgressItem(
     string Id,
     string Phase,

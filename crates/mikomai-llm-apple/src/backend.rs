@@ -145,22 +145,6 @@ impl AppleFoundationModel {
             .map_err(Clone::clone)?
             .respond(prompt, Some(schema))
     }
-
-    /// Keep existing callers compiling; Foundation Models enforces the actual
-    /// cumulative context limit. No guessed tokenizer or silent truncation.
-    pub fn complete_with_context(
-        &self,
-        required: &str,
-        context: &[&str],
-    ) -> Result<String, String> {
-        let prompt = context
-            .iter()
-            .copied()
-            .chain(std::iter::once(required))
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        self.respond(&prompt)
-    }
 }
 impl Default for AppleFoundationModel {
     fn default() -> Self {

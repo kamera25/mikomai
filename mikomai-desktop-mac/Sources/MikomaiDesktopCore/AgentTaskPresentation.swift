@@ -175,8 +175,72 @@ public enum AgentTaskHistoryPresentation {
                 type = name; title = name; icon = .unknown; detail = text ?? StructuredValueDisplay.text(data)
             }
             return AgentTaskHistoryItem(id: index, eventType: type, timestamp: timestamp,
-                icon: icon, title: title, detail: detail, rawStatus: rawStatus)
+                icon: icon, title: title, detail: readableDetail(detail), rawStatus: rawStatus)
         }
+    }
+
+    private static let markdownDataURIArtifactRegex = try! NSRegularExpression(
+        pattern: #"(?:__PORTABLE_ARTIFACT__\s*)?!\[([^\]\r\n]*)\]\(data:([a-zA-Z0-9.+/-]+)(?:;[a-zA-Z0-9.=+-]+)*;base64,[A-Za-z0-9+/=_-]+\)"#,
+        options: [.caseInsensitive]
+    )
+    private static let rawDataURIArtifactRegex = try! NSRegularExpression(
+        pattern: #"(?:__PORTABLE_ARTIFACT__\s*)?data:([a-zA-Z0-9.+/-]+)(?:;[a-zA-Z0-9.=+-]+)*;base64,[A-Za-z0-9+/=_-]+"#,
+        options: [.caseInsensitive]
+    )
+
+    public static func readableDetail(_ text: String) -> String {
+        guard text.range(of: "base64,", options: .caseInsensitive) != nil else { return text }
+        var result = replaceMatches(in: text, using: markdownDataURIArtifactRegex) { match, source in
+            let title = capture(match, at: 1, in: source)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let mime = capture(match, at: 2, in: source)
+            let format = dataFormatLabel(for: mime)
+            if title.isEmpty {
+                return "[\(format)データを省略]"
+            }
+            let displayTitle = title.caseInsensitiveCompare("Network Diagram") == .orderedSame ? "NW図" : title
+            return "[\(displayTitle)（\(format)データを省略）]"
+        }
+        if result.range(of: "base64,", options: .caseInsensitive) != nil {
+            result = replaceMatches(in: result, using: rawDataURIArtifactRegex) { match, source in
+                let mime = capture(match, at: 1, in: source)
+                return "[\(dataFormatLabel(for: mime))データを省略]"
+            }
+        }
+        return result
+    }
+
+    private static func dataFormatLabel(for mime: String) -> String {
+        switch mime.lowercased() {
+        case "image/svg+xml": "SVG画像"
+        case "image/png": "PNG画像"
+        case "image/jpeg", "image/jpg": "JPEG画像"
+        case "image/webp": "WebP画像"
+        case "image/gif": "GIF画像"
+        case let value where value.hasPrefix("image/"): "画像"
+        case "application/pdf": "PDF"
+        default: "埋め込み"
+        }
+    }
+
+    private static func capture(_ match: NSTextCheckingResult, at index: Int, in source: String) -> String {
+        guard let range = Range(match.range(at: index), in: source) else { return "" }
+        return String(source[range])
+    }
+
+    private static func replaceMatches(
+        in source: String,
+        using regex: NSRegularExpression,
+        replacement: (NSTextCheckingResult, String) -> String
+    ) -> String {
+        let matches = regex.matches(in: source, range: NSRange(source.startIndex..., in: source))
+        guard !matches.isEmpty else { return source }
+        var output = source
+        for match in matches.reversed() {
+            guard let range = Range(match.range, in: output) else { continue }
+            output.replaceSubrange(range, with: replacement(match, output))
+        }
+        return output
     }
 
     public static func startsNewDay(

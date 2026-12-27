@@ -55,22 +55,6 @@ pub fn is_image_extension(extension: &str) -> bool {
     )
 }
 
-pub fn image_mime_type(extension: &str) -> Option<&'static str> {
-    match extension
-        .trim_start_matches('.')
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "png" => Some("image/png"),
-        "jpg" | "jpeg" => Some("image/jpeg"),
-        "gif" => Some("image/gif"),
-        "webp" => Some("image/webp"),
-        "bmp" => Some("image/bmp"),
-        "svg" => Some("image/svg+xml"),
-        _ => None,
-    }
-}
-
 pub fn classify_path(
     file_name: &str,
     byte_count: u64,
