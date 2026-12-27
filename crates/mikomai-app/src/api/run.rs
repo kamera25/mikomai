@@ -240,12 +240,15 @@ impl Engine {
                 }
             }
             Command::StartWatch => {
+                let engine = self.clone();
                 let context = TaskContext::current()
                     .ok_or_else(|| AppError::internal("task context missing"))?;
-                tokio::task::spawn_blocking(move || context.scope_sync(crate::watch::start))
-                    .await
-                    .map_err(|_| AppError::internal("watch start worker failed"))?
-                    .map_err(AppError::from_legacy_message)?;
+                tokio::task::spawn_blocking(move || {
+                    context.scope_sync(|| crate::watch::start(&engine))
+                })
+                .await
+                .map_err(|_| AppError::internal("watch start worker failed"))?
+                .map_err(AppError::from_legacy_message)?;
                 Ok((TaskEventKind::Completed, String::new()))
             }
             Command::StopWatch => {
@@ -287,17 +290,17 @@ impl Engine {
                 Ok((TaskEventKind::Completed, String::new()))
             }
             Command::UpdateCredentials { update } => {
-                tokio::task::spawn_blocking(move || update.apply())
+                let service = self.service.clone();
+                tokio::task::spawn_blocking(move || update.apply(&service))
                     .await
-                    .map_err(|_| AppError::internal("credential update worker failed"))?
-                    .map_err(AppError::from_legacy_message)?;
+                    .map_err(|_| AppError::internal("credential update worker failed"))??;
                 Ok((TaskEventKind::Completed, String::new()))
             }
             Command::UpdateSnmpCredentials { update } => {
-                tokio::task::spawn_blocking(move || update.apply())
+                let service = self.service.clone();
+                tokio::task::spawn_blocking(move || update.apply(&service))
                     .await
-                    .map_err(|_| AppError::internal("SNMP credential update worker failed"))?
-                    .map_err(AppError::from_legacy_message)?;
+                    .map_err(|_| AppError::internal("SNMP credential update worker failed"))??;
                 Ok((TaskEventKind::Completed, String::new()))
             }
             Command::CreateOperationPlan {
@@ -339,10 +342,13 @@ impl Engine {
                 Ok((TaskEventKind::Completed, String::new()))
             }
             Command::ApproveOperation { plan_id, plan_hash } => {
+                let service = self.service.clone();
                 let context = TaskContext::current()
                     .ok_or_else(|| AppError::internal("task context missing"))?;
                 tokio::task::spawn_blocking(move || {
-                    context.scope_sync(|| crate::operations::approve_plan(&plan_id, &plan_hash))
+                    context.scope_sync(|| {
+                        crate::operations::approve_plan_for(&service, &plan_id, &plan_hash)
+                    })
                 })
                 .await
                 .map_err(|_| AppError::internal("operation approval worker failed"))?
@@ -350,10 +356,13 @@ impl Engine {
                 Ok((TaskEventKind::Completed, String::new()))
             }
             Command::RejectOperation { plan_id, plan_hash } => {
+                let service = self.service.clone();
                 let context = TaskContext::current()
                     .ok_or_else(|| AppError::internal("task context missing"))?;
                 tokio::task::spawn_blocking(move || {
-                    context.scope_sync(|| crate::operations::reject_plan(&plan_id, &plan_hash))
+                    context.scope_sync(|| {
+                        crate::operations::reject_plan_for(&service, &plan_id, &plan_hash)
+                    })
                 })
                 .await
                 .map_err(|_| AppError::internal("operation rejection worker failed"))?

@@ -23,6 +23,7 @@ pub struct MikomaiService {
     watch_control_lane: OnceLock<std::sync::Arc<tokio::sync::Semaphore>>,
     model_configuration_lane: OnceLock<std::sync::Arc<tokio::sync::Semaphore>>,
     host_network: OnceLock<std::sync::Arc<dyn mikomai_core::host_network::HostNetworkPort>>,
+    secrets: OnceLock<std::sync::Arc<dyn mikomai_core::port::SecretPort>>,
     pub(crate) operation_plans: SharedMap<String, OperationPlan>,
     pub(crate) generic_execution_claims:
         OnceLock<Result<std::sync::Arc<Mutex<HashSet<String>>>, String>>,
@@ -54,6 +55,7 @@ impl Default for MikomaiService {
             watch_control_lane: OnceLock::new(),
             model_configuration_lane: OnceLock::new(),
             host_network: OnceLock::new(),
+            secrets: OnceLock::new(),
             operation_plans: OnceLock::new(),
             generic_execution_claims: OnceLock::new(),
             pending_agent_tasks: OnceLock::new(),
@@ -147,6 +149,11 @@ impl MikomaiService {
     ) -> std::sync::Arc<dyn mikomai_core::host_network::HostNetworkPort> {
         self.host_network
             .get_or_init(|| std::sync::Arc::new(mikomai_adapters::host_network::SystemHostNetwork))
+            .clone()
+    }
+    pub(crate) fn secrets(&self) -> std::sync::Arc<dyn mikomai_core::port::SecretPort> {
+        self.secrets
+            .get_or_init(|| std::sync::Arc::new(mikomai_adapters::ports::OsSecretPort))
             .clone()
     }
     pub fn new() -> Self {

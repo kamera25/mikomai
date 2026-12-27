@@ -20,13 +20,15 @@ impl CredentialUpdate {
         })?;
         Ok(())
     }
-    pub(crate) fn apply(self) -> Result<(), String> {
-        mikomai_adapters::secrets::update(
-            &self.connection_id,
-            self.password.as_deref(),
-            self.enable_password.as_deref(),
-        )
-        .map_err(Into::into)
+    pub(crate) fn apply(self, service: &crate::MikomaiService) -> crate::error::AppResult<()> {
+        service
+            .secrets()
+            .update_device(
+                &self.connection_id,
+                self.password.as_deref(),
+                self.enable_password.as_deref(),
+            )
+            .map_err(Into::into)
     }
 }
 impl Drop for CredentialUpdate {
@@ -62,14 +64,16 @@ impl SnmpCredentialUpdate {
         })?;
         Ok(())
     }
-    pub(crate) fn apply(self) -> Result<(), String> {
-        mikomai_adapters::secrets::update_snmp(
-            &self.connection_id,
-            self.community.as_deref(),
-            self.auth_passphrase.as_deref(),
-            self.priv_passphrase.as_deref(),
-        )
-        .map_err(Into::into)
+    pub(crate) fn apply(self, service: &crate::MikomaiService) -> crate::error::AppResult<()> {
+        service
+            .secrets()
+            .update_snmp(
+                &self.connection_id,
+                self.community.as_deref(),
+                self.auth_passphrase.as_deref(),
+                self.priv_passphrase.as_deref(),
+            )
+            .map_err(Into::into)
     }
 }
 impl Drop for SnmpCredentialUpdate {

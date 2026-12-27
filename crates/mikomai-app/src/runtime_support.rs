@@ -61,22 +61,43 @@ pub(super) fn portable_app_data_dir() -> Result<PathBuf, String> {
     }
 }
 
+pub(super) fn portable_runtime_for(
+    service: &crate::MikomaiService,
+) -> crate::error::AppResult<tokio::runtime::Handle> {
+    service
+        .runtime()
+        .map(|rt| rt.handle().clone())
+        .map_err(crate::error::AppError::internal)
+}
+
 pub(super) fn portable_runtime() -> Result<tokio::runtime::Handle, String> {
-    Ok(shared_service().runtime()?.handle().clone())
+    portable_runtime_for(&shared_service()).map_err(String::from)
+}
+
+pub(super) fn portable_graph_for(
+    service: &crate::MikomaiService,
+) -> crate::error::AppResult<mikomai_adapters::portable_graph::PortableGraph> {
+    service.graph().map_err(crate::error::AppError::storage)
 }
 
 pub(super) fn portable_graph() -> Result<mikomai_adapters::portable_graph::PortableGraph, String> {
-    shared_service().graph()
+    portable_graph_for(&shared_service()).map_err(String::from)
 }
 
-pub(super) fn portable_embedder(
+pub(super) fn portable_embedder_for(
+    service: &crate::MikomaiService,
 ) -> std::sync::Arc<mikomai_adapters::embedding_gemma2::EmbeddingGemma2> {
-    shared_service()
+    service
         .embedding_gemma2
         .get_or_init(|| {
             std::sync::Arc::new(mikomai_adapters::embedding_gemma2::EmbeddingGemma2::new())
         })
         .clone()
+}
+
+pub(super) fn portable_embedder(
+) -> std::sync::Arc<mikomai_adapters::embedding_gemma2::EmbeddingGemma2> {
+    portable_embedder_for(&shared_service())
 }
 
 pub(super) fn resolve_portable_graph_path() -> Result<PathBuf, String> {
@@ -96,11 +117,17 @@ pub(super) fn resolve_portable_graph_path() -> Result<PathBuf, String> {
     }
 }
 
-pub(super) fn rag_ingested_paths() -> std::sync::Arc<Mutex<std::collections::HashSet<PathBuf>>> {
-    shared_service()
+pub(super) fn rag_ingested_paths_for(
+    service: &crate::MikomaiService,
+) -> std::sync::Arc<Mutex<std::collections::HashSet<PathBuf>>> {
+    service
         .rag_ingested_paths
         .get_or_init(|| std::sync::Arc::new(Mutex::new(std::collections::HashSet::new())))
         .clone()
+}
+
+pub(super) fn rag_ingested_paths() -> std::sync::Arc<Mutex<std::collections::HashSet<PathBuf>>> {
+    rag_ingested_paths_for(&shared_service())
 }
 
 pub(super) fn expand_tilde(path: &Path) -> PathBuf {

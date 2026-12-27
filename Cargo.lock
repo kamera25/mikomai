@@ -2071,6 +2071,7 @@ dependencies = [
  "mikomai-core",
  "mikomai-llm-apple",
  "mikomai-llm-llamacpp",
+ "mikomai-rag-ingest",
  "mikomai-store",
  "mikomai-vendors",
  "ort",
@@ -2095,7 +2096,6 @@ dependencies = [
  "mikomai-core",
  "mikomai-llm",
  "mikomai-llm-llamacpp",
- "mikomai-rag-ingest",
  "mikomai-topology",
  "mikomai-vendors",
  "regex",
@@ -2179,13 +2179,12 @@ name = "mikomai-rag-ingest"
 version = "0.1.0"
 dependencies = [
  "flate2",
- "mikomai-adapters",
+ "mikomai-store",
  "regex",
  "serde",
  "serde_json",
  "serde_yaml",
  "sha2 0.10.9",
- "tokio",
  "uuid",
 ]
 

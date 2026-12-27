@@ -15,6 +15,12 @@ pub struct HostSuggestionEntry {
     pub ip: String,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct HistoryTurnInput {
+    pub is_user: bool,
+    pub non_empty: bool,
+}
+
 /// Filter and order `@`-mention host suggestions across localhost, saved devices, and recent IPs.
 pub fn suggest_hosts(
     query: &str,
@@ -104,6 +110,87 @@ pub fn select_history_indices(entries: &[(bool, bool)], turn_limit: usize) -> Ve
         .collect()
 }
 
+/// Select message indices belonging to the last `turn_limit` user turns (typed wrapper for FFI).
+pub fn select_history_turn_indices(entries: &[HistoryTurnInput], turn_limit: usize) -> Vec<u32> {
+    let pairs: Vec<(bool, bool)> = entries
+        .iter()
+        .map(|entry| (entry.is_user, entry.non_empty))
+        .collect();
+    select_history_indices(&pairs, turn_limit)
+        .into_iter()
+        .filter_map(|i| u32::try_from(i).ok())
+        .collect()
+}
+
+/// Extract `@mention` hostnames and IPv4 addresses from prompt text, preserving first-seen order.
+pub fn extract_recent_host_candidates(text: &str) -> Vec<String> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let bytes = text.as_bytes();
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'@' {
+            let start = i + 1;
+            let mut end = start;
+            while end < bytes.len()
+                && (bytes[end].is_ascii_alphanumeric() || matches!(bytes[end], b'.' | b'-'))
+            {
+                end += 1;
+            }
+            if end > start {
+                let candidate = &text[start..end];
+                if seen.insert(candidate.to_owned()) {
+                    out.push(candidate.to_owned());
+                }
+                i = end;
+                continue;
+            }
+        }
+        if bytes[i].is_ascii_digit()
+            && (i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_'))
+        {
+            let start = i;
+            let mut end = i;
+            let mut octets = 0usize;
+            let mut valid = true;
+            while octets < 4 {
+                let oct_start = end;
+                while end < bytes.len() && bytes[end].is_ascii_digit() && end - oct_start < 3 {
+                    end += 1;
+                }
+                if end == oct_start {
+                    valid = false;
+                    break;
+                }
+                octets += 1;
+                if octets < 4 {
+                    if end < bytes.len() && bytes[end] == b'.' {
+                        end += 1;
+                    } else {
+                        valid = false;
+                        break;
+                    }
+                }
+            }
+            let at_boundary =
+                end == bytes.len() || !(bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_');
+            if valid && octets == 4 && at_boundary {
+                let candidate = &text[start..end];
+                if seen.insert(candidate.to_owned()) {
+                    out.push(candidate.to_owned());
+                }
+                i = end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,5 +237,18 @@ mod tests {
         ];
         assert_eq!(select_history_indices(&entries, 1), vec![2, 4]);
         assert_eq!(select_history_indices(&entries, 0), Vec::<usize>::new());
+        let typed: Vec<HistoryTurnInput> = entries
+            .iter()
+            .map(|&(is_user, non_empty)| HistoryTurnInput { is_user, non_empty })
+            .collect();
+        assert_eq!(select_history_turn_indices(&typed, 1), vec![2, 4]);
+    }
+
+    #[test]
+    fn extract_recent_host_candidates_dedupes_mentions_and_ipv4() {
+        let extracted =
+            extract_recent_host_candidates("ping @router-core and 198.51.100.1 then 198.51.100.1");
+        assert_eq!(extracted, vec!["router-core", "198.51.100.1"]);
+        assert!(extract_recent_host_candidates("no hosts here").is_empty());
     }
 }

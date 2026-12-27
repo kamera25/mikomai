@@ -272,10 +272,6 @@ pub fn should_evaluate_probe_intent(message: &str) -> bool {
     if trimmed.is_empty() || trimmed.len() > 512 {
         return false;
     }
-    if trimmed.starts_with("__MIKOMAI_RESUME__") || trimmed.starts_with("__MIKOMAI_RESUME_SAVED__")
-    {
-        return false;
-    }
     if crate::attachment_transfer::upload_protocol(trimmed).is_some()
         || crate::network::interface_check::request(trimmed).is_some()
         || crate::network::ndp::is_local_request(trimmed)
@@ -613,7 +609,6 @@ mod tests {
         assert!(!should_evaluate_probe_intent("こんにちは"));
         assert!(!should_evaluate_probe_intent("pingとは何ですか"));
         assert!(!should_evaluate_probe_intent("F220にVLANを設定して"));
-        assert!(!should_evaluate_probe_intent("__MIKOMAI_RESUME__123\nping"));
         assert!(should_evaluate_probe_intent("8.8.8.8 まで疎通できるか見て"));
         assert!(should_evaluate_probe_intent("example.com への経路を追って"));
     }

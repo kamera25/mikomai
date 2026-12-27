@@ -1,9 +1,17 @@
-//! Markdown knowledge-store adapter used by the standalone CLI.
+//! Markdown knowledge-store adapter backed by SQLite (`knowledge_docs`).
+use crate::error::{AdapterError, AdapterResult};
 use mikomai_core::port::{PlanDecision, PlannerPort, PortFuture, SearchHit, SearchPort};
 use mikomai_core::TaskSnapshot;
+use mikomai_store::SqliteStore;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
+
+const KNOWLEDGE_SCHEMA_SQL: &str = "CREATE TABLE IF NOT EXISTS knowledge_docs (
+        source TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        content TEXT NOT NULL
+    );";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct KnowledgeDocument {
@@ -20,28 +28,47 @@ impl KnowledgeStore {
             root: root.as_ref().to_path_buf(),
         }
     }
-    pub fn ingest(&self, input: impl AsRef<Path>) -> Result<usize, String> {
+    fn open_store(&self) -> AdapterResult<SqliteStore> {
+        let store = SqliteStore::open(&self.root).map_err(AdapterError::storage)?;
+        store
+            .with_conn(|conn| {
+                conn.execute_batch(KNOWLEDGE_SCHEMA_SQL)
+                    .map_err(|e| format!("Failed to initialize knowledge_docs table: {e}"))
+            })
+            .map_err(AdapterError::storage)?;
+        Ok(store)
+    }
+    pub fn ingest(&self, input: impl AsRef<Path>) -> AdapterResult<usize> {
         let mut files = Vec::new();
         collect_markdown(input.as_ref(), &mut files)?;
-        fs::create_dir_all(&self.root).map_err(|e| e.to_string())?;
+        let store = self.open_store()?;
+        let mut docs = Vec::with_capacity(files.len());
         for file in &files {
-            let raw = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
-            let doc = KnowledgeDocument {
-                source: file.to_string_lossy().into_owned(),
-                title: title(&raw, file),
-                content: raw,
-            };
-            let key = format!("doc-{:016x}", stable_hash(&doc.source));
-            let path = self.root.join(format!("{key}.json"));
-            let encoded = serde_json::to_vec(&doc).map_err(|e| e.to_string())?;
-            if fs::read(&path).is_ok_and(|existing| existing == encoded) {
-                continue;
-            }
-            fs::write(path, encoded).map_err(|e| e.to_string())?;
+            let raw = fs::read_to_string(file)
+                .map_err(|e| AdapterError::storage(format!("{}: {e}", file.display())))?;
+            docs.push((file.to_string_lossy().into_owned(), title(&raw, file), raw));
         }
+        store
+            .with_transaction(|conn| {
+                let mut stmt = conn
+                    .prepare(
+                        "INSERT INTO knowledge_docs (source, title, content)
+                         VALUES (?1, ?2, ?3)
+                         ON CONFLICT(source) DO UPDATE SET
+                             title = excluded.title,
+                             content = excluded.content",
+                    )
+                    .map_err(|e| e.to_string())?;
+                for (source, doc_title, content) in &docs {
+                    stmt.execute(mikomai_store::params![source, doc_title, content])
+                        .map_err(|e| e.to_string())?;
+                }
+                Ok(())
+            })
+            .map_err(AdapterError::storage)?;
         Ok(files.len())
     }
-    fn search_sync(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>, String> {
+    fn search_sync(&self, query: &str, limit: usize) -> AdapterResult<Vec<SearchHit>> {
         if limit == 0 || !self.root.exists() {
             return Ok(Vec::new());
         }
@@ -51,16 +78,28 @@ impl KnowledgeStore {
             return Ok(Vec::new());
         }
 
+        let store = self.open_store()?;
+        let raw_docs: Vec<KnowledgeDocument> = store
+            .with_conn(|conn| {
+                let mut stmt = conn
+                    .prepare("SELECT source, title, content FROM knowledge_docs")
+                    .map_err(|e| e.to_string())?;
+                let rows = stmt
+                    .query_map([], |row| {
+                        Ok(KnowledgeDocument {
+                            source: row.get(0)?,
+                            title: row.get(1)?,
+                            content: row.get(2)?,
+                        })
+                    })
+                    .map_err(|e| e.to_string())?;
+                rows.collect::<Result<Vec<_>, _>>()
+                    .map_err(|e| e.to_string())
+            })
+            .map_err(AdapterError::storage)?;
+
         let mut docs: Vec<(KnowledgeDocument, String, String, Option<String>, bool)> = Vec::new();
-        for entry in fs::read_dir(&self.root).map_err(|e| e.to_string())? {
-            let path = entry.map_err(|e| e.to_string())?.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("json") {
-                continue;
-            }
-            let Ok(bytes) = fs::read(&path) else { continue };
-            let Ok(doc) = serde_json::from_slice::<KnowledgeDocument>(&bytes) else {
-                continue;
-            };
+        for doc in raw_docs {
             let (doc_brand, is_index) = infer_doc_brand(&doc);
             if let Some(ref target_brand) = vendor_filter {
                 if let Some(ref actual_brand) = doc_brand {
@@ -166,7 +205,7 @@ impl KnowledgeStore {
 }
 impl SearchPort for KnowledgeStore {
     fn search<'a>(&'a self, query: &'a str, limit: usize) -> PortFuture<'a, Vec<SearchHit>> {
-        Box::pin(async move { self.search_sync(query, limit) })
+        Box::pin(async move { self.search_sync(query, limit).map_err(String::from) })
     }
 }
 
@@ -262,7 +301,7 @@ pub fn sanitize_for_display(raw: &str) -> String {
     let cleaned = out.join("\n");
     cleaned.trim().to_owned()
 }
-fn collect_markdown(path: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
+fn collect_markdown(path: &Path, files: &mut Vec<PathBuf>) -> AdapterResult<()> {
     if path.is_file() {
         if path
             .extension()
@@ -273,8 +312,15 @@ fn collect_markdown(path: &Path, files: &mut Vec<PathBuf>) -> Result<(), String>
         }
         return Ok(());
     }
-    for entry in fs::read_dir(path).map_err(|e| format!("{}: {e}", path.display()))? {
-        collect_markdown(&entry.map_err(|e| e.to_string())?.path(), files)?;
+    for entry in
+        fs::read_dir(path).map_err(|e| AdapterError::storage(format!("{}: {e}", path.display())))?
+    {
+        collect_markdown(
+            &entry
+                .map_err(|e| AdapterError::storage(e.to_string()))?
+                .path(),
+            files,
+        )?;
     }
     Ok(())
 }
@@ -290,12 +336,6 @@ fn title(raw: &str, path: &Path) -> String {
         .or_else(|| path.file_stem().and_then(|s| s.to_str()).map(str::to_owned))
         .unwrap_or_else(|| "Untitled".into())
 }
-fn stable_hash(value: &str) -> u64 {
-    value.bytes().fold(0xcbf29ce484222325_u64, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
-    })
-}
-
 fn extract_vendor_context(query: &str) -> (Option<String>, String) {
     let mut cleaned = query.to_owned();
     let mut vendor = None;

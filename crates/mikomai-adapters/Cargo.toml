@@ -13,6 +13,7 @@ onnx-embedding = ["dep:hf-hub", "dep:ort", "dep:tokenizers"]
 mikomai-core = { path = "../../mikomai-core" }
 mikomai-store = { path = "../mikomai-store" }
 mikomai-vendors = { path = "../mikomai-vendors" }
+mikomai-rag-ingest = { path = "../mikomai-rag-ingest", default-features = false }
 uuid = { version = "1", features = ["serde"] }
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }

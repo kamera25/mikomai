@@ -8,8 +8,6 @@ use crate::runtime_support::{
     expand_tilde, portable_app_data_dir, portable_embedder, portable_graph, portable_runtime,
     rag_ingested_paths,
 };
-use mikomai_rag_ingest::pipeline::ingest_bytes_to_dir;
-use mikomai_rag_ingest::types::{IngestMode, SourceFormat};
 use std::path::{Path, PathBuf};
 
 pub(crate) struct ChatIngestOutcome {
@@ -96,32 +94,8 @@ pub(crate) fn ingest_attached_documents(
             ));
             continue;
         }
-        let ext = Path::new(name)
-            .extension()
-            .and_then(|v| v.to_str())
-            .unwrap_or("");
-        let format = SourceFormat::from_extension(ext)
-            .or_else(|| {
-                if mime.eq_ignore_ascii_case("application/pdf") {
-                    Some(SourceFormat::Pdf)
-                } else if mime.eq_ignore_ascii_case("text/html") {
-                    Some(SourceFormat::Html)
-                } else {
-                    None
-                }
-            })
-            .ok_or_else(|| format!("未対応のドキュメント形式です: {name}"))?;
-
-        let summary = ingest_bytes_to_dir(
-            name,
-            bytes,
-            format,
-            &target_dir,
-            None,
-            None,
-            IngestMode::Local,
-            None,
-        )?;
+        let summary =
+            mikomai_adapters::doc_ingest::ingest_local_document(name, mime, bytes, &target_dir)?;
         summaries.push(summary);
     }
 
@@ -175,7 +149,7 @@ pub(crate) fn ingest_attached_documents(
         md.push_str(&format!(
             "- **{}** (`{}` / vendor: `{}` / OpenConfig domain: `{}` / コマンドテンプレート: {} / 制約ルール: {})\n",
             s.source_name,
-            s.format.as_str(),
+            s.format,
             s.vendor,
             s.domain,
             s.command_count,

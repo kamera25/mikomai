@@ -14,13 +14,17 @@ use mikomai_adapters::device_worker::{WorkerPool, WorkerResult};
 use serde_json::{json, Value};
 use tokio::sync::watch;
 
-pub fn connection(target: &str) -> Result<Value, String> {
-    let records = crate::shared_service()
-        .load_document("connections")?
+pub fn connection_for(
+    service: &crate::MikomaiService,
+    target: &str,
+) -> crate::error::AppResult<Value> {
+    let records = service
+        .load_document("connections")
+        .map_err(crate::error::AppError::storage)?
         .unwrap_or(json!([]));
     records
         .as_array()
-        .ok_or("invalid connections schema")?
+        .ok_or_else(|| crate::error::AppError::storage("invalid connections schema"))?
         .iter()
         .find(|v| {
             ["id", "name", "host"].iter().any(|k| {
@@ -30,18 +34,31 @@ pub fn connection(target: &str) -> Result<Value, String> {
             })
         })
         .cloned()
-        .ok_or_else(|| "registered device not found".into())
+        .ok_or_else(|| crate::error::AppError::not_found("registered device not found"))
 }
-pub fn snapshot(connection: &Value) -> Result<Value, String> {
+pub fn connection(target: &str) -> Result<Value, String> {
+    connection_for(&crate::shared_service(), target).map_err(String::from)
+}
+pub fn snapshot_for(
+    service: &crate::MikomaiService,
+    connection: &Value,
+) -> crate::error::AppResult<Value> {
     let mut value = connection.clone();
-    let id = value["id"].as_str().ok_or("credential reference missing")?;
-    value["credentialsFingerprint"] = json!(mikomai_adapters::secrets::fingerprint(id)?);
+    let id = value["id"]
+        .as_str()
+        .ok_or_else(|| crate::error::AppError::invalid_input("credential reference missing"))?;
+    value["credentialsFingerprint"] = json!(service.secrets().fingerprint(id)?);
     value["connectionType"] = json!(connection["connectionType"].as_str().unwrap_or("SSH"));
     value["port"] = json!(connection["port"].as_str().unwrap_or(""));
     Ok(value)
 }
-fn pool() -> Result<std::sync::Arc<WorkerPool>, String> {
-    crate::shared_service()
+pub fn snapshot(connection: &Value) -> Result<Value, String> {
+    snapshot_for(&crate::shared_service(), connection).map_err(String::from)
+}
+fn pool_for(
+    service: &crate::MikomaiService,
+) -> crate::error::AppResult<std::sync::Arc<WorkerPool>> {
+    service
         .device_workers
         .get_or_init(|| {
             mikomai_adapters::device_worker::bundled_path()
@@ -49,7 +66,10 @@ fn pool() -> Result<std::sync::Arc<WorkerPool>, String> {
         })
         .as_ref()
         .cloned()
-        .map_err(Clone::clone)
+        .map_err(crate::error::AppError::internal)
+}
+fn pool() -> Result<std::sync::Arc<WorkerPool>, String> {
+    pool_for(&crate::shared_service()).map_err(String::from)
 }
 pub async fn read_task(
     task_id: &str,

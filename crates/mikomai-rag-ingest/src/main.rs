@@ -189,19 +189,148 @@ fn cmd_parse(args: &[String], allow_db: bool) -> Result<(), String> {
 
 #[cfg(feature = "store")]
 fn ingest_into_sqlite(docs_dir: &Path, explicit_db: Option<PathBuf>) -> Result<usize, String> {
+    use sha2::{Digest, Sha256};
+
     let db_path = explicit_db
         .or_else(|| std::env::var_os("MIKOMAI_GRAPH_DB_PATH").map(PathBuf::from))
         .unwrap_or_else(default_graph_path);
-    let rt = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
-    rt.block_on(async move {
-        let graph =
-            mikomai_adapters::portable_graph::PortableGraph::initialize_at(&db_path).await?;
-        let rag = mikomai_adapters::portable_rag::PortableRag::new(
-            graph,
-            std::sync::Arc::new(mikomai_adapters::embedding_gemma2::EmbeddingGemma2::new()),
-        );
-        rag.ingest_path(docs_dir).await
-    })
+    let store = mikomai_store::SqliteStore::open(&db_path).map_err(|e| e.to_string())?;
+    let mut md_files = Vec::new();
+    collect_markdown_files(docs_dir, &mut md_files).map_err(|e| e.to_string())?;
+    md_files.sort();
+    let mut total_chunks = 0usize;
+    for file in md_files {
+        let Ok(raw) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        if raw.trim().is_empty() {
+            continue;
+        }
+        let path_str = file.to_string_lossy().into_owned();
+        let meta = parse_frontmatter(&raw);
+        let title_fallback = file
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("document")
+            .to_owned();
+        let title = meta
+            .get("title")
+            .cloned()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(title_fallback);
+        let chunks = split_markdown_chunks(&raw)
+            .into_iter()
+            .enumerate()
+            .map(|(chunk_index, text)| {
+                let mut hasher = Sha256::new();
+                hasher.update(path_str.as_bytes());
+                hasher.update(chunk_index.to_le_bytes());
+                hasher.update(text.as_bytes());
+                let digest = hasher.finalize();
+                let mut content_hash = String::with_capacity(digest.len() * 2);
+                for byte in digest {
+                    content_hash.push_str(&format!("{byte:02x}"));
+                }
+                mikomai_store::rag::StoredRagChunk {
+                    id: format!("{path_str}#{chunk_index}"),
+                    path: path_str.clone(),
+                    chunk_index,
+                    brand: meta.get("brand").cloned().unwrap_or_default(),
+                    title: title.clone(),
+                    summary: meta.get("summary").cloned().unwrap_or_default(),
+                    os_version: meta.get("os_version").cloned().unwrap_or_default(),
+                    category: meta.get("category").cloned().unwrap_or_default(),
+                    command_type: meta.get("command_type").cloned().unwrap_or_default(),
+                    target_model: meta.get("target_model").cloned().unwrap_or_default(),
+                    content_hash,
+                    text,
+                    embedding: Vec::new(),
+                }
+            })
+            .collect::<Vec<_>>();
+        total_chunks += chunks.len();
+        store
+            .replace_rag_document(&path_str, &chunks)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(total_chunks)
+}
+
+#[cfg(feature = "store")]
+fn collect_markdown_files(path: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    if path.is_file() {
+        let is_md = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("md"));
+        let is_readme = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case("README.md"));
+        if is_md && !is_readme {
+            out.push(path.to_path_buf());
+        }
+        return Ok(());
+    }
+    if !path.is_dir() {
+        return Ok(());
+    }
+    for entry in std::fs::read_dir(path)? {
+        let p = entry?.path();
+        collect_markdown_files(&p, out)?;
+    }
+    Ok(())
+}
+
+#[cfg(feature = "store")]
+fn parse_frontmatter(raw: &str) -> std::collections::HashMap<String, String> {
+    let mut map = std::collections::HashMap::new();
+    let rest = raw
+        .strip_prefix("---\n")
+        .or_else(|| raw.strip_prefix("---\r\n"));
+    let Some(rest) = rest else {
+        return map;
+    };
+    let end = rest.find("\n---").unwrap_or(0);
+    for line in rest[..end].lines() {
+        if let Some((k, v)) = line.split_once(':') {
+            let key = k.trim().to_ascii_lowercase();
+            let val = v.trim().trim_matches('"').trim_matches('\'').to_owned();
+            if !key.is_empty() && !val.is_empty() {
+                map.insert(key, val);
+            }
+        }
+    }
+    map
+}
+
+#[cfg(feature = "store")]
+fn split_markdown_chunks(raw: &str) -> Vec<String> {
+    const MAX_CHARS: usize = 1200;
+    let mut chunks = Vec::new();
+    for section in raw.split("\n## ") {
+        let trimmed = section.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut buf = String::new();
+        for line in trimmed.lines() {
+            if !buf.is_empty() && buf.chars().count() + line.chars().count() + 1 > MAX_CHARS {
+                chunks.push(std::mem::take(&mut buf));
+            }
+            if !buf.is_empty() {
+                buf.push('\n');
+            }
+            buf.push_str(line);
+        }
+        if !buf.trim().is_empty() {
+            chunks.push(buf);
+        }
+    }
+    if chunks.is_empty() && !raw.trim().is_empty() {
+        chunks.push(raw.trim().to_owned());
+    }
+    chunks
 }
 
 #[cfg(not(feature = "store"))]

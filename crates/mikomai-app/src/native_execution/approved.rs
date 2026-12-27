@@ -1,5 +1,5 @@
 use super::commands::show_config;
-use super::{connection, device_locked, snapshot};
+use super::{device_locked, snapshot};
 use mikomai_adapters::device_worker::WorkerResult;
 use mikomai_core::{domain::OperationGate, OperationStatus};
 use serde_json::{json, Value};
@@ -45,8 +45,11 @@ pub fn execute_approved_with_cancel(
         return Err("approval hash mismatch".into());
     }
     let approved = &plan.args["deviceSnapshot"];
-    let connection = connection(approved["id"].as_str().ok_or("device ID missing")?)?;
-    let current = snapshot(&connection)?;
+    let connection = super::connection_for(
+        &service,
+        approved["id"].as_str().ok_or("device ID missing")?,
+    )?;
+    let current = super::snapshot_for(&service, &connection)?;
     for key in [
         "id",
         "name",

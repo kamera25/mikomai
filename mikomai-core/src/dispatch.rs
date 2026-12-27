@@ -605,9 +605,6 @@ pub fn select_dispatch_mode(message: &str) -> DispatchMode {
     if crate::network::interface_check::request(message).is_some() {
         return DispatchMode::Agent;
     }
-    if message.starts_with("__MIKOMAI_RESUME__") {
-        return DispatchMode::Agent;
-    }
     let normalized = message.to_lowercase();
     if is_configuration_change_request(&normalized) {
         return DispatchMode::Agent;
@@ -837,7 +834,6 @@ mod tests {
             "ping 8.8.8.8 count 3 count 4",
             "tnc example.com -port 0",
             "tnc example.com -port 65536",
-            "__MIKOMAI_RESUME__id\ntraceroute 8.8.8.8",
         ] {
             assert!(fast_route(command).is_none(), "{command}");
             assert_ne!(select_dispatch_mode(command), DispatchMode::FastRouter);

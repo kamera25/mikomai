@@ -24,20 +24,22 @@
   - [x] `mikomai-adapters/src/ports.rs` に `OsSecretPort` / `SqliteStorePort` / `UdpSnmpTransport` 実装を追加
   - [x] `mikomai-core/src/snmp.rs` にトランスポート注入可能な `snmp_get_with` / `execute_pdu_with_transport` を導入
   - [x] `planner.rs` と `agent/planner.rs` の責務コメントを整理
-  - [x] `ratchet_check.py --check-deps` で `mikomai-rag-ingest` ライブラリの純粋依存を確認（残: `mikomai-app` の具象依存 3 件を段階的に分離）
+  - [x] `ratchet_check.py --check-deps` で `mikomai-rag-ingest` の純粋依存（`mikomai-store` のみ）と `mikomai-app` からの `mikomai-rag-ingest` 分離を確認（残: `mikomai-app` → `mikomai-adapters` のみ）
 - [x] **P4. UI ロジックの Rust 移行（`HostSuggestionPolicy` 切替完了）**
   - [x] `mikomai-core/src/ui_policy.rs` に `suggest_hosts` / `update_recent_hosts` / `select_history_indices` / `MINIMUM_SELECTION_ROW_HEIGHT_PT` を追加
   - [x] UniFFI `Query::SuggestHosts` / `Query::UpdateRecentHosts` を公開し、Swift / C# バインディングを再生成
   - [x] Swift `HostSuggestionPolicy` を Rust `NativeQueries.request` 経由へ切替（`swift_core_lines`: 2499 → 2492）
-  - [ ] C# (`ChatHistoryPolicy`, `DeviceCompletionPolicy`) の Rust 切替（継続）
+  - [x] Swift `ChatHistoryPolicy` / Windows ViewModel（`IMikomaiClient` 経由 `SuggestHosts`・`ExtractRecentHosts`・`UpdateRecentHosts`・`SelectHistoryIndices`・`SubmitResumeTask`）を Rust `ui_policy` へ切替（`swift_core_lines`: 2492 → 2491、`win_policies_lines`: 558 → 545）
 - [x] **P5. 配布・ABI・後始末**
   - [x] `mikomai-adapters` の不要な本番依存 `mikomai-llm-llamacpp` を `[dev-dependencies]` へ移動（`vulkan` feature は `mikomai-app` から直接委譲）
   - [x] 旧バイナリの追跡残存なしを確認（`workers/device-worker` 構成確認済み）
   - [x] `mikomai-app` 本番依存から `mikomai-llm-llamacpp` を分離（`mikomai-llm::LocalModelBackend` 経由へ注入化）
   - [x] ワークスペース全体を `cargo fmt --all` で整形、`cargo clippy --workspace --all-targets -- -D warnings` 通過
+  - [x] 旧 `__MIKOMAI_RESUME__*` / `__MIKOMAI_RESUME_SAVED__*` 受信分岐を削除し、`ChatSink::stream` で通常ストリームを型付き直接送出
+  - [x] `KnowledgeStore` を `doc-*.json` 群から SQLite `knowledge_docs` テーブルへ移行し、`chat.rs` の重複フォールバックを撤去
   - [ ] 残タスク（継続改善）:
-    - [ ] `Result<_, String>`（現在 389）の残りファイルを段階的に型付き化
-    - [ ] `shared_service()`（現在 42）/ `current_engine()` の完全撤去
-    - [ ] `mikomai-app` から `mikomai-adapters` / `mikomai-rag-ingest` 具象依存の分離
-    - [ ] C# (`ChatHistoryPolicy`, `DeviceCompletionPolicy`) の Rust `ui_policy` 切替
+    - [ ] `Result<_, String>`（現在 386）の残りファイルを段階的に型付き化
+    - [ ] `shared_service()`（現在 42）/ `implicit_context_lookups`（現在 61）の完全撤去
+    - [ ] `mikomai-app` から `mikomai-adapters` 具象依存の分離
+    - [ ] `__MIKOMAI_CHOICE__` および `TaskEventPayload::from_legacy` の完全撤去
     - [ ] Windows 実機 / CI 項目および `DeviceLockManager` の最終仕上げ

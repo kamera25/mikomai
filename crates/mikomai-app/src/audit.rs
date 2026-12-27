@@ -43,8 +43,10 @@ impl CanonicalAudit {
         Ok(records.into_iter().rev().take(limit).collect())
     }
 }
-pub(super) fn operation_audit_log() -> AppResult<CanonicalAudit> {
-    Ok(CanonicalAudit::for_service(shared_service()))
+pub(super) fn operation_audit_log_for(
+    service: &std::sync::Arc<crate::MikomaiService>,
+) -> CanonicalAudit {
+    CanonicalAudit::for_service(service.clone())
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -56,6 +58,7 @@ pub(super) struct PersistedAgentAudit {
     pub(super) last_event_at: chrono::DateTime<chrono::Utc>,
 }
 
+#[cfg(test)]
 pub(super) fn read_agent_audit(task_id: uuid::Uuid) -> Result<Option<PersistedAgentAudit>, String> {
     read_agent_audit_for(&shared_service(), task_id)
 }
@@ -218,9 +221,13 @@ pub(super) fn list_agent_audits_for(
     Ok(audits)
 }
 
-pub(super) fn resume_saved_agent_task(task_id: uuid::Uuid) -> Result<TaskSnapshot, String> {
-    let mut snapshot = read_agent_audit(task_id)?
-        .ok_or_else(|| "agent task audit was not found".to_string())?
+pub(super) fn resume_saved_agent_task_for(
+    service: &crate::MikomaiService,
+    task_id: uuid::Uuid,
+) -> AppResult<TaskSnapshot> {
+    let mut snapshot = read_agent_audit_for(service, task_id)
+        .map_err(AppError::storage)?
+        .ok_or_else(|| AppError::not_found("agent task audit was not found"))?
         .snapshot;
     snapshot.task.id = uuid::Uuid::new_v4();
     snapshot.status = mikomai_core::TaskStatus::Pending;
@@ -232,7 +239,17 @@ pub(super) fn resume_saved_agent_task(task_id: uuid::Uuid) -> Result<TaskSnapsho
     Ok(snapshot)
 }
 
-pub(super) fn audit_operation(plan: &OperationPlan, outcome: &str, details: &serde_json::Value) {
+#[cfg(test)]
+pub(super) fn resume_saved_agent_task(task_id: uuid::Uuid) -> Result<TaskSnapshot, String> {
+    resume_saved_agent_task_for(&shared_service(), task_id).map_err(String::from)
+}
+
+pub(super) fn audit_operation_for(
+    service: &std::sync::Arc<crate::MikomaiService>,
+    plan: &OperationPlan,
+    outcome: &str,
+    details: &serde_json::Value,
+) {
     let record = mikomai_core::audit::record(
         plan.tool_id.clone(),
         plan.target.clone(),
@@ -240,7 +257,7 @@ pub(super) fn audit_operation(plan: &OperationPlan, outcome: &str, details: &ser
         outcome,
         details,
     );
-    if let Err(error) = operation_audit_log().and_then(|log| log.append(&record)) {
+    if let Err(error) = operation_audit_log_for(service).append(&record) {
         eprintln!("operation audit write failed ({}): {error}", plan.tool_id);
     }
 }

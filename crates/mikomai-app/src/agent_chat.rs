@@ -2,7 +2,7 @@
 use crate::agent_executor::AgentExecutor;
 use crate::agent_planner::FfiAgentPlanner;
 use crate::agent_reporter::AgentReporter;
-use crate::audit::{persist_agent_audit, resume_saved_agent_task};
+use crate::audit::{persist_agent_audit, resume_saved_agent_task_for};
 use crate::chat::{chat_with_paths, prepare_typed_attachments_for, ChatListener};
 use crate::chat_input::ChatRequest;
 use crate::native_transport::{execute_fast_route, NativeReadOnlyTransport};
@@ -244,22 +244,6 @@ fn run_agent_chat_inner(
                         resume.goal,
                         resume.selection,
                     )
-                } else if let Some(rest) = incoming.strip_prefix("__MIKOMAI_RESUME__") {
-                    let (id, selection) = rest
-                        .split_once('\n')
-                        .ok_or_else(|| "agent resume payload is malformed".to_string())?;
-                    let id = uuid::Uuid::parse_str(id.trim())
-                        .map_err(|error| format!("invalid agent task id: {error}"))?;
-                    (
-                        Some(id),
-                        None,
-                        String::new(),
-                        Some(selection.trim().to_string()),
-                    )
-                } else if let Some(id) = incoming.strip_prefix("__MIKOMAI_RESUME_SAVED__") {
-                    let id = uuid::Uuid::parse_str(id.trim())
-                        .map_err(|error| format!("invalid saved agent task id: {error}"))?;
-                    (None, Some(id), String::new(), None)
                 } else {
                     (None, None, incoming, None)
                 };
@@ -380,7 +364,7 @@ fn run_agent_chat_inner(
             let mut task = if let Some(id) = resume_id {
                 resume_pending_agent_task(id, selection.unwrap_or_default())?
             } else if let Some(id) = saved_resume_id {
-                resume_saved_agent_task(id)?
+                resume_saved_agent_task_for(&shared_service(), id).map_err(String::from)?
             } else {
                 manager.start(goal).map_err(|error| error.to_string())?
             };

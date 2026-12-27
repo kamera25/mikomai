@@ -132,5 +132,14 @@ internal sealed class FakeMikomaiClient : IMikomaiClient
     public IReadOnlyList<ModelPresetItem> LoadModelPresets() => Array.Empty<ModelPresetItem>();
     public IReadOnlyList<string> LoadDeviceTypes() => new[] { "cisco_ios", "fitelnet_f220" };
     public string ResolveDispatchMode(string message, IReadOnlyList<string> deviceNames) { LastDispatchDeviceNames = deviceNames; return "Agent"; }
+    public IReadOnlyList<HostSuggestionItem> SuggestHosts(string query, IReadOnlyList<ConnectionItem> connections, IReadOnlyList<string> recentIps, string localhostLabel, string pastIpsLabel)
+        => Mikomai.Desktop.Core.Policies.DeviceCompletionPolicy.SuggestHosts("@" + query, 1 + query.Length, connections, recentIps);
+    public IReadOnlyList<string> ExtractRecentHosts(string text)
+        => Mikomai.Desktop.Core.Policies.DeviceCompletionPolicy.ExtractRecentHostCandidates(text);
+    public IReadOnlyList<string> UpdateRecentHosts(IReadOnlyList<string> hosts, IReadOnlyList<string> current, int limit = 10)
+        => Mikomai.Desktop.Core.Policies.DeviceCompletionPolicy.UpdateRecentHosts(hosts, current, limit);
+    public IReadOnlyList<ChatMessageItem> SelectHistoryEntries(IReadOnlyList<ChatMessageItem> messages, long turnLimit)
+        => Mikomai.Desktop.Core.Policies.ChatHistoryPolicy.SelectEntries(messages, turnLimit);
+    public string SubmitResumeTask(ChatSendRequest request, string taskId, bool saved) => LastTaskId = $"resume-{taskId}";
     public void Dispose() { }
 }

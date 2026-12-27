@@ -11,11 +11,11 @@ pub mod graph;
 pub mod mib;
 pub mod rag;
 
-pub use rusqlite::Connection;
+pub use rusqlite::{params, Connection};
 
 use crate::error::{StoreError, StoreResult};
 use chrono::Utc;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::OptionalExtension;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};

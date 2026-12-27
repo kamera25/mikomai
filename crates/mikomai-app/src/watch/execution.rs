@@ -334,7 +334,7 @@ pub(crate) fn register_task_from_history(
         notification: domain::NotificationPolicy::default(),
     };
     ir.validate()?;
-    let _ = start();
+    let _ = start(&crate::api::current_engine());
     WatchMutation::Create {
         request: domain::CreateWatchRequest { name, ir },
     }

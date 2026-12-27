@@ -2877,6 +2877,36 @@ class FfiConverterTypeHistoryEntry: FfiConverterRustBuffer<HistoryEntry> {
 
 
 
+internal record HistoryTurnInput (
+    bool IsUser,
+    bool NonEmpty
+) {
+}
+
+class FfiConverterTypeHistoryTurnInput: FfiConverterRustBuffer<HistoryTurnInput> {
+    public static FfiConverterTypeHistoryTurnInput INSTANCE = new FfiConverterTypeHistoryTurnInput();
+
+    public override HistoryTurnInput Read(BigEndianStream stream) {
+        return new HistoryTurnInput(
+            IsUser: FfiConverterBoolean.INSTANCE.Read(stream),
+            NonEmpty: FfiConverterBoolean.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(HistoryTurnInput value) {
+        return 0
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.IsUser)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.NonEmpty);
+    }
+
+    public override void Write(HistoryTurnInput value, BigEndianStream stream) {
+            FfiConverterBoolean.INSTANCE.Write(value.IsUser, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.NonEmpty, stream);
+    }
+}
+
+
+
 internal record HostNetworkObservation (
     string Stdout,
     string Stderr,
@@ -6332,6 +6362,15 @@ internal record Query {
         uint Limit
     ) : Query {}
 
+    public record SelectHistoryIndices (
+        HistoryTurnInput[] Entries,
+        uint TurnLimit
+    ) : Query {}
+
+    public record ExtractRecentHosts (
+        string Text
+    ) : Query {}
+
 
 
 }
@@ -6487,6 +6526,15 @@ class FfiConverterTypeQuery : FfiConverterRustBuffer<Query>{
                     FfiConverterSequenceString.INSTANCE.Read(stream),
                     FfiConverterUInt32.INSTANCE.Read(stream)
                 );
+            case 35:
+                return new Query.SelectHistoryIndices(
+                    FfiConverterSequenceTypeHistoryTurnInput.INSTANCE.Read(stream),
+                    FfiConverterUInt32.INSTANCE.Read(stream)
+                );
+            case 36:
+                return new Query.ExtractRecentHosts(
+                    FfiConverterString.INSTANCE.Read(stream)
+                );
             default:
                 throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeQuery.Read()", value));
         }
@@ -6605,6 +6653,13 @@ class FfiConverterTypeQuery : FfiConverterRustBuffer<Query>{
                     + FfiConverterSequenceString.INSTANCE.AllocationSize(variant_value.Hosts)
                     + FfiConverterSequenceString.INSTANCE.AllocationSize(variant_value.Current)
                     + FfiConverterUInt32.INSTANCE.AllocationSize(variant_value.Limit);
+            case Query.SelectHistoryIndices variant_value:
+                return 4
+                    + FfiConverterSequenceTypeHistoryTurnInput.INSTANCE.AllocationSize(variant_value.Entries)
+                    + FfiConverterUInt32.INSTANCE.AllocationSize(variant_value.TurnLimit);
+            case Query.ExtractRecentHosts variant_value:
+                return 4
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.Text);
             default:
                 throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeQuery.AllocationSize()", value));
         }
@@ -6757,6 +6812,15 @@ class FfiConverterTypeQuery : FfiConverterRustBuffer<Query>{
                 FfiConverterSequenceString.INSTANCE.Write(variant_value.Current, stream);
                 FfiConverterUInt32.INSTANCE.Write(variant_value.Limit, stream);
                 break;
+            case Query.SelectHistoryIndices variant_value:
+                stream.WriteInt(35);
+                FfiConverterSequenceTypeHistoryTurnInput.INSTANCE.Write(variant_value.Entries, stream);
+                FfiConverterUInt32.INSTANCE.Write(variant_value.TurnLimit, stream);
+                break;
+            case Query.ExtractRecentHosts variant_value:
+                stream.WriteInt(36);
+                FfiConverterString.INSTANCE.Write(variant_value.Text, stream);
+                break;
             default:
                 throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeQuery.Write()", value));
         }
@@ -6891,6 +6955,14 @@ internal record QueryResponse {
         string[] Hosts
     ) : QueryResponse {}
 
+    public record HistoryIndices (
+        uint[] Indices
+    ) : QueryResponse {}
+
+    public record ExtractedHosts (
+        string[] Hosts
+    ) : QueryResponse {}
+
 
 
 }
@@ -7021,6 +7093,14 @@ class FfiConverterTypeQueryResponse : FfiConverterRustBuffer<QueryResponse>{
                 return new QueryResponse.RecentHosts(
                     FfiConverterSequenceString.INSTANCE.Read(stream)
                 );
+            case 31:
+                return new QueryResponse.HistoryIndices(
+                    FfiConverterSequenceUInt32.INSTANCE.Read(stream)
+                );
+            case 32:
+                return new QueryResponse.ExtractedHosts(
+                    FfiConverterSequenceString.INSTANCE.Read(stream)
+                );
             default:
                 throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeQueryResponse.Read()", value));
         }
@@ -7116,6 +7196,12 @@ class FfiConverterTypeQueryResponse : FfiConverterRustBuffer<QueryResponse>{
                 return 4
                     + FfiConverterSequenceTypeHostSuggestionEntry.INSTANCE.AllocationSize(variant_value.Suggestions);
             case QueryResponse.RecentHosts variant_value:
+                return 4
+                    + FfiConverterSequenceString.INSTANCE.AllocationSize(variant_value.Hosts);
+            case QueryResponse.HistoryIndices variant_value:
+                return 4
+                    + FfiConverterSequenceUInt32.INSTANCE.AllocationSize(variant_value.Indices);
+            case QueryResponse.ExtractedHosts variant_value:
                 return 4
                     + FfiConverterSequenceString.INSTANCE.AllocationSize(variant_value.Hosts);
             default:
@@ -7243,6 +7329,14 @@ class FfiConverterTypeQueryResponse : FfiConverterRustBuffer<QueryResponse>{
                 break;
             case QueryResponse.RecentHosts variant_value:
                 stream.WriteInt(30);
+                FfiConverterSequenceString.INSTANCE.Write(variant_value.Hosts, stream);
+                break;
+            case QueryResponse.HistoryIndices variant_value:
+                stream.WriteInt(31);
+                FfiConverterSequenceUInt32.INSTANCE.Write(variant_value.Indices, stream);
+                break;
+            case QueryResponse.ExtractedHosts variant_value:
+                stream.WriteInt(32);
                 FfiConverterSequenceString.INSTANCE.Write(variant_value.Hosts, stream);
                 break;
             default:
@@ -9562,6 +9656,52 @@ class FfiConverterOptionalSequenceTypeSessionToolRecord: FfiConverterRustBuffer<
 
 
 
+class FfiConverterSequenceUInt32: FfiConverterRustBuffer<uint[]> {
+    public static FfiConverterSequenceUInt32 INSTANCE = new FfiConverterSequenceUInt32();
+
+    public override uint[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new uint[length];
+        var readFn = FfiConverterUInt32.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(uint[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterUInt32.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(uint[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterUInt32.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
 class FfiConverterSequenceString: FfiConverterRustBuffer<string[]> {
     public static FfiConverterSequenceString INSTANCE = new FfiConverterSequenceString();
 
@@ -9877,6 +10017,52 @@ class FfiConverterSequenceTypeHistoryEntry: FfiConverterRustBuffer<HistoryEntry[
 
         stream.WriteInt(value.Length);
         var writerFn = FfiConverterTypeHistoryEntry.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
+class FfiConverterSequenceTypeHistoryTurnInput: FfiConverterRustBuffer<HistoryTurnInput[]> {
+    public static FfiConverterSequenceTypeHistoryTurnInput INSTANCE = new FfiConverterSequenceTypeHistoryTurnInput();
+
+    public override HistoryTurnInput[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new HistoryTurnInput[length];
+        var readFn = FfiConverterTypeHistoryTurnInput.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(HistoryTurnInput[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypeHistoryTurnInput.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(HistoryTurnInput[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypeHistoryTurnInput.INSTANCE.Write;
         value.ForEach(item => writerFn(item, stream));
     }
 }

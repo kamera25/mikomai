@@ -638,6 +638,23 @@ pub(super) struct ChatSink {
 }
 impl crate::chat::ChatListener for ChatSink {
     fn stream(&self, text: &str, done: bool) {
+        if !text.starts_with("__MIKOMAI_") {
+            if self
+                .engine
+                .event_payload(
+                    &self.id,
+                    TaskEventKind::Stream,
+                    TaskEventPayload::Stream {
+                        text: text.to_owned(),
+                        done,
+                    },
+                )
+                .is_err()
+            {
+                let _ = self.engine.cancel(&self.id);
+            }
+            return;
+        }
         let kind = if text.starts_with("__MIKOMAI_DEBUG__") {
             TaskEventKind::Debug
         } else if text.starts_with("__MIKOMAI_APPROVAL_PLAN__") {

@@ -643,6 +643,13 @@ pub enum Query {
         current: Vec<String>,
         limit: u32,
     },
+    SelectHistoryIndices {
+        entries: Vec<HistoryTurnInput>,
+        turn_limit: u32,
+    },
+    ExtractRecentHosts {
+        text: String,
+    },
 }
 impl From<Query> for mikomai_app::queries::Query {
     fn from(v: Query) -> Self {
@@ -760,6 +767,14 @@ impl From<Query> for mikomai_app::queries::Query {
                 current,
                 limit,
             },
+            V::SelectHistoryIndices {
+                entries,
+                turn_limit,
+            } => Self::SelectHistoryIndices {
+                entries: entries.into_iter().map(Into::into).collect(),
+                turn_limit,
+            },
+            V::ExtractRecentHosts { text } => Self::ExtractRecentHosts { text },
         }
     }
 }
@@ -767,6 +782,19 @@ impl From<Query> for mikomai_app::queries::Query {
 pub struct HostSuggestionEntry {
     pub hostname: String,
     pub ip: String,
+}
+#[derive(uniffi::Record)]
+pub struct HistoryTurnInput {
+    pub is_user: bool,
+    pub non_empty: bool,
+}
+impl From<HistoryTurnInput> for mikomai_app::queries::HistoryTurnInput {
+    fn from(v: HistoryTurnInput) -> Self {
+        Self {
+            is_user: v.is_user,
+            non_empty: v.non_empty,
+        }
+    }
 }
 impl From<mikomai_app::queries::HostSuggestionEntry> for HostSuggestionEntry {
     fn from(v: mikomai_app::queries::HostSuggestionEntry) -> Self {
@@ -816,6 +844,8 @@ pub enum QueryResponse {
     DryRun { accepted: bool },
     HostSuggestions { suggestions: Vec<HostSuggestionEntry> },
     RecentHosts { hosts: Vec<String> },
+    HistoryIndices { indices: Vec<u32> },
+    ExtractedHosts { hosts: Vec<String> },
 }
 impl From<mikomai_app::queries::QueryResponse> for QueryResponse {
     fn from(v: mikomai_app::queries::QueryResponse) -> Self {
@@ -899,6 +929,8 @@ impl From<mikomai_app::queries::QueryResponse> for QueryResponse {
                 suggestions: suggestions.into_iter().map(Into::into).collect(),
             },
             V::RecentHosts { hosts } => Self::RecentHosts { hosts },
+            V::HistoryIndices { indices } => Self::HistoryIndices { indices },
+            V::ExtractedHosts { hosts } => Self::ExtractedHosts { hosts },
         }
     }
 }

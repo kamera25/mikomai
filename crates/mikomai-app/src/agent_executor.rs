@@ -410,25 +410,24 @@ impl ToolExecutorPort for AgentExecutor {
             if tool == "query_openconfig_tree" {
                 let domain = args.get("domain").and_then(serde_json::Value::as_str);
                 let query = args.get("query").and_then(serde_json::Value::as_str);
-                let vendor = args
+                let vendor_hint = args
                     .get("vendor")
                     .or_else(|| args.get("brand"))
-                    .and_then(serde_json::Value::as_str)
-                    .and_then(mikomai_rag_ingest::types::Vendor::parse);
+                    .and_then(serde_json::Value::as_str);
                 let root = self
                     .rag_sources
                     .iter()
                     .map(|p| p.join("openconfig"))
                     .find(|p| p.is_dir());
-                let nodes = mikomai_rag_ingest::openconfig::inspect_tree(
+                let output = mikomai_adapters::doc_ingest::inspect_openconfig_tree_json(
                     root.as_deref(),
                     domain,
-                    vendor,
+                    vendor_hint,
                     query,
-                );
+                )?;
                 return Ok(ToolResult {
                     success: true,
-                    output: serde_json::to_string(&nodes).map_err(|e| e.to_string())?,
+                    output,
                 });
             }
             if matches!(tool, "query_nw_db" | "network_query_nw_db" | "query_rag") {

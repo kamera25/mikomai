@@ -33,21 +33,8 @@ public static class DataPathsPolicy
         }
     }
 
-    private static readonly string[] MacOsDataMarkers =
-    [
-        "mikomai.sqlite3",
-        "artifacts",
-        "knowledge",
-        "models",
-        "agent-events",
-    ];
-
     internal static string ResolveMacOsAppDataDirectory(string home)
-    {
-        var support = Path.Combine(home, "Library", "Application Support");
-        var canonical = Path.Combine(support, "Mikomai");
-        return canonical;
-    }
+        => Path.Combine(home, "Library", "Application Support", "Mikomai");
 
     public static string ModelCacheDirectory
     {

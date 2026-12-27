@@ -191,6 +191,13 @@ pub enum Query {
         current: Vec<String>,
         limit: u32,
     },
+    SelectHistoryIndices {
+        entries: Vec<mikomai_core::ui_policy::HistoryTurnInput>,
+        turn_limit: u32,
+    },
+    ExtractRecentHosts {
+        text: String,
+    },
 }
 pub enum QueryResponse {
     Watches {
@@ -281,6 +288,12 @@ pub enum QueryResponse {
         suggestions: Vec<mikomai_core::ui_policy::HostSuggestionEntry>,
     },
     RecentHosts {
+        hosts: Vec<String>,
+    },
+    HistoryIndices {
+        indices: Vec<u32>,
+    },
+    ExtractedHosts {
         hosts: Vec<String>,
     },
 }
@@ -456,6 +469,18 @@ pub(crate) fn evaluate(query: Query) -> Result<QueryResponse, AppError> {
         } => R::RecentHosts {
             hosts: mikomai_core::ui_policy::update_recent_hosts(&hosts, &current, limit as usize),
         },
+        Q::SelectHistoryIndices {
+            entries,
+            turn_limit,
+        } => R::HistoryIndices {
+            indices: mikomai_core::ui_policy::select_history_turn_indices(
+                &entries,
+                turn_limit as usize,
+            ),
+        },
+        Q::ExtractRecentHosts { text } => R::ExtractedHosts {
+            hosts: mikomai_core::ui_policy::extract_recent_host_candidates(&text),
+        },
     })
 }
 pub(crate) fn resolve_host(host: &str, connections: &[DeviceAddressRecord]) -> HostResolution {
@@ -487,7 +512,7 @@ pub(crate) fn resolve_host(host: &str, connections: &[DeviceAddressRecord]) -> H
 }
 
 pub use mikomai_core::host_network::{HostNetworkObservation, HostNetworkRequest, RouteScope};
-pub use mikomai_core::ui_policy::HostSuggestionEntry;
+pub use mikomai_core::ui_policy::{HistoryTurnInput, HostSuggestionEntry};
 
 #[cfg(test)]
 mod host_network_tests {

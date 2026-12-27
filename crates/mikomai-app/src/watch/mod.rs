@@ -58,14 +58,16 @@ impl Drop for RunGuard {
         self.runtime.idle.notify_waiters();
     }
 }
-fn state() -> Arc<Mutex<Option<WatchController>>> {
-    shared_service()
+fn state_for(service: &crate::MikomaiService) -> Arc<Mutex<Option<WatchController>>> {
+    service
         .watch_runtime
         .get_or_init(|| Arc::new(Mutex::new(None)))
         .clone()
 }
-pub(super) fn active_runtime() -> Result<Arc<WatchRuntime>, String> {
-    let owner = state();
+pub(super) fn active_runtime_for(
+    service: &crate::MikomaiService,
+) -> Result<Arc<WatchRuntime>, String> {
+    let owner = state_for(service);
     let state = owner
         .lock()
         .map_err(|_| "Task runtime state is unavailable")?;
@@ -75,20 +77,22 @@ pub(super) fn active_runtime() -> Result<Arc<WatchRuntime>, String> {
         .map(|s| s.runtime.clone())
         .ok_or_else(|| "Task scheduler has not been started".into())
 }
+pub(super) fn active_runtime() -> Result<Arc<WatchRuntime>, String> {
+    active_runtime_for(&shared_service())
+}
 pub(super) fn active_watch_service(
 ) -> Result<Arc<mikomai_adapters::portable_watch::PortableWatchService>, String> {
     Ok(active_runtime()?.service.clone())
 }
-pub(crate) fn start() -> Result<(), String> {
-    let owner = state();
+pub(crate) fn start(engine: &Arc<Engine>) -> Result<(), String> {
+    let service = engine.service.clone();
+    let owner = state_for(&service);
     let mut state = owner
         .lock()
         .map_err(|_| "Task runtime state is unavailable")?;
     if state.is_some() {
         return Ok(());
     }
-    let engine = crate::api::current_engine();
-    let service = shared_service();
     service.graph()?;
     let lease =
         mikomai_adapters::watch_owner::WatchOwnerLease::try_acquire(&service.database_path()?)?;
@@ -122,7 +126,7 @@ pub(crate) fn start() -> Result<(), String> {
     });
     let (stop, mut stopped) = watch::channel(false);
     let weak_runtime = Arc::downgrade(&runtime);
-    let weak_engine = Arc::downgrade(&engine);
+    let weak_engine = Arc::downgrade(engine);
     let driver = service.runtime()?.spawn(async move {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
         loop {
@@ -149,7 +153,7 @@ pub(crate) fn start() -> Result<(), String> {
     Ok(())
 }
 pub(crate) async fn stop(engine: &Arc<Engine>) -> Result<(), String> {
-    let owner = state();
+    let owner = state_for(&engine.service);
     let controller = owner
         .lock()
         .map_err(|_| "Task runtime state is unavailable")?

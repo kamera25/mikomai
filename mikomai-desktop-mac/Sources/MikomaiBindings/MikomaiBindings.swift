@@ -1996,6 +1996,60 @@ public func FfiConverterTypeHistoryEntry_lower(_ value: HistoryEntry) -> RustBuf
 }
 
 
+public struct HistoryTurnInput: Equatable, Hashable {
+    public var isUser: Bool
+    public var nonEmpty: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(isUser: Bool, nonEmpty: Bool) {
+        self.isUser = isUser
+        self.nonEmpty = nonEmpty
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension HistoryTurnInput: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeHistoryTurnInput: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> HistoryTurnInput {
+        return
+            try HistoryTurnInput(
+                isUser: FfiConverterBool.read(from: &buf),
+                nonEmpty: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: HistoryTurnInput, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.isUser, into: &buf)
+        FfiConverterBool.write(value.nonEmpty, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHistoryTurnInput_lift(_ buf: RustBuffer) throws -> HistoryTurnInput {
+    return try FfiConverterTypeHistoryTurnInput.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHistoryTurnInput_lower(_ value: HistoryTurnInput) -> RustBuffer {
+    return FfiConverterTypeHistoryTurnInput.lower(value)
+}
+
+
 public struct HostNetworkObservation: Equatable, Hashable {
     public var stdout: String
     public var stderr: String
@@ -6388,6 +6442,10 @@ public enum Query: Equatable, Hashable {
     )
     case updateRecentHosts(hosts: [String], current: [String], limit: UInt32
     )
+    case selectHistoryIndices(entries: [HistoryTurnInput], turnLimit: UInt32
+    )
+    case extractRecentHosts(text: String
+    )
 
 
 
@@ -6500,6 +6558,12 @@ public struct FfiConverterTypeQuery: FfiConverterRustBuffer {
         )
 
         case 34: return .updateRecentHosts(hosts: try FfiConverterSequenceString.read(from: &buf), current: try FfiConverterSequenceString.read(from: &buf), limit: try FfiConverterUInt32.read(from: &buf)
+        )
+
+        case 35: return .selectHistoryIndices(entries: try FfiConverterSequenceTypeHistoryTurnInput.read(from: &buf), turnLimit: try FfiConverterUInt32.read(from: &buf)
+        )
+
+        case 36: return .extractRecentHosts(text: try FfiConverterString.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -6688,6 +6752,17 @@ public struct FfiConverterTypeQuery: FfiConverterRustBuffer {
             FfiConverterSequenceString.write(current, into: &buf)
             FfiConverterUInt32.write(limit, into: &buf)
 
+
+        case let .selectHistoryIndices(entries,turnLimit):
+            writeInt(&buf, Int32(35))
+            FfiConverterSequenceTypeHistoryTurnInput.write(entries, into: &buf)
+            FfiConverterUInt32.write(turnLimit, into: &buf)
+
+
+        case let .extractRecentHosts(text):
+            writeInt(&buf, Int32(36))
+            FfiConverterString.write(text, into: &buf)
+
         }
     }
 }
@@ -6771,6 +6846,10 @@ public enum QueryResponse: Equatable, Hashable {
     case hostSuggestions(suggestions: [HostSuggestionEntry]
     )
     case recentHosts(hosts: [String]
+    )
+    case historyIndices(indices: [UInt32]
+    )
+    case extractedHosts(hosts: [String]
     )
 
 
@@ -6881,6 +6960,12 @@ public struct FfiConverterTypeQueryResponse: FfiConverterRustBuffer {
         )
 
         case 30: return .recentHosts(hosts: try FfiConverterSequenceString.read(from: &buf)
+        )
+
+        case 31: return .historyIndices(indices: try FfiConverterSequenceUInt32.read(from: &buf)
+        )
+
+        case 32: return .extractedHosts(hosts: try FfiConverterSequenceString.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -7038,6 +7123,16 @@ public struct FfiConverterTypeQueryResponse: FfiConverterRustBuffer {
 
         case let .recentHosts(hosts):
             writeInt(&buf, Int32(30))
+            FfiConverterSequenceString.write(hosts, into: &buf)
+
+
+        case let .historyIndices(indices):
+            writeInt(&buf, Int32(31))
+            FfiConverterSequenceUInt32.write(indices, into: &buf)
+
+
+        case let .extractedHosts(hosts):
+            writeInt(&buf, Int32(32))
             FfiConverterSequenceString.write(hosts, into: &buf)
 
         }
@@ -9651,6 +9746,31 @@ fileprivate struct FfiConverterOptionSequenceTypeSessionToolRecord: FfiConverter
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceUInt32: FfiConverterRustBuffer {
+    typealias SwiftType = [UInt32]
+
+    public static func write(_ value: [UInt32], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterUInt32.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [UInt32] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [UInt32]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterUInt32.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
     typealias SwiftType = [String]
 
@@ -9818,6 +9938,31 @@ fileprivate struct FfiConverterSequenceTypeHistoryEntry: FfiConverterRustBuffer 
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeHistoryEntry.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeHistoryTurnInput: FfiConverterRustBuffer {
+    typealias SwiftType = [HistoryTurnInput]
+
+    public static func write(_ value: [HistoryTurnInput], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeHistoryTurnInput.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [HistoryTurnInput] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [HistoryTurnInput]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeHistoryTurnInput.read(from: &buf))
         }
         return seq
     }

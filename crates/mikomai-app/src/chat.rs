@@ -4,9 +4,6 @@ use crate::runtime_support::{
     expand_tilde, portable_embedder, portable_graph, portable_runtime, rag_ingested_paths,
 };
 use crate::{debug_trace, llm_runtime};
-use mikomai_adapters::headless::{EchoToolExecutor, JsonTaskRepository, StdoutReporter};
-use mikomai_adapters::knowledge::{KnowledgePlanner, KnowledgeStore};
-use mikomai_core::application::{ChatService, TaskManager};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -198,8 +195,8 @@ pub(super) fn chat_with_paths(
                 .map(Some)
         }
     });
-    match retrieval {
-        Ok(Some(retrieved)) => {
+    match retrieval? {
+        Some(retrieved) => {
             let compact =
                 mikomai_core::reference_context::deduplicate_selected_references(&retrieved);
             debug_trace::emit(
@@ -208,30 +205,10 @@ pub(super) fn chat_with_paths(
                     "before_characters":retrieved.chars().count(), "after_characters":compact.chars().count(),
                 }),
             );
-            return Ok(compact);
+            Ok(compact)
         }
-        Ok(None) => return Ok(String::new()),
-        Err(_) => {}
+        None => Ok(String::new()),
     }
-
-    // Sanitized local lexical search (frontmatter & internal LLM rules stripped).
-    let store = KnowledgeStore::at(knowledge_root);
-    store.ingest(documents)?;
-    let manager = TaskManager::new(JsonTaskRepository::default());
-    let planner = KnowledgePlanner::new(&store);
-    let executor = EchoToolExecutor;
-    let reporter = StdoutReporter::default();
-    // An empty search is absence of evidence, never a reference document.
-    use mikomai_core::port::SearchPort;
-    if portable_runtime()?
-        .block_on(store.search(goal, 3))?
-        .is_empty()
-    {
-        return Ok(String::new());
-    }
-    let task = manager.start(goal).map_err(|error| error.to_string())?;
-    let service = ChatService::new(&planner, &executor, &reporter);
-    portable_runtime()?.block_on(manager.run_chat(&service, task))
 }
 
 pub(super) fn infer_rag_brand(query: &str) -> Option<&'static str> {

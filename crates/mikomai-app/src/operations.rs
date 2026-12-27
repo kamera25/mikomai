@@ -1,6 +1,6 @@
 //! Operation plan approval, execution claims and approved writes.
 use crate::attachment_upload;
-use crate::audit::audit_operation;
+use crate::audit::audit_operation_for;
 use crate::device::strip_model_credentials;
 use crate::service::shared_service;
 use mikomai_core::domain::{ChangePlanner, OperationGate, OperationPlan};
@@ -53,24 +53,46 @@ pub(super) fn generic_execution_claims(
     generic_execution_claims_for(&shared_service())
 }
 
+fn persist_generic_execution_claims_for(
+    service: &crate::MikomaiService,
+    claims: &std::collections::HashSet<String>,
+) -> crate::error::AppResult<()> {
+    service
+        .save_internal(
+            "claims",
+            &serde_json::to_value(claims)
+                .map_err(|e| crate::error::AppError::internal(e.to_string()))?,
+        )
+        .map_err(crate::error::AppError::storage)
+}
+
 fn persist_generic_execution_claims(
     claims: &std::collections::HashSet<String>,
 ) -> Result<(), String> {
-    shared_service().save_internal(
-        "claims",
-        &serde_json::to_value(claims).map_err(|e| e.to_string())?,
-    )
+    persist_generic_execution_claims_for(&shared_service(), claims).map_err(String::from)
+}
+
+pub(super) fn persist_operation_plans_for(
+    service: &crate::MikomaiService,
+    plans: &HashMap<String, OperationPlan>,
+) -> crate::error::AppResult<()> {
+    let payload =
+        serde_json::to_value(plans).map_err(|e| crate::error::AppError::internal(e.to_string()))?;
+    service
+        .run(
+            service
+                .graph()
+                .map_err(crate::error::AppError::storage)?
+                .save_operation_state(&payload),
+        )
+        .map_err(crate::error::AppError::internal)?
+        .map_err(crate::error::AppError::storage)
 }
 
 pub(super) fn persist_operation_plans(
     plans: &HashMap<String, OperationPlan>,
 ) -> Result<(), String> {
-    let service = shared_service();
-    service.run(
-        service
-            .graph()?
-            .save_operation_state(&serde_json::to_value(plans).map_err(|e| e.to_string())?),
-    )?
+    persist_operation_plans_for(&shared_service(), plans).map_err(String::from)
 }
 
 pub(super) fn validate_native_config_command(command: &str) -> Result<(), String> {
@@ -102,16 +124,18 @@ pub(super) fn validate_native_config_command(command: &str) -> Result<(), String
 }
 
 fn persist_new_plan(plan: OperationPlan) -> Result<OperationPlan, String> {
-    let plans_owner = operation_plans()?;
+    let service = shared_service();
+    let plans_owner = operation_plans_for(&service)?;
     let mut plans = plans_owner
         .lock()
         .map_err(|_| "operation plan state is unavailable")?;
     plans.insert(plan.id.to_string(), plan.clone());
-    if let Err(error) = persist_operation_plans(&plans) {
+    if let Err(error) = persist_operation_plans_for(&service, &plans) {
         plans.remove(&plan.id.to_string());
-        return Err(error);
+        return Err(error.into());
     }
-    audit_operation(
+    audit_operation_for(
+        &service,
         &plan,
         "planned",
         &serde_json::json!({"rationale":&plan.rationale,"args":&plan.args}),
@@ -168,14 +192,11 @@ pub(crate) fn create_config_plan(
         if !report.valid {
             return Err(format!(
                 "IR制約バリデーションにより変更計画をブロックしました:\n{}",
-                report.format_markdown()
+                report.markdown
             ));
         }
         if report.warnings > 0 {
-            final_rationale = format!(
-                "{final_rationale}\n\n{}",
-                report.format_markdown().trim_end()
-            );
+            final_rationale = format!("{final_rationale}\n\n{}", report.markdown.trim_end());
         }
     }
     persist_new_plan(ChangePlanner::create(
@@ -189,12 +210,11 @@ pub(crate) fn create_config_plan(
 fn validate_commands_against_ir(
     snapshot: &serde_json::Value,
     commands: &[String],
-) -> Option<mikomai_rag_ingest::types::ValidationReport> {
+) -> Option<mikomai_adapters::doc_ingest::IrValidationOutcome> {
     let device_type = snapshot
         .get("deviceType")
         .or_else(|| snapshot.get("device_type"))
         .and_then(serde_json::Value::as_str)?;
-    let vendor = mikomai_rag_ingest::types::Vendor::parse(device_type)?;
     let model = snapshot
         .get("model")
         .or_else(|| snapshot.get("name"))
@@ -223,12 +243,12 @@ fn validate_commands_against_ir(
     }
     let refs: Vec<&std::path::Path> = dirs.iter().map(|p| p.as_path()).collect();
     let config_text = commands.join("\n");
-    Some(mikomai_rag_ingest::validate::validate_config_against_dirs(
+    mikomai_adapters::doc_ingest::validate_commands_against_openconfig_dirs(
         &config_text,
-        vendor,
+        device_type,
         model,
         &refs,
-    ))
+    )
 }
 
 /// The trusted device snapshot replaces any model-supplied identity or credential fields.
@@ -312,17 +332,21 @@ pub(crate) fn stored_plan(
         .map_err(|e| crate::error::AppError::storage(format!("invalid operation plan: {e}")))
 }
 
-pub(crate) fn approve_plan(id: &str, hash: &str) -> Result<(), String> {
+pub(crate) fn approve_plan_for(
+    service: &std::sync::Arc<crate::MikomaiService>,
+    id: &str,
+    hash: &str,
+) -> Result<(), String> {
     let id = validate_plan_id(id)?;
-    let service = shared_service();
     let value = service.run(service.graph()?.approve_operation(&id, hash))??;
     let plan: OperationPlan = serde_json::from_value(value).map_err(|e| e.to_string())?;
     // Native execution still uses this service's cache; update only this plan.
-    operation_plans_for(&service)?
+    operation_plans_for(service)?
         .lock()
         .map_err(|_| "operation plan state is unavailable")?
         .insert(id, plan.clone());
-    audit_operation(
+    audit_operation_for(
+        service,
         &plan,
         "approved",
         &serde_json::json!({"plan_hash":plan.plan_hash}),
@@ -330,16 +354,25 @@ pub(crate) fn approve_plan(id: &str, hash: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn reject_plan(id: &str, hash: &str) -> Result<(), String> {
+#[cfg(test)]
+pub(crate) fn approve_plan(id: &str, hash: &str) -> Result<(), String> {
+    approve_plan_for(&shared_service(), id, hash)
+}
+
+pub(crate) fn reject_plan_for(
+    service: &std::sync::Arc<crate::MikomaiService>,
+    id: &str,
+    hash: &str,
+) -> Result<(), String> {
     let id = validate_plan_id(id)?;
-    let service = shared_service();
     let value = service.run(service.graph()?.reject_operation(&id, hash))??;
     let plan: OperationPlan = serde_json::from_value(value).map_err(|e| e.to_string())?;
-    operation_plans_for(&service)?
+    operation_plans_for(service)?
         .lock()
         .map_err(|_| "operation plan state is unavailable")?
         .insert(id, plan.clone());
-    audit_operation(
+    audit_operation_for(
+        service,
         &plan,
         "rejected",
         &serde_json::json!({"plan_hash":plan.plan_hash}),

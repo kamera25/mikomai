@@ -73,7 +73,14 @@ public sealed partial class ChatViewModel : ObservableObject
         IReadOnlyList<string> recentIps)
     {
         ComposerCaretIndex = caretIndex;
-        var hosts = DeviceCompletionPolicy.SuggestHosts(ComposerText, caretIndex, connections, recentIps);
+        var hosts = DeviceCompletionPolicy.ExtractMentionContext(ComposerText, caretIndex) is { } mention
+            ? _client.SuggestHosts(
+                mention.Query,
+                connections,
+                recentIps,
+                DeviceCompletionPolicy.LocalhostDetailLabel,
+                DeviceCompletionPolicy.RecentIpDetailLabel)
+            : DeviceCompletionPolicy.SuggestHosts(ComposerText, caretIndex, connections, recentIps);
         CollectionHelpers.ReplaceAll(HostSuggestions, hosts);
         CollectionHelpers.ReplaceAll(DeviceSuggestions, hosts.Select(h => h.Hostname));
     }
@@ -169,7 +176,7 @@ public sealed partial class ChatViewModel : ObservableObject
 
         var isActive = sessionStore.ActiveSessionId == submission.SessionId;
         var baseMessages = isActive ? (IReadOnlyList<ChatMessageItem>)Messages : targetSession.Messages;
-        var historySnapshot = ChatHistoryPolicy.SelectEntries(baseMessages, settingsStore.Settings.HistoryLimit);
+        var historySnapshot = _client.SelectHistoryEntries(baseMessages, settingsStore.Settings.HistoryLimit);
         var userText = string.IsNullOrEmpty(submission.Prompt)
             ? ChatSubmissionPolicy.DefaultAttachmentPrompt
             : submission.Prompt;

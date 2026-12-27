@@ -55,4 +55,9 @@ public interface IMikomaiClient : IDisposable
     IReadOnlyList<ModelPresetItem> LoadModelPresets();
     IReadOnlyList<string> LoadDeviceTypes();
     string ResolveDispatchMode(string message, IReadOnlyList<string> deviceNames);
+    IReadOnlyList<HostSuggestionItem> SuggestHosts(string query, IReadOnlyList<ConnectionItem> connections, IReadOnlyList<string> recentIps, string localhostLabel, string pastIpsLabel);
+    IReadOnlyList<string> ExtractRecentHosts(string text);
+    IReadOnlyList<string> UpdateRecentHosts(IReadOnlyList<string> hosts, IReadOnlyList<string> current, int limit = 10);
+    IReadOnlyList<ChatMessageItem> SelectHistoryEntries(IReadOnlyList<ChatMessageItem> messages, long turnLimit);
+    string SubmitResumeTask(ChatSendRequest request, string taskId, bool saved);
 }

@@ -88,12 +88,12 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public void RecordRecentHosts(string prompt)
     {
-        var candidates = DeviceCompletionPolicy.ExtractRecentHostCandidates(prompt);
+        var candidates = _client.ExtractRecentHosts(prompt);
         if (candidates.Count == 0)
         {
             return;
         }
-        var updated = DeviceCompletionPolicy.UpdateRecentHosts(candidates, Settings.RecentIps);
+        var updated = _client.UpdateRecentHosts(candidates, Settings.RecentIps);
         if (updated.SequenceEqual(Settings.RecentIps, StringComparer.Ordinal))
         {
             return;

@@ -1,9 +1,8 @@
 use serde_json::{json, Value};
 
 pub(super) fn host_tool(tool: &str, args: &Value) -> Result<String, String> {
-    let connections = crate::shared_service()
-        .load_document("connections")?
-        .unwrap_or(json!([]));
+    let service = crate::shared_service();
+    let connections = service.load_document("connections")?.unwrap_or(json!([]));
     let resolved =
         crate::native_features::diagnostic_host(args["host"].as_str().unwrap_or(""), &connections)?;
     let host = resolved.as_str();
@@ -38,7 +37,7 @@ pub(super) fn host_tool(tool: &str, args: &Value) -> Result<String, String> {
                 destination: args["destination"].as_str().map(str::to_owned),
             }
         };
-        let result = crate::shared_service()
+        let result = service
             .host_network()
             .read(&request)
             .map_err(|e| e.to_string())?;

@@ -439,6 +439,86 @@ public sealed class UniFfiMikomaiClient : IMikomaiClient, EventListener
         return "Worker";
     }
 
+    public IReadOnlyList<HostSuggestionItem> SuggestHosts(
+        string query,
+        IReadOnlyList<ConnectionItem> connections,
+        IReadOnlyList<string> recentIps,
+        string localhostLabel,
+        string pastIpsLabel)
+    {
+        var entries = connections
+            .Select(c => new HostSuggestionEntry(c.Name, c.Host))
+            .ToArray();
+        if (_service.Query(new Query.SuggestHosts(query, entries, recentIps.ToArray(), localhostLabel, pastIpsLabel)) is QueryResponse.HostSuggestions response)
+        {
+            return response.Suggestions.Select(s => new HostSuggestionItem(s.Hostname, s.Ip)).ToArray();
+        }
+        return Array.Empty<HostSuggestionItem>();
+    }
+
+    public IReadOnlyList<string> ExtractRecentHosts(string text)
+    {
+        if (_service.Query(new Query.ExtractRecentHosts(text)) is QueryResponse.ExtractedHosts response)
+        {
+            return response.Hosts;
+        }
+        return Array.Empty<string>();
+    }
+
+    public IReadOnlyList<string> UpdateRecentHosts(IReadOnlyList<string> hosts, IReadOnlyList<string> current, int limit = 10)
+    {
+        var cap = (uint)Math.Max(0, limit);
+        if (_service.Query(new Query.UpdateRecentHosts(hosts.ToArray(), current.ToArray(), cap)) is QueryResponse.RecentHosts response)
+        {
+            return response.Hosts;
+        }
+        return current;
+    }
+
+    public IReadOnlyList<ChatMessageItem> SelectHistoryEntries(IReadOnlyList<ChatMessageItem> messages, long turnLimit)
+    {
+        if (turnLimit <= 0 || messages.Count == 0)
+        {
+            return Array.Empty<ChatMessageItem>();
+        }
+        var inputs = messages
+            .Select(m => new HistoryTurnInput(m.Role == MessageRole.User, !string.IsNullOrWhiteSpace(m.Text)))
+            .ToArray();
+        if (_service.Query(new Query.SelectHistoryIndices(inputs, (uint)Math.Min(turnLimit, uint.MaxValue))) is QueryResponse.HistoryIndices response)
+        {
+            return response.Indices
+                .Where(i => i < (uint)messages.Count)
+                .Select(i => messages[(int)i])
+                .ToArray();
+        }
+        return Array.Empty<ChatMessageItem>();
+    }
+
+    public string SubmitResumeTask(ChatSendRequest request, string taskId, bool saved)
+    {
+        var history = request.History
+            .Select(m => new HistoryEntry(m.Role == MessageRole.User ? ChatRole.User : ChatRole.Assistant, m.Text))
+            .ToArray();
+        var attachments = request.Attachments
+            .Select<AttachmentItem, ChatAttachment>(a => a.IsImage
+                ? new ChatAttachment.Image(a.Name, a.MimeType, a.Data)
+                : new ChatAttachment.Text(a.Name, a.TextContent ?? System.Text.Encoding.UTF8.GetString(a.Data)))
+            .ToArray();
+        var devices = request.Devices
+            .Select(d => new RegisteredDevice(d.Id, d.Name, d.Host, d.DeviceType))
+            .ToArray();
+        var payload = new ChatRequest(
+            Version: 1,
+            Message: request.Message,
+            History: history,
+            DocumentsDir: request.DocumentsDirectory,
+            KnowledgeDir: request.KnowledgeDirectory,
+            Attachments: attachments,
+            Devices: devices,
+            Agent: true);
+        return _service.Submit(new Command.ResumeTask(payload, taskId, saved));
+    }
+
     public void Dispose() => _service.Dispose();
 
     private static SettingsRecord ToSettingsRecord(SettingsModel s) => new(

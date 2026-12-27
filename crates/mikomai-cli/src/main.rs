@@ -205,12 +205,12 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
     if debug_jsonl && args.first().map(String::as_str) != Some("chat") {
         return Err("--debug-jsonl is only supported for chat".into());
     }
+    let engine = mikomai_app::api::current_engine();
     match args.first().map(String::as_str) {
         Some("contract") => {
             let fixture =
                 std::fs::read_to_string(args.get(1).ok_or("contract fixture required")?)
                     .map_err(|e| e.to_string())?;
-            let engine = mikomai_app::api::current_engine();
             let rx = subscribe_events(&engine);
             let id = engine.submit(mikomai_app::api::Command::Contract {
                 fixture_json: fixture,
@@ -238,7 +238,7 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
             }
         }
         Some("task-query") => {
-            let snapshot = mikomai_app::api::current_engine().query(args.get(1).ok_or("task ID required")?)?;
+            let snapshot = engine.query(args.get(1).ok_or("task ID required")?)?;
             serde_json::to_string(&snapshot).map_err(|e| e.to_string())
         }
         Some("device-register") => {
@@ -250,7 +250,6 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
             let connection_id = args.get(1).ok_or("connection ID required")?.clone();
             let proposal = args.get(2).ok_or("config proposal required")?.clone();
             let rationale = args.get(3).ok_or("rationale required")?.clone();
-            let engine = mikomai_app::api::current_engine();
             let (tx, rx) = std::sync::mpsc::channel();
             let listener = std::sync::Arc::new(TaskWatcher { tx });
             engine.subscribe(listener);
@@ -294,22 +293,18 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
             }
         }
         Some("operation-approve") => {
-            let engine=mikomai_app::api::current_engine();
             submit_and_wait(&engine, mikomai_app::api::Command::ApproveOperation {plan_id:args.get(1).ok_or("plan ID required")?.clone(),plan_hash:args.get(2).ok_or("plan hash required")?.clone()})?;
             Ok("Operation approved".into())
         }
         Some("operation-reject") => {
-            let engine=mikomai_app::api::current_engine();
             submit_and_wait(&engine, mikomai_app::api::Command::RejectOperation {plan_id:args.get(1).ok_or("plan ID required")?.clone(),plan_hash:args.get(2).ok_or("plan hash required")?.clone()})?;
             Ok("Operation rejected".into())
         }
         Some("operation-execute") => {
-            let engine=mikomai_app::api::current_engine();
             submit_and_wait(&engine, mikomai_app::api::Command::ExecuteApproved{plan_id:args.get(1).ok_or("plan ID required")?.clone(),plan_hash:args.get(2).ok_or("plan hash required")?.clone()})
         }
         Some("device-show") => {
             let target=args.get(1).ok_or("registered target required")?.clone();let commands=vec![args.get(2).ok_or("show command required")?.clone()];
-            let engine=mikomai_app::api::current_engine();
             submit_and_wait(&engine, mikomai_app::api::Command::ReadDevice{target,commands,timeout_seconds:60})
         }
         Some("credentials-stdin") => {
@@ -320,7 +315,6 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
             let mut value:serde_json::Value=serde_json::from_str(&input).map_err(|_|"invalid credential JSON")?;
             let update=mikomai_app::credentials::CredentialUpdate {connection_id:credential_id,password:value["password"].as_str().map(str::to_owned),enable_password:value["enablePassword"].as_str().map(str::to_owned)};
             mikomai_adapters::secrets::wipe(&mut value);
-            let engine=mikomai_app::api::current_engine();
             submit_and_wait(&engine, mikomai_app::api::Command::UpdateCredentials {update})?;
             Ok("Credentials updated".into())
         }
@@ -341,7 +335,6 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
                 priv_passphrase: value["privPassphrase"].as_str().map(str::to_owned),
             };
             mikomai_adapters::secrets::wipe(&mut value);
-            let engine = mikomai_app::api::current_engine();
             submit_and_wait(
                 &engine,
                 mikomai_app::api::Command::UpdateSnmpCredentials { update },
@@ -529,7 +522,7 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
             })
         }
         Some("devices") => {
-            let mikomai_app::queries::QueryResponse::Connections {connections:devices}=mikomai_app::api::current_engine().query_request(mikomai_app::queries::Query::LoadConnections)? else {return Err("connection query contract mismatch".into());};
+            let mikomai_app::queries::QueryResponse::Connections {connections:devices}=engine.query_request(mikomai_app::queries::Query::LoadConnections)? else {return Err("connection query contract mismatch".into());};
             Ok(if json {
                 serde_json::json!({"ok": true, "data": devices}).to_string()
             } else if devices.is_empty() {
@@ -641,7 +634,8 @@ fn chat(
     let local_mac = mikomai_core::dispatch::local_arp_mac_target(&goal);
     let interface_check = mikomai_core::network::interface_check::request(&goal);
     let greeting_reply = mikomai_core::dispatch::legacy_shortcut(&goal).and_then(|s| s.reply);
-    let model_configuration = configured_model_path();
+    let engine = mikomai_app::api::current_engine();
+    let model_configuration = configured_model_path(&engine);
     let model_path = model_configuration
         .as_ref()
         .ok()
@@ -649,7 +643,6 @@ fn chat(
     let knowledge = std::env::var_os("MIKOMAI_KNOWLEDGE_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| std::env::temp_dir().join("mikomai-knowledge"));
-    let engine = mikomai_app::api::current_engine();
     let registered_devices =
         match engine.query_request(mikomai_app::queries::Query::LoadConnections) {
             Ok(mikomai_app::queries::QueryResponse::Connections { connections }) => connections
@@ -1032,13 +1025,12 @@ fn chat(
     })
 }
 
-fn configured_model_path() -> Result<Option<String>, String> {
+fn configured_model_path(engine: &mikomai_app::api::Engine) -> Result<Option<String>, String> {
     let configured = if let Some(path) = std::env::var_os("MIKOMAI_MODEL_PATH") {
         Some(PathBuf::from(path))
     } else {
         let mikomai_app::queries::QueryResponse::Settings { settings } =
-            mikomai_app::api::current_engine()
-                .query_request(mikomai_app::queries::Query::LoadSettings)?
+            engine.query_request(mikomai_app::queries::Query::LoadSettings)?
         else {
             return Err("settings query contract mismatch".into());
         };
