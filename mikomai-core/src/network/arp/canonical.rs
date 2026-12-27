@@ -4,7 +4,6 @@ use crate::network::canonicalization::{
 use crate::schema::arp::{ArpEntry, ArpEntryType, ArpMetadata, UniversalArpTable};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use validator::Validate;
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

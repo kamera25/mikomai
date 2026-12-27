@@ -508,7 +508,7 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
         }
         Some("rag-search") => {
             let (limit, query) = parse_rag_search_args(&args[1..])?;
-            let hits = futures_lite::future::block_on(knowledge_store().search(&query, limit))?;
+            let hits = mikomai_core::block_on(knowledge_store().search(&query, limit))?;
             Ok(if json {
                 serde_json::json!({"ok": true, "data": hits}).to_string()
             } else {
@@ -989,7 +989,7 @@ fn chat(
             let executor = EchoToolExecutor;
             let reporter = StdoutReporter::default();
             let service = ChatService::new(&planner, &executor, &reporter);
-            let answer = futures_lite::future::block_on(manager.run_chat(&service, task));
+            let answer = mikomai_core::block_on(manager.run_chat(&service, task));
             if debug_jsonl {
                 if let Ok(events) = reporter.events.lock() {
                     for event in events.iter() {

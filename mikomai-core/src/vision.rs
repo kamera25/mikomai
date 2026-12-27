@@ -164,7 +164,7 @@ mod tests {
     #[test]
     fn analysis_preserves_bytes_and_returns_untrusted_context_for_core() {
         let vision = Vision(Mutex::new(Vec::new()));
-        let result = futures_lite::future::block_on(analyze_attachments(
+        let result = crate::block_on(analyze_attachments(
             "画像の色は？",
             "参考テキスト",
             vec![image()],
@@ -183,7 +183,7 @@ mod tests {
         let vision = Vision(Mutex::new(Vec::new()));
         let mut invalid = image();
         invalid.data = b"pretend this is an image".to_vec();
-        assert!(futures_lite::future::block_on(analyze_attachments(
+        assert!(crate::block_on(analyze_attachments(
             "色は？",
             "",
             vec![invalid],
@@ -192,7 +192,7 @@ mod tests {
         .is_err());
         let mut oversized = image();
         oversized.data[16..20].copy_from_slice(&1_000_000u32.to_be_bytes());
-        assert!(futures_lite::future::block_on(analyze_attachments(
+        assert!(crate::block_on(analyze_attachments(
             "色は？",
             "",
             vec![oversized],
@@ -223,7 +223,7 @@ mod tests {
     #[test]
     fn text_only_input_never_requires_vision() {
         let vision = Vision(Mutex::new(Vec::new()));
-        let result = futures_lite::future::block_on(analyze_attachments(
+        let result = crate::block_on(analyze_attachments(
             "質問",
             "参考資料",
             vec![],

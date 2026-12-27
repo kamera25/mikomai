@@ -9,7 +9,6 @@ mikomai-core = { path = "../../mikomai-core" }
 mikomai-adapters = { path = "../mikomai-adapters" }
 mikomai-app = { path = "../mikomai-app" }
 mikomai-rag-ingest = { path = "../mikomai-rag-ingest", default-features = false }
-futures-lite = "2"
 serde_json = "1"
 zeroize = "1"
 uuid = { version="1", features=["v4"] }

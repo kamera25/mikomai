@@ -1,7 +1,6 @@
 //! Portable, read-only parsing of Ethernet frame samples supplied by the user.
 //! This module never captures or transmits packets.
 
-use etherparse::PacketBuilder;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::net::Ipv4Addr;
@@ -176,13 +175,7 @@ pub fn prepare_dhcp_request_preview(input: DhcpRequestPreviewInput) -> Result<St
         .parse()
         .map_err(|_| "server_identifier must be a valid IPv4 address")?;
     let payload = dhcp_request_payload(mac, xid, requested, server);
-    let builder = PacketBuilder::ethernet2(mac, [0xff; 6])
-        .ipv4([0, 0, 0, 0], [255, 255, 255, 255], 64)
-        .udp(68, 67);
-    let mut frame = Vec::with_capacity(builder.size(payload.len()));
-    builder
-        .write(&mut frame, &payload)
-        .map_err(|error| error.to_string())?;
+    let frame = build_dhcp_udp_ethernet_frame(mac, &payload)?;
     let hash = Sha256::digest(&frame)
         .iter()
         .map(|byte| format!("{byte:02x}"))
@@ -307,6 +300,82 @@ fn parse_xid(value: String) -> Result<[u8; 4], String> {
         .collect::<Result<Vec<_>, _>>()?
         .try_into()
         .map_err(|_| "transaction_id must be four octets".into())
+}
+
+fn rfc1071_checksum(parts: &[&[u8]]) -> u16 {
+    let mut sum: u32 = 0;
+    let mut carry_byte: Option<u8> = None;
+    for &part in parts {
+        let mut iter = part.iter().copied();
+        if let Some(prev) = carry_byte.take() {
+            if let Some(next) = iter.next() {
+                sum += u32::from(u16::from_be_bytes([prev, next]));
+            } else {
+                carry_byte = Some(prev);
+                continue;
+            }
+        }
+        while let Some(hi) = iter.next() {
+            if let Some(lo) = iter.next() {
+                sum += u32::from(u16::from_be_bytes([hi, lo]));
+            } else {
+                carry_byte = Some(hi);
+            }
+        }
+    }
+    if let Some(last) = carry_byte {
+        sum += u32::from(u16::from_be_bytes([last, 0]));
+    }
+    while (sum >> 16) != 0 {
+        sum = (sum & 0xffff) + (sum >> 16);
+    }
+    !(sum as u16)
+}
+
+fn build_dhcp_udp_ethernet_frame(src_mac: [u8; 6], payload: &[u8]) -> Result<Vec<u8>, String> {
+    let udp_len: u16 = (8 + payload.len())
+        .try_into()
+        .map_err(|_| "UDP payload exceeds maximum IPv4 datagram length".to_string())?;
+    let ip_total_len: u16 = (20 + usize::from(udp_len))
+        .try_into()
+        .map_err(|_| "IPv4 packet exceeds maximum length".to_string())?;
+
+    let src_ip = [0_u8, 0, 0, 0];
+    let dst_ip = [255_u8, 255, 255, 255];
+
+    let mut ip_header = [0_u8; 20];
+    ip_header[0] = 0x45; // IPv4, IHL = 5 (20 bytes)
+    ip_header[2..4].copy_from_slice(&ip_total_len.to_be_bytes());
+    ip_header[8] = 64; // TTL
+    ip_header[9] = 17; // UDP
+    ip_header[12..16].copy_from_slice(&src_ip);
+    ip_header[16..20].copy_from_slice(&dst_ip);
+    let ip_checksum = rfc1071_checksum(&[&ip_header]);
+    ip_header[10..12].copy_from_slice(&ip_checksum.to_be_bytes());
+
+    let mut udp_header = [0_u8; 8];
+    udp_header[0..2].copy_from_slice(&68_u16.to_be_bytes());
+    udp_header[2..4].copy_from_slice(&67_u16.to_be_bytes());
+    udp_header[4..6].copy_from_slice(&udp_len.to_be_bytes());
+    let mut pseudo_header = [0_u8; 12];
+    pseudo_header[0..4].copy_from_slice(&src_ip);
+    pseudo_header[4..8].copy_from_slice(&dst_ip);
+    pseudo_header[9] = 17;
+    pseudo_header[10..12].copy_from_slice(&udp_len.to_be_bytes());
+    let mut udp_checksum = rfc1071_checksum(&[&pseudo_header, &udp_header, payload]);
+    if udp_checksum == 0 {
+        udp_checksum = 0xffff;
+    }
+    udp_header[6..8].copy_from_slice(&udp_checksum.to_be_bytes());
+
+    let mut frame = Vec::with_capacity(14 + usize::from(ip_total_len));
+    frame.extend_from_slice(&[0xff; 6]);
+    frame.extend_from_slice(&src_mac);
+    frame.extend_from_slice(&0x0800_u16.to_be_bytes());
+    frame.extend_from_slice(&ip_header);
+    frame.extend_from_slice(&udp_header);
+    frame.extend_from_slice(payload);
+    Ok(frame)
 }
 
 fn dhcp_request_payload(

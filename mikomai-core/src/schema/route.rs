@@ -1,61 +1,76 @@
 use serde::{Deserialize, Serialize};
-use validator::{Validate, ValidationError};
 
-#[derive(Debug, Serialize, Deserialize, Validate, Clone, PartialEq)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct UniversalRouteTable {
-    #[validate(custom(function = "validate_version"))]
     pub version: String,
-
-    #[validate(nested)]
     pub metadata: RouteMetadata,
-
-    #[validate(nested)]
     pub routes: Vec<RouteEntry>,
 }
 
-fn validate_version(val: &str) -> Result<(), ValidationError> {
-    if val == "1.0" {
+impl UniversalRouteTable {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.version != "1.0" {
+            return Err("version: invalid_version".to_owned());
+        }
+        self.metadata.validate()?;
+        for (idx, route) in self.routes.iter().enumerate() {
+            route
+                .validate()
+                .map_err(|err| format!("routes[{idx}].{err}"))?;
+        }
         Ok(())
-    } else {
-        Err(ValidationError::new("invalid_version"))
     }
 }
 
-#[derive(Debug, Serialize, Deserialize, Validate, Clone, PartialEq)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct RouteMetadata {
-    #[validate(custom(function = "validate_iso8601"))]
     pub generated_at: String,
-
-    #[validate(length(min = 1))]
     pub source_device: String,
-
-    #[validate(length(min = 1))]
     pub os_type: String,
 }
 
-fn validate_iso8601(val: &str) -> Result<(), ValidationError> {
-    if chrono::DateTime::parse_from_rfc3339(val).is_ok() {
+impl RouteMetadata {
+    pub fn validate(&self) -> Result<(), String> {
+        if chrono::DateTime::parse_from_rfc3339(&self.generated_at).is_err() {
+            return Err("metadata.generated_at: invalid_iso8601".to_owned());
+        }
+        if self.source_device.is_empty() {
+            return Err("metadata.source_device: must not be empty".to_owned());
+        }
+        if self.os_type.is_empty() {
+            return Err("metadata.os_type: must not be empty".to_owned());
+        }
         Ok(())
-    } else {
-        Err(ValidationError::new("invalid_iso8601"))
     }
 }
 
-#[derive(Debug, Serialize, Deserialize, Validate, Clone, PartialEq)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct RouteEntry {
-    #[validate(length(min = 1))]
     pub destination: String,
-
-    #[validate(length(min = 1))]
     pub gateway: String,
-
     pub flags: Option<String>,
-
-    #[validate(length(min = 1))]
     pub interface: String,
-
-    #[validate(range(min = 0))]
     pub metric: Option<i32>,
+}
+
+impl RouteEntry {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.destination.is_empty() {
+            return Err("destination: must not be empty".to_owned());
+        }
+        if self.gateway.is_empty() {
+            return Err("gateway: must not be empty".to_owned());
+        }
+        if self.interface.is_empty() {
+            return Err("interface: must not be empty".to_owned());
+        }
+        if let Some(metric) = self.metric {
+            if metric < 0 {
+                return Err("metric: must be non-negative".to_owned());
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

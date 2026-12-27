@@ -1,7 +1,6 @@
 //! Lazy portable EmbeddingGemma 2 (ONNX text-only) embedding adapter used by vector RAG.
 
 use hf_hub::api::sync::ApiBuilder;
-use ndarray::Array2;
 use ort::{
     environment::Environment,
     session::{
@@ -270,15 +269,11 @@ fn run_batch(loaded: &mut LoadedEmbedder, batch: &[&str]) -> Result<Vec<Vec<f32>
             None => attention_mask.extend(std::iter::repeat_n(1_i64, enc.len())),
         }
     }
-    let input_ids = Array2::from_shape_vec((batch_size, seq_len), input_ids)
-        .map_err(|e| format!("invalid input_ids shape: {e}"))?;
-    let attention_mask = Array2::from_shape_vec((batch_size, seq_len), attention_mask)
-        .map_err(|e| format!("invalid attention_mask shape: {e}"))?;
-    let empty_media = Array2::<f32>::zeros((0, MULTIMODAL_FEATURE_DIM));
+    let empty_media = ([0_usize, MULTIMODAL_FEATURE_DIM], Vec::<f32>::new());
 
     let inputs = ort::inputs![
-        "input_ids" => Value::from_array(input_ids).map_err(|e| format!("input_ids tensor error: {e}"))?,
-        "attention_mask" => Value::from_array(attention_mask).map_err(|e| format!("attention_mask tensor error: {e}"))?,
+        "input_ids" => Value::from_array(([batch_size, seq_len], input_ids)).map_err(|e| format!("input_ids tensor error: {e}"))?,
+        "attention_mask" => Value::from_array(([batch_size, seq_len], attention_mask)).map_err(|e| format!("attention_mask tensor error: {e}"))?,
         "image_features" => Value::from_array(empty_media.clone()).map_err(|e| format!("image_features tensor error: {e}"))?,
         "video_features" => Value::from_array(empty_media.clone()).map_err(|e| format!("video_features tensor error: {e}"))?,
         "audio_features" => Value::from_array(empty_media).map_err(|e| format!("audio_features tensor error: {e}"))?,

@@ -117,7 +117,7 @@ pub(crate) fn prepare_typed_attachments_for(
     if llm_runtime::apple_selected() && !images.is_empty() {
         return Err("AFM 3 Core は現在、画像添付に対応していません。Gemma の Vision モデルを選択してください。".into());
     }
-    futures_lite::future::block_on(mikomai_core::vision::analyze_attachments(
+    mikomai_core::block_on(mikomai_core::vision::analyze_attachments(
         question,
         &text,
         images,

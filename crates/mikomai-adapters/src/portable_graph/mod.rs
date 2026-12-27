@@ -74,7 +74,6 @@ impl PortableGraph {
         let (db, owner_lease) = loop {
             #[cfg(unix)]
             let lease = {
-                use fs2::FileExt;
                 use std::os::unix::fs::OpenOptionsExt;
                 let file = std::fs::OpenOptions::new()
                     .read(true)
@@ -84,12 +83,12 @@ impl PortableGraph {
                     .mode(0o600)
                     .open(path.join("mikomai-owner.lock"))
                     .map_err(|e| e.to_string())?;
-                match file.try_lock_exclusive() {
+                match file.try_lock() {
                     Ok(()) => Some(StoreShutdownLease {
                         _file: std::sync::Arc::new(file),
                     }),
-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => None,
-                    Err(error) => {
+                    Err(std::fs::TryLockError::WouldBlock) => None,
+                    Err(std::fs::TryLockError::Error(error)) => {
                         return Err(format!("cannot acquire canonical store owner: {error}"))
                     }
                 }

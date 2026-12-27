@@ -142,7 +142,7 @@ private struct MibManagementSection: View {
         .onAppear { refreshMibs() }
     }
 
-    private func runCli(_ args: [String]) -> (Int32, String) {
+    private nonisolated func runCli(_ args: [String]) -> (Int32, String) {
         let proc = Process()
         let out = Pipe()
         let err = Pipe()

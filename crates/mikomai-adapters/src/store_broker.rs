@@ -10,7 +10,10 @@ use std::{
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 const LIMIT: usize = 32 * 1024 * 1024;
 pub fn socket_path(database: &Path) -> Result<PathBuf, String> {
-    let uid = unsafe { libc::geteuid() };
+    extern "C" {
+        fn geteuid() -> u32;
+    }
+    let uid = unsafe { geteuid() };
     let root = PathBuf::from(format!("/tmp/mikomai-store-{uid}"));
     match std::fs::create_dir(&root) {
         Ok(()) => std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))

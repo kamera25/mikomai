@@ -45,7 +45,7 @@ fn named_device_manual_questions_search_vendor_rag_then_answer_without_clarifica
     ] {
         let mut task = TaskSnapshot::new(goal);
         let PlanDecision::Observe { tool, target, args } =
-            futures_lite::future::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+            crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
         else {
             panic!("must search before asking")
         };
@@ -69,7 +69,7 @@ fn named_device_manual_questions_search_vendor_rag_then_answer_without_clarifica
             evidence.source.request = Some(args.to_string());
             task.evidence.push(evidence);
             assert!(
-                matches!(futures_lite::future::block_on(planner.plan_with_cancellation(&task, false)).unwrap(), PlanDecision::Complete { brief } if brief.contains("show config"))
+                matches!(crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap(), PlanDecision::Complete { brief } if brief.contains("show config"))
             );
             let prompts = model.prompts.lock().unwrap();
             assert_eq!(prompts.len(), 1);
@@ -122,7 +122,7 @@ fn single_ping_prose_finishes_without_post_probe_inference() {
         let mut task = TaskSnapshot::new(goal);
         assert!(crate::dispatch::fast_route(goal).is_none());
         let PlanDecision::Observe { tool, target, args } =
-            futures_lite::future::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+            crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
         else {
             panic!("probe required")
         };
@@ -134,7 +134,7 @@ fn single_ping_prose_finishes_without_post_probe_inference() {
         evidence.source.request = Some(args.to_string());
         task.evidence.push(evidence);
         let PlanDecision::Complete { brief } =
-            futures_lite::future::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+            crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
         else {
             panic!("must release request after probe")
         };
@@ -146,7 +146,7 @@ fn single_ping_prose_finishes_without_post_probe_inference() {
             .unwrap()
             .push_back(Err("probe failed; replanning required".into()));
         assert!(
-            futures_lite::future::block_on(planner.plan_with_cancellation(&task, false)).is_err()
+            crate::block_on(planner.plan_with_cancellation(&task, false)).is_err()
         );
     }
     for goal in [
@@ -180,7 +180,7 @@ fn ndp_prose_observes_once_and_never_completes_from_failed_output() {
     let mut task = TaskSnapshot::new("このMacのIPv6近隣キャッシュを見せてください");
     assert!(crate::dispatch::fast_route(&task.task.goal).is_none());
     let PlanDecision::Observe { tool, target, args } =
-        futures_lite::future::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
     else {
         panic!("NDP observation required")
     };
@@ -190,13 +190,13 @@ fn ndp_prose_observes_once_and_never_completes_from_failed_output() {
     evidence.source.request = Some(args.to_string());
     task.evidence.push(evidence);
     let PlanDecision::Complete { brief } =
-        futures_lite::future::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
     else {
         panic!("finish from measured output")
     };
     assert!(brief.contains(raw));
     task.evidence[0].source.success = Some(false);
-    assert!(futures_lite::future::block_on(planner.plan_with_cancellation(&task, false)).is_err());
+    assert!(crate::block_on(planner.plan_with_cancellation(&task, false)).is_err());
     assert!(model.prompts.lock().unwrap().is_empty());
 }
 
@@ -234,7 +234,7 @@ fn ping_statistics_finishes_from_measured_result_without_more_inference() {
     );
     task.evidence.push(evidence);
     let PlanDecision::Complete { brief } =
-        futures_lite::future::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
     else {
         panic!("must finish without rerunning Ping")
     };
@@ -272,7 +272,7 @@ fn natural_language_ping_statistics_uses_planner_then_measured_completion() {
     };
     let mut task = TaskSnapshot::new(goal);
     let PlanDecision::Observe { tool, target, args } =
-        futures_lite::future::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
     else {
         panic!("natural language must use the planner")
     };
@@ -286,7 +286,7 @@ fn natural_language_ping_statistics_uses_planner_then_measured_completion() {
     evidence.source.request = Some(args.to_string());
     task.evidence.push(evidence);
     let PlanDecision::Complete { brief } =
-        futures_lite::future::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
     else {
         panic!("return measured statistics without another probe")
     };
@@ -333,7 +333,7 @@ fn malformed_ping_followup_replans_using_existing_result() {
     );
     task.evidence.push(evidence);
     let step =
-        futures_lite::future::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
     let PlanDecision::Complete { brief } = step else {
         panic!("must return the answer without another probe")
     };
@@ -376,7 +376,7 @@ fn compound_port_request_uses_planner_for_each_observation() {
     let mut task = TaskSnapshot::new("NakaokuGW の22/tcpと443/tcpをチェックし結果を比較して");
     for port in [22, 443] {
         let step =
-            futures_lite::future::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
+            crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
         let PlanDecision::Observe { tool, target, args } = step else {
             panic!("expected TCP observation")
         };
@@ -457,7 +457,7 @@ fn port_workflow(goal: &str, replies: Vec<&str>) -> (String, Vec<serde_json::Val
         approval: &approval,
     });
     let executor = Probe::default();
-    let answer = futures_lite::future::block_on(
+    let answer = crate::block_on(
         crate::application::ChatService::new(&planner, &executor, &SilentReporter)
             .answer(TaskSnapshot::new(goal)),
     )
@@ -510,7 +510,7 @@ fn plotter_generates_valid_schema_and_preserves_completed_artifact_without_rephr
     };
     let mut task = TaskSnapshot::new("前の構成のNW図を作って");
     let decision =
-        futures_lite::future::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
     let PlanDecision::Observe { tool, args, .. } = decision else {
         panic!("expected render call")
     };
@@ -522,7 +522,7 @@ fn plotter_generates_valid_schema_and_preserves_completed_artifact_without_rephr
     evidence.source.success = Some(true);
     task.evidence.push(evidence);
     let PlanDecision::Complete { brief } =
-        futures_lite::future::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
     else {
         panic!("expected final image")
     };
@@ -572,7 +572,7 @@ fn plotter_rejects_echoed_question_and_renders_nodes_without_inventing_ips() {
         Some("user_choice".into()),
     ));
     let PlanDecision::Observe { tool, args, .. } =
-        futures_lite::future::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
     else {
         panic!("must render instead of repeating the copied question")
     };
@@ -607,7 +607,7 @@ fn plotter_direct_dsl_needs_no_model_and_stops_after_two_render_failures() {
     let mut task =
         TaskSnapshot::new("表示して\n```nwdiag\nnwdiag {\n network lan {\n router;\n }\n}\n```");
     let PlanDecision::Observe { args, .. } =
-        futures_lite::future::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
     else {
         panic!("expected render")
     };
@@ -619,7 +619,7 @@ fn plotter_direct_dsl_needs_no_model_and_stops_after_two_render_failures() {
         task.evidence.push(item);
     }
     assert!(matches!(
-        futures_lite::future::block_on(planner.plan_with_cancellation(&task, false)).unwrap(),
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap(),
         PlanDecision::AskUser { .. }
     ));
     assert!(model.prompts.lock().unwrap().is_empty());
@@ -751,7 +751,7 @@ fn run(replies: Vec<Result<String, String>>) -> (Result<PlanDecision, String>, V
         Some("R1".into()),
         Some("get_state".into()),
     ));
-    let result = futures_lite::future::block_on(planner.plan_with_cancellation(&task, false));
+    let result = crate::block_on(planner.plan_with_cancellation(&task, false));
     let prompts = model.prompts.into_inner().unwrap();
     (result, prompts, approval.0.into_inner().unwrap())
 }
@@ -779,7 +779,7 @@ fn interface_observation_replans_missing_target_before_execution() {
     };
     let task = TaskSnapshot::new("R1でLAN1のリンク状態を観測してください");
     let result =
-        futures_lite::future::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
     assert!(
         matches!(result, PlanDecision::Observe {target:Some(target), args, ..} if target == "R1" && args["refresh"] == true)
     );
@@ -848,7 +848,7 @@ fn general_conversation_without_references_answers_without_tool_planning() {
     };
     let task = TaskSnapshot::new("ありがとう");
     let result =
-        futures_lite::future::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
     assert!(matches!(result, PlanDecision::Complete { brief } if brief == "どういたしまして！"));
     assert!(planner_model.prompts.lock().unwrap().is_empty());
     assert_eq!(worker.prompts.lock().unwrap().len(), 1);
@@ -879,7 +879,7 @@ fn knowledge_miss_plans_with_agent_instead_of_answering_with_worker() {
         DispatchMode::Worker
     );
     let result =
-        futures_lite::future::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
     assert!(matches!(result, PlanDecision::AskUser { .. }));
     assert_eq!(model.prompts.lock().unwrap().len(), 1);
 }
@@ -904,7 +904,7 @@ fn local_next_hop_is_observed_before_answering() {
     };
     let mut task = TaskSnapshot::new("localhost の8.8.8.8 のネクストホップはどこですか？");
     let decision =
-        futures_lite::future::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
     let PlanDecision::Observe { tool, target, args } = decision else {
         panic!("route observation required")
     };
@@ -915,7 +915,7 @@ fn local_next_hop_is_observed_before_answering() {
     evidence.source.request = Some(args.to_string());
     task.evidence.push(evidence);
     let result =
-        futures_lite::future::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
     assert!(
         matches!(result, PlanDecision::Complete { brief } if brief.contains("ネクストホップ: `192.0.2.1`"))
     );
@@ -947,7 +947,7 @@ fn failed_fast_router_attempt_reaches_planner_without_repeating_shortcut() {
         Some("self_network_traceroute".into()),
     ));
     let result =
-        futures_lite::future::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
     assert!(matches!(result, PlanDecision::AskUser { .. }));
     let prompts = model.prompts.lock().unwrap();
     assert_eq!(prompts.len(), 1);

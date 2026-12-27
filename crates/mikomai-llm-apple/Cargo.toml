@@ -6,6 +6,3 @@ rust-version = "1.100"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 mikomai-llm = { path = "../mikomai-llm" }
-
-[target.'cfg(target_os = "macos")'.dev-dependencies]
-futures-lite = "2"

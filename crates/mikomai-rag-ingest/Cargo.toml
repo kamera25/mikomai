@@ -22,7 +22,7 @@ serde_json = "1"
 serde_yaml = "0.9"
 regex = "1"
 flate2 = "1.1"
-sha2 = "0.11"
+sha2 = "0.10"
 
 mikomai-adapters = { path = "../mikomai-adapters", optional = true }
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros"], optional = true }

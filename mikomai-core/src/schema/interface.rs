@@ -1,35 +1,75 @@
 use serde::{Deserialize, Serialize};
-use validator::{Validate, ValidationError};
 
-#[derive(Debug, Serialize, Deserialize, Validate, Clone, PartialEq, Eq)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub struct UniversalInterfaceTable {
-    #[validate(custom(function = "validate_version"))]
     pub version: String,
-    #[validate(nested)]
     pub metadata: InterfaceMetadata,
-    #[validate(nested)]
     pub interfaces: Vec<InterfaceEntry>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Validate, Clone, PartialEq, Eq)]
+impl UniversalInterfaceTable {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.version != "1.0" {
+            return Err("version: invalid_version".to_owned());
+        }
+        self.metadata.validate()?;
+        for (idx, iface) in self.interfaces.iter().enumerate() {
+            iface
+                .validate()
+                .map_err(|err| format!("interfaces[{idx}].{err}"))?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub struct InterfaceMetadata {
-    #[validate(length(min = 1))]
     pub generated_at: String,
-    #[validate(length(min = 1))]
     pub source_device: String,
-    #[validate(length(min = 1))]
     pub os_type: String,
 }
 
-#[derive(Debug, Serialize, Deserialize, Validate, Clone, PartialEq, Eq)]
+impl InterfaceMetadata {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.generated_at.is_empty() {
+            return Err("metadata.generated_at: must not be empty".to_owned());
+        }
+        if self.source_device.is_empty() {
+            return Err("metadata.source_device: must not be empty".to_owned());
+        }
+        if self.os_type.is_empty() {
+            return Err("metadata.os_type: must not be empty".to_owned());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub struct InterfaceEntry {
-    #[validate(length(min = 1))]
     pub name: String,
     pub status: InterfaceStatus,
-    #[validate(custom(function = "validate_ipv4_addresses"))]
     pub ipv4_addresses: Vec<String>,
-    #[validate(range(min = 0, max = 32))]
     pub prefix_len: Option<u8>,
+}
+
+impl InterfaceEntry {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.name.is_empty() {
+            return Err("name: must not be empty".to_owned());
+        }
+        for value in &self.ipv4_addresses {
+            let address = value.split('/').next().unwrap_or(value);
+            if address.parse::<std::net::Ipv4Addr>().is_err() {
+                return Err("ipv4_addresses: invalid_ipv4".to_owned());
+            }
+        }
+        if let Some(prefix_len) = self.prefix_len {
+            if prefix_len > 32 {
+                return Err("prefix_len: must be between 0 and 32".to_owned());
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -38,20 +78,4 @@ pub enum InterfaceStatus {
     Up,
     Down,
     Unknown,
-}
-
-fn validate_version(value: &str) -> Result<(), ValidationError> {
-    (value == "1.0")
-        .then_some(())
-        .ok_or_else(|| ValidationError::new("invalid_version"))
-}
-
-fn validate_ipv4_addresses(values: &[String]) -> Result<(), ValidationError> {
-    for value in values {
-        let address = value.split('/').next().unwrap_or(value);
-        if address.parse::<std::net::Ipv4Addr>().is_err() {
-            return Err(ValidationError::new("invalid_ipv4"));
-        }
-    }
-    Ok(())
 }

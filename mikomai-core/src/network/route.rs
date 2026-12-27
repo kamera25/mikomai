@@ -7,7 +7,6 @@ use crate::network::canonicalization::ensure_unique;
 use crate::schema::route::{RouteEntry, RouteMetadata, UniversalRouteTable};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use validator::Validate;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct RouteCandidateVectors {

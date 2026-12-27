@@ -765,16 +765,16 @@ mod typed_plan_tests {
         engine.with_scope(|| {
                 let proposal = crate::operation_proposal::NativeOperationProposal;
                 let args = serde_json::json!({"deviceSnapshot":{"id":"fake"},"password":"secret","remote_path":"file.txt"});
-                let plan = futures_lite::future::block_on(proposal.propose(&id, "network_ftp_upload", &args, "reason")).unwrap();
+                let plan = mikomai_core::block_on(proposal.propose(&id, "network_ftp_upload", &args, "reason")).unwrap();
                 assert_eq!(plan.args["deviceSnapshot"]["id"], id);
                 assert_eq!(plan.args["deviceSnapshot"]["host"], "192.0.2.10");
                 assert!(plan.args.get("password").is_none());
                 assert_eq!(stored_plan(&engine.service, &plan.id.to_string()).unwrap().plan_hash, plan.plan_hash);
-                assert!(futures_lite::future::block_on(proposal.propose("missing-device", "network_ftp_upload", &args, "reason")).is_err());
-                assert!(futures_lite::future::block_on(proposal.propose(&id, "invalid-tool", &args, "reason")).is_err());
+                assert!(mikomai_core::block_on(proposal.propose("missing-device", "network_ftp_upload", &args, "reason")).is_err());
+                assert!(mikomai_core::block_on(proposal.propose(&id, "invalid-tool", &args, "reason")).is_err());
                 // A proposal is a record, without the former 256KiB callback buffer ceiling.
                 let rationale = "日本語の理由".repeat(20_000);
-                let large = futures_lite::future::block_on(proposal.propose(&id, "network_ftp_upload", &args, &rationale)).unwrap();
+                let large = mikomai_core::block_on(proposal.propose(&id, "network_ftp_upload", &args, &rationale)).unwrap();
                 assert!(serde_json::to_vec(&large).unwrap().len() > 256*1024);
                 assert_eq!(stored_plan(&engine.service, &large.id.to_string()).unwrap().rationale, rationale);
                 assert_eq!(large.status, mikomai_core::OperationStatus::Pending);

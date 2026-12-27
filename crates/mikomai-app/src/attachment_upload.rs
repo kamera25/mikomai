@@ -94,7 +94,7 @@ pub(super) fn prepare(
             "attachment_transfer",
             serde_json::json!({"target":target, "filename":name, "bytes":bytes.len(), "sha256":digest, "vision":false}),
         );
-        futures_lite::future::block_on(proposal.propose(
+        mikomai_core::block_on(proposal.propose(
             &target,
             protocol.tool(),
             &args,

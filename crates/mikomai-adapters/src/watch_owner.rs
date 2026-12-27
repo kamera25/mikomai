@@ -1,5 +1,4 @@
 //! Cross-process ownership of a canonical store's watch scheduler.
-use fs2::FileExt;
 use std::{
     fs::{File, OpenOptions},
     path::Path,
@@ -21,7 +20,7 @@ impl WatchOwnerLease {
             .truncate(false)
             .open(Path::new(&name))
             .map_err(|e| format!("watch owner lock: {e}"))?;
-        FileExt::try_lock_exclusive(&file)
+        file.try_lock()
             .map_err(|_| "Watch scheduler is owned by another service".to_owned())?;
         Ok(Self { _file: file })
     }

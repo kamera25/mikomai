@@ -1,5 +1,4 @@
 //! Fair execution slots, priority inference, and per-device/advisory exclusion.
-use fs2::FileExt;
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
@@ -148,7 +147,7 @@ pub struct DeviceLease {
 impl Drop for DeviceLease {
     fn drop(&mut self) {
         if let Some(file) = &self._file {
-            let _ = FileExt::unlock(file);
+            let _ = file.unlock();
         }
     }
 }
@@ -210,15 +209,15 @@ impl DeviceLockManager {
                 .open(path)
                 .map_err(|e| e.to_string())?;
             loop {
-                match file.try_lock_exclusive() {
+                match file.try_lock() {
                     Ok(()) => break,
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    Err(std::fs::TryLockError::WouldBlock) => {
                         if watch_run {
                             return Err("watch skipped: device busy in another process".into());
                         }
                         tokio::select! {_=tokio::time::sleep(Duration::from_millis(25))=>{},_=cancel.changed()=>return Err("cancelled".into())}
                     }
-                    Err(e) => return Err(e.to_string()),
+                    Err(std::fs::TryLockError::Error(e)) => return Err(e.to_string()),
                 }
             }
             Some(file)

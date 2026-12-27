@@ -42,7 +42,7 @@ impl FfiAgentPlanner {
                     references: &self.reference_material,
                     attachments: &self.attachments,
                 };
-                futures_lite::future::block_on(context.answer(&inference))
+                mikomai_core::block_on(context.answer(&inference))
             });
             let approval = OperationProposals(self.proposal.clone());
             let planner = mikomai_core::agent::AgentPlanner {

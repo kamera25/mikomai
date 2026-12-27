@@ -321,7 +321,7 @@ mod tests {
         use mikomai_core::port::InferencePort;
         let engine = crate::api::test_engine();
         let blocker =
-            futures_lite::future::block_on(engine.service.reserve_model_configuration()).unwrap();
+            mikomai_core::block_on(engine.service.reserve_model_configuration()).unwrap();
         let mut ids = vec![];
         for index in 1..=16 {
             let mut configuration = config();

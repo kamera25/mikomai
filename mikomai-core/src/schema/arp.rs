@@ -1,56 +1,76 @@
+use chrono::{DateTime, Utc};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use std::net::IpAddr;
 use std::sync::OnceLock;
-use validator::{Validate, ValidationError};
 
-#[derive(Debug, Serialize, Deserialize, Validate, Clone, PartialEq)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct UniversalArpTable {
-    #[validate(custom(function = "validate_version"))]
     pub version: String,
-
-    #[validate(nested)]
     pub metadata: ArpMetadata,
-
-    #[validate(nested)]
     pub arp_table: Vec<ArpEntry>,
 }
 
-fn validate_version(val: &str) -> Result<(), ValidationError> {
-    if val == "1.0" {
+impl UniversalArpTable {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.version != "1.0" {
+            return Err("version: invalid_version".to_owned());
+        }
+        self.metadata.validate()?;
+        for (idx, entry) in self.arp_table.iter().enumerate() {
+            entry
+                .validate()
+                .map_err(|err| format!("arp_table[{idx}].{err}"))?;
+        }
         Ok(())
-    } else {
-        Err(ValidationError::new("invalid_version"))
     }
 }
 
-use chrono::{DateTime, Utc};
-
-#[derive(Debug, Serialize, Deserialize, Validate, Clone, PartialEq)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct ArpMetadata {
     pub generated_at: DateTime<Utc>,
-
-    #[validate(length(min = 1))]
     pub source_device: String,
-
-    #[validate(length(min = 1))]
     pub os_type: String,
 }
 
-#[derive(Debug, Serialize, Deserialize, Validate, Clone, PartialEq)]
+impl ArpMetadata {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.source_device.is_empty() {
+            return Err("metadata.source_device: must not be empty".to_owned());
+        }
+        if self.os_type.is_empty() {
+            return Err("metadata.os_type: must not be empty".to_owned());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct ArpEntry {
-    #[validate(ip)]
     pub ip_address: String,
-
-    #[validate(custom(function = "validate_mac_address"))]
     pub mac_address: Option<String>,
-
     pub r#type: ArpEntryType,
-
-    #[validate(length(min = 1))]
     pub interface: Option<String>,
-
-    #[validate(range(min = 0))]
     pub age_seconds: Option<u32>,
+}
+
+impl ArpEntry {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.ip_address.parse::<IpAddr>().is_err() {
+            return Err("ip_address: invalid_ip".to_owned());
+        }
+        if let Some(mac) = &self.mac_address {
+            if !is_valid_mac_address(mac) {
+                return Err("mac_address: invalid_mac_address".to_owned());
+            }
+        }
+        if let Some(interface) = &self.interface {
+            if interface.is_empty() {
+                return Err("interface: must not be empty".to_owned());
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -62,14 +82,10 @@ pub enum ArpEntryType {
     Permanent,
 }
 
-fn validate_mac_address(val: &str) -> Result<(), ValidationError> {
+fn is_valid_mac_address(val: &str) -> bool {
     static RE: OnceLock<Regex> = OnceLock::new();
     let re = RE.get_or_init(|| Regex::new(r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$").unwrap());
-    if re.is_match(val) {
-        Ok(())
-    } else {
-        Err(ValidationError::new("invalid_mac_address"))
-    }
+    re.is_match(val)
 }
 
 #[cfg(test)]

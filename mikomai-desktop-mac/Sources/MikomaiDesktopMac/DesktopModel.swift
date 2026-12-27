@@ -508,7 +508,7 @@ final class DesktopModel: ObservableObject {
 
     private final class StreamEventHub: NSObject, EventListener, @unchecked Sendable {
         private static let registryLock = NSLock()
-        private static let hubs = NSMapTable<AnyObject, StreamEventHub>.weakToStrongObjects()
+        private nonisolated(unsafe) static let hubs = NSMapTable<AnyObject, StreamEventHub>.weakToStrongObjects()
 
         static func shared(for service: any MikomaiServiceProtocol) -> StreamEventHub {
             let key: AnyObject = service

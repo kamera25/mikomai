@@ -76,7 +76,11 @@ cp "$APP/Info.plist" "$CONTENTS/Info.plist"
 cp "$APP/Sources/MikomaiDesktopMac/Resources/AppIcon.icns" "$CONTENTS/Resources/AppIcon.icns"
 cp -R "$PRODUCTS/Mikomai_Mikomai.bundle" "$CONTENTS/Resources/"
 cp "$PRODUCTS/Mikomai" "$CONTENTS/MacOS/Mikomai"
-cp "$ROOT/target/$TARGET_SUBDIR/deps/libmikomai_bindings.dylib" "$CONTENTS/Frameworks/libmikomai_bindings.dylib"
+BINDINGS_DYLIB="$ROOT/target/$TARGET_SUBDIR/libmikomai_bindings.dylib"
+if [ ! -f "$BINDINGS_DYLIB" ]; then
+    BINDINGS_DYLIB="$ROOT/target/$TARGET_SUBDIR/deps/libmikomai_bindings.dylib"
+fi
+cp "$BINDINGS_DYLIB" "$CONTENTS/Frameworks/libmikomai_bindings.dylib"
 cp -R "$ROOT/nw-docs" "$CONTENTS/Resources/nw-docs"
 cp "$ROOT/target/$TARGET_SUBDIR/mikomai-rag-ingest" "$CONTENTS/Resources/mikomai-rag-ingest"
 chmod 755 "$CONTENTS/Resources/mikomai-rag-ingest"
@@ -84,8 +88,10 @@ cp "$ROOT/target/$TARGET_SUBDIR/mikomai-device-worker-macos-arm64" "$CONTENTS/Re
 chmod 755 "$CONTENTS/Resources/mikomai-device-worker-macos-arm64"
 touch "$CONTENTS/Resources/.mikomai-development-bundle"
 install_name_tool -id @rpath/libmikomai_bindings.dylib "$CONTENTS/Frameworks/libmikomai_bindings.dylib"
-install_name_tool -change "$ROOT/target/$TARGET_SUBDIR/deps/libmikomai_bindings.dylib" @rpath/libmikomai_bindings.dylib "$CONTENTS/MacOS/Mikomai"
-install_name_tool -change "$ROOT/target/$TARGET_SUBDIR/libmikomai_bindings.dylib" @rpath/libmikomai_bindings.dylib "$CONTENTS/MacOS/Mikomai"
+LINKED_BINDINGS="$(otool -L "$CONTENTS/MacOS/Mikomai" | awk '/libmikomai_bindings\.dylib/ { print $1; exit }')"
+if [ -n "$LINKED_BINDINGS" ] && [ "$LINKED_BINDINGS" != "@rpath/libmikomai_bindings.dylib" ]; then
+    install_name_tool -change "$LINKED_BINDINGS" @rpath/libmikomai_bindings.dylib "$CONTENTS/MacOS/Mikomai"
+fi
 # macOS 27 hides the ARP cache from apps without the Network Topology
 # Observation capability. It requires an authorised signing identity; adding
 # the restricted entitlement to an ad-hoc signature prevents the app launching.

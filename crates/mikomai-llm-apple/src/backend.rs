@@ -224,9 +224,27 @@ mod tests {
             .respond("My user code is 731946. Remember it.")
             .unwrap();
         assert!(!first.trim().is_empty());
-        let second = futures_lite::future::block_on(
-            backend.complete("What are the user code and the system code?"),
-        )
+        let second = {
+            use std::future::Future;
+            use std::pin::pin;
+            use std::sync::Arc;
+            use std::task::{Context, Poll, Wake, Waker};
+            struct ThreadWaker(std::thread::Thread);
+            impl Wake for ThreadWaker {
+                fn wake(self: Arc<Self>) {
+                    self.0.unpark();
+                }
+            }
+            let waker = Waker::from(Arc::new(ThreadWaker(std::thread::current())));
+            let mut cx = Context::from_waker(&waker);
+            let mut fut = pin!(backend.complete("What are the user code and the system code?"));
+            loop {
+                match fut.as_mut().poll(&mut cx) {
+                    Poll::Ready(out) => break out,
+                    Poll::Pending => std::thread::park(),
+                }
+            }
+        }
         .unwrap();
         // Verify information from both instructions and a previous turn, without
         // requiring nondeterministic model output to use a particular phrasing.

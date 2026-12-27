@@ -314,7 +314,7 @@ mod tests {
             }
         }
         let calls = Arc::new(Mutex::new(0));
-        let answer = futures_lite::future::block_on(
+        let answer = crate::block_on(
             ChatService::new(&Repeating, &FakeExecutor(calls.clone()), &Events::default())
                 .answer(TaskSnapshot::new("状態とログを確認")),
         )
@@ -402,7 +402,7 @@ mod tests {
         let executor = FakeExecutor(Arc::new(Mutex::new(0)));
         let reporter = Events::default();
         let task = TaskSnapshot::new("sw1を診断");
-        let answer = futures_lite::future::block_on(
+        let answer = crate::block_on(
             ChatService::new(&planner, &executor, &reporter).answer(task),
         )
         .unwrap();
@@ -435,7 +435,7 @@ mod tests {
         let planner = ScriptedPlanner(Mutex::new(0));
         let reporter = Events::default();
         let task = TaskSnapshot::new("sw1を診断");
-        let result = futures_lite::future::block_on(
+        let result = crate::block_on(
             ChatService::new(
                 &planner,
                 &FailedExecutor("SSH authentication failed"),
@@ -464,7 +464,7 @@ mod tests {
         ] {
             let planner = ScriptedPlanner(Mutex::new(0));
             let reporter = Events::default();
-            let error = futures_lite::future::block_on(
+            let error = crate::block_on(
                 ChatService::new(&planner, &FailedExecutor(output), &reporter)
                     .answer(TaskSnapshot::new("sw1を診断")),
             )
@@ -493,7 +493,7 @@ mod tests {
         .unwrap();
         let id = plan.plan_hash.clone();
         let service = ChangeService::new(&executor);
-        assert!(futures_lite::future::block_on(service.execute_and_record(
+        assert!(crate::block_on(service.execute_and_record(
             Uuid::new_v4(),
             &mut plan,
             "wrong",
@@ -501,7 +501,7 @@ mod tests {
         ))
         .is_err());
         ChangeService::<FakeExecutor>::approve_plan(&mut plan, &id).unwrap();
-        let result = futures_lite::future::block_on(service.execute_and_record(
+        let result = crate::block_on(service.execute_and_record(
             Uuid::new_v4(),
             &mut plan,
             &id,

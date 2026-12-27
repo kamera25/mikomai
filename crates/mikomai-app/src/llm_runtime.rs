@@ -109,7 +109,7 @@ fn infer_with_priority(
 fn infer_untraced(prompt: &str) -> Result<String, String> {
     if apple_selected() {
         #[cfg(target_os = "macos")]
-        return futures_lite::future::block_on(
+        return mikomai_core::block_on(
             apple_session(mikomai_core::response::SYSTEM_PROMPT)?.complete(prompt),
         );
         #[cfg(not(target_os = "macos"))]

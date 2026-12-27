@@ -447,7 +447,7 @@ mod tests {
         let store = KnowledgeStore::at(&index);
         assert_eq!(store.ingest(&input).unwrap(), 1);
         let hits =
-            futures_lite::future::block_on(store.search("F220のVLAN設定方法を教えて", 3)).unwrap();
+            mikomai_core::block_on(store.search("F220のVLAN設定方法を教えて", 3)).unwrap();
         assert_eq!(hits.len(), 1);
         assert!(hits[0].content.contains("VLAN"));
         assert!(hits[0]
@@ -468,7 +468,7 @@ mod tests {
         store.ingest(&input).unwrap();
         let planner = KnowledgePlanner::new(&store);
         let decision =
-            futures_lite::future::block_on(planner.plan(&TaskSnapshot::new("VLAN"))).unwrap();
+            mikomai_core::block_on(planner.plan(&TaskSnapshot::new("VLAN"))).unwrap();
         assert!(
             matches!(decision, PlanDecision::Complete { brief } if brief.contains("根拠 1") && brief.contains("vlan-id 10"))
         );
@@ -503,7 +503,7 @@ mod tests {
 
         let store = KnowledgeStore::at(&index);
         store.ingest(&input).unwrap();
-        let hits = futures_lite::future::block_on(store.search(
+        let hits = mikomai_core::block_on(store.search(
             "F220でgi 1/1にQoSの設定をしたいです。どうすれば良いでしょうか？",
             3,
         ))
