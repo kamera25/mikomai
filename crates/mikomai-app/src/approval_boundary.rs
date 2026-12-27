@@ -11,7 +11,7 @@ impl ApprovalBoundary {
         target: Option<String>,
         args: serde_json::Value,
         rationale: &str,
-    ) -> Result<Self, String> {
+    ) -> mikomai_core::error::CoreResult<Self> {
         Ok(Self(ChangePlanner::create(
             tool_id.to_owned(),
             target,
@@ -24,15 +24,18 @@ impl ApprovalBoundary {
         &self.0.plan_hash
     }
 
-    pub(crate) fn approve(&mut self, hash: &str) -> Result<(), String> {
+    pub(crate) fn approve(&mut self, hash: &str) -> mikomai_core::error::CoreResult<()> {
         OperationGate::approve(&mut self.0, hash)
     }
 
-    pub(crate) fn begin_execution(&mut self, hash: &str) -> Result<(), String> {
+    pub(crate) fn begin_execution(&mut self, hash: &str) -> mikomai_core::error::CoreResult<()> {
         OperationGate::begin_execution(&mut self.0, hash)
     }
 
-    pub(crate) fn finish_execution(&mut self, succeeded: bool) -> Result<(), String> {
+    pub(crate) fn finish_execution(
+        &mut self,
+        succeeded: bool,
+    ) -> mikomai_core::error::CoreResult<()> {
         OperationGate::finish_execution(&mut self.0, succeeded)
     }
 }

@@ -1,3 +1,4 @@
+use crate::error::{CoreError, CoreResult};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -42,14 +43,16 @@ impl OperationPlan {
         target: Option<String>,
         args: serde_json::Value,
         rationale: impl Into<String>,
-    ) -> Result<Self, String> {
+    ) -> CoreResult<Self> {
         let tool_id = tool_id.into();
         let rationale = rationale.into();
         if tool_id.trim().is_empty() || rationale.trim().is_empty() {
-            return Err("tool and rationale are required".into());
+            return Err(CoreError::invalid_input("tool and rationale are required"));
         }
         if classify_tool(&tool_id) != OperationClass::Change {
-            return Err("read-only tools do not require a change plan".into());
+            return Err(CoreError::invalid_input(
+                "read-only tools do not require a change plan",
+            ));
         }
         let id = Uuid::new_v4();
         let plan_hash = hash_plan(&id, &tool_id, &target, &args, &rationale);
@@ -84,70 +87,70 @@ impl ChangePlanner {
         target: Option<String>,
         args: serde_json::Value,
         rationale: String,
-    ) -> Result<OperationPlan, String> {
+    ) -> CoreResult<OperationPlan> {
         OperationPlan::new(tool_id, target, args, rationale)
     }
 }
 pub struct OperationGate;
 impl OperationGate {
-    pub fn authorize(plan: &OperationPlan, approved_hash: Option<&str>) -> Result<(), String> {
+    pub fn authorize(plan: &OperationPlan, approved_hash: Option<&str>) -> CoreResult<()> {
         if plan.operation_class != OperationClass::Change || plan.tool_id.trim().is_empty() {
-            return Err("operation plan is incomplete".into());
+            return Err(CoreError::validation("operation plan is incomplete"));
         }
         if !matches!(
             plan.status,
             OperationStatus::Approved | OperationStatus::Executing
         ) {
-            return Err("operation plan is not approved".into());
+            return Err(CoreError::validation("operation plan is not approved"));
         }
         if plan.status == OperationStatus::Approved && plan.is_expired() {
-            return Err("operation plan approval has expired".into());
+            return Err(CoreError::validation("operation plan approval has expired"));
         }
         if approved_hash == Some(plan.plan_hash.as_str()) {
             Ok(())
         } else {
-            Err("operation plan is not approved".into())
+            Err(CoreError::validation("operation plan is not approved"))
         }
     }
-    pub fn approve(plan: &mut OperationPlan, hash: &str) -> Result<(), String> {
+    pub fn approve(plan: &mut OperationPlan, hash: &str) -> CoreResult<()> {
         if plan.is_expired() {
-            return Err("operation plan has expired".into());
+            return Err(CoreError::validation("operation plan has expired"));
         }
         if plan.status != OperationStatus::Pending || plan.plan_hash != hash {
-            return Err("invalid operation approval".into());
+            return Err(CoreError::validation("invalid operation approval"));
         }
         plan.status = OperationStatus::Approved;
         Ok(())
     }
 
-    pub fn reject(plan: &mut OperationPlan, hash: &str) -> Result<(), String> {
+    pub fn reject(plan: &mut OperationPlan, hash: &str) -> CoreResult<()> {
         if plan.status != OperationStatus::Pending || plan.plan_hash != hash {
-            return Err("invalid operation rejection".into());
+            return Err(CoreError::validation("invalid operation rejection"));
         }
         plan.status = OperationStatus::Rejected;
         Ok(())
     }
 
     /// Atomically claims an approved plan for one execution attempt.
-    pub fn begin_execution(plan: &mut OperationPlan, approved_hash: &str) -> Result<(), String> {
+    pub fn begin_execution(plan: &mut OperationPlan, approved_hash: &str) -> CoreResult<()> {
         if plan.is_expired() {
-            return Err("operation plan approval has expired".into());
+            return Err(CoreError::validation("operation plan approval has expired"));
         }
         if plan.status != OperationStatus::Approved
             || approved_hash != plan.plan_hash
             || plan.operation_class != OperationClass::Change
             || plan.tool_id.trim().is_empty()
         {
-            return Err("operation plan is not approved".into());
+            return Err(CoreError::validation("operation plan is not approved"));
         }
         plan.status = OperationStatus::Executing;
         Ok(())
     }
 
     /// Records a terminal outcome only after an execution claim.
-    pub fn finish_execution(plan: &mut OperationPlan, succeeded: bool) -> Result<(), String> {
+    pub fn finish_execution(plan: &mut OperationPlan, succeeded: bool) -> CoreResult<()> {
         if plan.status != OperationStatus::Executing {
-            return Err("operation plan is not executing".into());
+            return Err(CoreError::validation("operation plan is not executing"));
         }
         plan.status = if succeeded {
             OperationStatus::Executed

@@ -1,4 +1,5 @@
 //! Operation audit records and persisted agent task history.
+use crate::error::{AppError, AppResult};
 use crate::service::shared_service;
 use mikomai_core::domain::OperationPlan;
 use mikomai_core::TaskSnapshot;
@@ -10,39 +11,39 @@ impl CanonicalAudit {
     pub(crate) fn for_service(service: std::sync::Arc<crate::MikomaiService>) -> Self {
         Self { service }
     }
-    pub(super) fn append(&self, record: &mikomai_core::audit::AuditRecord) -> Result<(), String> {
-        self.service.update_internal("audit", |value| {
-            if !value.is_array() {
-                if value == &serde_json::json!({}) {
-                    *value = serde_json::json!([]);
-                } else {
-                    return Err("invalid audit schema".into());
+    pub(super) fn append(&self, record: &mikomai_core::audit::AuditRecord) -> AppResult<()> {
+        self.service
+            .update_internal("audit", |value| {
+                if !value.is_array() {
+                    if value == &serde_json::json!({}) {
+                        *value = serde_json::json!([]);
+                    } else {
+                        return Err("invalid audit schema".into());
+                    }
                 }
-            }
-            value
-                .as_array_mut()
-                .ok_or_else(|| "invalid audit schema".to_string())?
-                .push(serde_json::to_value(record).map_err(|e| e.to_string())?);
-            Ok(())
-        })
+                value
+                    .as_array_mut()
+                    .ok_or_else(|| "invalid audit schema".to_string())?
+                    .push(serde_json::to_value(record).map_err(|e| e.to_string())?);
+                Ok(())
+            })
+            .map_err(AppError::storage)
     }
-    pub(super) fn list(
-        &self,
-        limit: usize,
-    ) -> Result<Vec<mikomai_core::audit::AuditRecord>, String> {
+    pub(super) fn list(&self, limit: usize) -> AppResult<Vec<mikomai_core::audit::AuditRecord>> {
         let value = self
             .service
-            .load_document("audit")?
+            .load_document("audit")
+            .map_err(AppError::storage)?
             .unwrap_or(serde_json::json!([]));
         let records: Vec<mikomai_core::audit::AuditRecord> =
-            serde_json::from_value(value).map_err(|e| e.to_string())?;
+            serde_json::from_value(value).map_err(|e| AppError::storage(e.to_string()))?;
         if records.iter().any(|r| !mikomai_core::audit::verify(r)) {
-            return Err("audit verification failed".into());
+            return Err(AppError::storage("audit verification failed"));
         }
         Ok(records.into_iter().rev().take(limit).collect())
     }
 }
-pub(super) fn operation_audit_log() -> Result<CanonicalAudit, String> {
+pub(super) fn operation_audit_log() -> AppResult<CanonicalAudit> {
     Ok(CanonicalAudit::for_service(shared_service()))
 }
 
@@ -198,7 +199,7 @@ fn summarize_agent_audit(audit: &PersistedAgentAudit) -> AgentTaskSummary {
 }
 pub(crate) fn agent_task_summaries(
     service: &crate::MikomaiService,
-) -> Result<Vec<AgentTaskSummary>, String> {
+) -> AppResult<Vec<AgentTaskSummary>> {
     Ok(list_agent_audits_for(service)?
         .iter()
         .map(summarize_agent_audit)
@@ -206,12 +207,13 @@ pub(crate) fn agent_task_summaries(
 }
 pub(super) fn list_agent_audits_for(
     service: &crate::MikomaiService,
-) -> Result<Vec<PersistedAgentAudit>, String> {
-    let mut audits: Vec<PersistedAgentAudit> = agent_records(service)?
+) -> AppResult<Vec<PersistedAgentAudit>> {
+    let mut audits: Vec<PersistedAgentAudit> = agent_records(service)
+        .map_err(AppError::storage)?
         .into_values()
         .map(serde_json::from_value)
         .collect::<Result<_, _>>()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| AppError::storage(e.to_string()))?;
     audits.sort_by_key(|a| std::cmp::Reverse(a.last_event_at));
     Ok(audits)
 }

@@ -38,13 +38,15 @@ pub fn current_engine() -> Arc<Engine> {
 }
 pub(crate) fn lock_audit(key: &str, phase: &str, waited_ms: u64) -> Result<(), String> {
     let service = current_engine().service.clone();
-    crate::audit::CanonicalAudit::for_service(service).append(&mikomai_core::audit::record(
-        "device_lock",
-        Some(key.into()),
-        mikomai_core::domain::OperationClass::ReadOnly,
-        phase,
-        &json!({"waited_ms":waited_ms}),
-    ))
+    crate::audit::CanonicalAudit::for_service(service)
+        .append(&mikomai_core::audit::record(
+            "device_lock",
+            Some(key.into()),
+            mikomai_core::domain::OperationClass::ReadOnly,
+            phase,
+            &json!({"waited_ms":waited_ms}),
+        ))
+        .map_err(String::from)
 }
 
 type Slot = Arc<Mutex<Option<tokio::sync::OwnedSemaphorePermit>>>;

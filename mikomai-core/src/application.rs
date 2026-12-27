@@ -272,10 +272,10 @@ impl<'a, E: ToolExecutorPort> ChangeService<'a, E> {
         target: Option<String>,
         args: serde_json::Value,
         rationale: impl Into<String>,
-    ) -> Result<OperationPlan, String> {
+    ) -> crate::error::CoreResult<OperationPlan> {
         OperationPlan::new(tool, target, args, rationale)
     }
-    pub fn approve_plan(plan: &mut OperationPlan, plan_hash: &str) -> Result<(), String> {
+    pub fn approve_plan(plan: &mut OperationPlan, plan_hash: &str) -> crate::error::CoreResult<()> {
         OperationGate::approve(plan, plan_hash)
     }
 

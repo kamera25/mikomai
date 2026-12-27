@@ -718,6 +718,7 @@ impl OperationProposalPort for Approval {
         Box::pin(async move {
             *self.0.lock().unwrap() += 1;
             crate::OperationPlan::new(tool, Some(target.to_string()), args.clone(), rationale)
+                .map_err(String::from)
         })
     }
 }

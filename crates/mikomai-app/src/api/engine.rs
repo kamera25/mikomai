@@ -605,15 +605,15 @@ impl Engine {
         }
     }
     pub(super) fn lock_audit(&self, key: &str, phase: &str, waited_ms: u64) -> Result<(), String> {
-        crate::audit::CanonicalAudit::for_service(self.service.clone()).append(
-            &mikomai_core::audit::record(
+        crate::audit::CanonicalAudit::for_service(self.service.clone())
+            .append(&mikomai_core::audit::record(
                 "device_lock",
                 Some(key.into()),
                 mikomai_core::domain::OperationClass::ReadOnly,
                 phase,
                 &json!({"waited_ms":waited_ms}),
-            ),
-        )
+            ))
+            .map_err(String::from)
     }
     pub fn cancel(&self, id: &str) -> Result<(), AppError> {
         let tasks = self
