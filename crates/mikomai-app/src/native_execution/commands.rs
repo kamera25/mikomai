@@ -120,7 +120,7 @@ pub fn execute_tool(tool: &str, target: &Value, args: &Value) -> Result<String, 
         }
         return Err(result.payload.to_string());
     }
-    let output = result.payload["output"].as_str().unwrap_or("").to_owned();
+    let output = sanitize_terminal_output(result.payload["output"].as_str().unwrap_or(""));
     if resource == "cpu" {
         return cpu_usage(&output).map(|v| json!({"usage":v}).to_string());
     }
@@ -149,6 +149,7 @@ pub(super) fn resource_command(
             args["interface"].as_str(),
         );
     }
+    let device_type = connection["deviceType"].as_str().unwrap_or("");
     Ok(match resource {
         "config" => show_config(connection),
         "routes" => "show ip route",
@@ -156,7 +157,9 @@ pub(super) fn resource_command(
         "ndp" => "show ipv6 neighbors",
         "interfaces" => "show interfaces",
         "lldp" => "show lldp neighbors detail",
-        "mac_table" | "mac_entry" => "show mac address-table",
+        "mac_table" | "mac_entry" => {
+            mikomai_vendors::driver_for_device_type(device_type).mac_table_command()
+        }
         "system" => "show version",
         "bgp" => "show ip bgp summary",
         "ospf" => "show ip ospf",
@@ -205,6 +208,48 @@ pub(super) fn resource_command(
         }
         .as_str())
 }
+/// Remove terminal escape/control sequences (cursor moves, screen clears, ANSI
+/// colors) from device output while preserving line breaks and tabs.
+pub(super) fn sanitize_terminal_output(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\u{1b}' {
+            match chars.peek().copied() {
+                Some('[') => {
+                    chars.next();
+                    // CSI: parameter/intermediate bytes followed by final byte 0x40..=0x7e.
+                    for next in chars.by_ref() {
+                        if ('\u{40}'..='\u{7e}').contains(&next) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    chars.next();
+                    // OSC: terminated by BEL or ST (ESC \).
+                    while let Some(next) = chars.next() {
+                        if next == '\u{07}' {
+                            break;
+                        }
+                        if next == '\u{1b}' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                Some(_) => {
+                    chars.next();
+                }
+                None => {}
+            }
+        } else if ch == '\n' || ch == '\t' || !ch.is_control() {
+            out.push(ch);
+        }
+    }
+    out
+}
+
 pub(crate) fn cpu_usage(text: &str) -> Result<f64, String> {
     for pattern in [
         r"(?i)cpu\s+utilization[^\n:]*:\s*(\d+(?:\.\d+)?)\s*%",

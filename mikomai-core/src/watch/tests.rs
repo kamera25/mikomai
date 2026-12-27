@@ -45,6 +45,9 @@ fn rejects_config_commands_and_accepts_read_only_show() {
     assert!(!is_read_only_show_command("show run; reload"));
     assert!(!is_read_only_show_command("write memory"));
     assert!(!is_read_only_show_command("erase startup-config"));
+    assert!(!is_read_only_show_command(
+        "show mac\u{1b}[8D\u{1b}[0Jshow macro address-table"
+    ));
 }
 
 #[test]

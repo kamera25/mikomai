@@ -396,6 +396,8 @@ pub fn is_read_only_show_command(command: &str) -> bool {
         || trimmed.contains('\n')
         || trimmed.contains('\r')
         || trimmed.contains(';')
+        || trimmed.chars().any(|c| c.is_control())
+        || trimmed.contains(['\\', '`', '$', '<', '>'])
     {
         return false;
     }

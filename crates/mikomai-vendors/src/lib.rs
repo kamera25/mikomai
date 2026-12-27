@@ -87,6 +87,11 @@ pub trait VendorDriver: Send + Sync {
         "show processes cpu"
     }
 
+    /// Read-only command that prints the forwarding/MAC address table.
+    fn mac_table_command(&self) -> &'static str {
+        "show mac address-table"
+    }
+
     fn interface_command(&self, _interface: Option<&str>) -> Result<String, String> {
         Ok("show interfaces".into())
     }
@@ -220,6 +225,9 @@ impl VendorDriver for YamahaDriver {
     fn cpu_command(&self) -> &'static str {
         "show status cpu"
     }
+    fn mac_table_command(&self) -> &'static str {
+        "show status switching-hub macaddress"
+    }
     fn interface_command(&self, interface: Option<&str>) -> Result<String, String> {
         static LAN_RE: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"^lan[1-9][0-9]{0,2}$").expect("valid yamaha lan re"));
@@ -271,6 +279,9 @@ impl VendorDriver for FitelnetDriver {
     }
     fn cpu_command(&self) -> &'static str {
         "show cpu"
+    }
+    fn mac_table_command(&self) -> &'static str {
+        "show mac-address-table"
     }
     fn extract_snmp_hint(&self, text: &str) -> Option<SnmpHintFragment> {
         extract_cisco_style_snmp(text)
@@ -582,6 +593,18 @@ mod tests {
         assert_eq!(
             driver_for_device_type("arista_eos").cpu_command(),
             "show processes top once"
+        );
+        assert_eq!(
+            driver_for_device_type("cisco_ios").mac_table_command(),
+            "show mac address-table"
+        );
+        assert_eq!(
+            driver_for_device_type("yamaha").mac_table_command(),
+            "show status switching-hub macaddress"
+        );
+        assert_eq!(
+            driver_for_device_type("furukawa_fitelnet").mac_table_command(),
+            "show mac-address-table"
         );
         assert!(driver_for_device_type("yamaha")
             .interface_command(Some("LAN1"))

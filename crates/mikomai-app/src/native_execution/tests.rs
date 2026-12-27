@@ -229,3 +229,23 @@ fn classify_chat_response_state_distinguishes_prose_choice_and_approval() {
         TaskEventKind::AwaitingApproval
     );
 }
+#[test]
+fn mac_table_command_is_selected_per_vendor() {
+    let yamaha = json!({"deviceType":"yamaha"});
+    assert_eq!(
+        super::commands::resource_command("mac_table", &yamaha, &json!({})).unwrap(),
+        "show status switching-hub macaddress"
+    );
+    let cisco = json!({"deviceType":"cisco_ios"});
+    assert_eq!(
+        super::commands::resource_command("mac_table", &cisco, &json!({})).unwrap(),
+        "show mac address-table"
+    );
+}
+#[test]
+fn terminal_escape_sequences_are_stripped_from_output() {
+    let cleaned = super::commands::sanitize_terminal_output(
+        "show mac\u{1b}[8D\u{1b}[0Jshow macro address-table\nok\tvalue\r\n",
+    );
+    assert_eq!(cleaned, "show macshow macro address-table\nok\tvalue\n");
+}
