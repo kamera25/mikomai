@@ -76,7 +76,7 @@
                                                 <Run Text=" · " />
                                                 <Run Text="{Binding JudgmentSource}" />
                                             </TextBlock>
-                                            <TextBlock Text="{Binding JudgmentReason}" FontSize="12" TextWrapping="Wrap" />
+                                            <TextBlock Text="{Binding DisplaySummary}" FontSize="12" TextWrapping="Wrap" />
                                         </StackPanel>
                                         <Button Grid.Column="1" Content="ログ削除" Tag="{Binding RunId}" Click="OnDeleteRunClick" VerticalAlignment="Center" />
                                     </Grid>

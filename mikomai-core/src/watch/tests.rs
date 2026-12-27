@@ -28,6 +28,8 @@ fn sample_ir() -> ExecutionIr {
             case_sensitive: false,
         }],
         semantic_criterion: None,
+        extractors: Vec::new(),
+        answer_template: None,
         notification: NotificationPolicy::default(),
     }
 }
@@ -283,4 +285,241 @@ fn builds_extended_task_steps_from_recorded_calls() {
     )
     .unwrap();
     assert_eq!(ping.df, Some(true));
+}
+
+#[test]
+fn parse_ir_extracts_mac_address_with_grep_and_whitespace_field() {
+    let mut ir = sample_ir();
+    ir.steps[0].tool = TaskTool::GetState;
+    ir.steps[0].command = None;
+    ir.steps[0].resource = Some("arp".into());
+    ir.extractors = vec![OutputExtractor {
+        name: "mac".into(),
+        step_id: "s1".into(),
+        label: Some("MACアドレス".into()),
+        ops: vec![
+            ParseOp::Grep {
+                pattern: "192.168.10.1".into(),
+                case_sensitive: false,
+                regex: false,
+                invert: false,
+            },
+            ParseOp::Field {
+                delimiter: None,
+                index: 3,
+            },
+        ],
+        default_value: Some("見つかりませんでした".into()),
+        join_all: false,
+    }];
+    ir.answer_template = Some("192.168.10.1 の MAC アドレス: {{mac}}".into());
+    ir.validate().unwrap();
+
+    let arp_table = "\
+Protocol  Address          Age (min)  Hardware Addr      Type   Interface
+Internet  192.168.10.1            12  1c:7c:98:eb:49:f0  ARPA   GigabitEthernet0/1
+Internet  192.168.10.2             5  aa:bb:cc:dd:ee:ff  ARPA   GigabitEthernet0/1";
+    let step = StepRunRecord {
+        step_id: "s1".into(),
+        tool: TaskTool::GetState,
+        target: "NakaokuGW".into(),
+        command: "get_state (arp)".into(),
+        output: arp_table.into(),
+        error: None,
+        duration_ms: 80,
+    };
+    let (values, answer) = evaluate_extractors(&ir, &[step]);
+    assert_eq!(values.len(), 1);
+    assert_eq!(values[0].value, "1c:7c:98:eb:49:f0");
+    assert!(values[0].matched);
+    assert_eq!(
+        answer.as_deref(),
+        Some("192.168.10.1 の MAC アドレス: 1c:7c:98:eb:49:f0")
+    );
+}
+
+#[test]
+fn parse_ir_answers_existence_check_for_present_and_absent_mac() {
+    let mut ir = sample_ir();
+    ir.steps[0].tool = TaskTool::GetState;
+    ir.steps[0].command = None;
+    ir.steps[0].resource = Some("arp".into());
+    ir.extractors = vec![
+        OutputExtractor {
+            name: "found".into(),
+            step_id: "s1".into(),
+            label: Some("有無".into()),
+            ops: vec![
+                ParseOp::Grep {
+                    pattern: "1c:7c:98:eb:49:f0".into(),
+                    case_sensitive: false,
+                    regex: false,
+                    invert: false,
+                },
+                ParseOp::Exists {
+                    true_value: Some("あります".into()),
+                    false_value: Some("ありません".into()),
+                },
+            ],
+            default_value: None,
+            join_all: false,
+        },
+        OutputExtractor {
+            name: "entry".into(),
+            step_id: "s1".into(),
+            label: Some("該当行".into()),
+            ops: vec![
+                ParseOp::Grep {
+                    pattern: "1c:7c:98:eb:49:f0".into(),
+                    case_sensitive: false,
+                    regex: false,
+                    invert: false,
+                },
+                ParseOp::Line { index: 0 },
+            ],
+            default_value: Some("該当なし".into()),
+            join_all: false,
+        },
+    ];
+    ir.answer_template = Some("1c:7c:98:eb:49:f0 は{{found}}（{{entry}}）".into());
+    ir.validate().unwrap();
+
+    let present_step = StepRunRecord {
+        step_id: "s1".into(),
+        tool: TaskTool::GetState,
+        target: "NakaokuGW".into(),
+        command: "get_state (arp)".into(),
+        output: "192.168.10.1 1C:7C:98:EB:49:F0 LAN1 dynamic 12".into(),
+        error: None,
+        duration_ms: 40,
+    };
+    let (vals, ans) = evaluate_extractors(&ir, &[present_step]);
+    assert_eq!(vals[0].value, "あります");
+    assert!(vals[0].matched);
+    assert_eq!(
+        ans.as_deref(),
+        Some("1c:7c:98:eb:49:f0 はあります（192.168.10.1 1C:7C:98:EB:49:F0 LAN1 dynamic 12）")
+    );
+
+    let absent_step = StepRunRecord {
+        step_id: "s1".into(),
+        tool: TaskTool::GetState,
+        target: "NakaokuGW".into(),
+        command: "get_state (arp)".into(),
+        output: "192.168.10.2 aa:bb:cc:dd:ee:ff LAN1 dynamic 5".into(),
+        error: None,
+        duration_ms: 40,
+    };
+    let (vals2, ans2) = evaluate_extractors(&ir, &[absent_step]);
+    assert_eq!(vals2[0].value, "ありません");
+    assert!(vals2[0].matched);
+    assert!(!vals2[1].matched);
+    assert_eq!(
+        ans2.as_deref(),
+        Some("1c:7c:98:eb:49:f0 はありません（該当なし）")
+    );
+}
+
+#[test]
+fn parse_ir_supports_json_field_regex_capture_count_and_template_safety() {
+    let mut ir = sample_ir();
+    ir.extractors = vec![
+        OutputExtractor {
+            name: "cpu".into(),
+            step_id: "s1".into(),
+            label: Some("CPU".into()),
+            ops: vec![ParseOp::JsonField {
+                path: "usage".into(),
+            }],
+            default_value: None,
+            join_all: false,
+        },
+        OutputExtractor {
+            name: "literal".into(),
+            step_id: "s1".into(),
+            label: None,
+            ops: vec![ParseOp::RegexCapture {
+                pattern: r"msg=(\{\{cpu\}\})".into(),
+                group: 1,
+                case_sensitive: false,
+            }],
+            default_value: Some("none".into()),
+            join_all: false,
+        },
+    ];
+    ir.answer_template = Some("cpu={{cpu}} raw={{literal}} unknown={{x}}".into());
+    ir.validate().unwrap();
+
+    let json_step = StepRunRecord {
+        step_id: "s1".into(),
+        tool: TaskTool::GetState,
+        target: "r1".into(),
+        command: "get_state (cpu)".into(),
+        output: r#"{"usage":42.5}"#.into(),
+        error: None,
+        duration_ms: 10,
+    };
+    let (_, ans) = evaluate_extractors(&ir, &[json_step]);
+    assert_eq!(ans.as_deref(), Some("cpu=42.5 raw=none unknown={{x}}"));
+
+    // Invalid regex group and unknown step_id must be rejected.
+    let mut bad = ir.clone();
+    bad.extractors[0].step_id = "missing".into();
+    assert!(bad.validate().is_err());
+
+    let mut bad_re = ir.clone();
+    bad_re.extractors[0].ops = vec![ParseOp::RegexCapture {
+        pattern: "abc".into(),
+        group: 1,
+        case_sensitive: false,
+    }];
+    assert!(bad_re.validate().is_err());
+
+    // Single-pass substitution must not expand {{cpu}} from extracted text.
+    let mut raw_step_ir = sample_ir();
+    raw_step_ir.extractors = vec![
+        OutputExtractor {
+            name: "a".into(),
+            step_id: "s1".into(),
+            label: None,
+            ops: vec![ParseOp::Line { index: 0 }],
+            default_value: None,
+            join_all: false,
+        },
+        OutputExtractor {
+            name: "b".into(),
+            step_id: "s1".into(),
+            label: None,
+            ops: vec![ParseOp::Line { index: 1 }],
+            default_value: None,
+            join_all: false,
+        },
+    ];
+    raw_step_ir.answer_template = Some("{{a}} / {{b}}".into());
+    let step = StepRunRecord {
+        step_id: "s1".into(),
+        tool: TaskTool::NetworkShow,
+        target: "r1".into(),
+        command: "show x".into(),
+        output: "{{b}}\nSECOND".into(),
+        error: None,
+        duration_ms: 5,
+    };
+    let (_, rendered) = evaluate_extractors(&raw_step_ir, &[step]);
+    assert_eq!(rendered.as_deref(), Some("{{b}} / SECOND"));
+}
+
+#[test]
+fn parse_ir_annotates_columns_and_parses_llm_json_with_fences() {
+    let sample = "Protocol Address Age Hardware\nInternet 192.168.1.5 10 1c:7c:98:eb:49:f0 ARPA";
+    let annotated = annotate_sample_output(sample, "192.168.1.5 の MAC アドレス");
+    assert!(annotated.contains("[1]=\"192.168.1.5\""));
+    assert!(annotated.contains("[3]=\"1c:7c:98:eb:49:f0\""));
+
+    let valid_ids: std::collections::HashSet<String> =
+        ["step-1".to_owned()].into_iter().collect();
+    let fenced = "```json\n{\"extractors\":[{\"name\":\"mac\",\"stepId\":\"step-1\",\"label\":\"MAC\",\"ops\":[{\"op\":\"grep\",\"pattern\":\"192.168.1.5\"},{\"op\":\"field\",\"index\":3}]}],\"answerTemplate\":\"MAC: {{mac}}\"}\n```";
+    let parsed = parse_generated_parse_ir(fenced, &valid_ids).unwrap();
+    assert_eq!(parsed.extractors.len(), 1);
+    assert_eq!(parsed.answer_template.as_deref(), Some("MAC: {{mac}}"));
 }

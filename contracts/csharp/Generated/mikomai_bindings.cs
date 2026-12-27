@@ -2801,6 +2801,44 @@ class FfiConverterTypeDiagnosticRecord: FfiConverterRustBuffer<DiagnosticRecord>
 
 
 
+internal record ExtractedValue (
+    string Name,
+    string? Label,
+    string Value,
+    bool Matched
+) {
+}
+
+class FfiConverterTypeExtractedValue: FfiConverterRustBuffer<ExtractedValue> {
+    public static FfiConverterTypeExtractedValue INSTANCE = new FfiConverterTypeExtractedValue();
+
+    public override ExtractedValue Read(BigEndianStream stream) {
+        return new ExtractedValue(
+            Name: FfiConverterString.INSTANCE.Read(stream),
+            Label: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Value: FfiConverterString.INSTANCE.Read(stream),
+            Matched: FfiConverterBoolean.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(ExtractedValue value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.Name)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Label)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Value)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.Matched);
+    }
+
+    public override void Write(ExtractedValue value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.Name, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.Label, stream);
+            FfiConverterString.INSTANCE.Write(value.Value, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.Matched, stream);
+    }
+}
+
+
+
 internal record HistoryEntry (
     ChatRole Role,
     string Text
@@ -3214,6 +3252,52 @@ class FfiConverterTypeOperationPlanRecord: FfiConverterRustBuffer<OperationPlanR
             FfiConverterTypeOperationStatus.INSTANCE.Write(value.Status, stream);
             FfiConverterTypeOperationClass.INSTANCE.Write(value.OperationClass, stream);
             FfiConverterTypeStructuredValue.INSTANCE.Write(value.Args, stream);
+    }
+}
+
+
+
+internal record OutputExtractor (
+    string Name,
+    string StepId,
+    string? Label,
+    ParseOp[] Ops,
+    string? DefaultValue,
+    bool JoinAll
+) {
+}
+
+class FfiConverterTypeOutputExtractor: FfiConverterRustBuffer<OutputExtractor> {
+    public static FfiConverterTypeOutputExtractor INSTANCE = new FfiConverterTypeOutputExtractor();
+
+    public override OutputExtractor Read(BigEndianStream stream) {
+        return new OutputExtractor(
+            Name: FfiConverterString.INSTANCE.Read(stream),
+            StepId: FfiConverterString.INSTANCE.Read(stream),
+            Label: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Ops: FfiConverterSequenceTypeParseOp.INSTANCE.Read(stream),
+            DefaultValue: FfiConverterOptionalString.INSTANCE.Read(stream),
+            JoinAll: FfiConverterBoolean.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(OutputExtractor value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.Name)
+            + FfiConverterString.INSTANCE.AllocationSize(value.StepId)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Label)
+            + FfiConverterSequenceTypeParseOp.INSTANCE.AllocationSize(value.Ops)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.DefaultValue)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.JoinAll);
+    }
+
+    public override void Write(OutputExtractor value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.Name, stream);
+            FfiConverterString.INSTANCE.Write(value.StepId, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.Label, stream);
+            FfiConverterSequenceTypeParseOp.INSTANCE.Write(value.Ops, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.DefaultValue, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.JoinAll, stream);
     }
 }
 
@@ -4085,6 +4169,8 @@ internal record WatchProgram (
     TaskStep[] Steps,
     SuccessRule[] SuccessRules,
     string? SemanticCriterion,
+    OutputExtractor[] Extractors,
+    string? AnswerTemplate,
     NotificationPolicy Notification
 ) {
 }
@@ -4099,6 +4185,8 @@ class FfiConverterTypeWatchProgram: FfiConverterRustBuffer<WatchProgram> {
             Steps: FfiConverterSequenceTypeTaskStep.INSTANCE.Read(stream),
             SuccessRules: FfiConverterSequenceTypeSuccessRule.INSTANCE.Read(stream),
             SemanticCriterion: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Extractors: FfiConverterSequenceTypeOutputExtractor.INSTANCE.Read(stream),
+            AnswerTemplate: FfiConverterOptionalString.INSTANCE.Read(stream),
             Notification: FfiConverterTypeNotificationPolicy.INSTANCE.Read(stream)
         );
     }
@@ -4110,6 +4198,8 @@ class FfiConverterTypeWatchProgram: FfiConverterRustBuffer<WatchProgram> {
             + FfiConverterSequenceTypeTaskStep.INSTANCE.AllocationSize(value.Steps)
             + FfiConverterSequenceTypeSuccessRule.INSTANCE.AllocationSize(value.SuccessRules)
             + FfiConverterOptionalString.INSTANCE.AllocationSize(value.SemanticCriterion)
+            + FfiConverterSequenceTypeOutputExtractor.INSTANCE.AllocationSize(value.Extractors)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.AnswerTemplate)
             + FfiConverterTypeNotificationPolicy.INSTANCE.AllocationSize(value.Notification);
     }
 
@@ -4119,6 +4209,8 @@ class FfiConverterTypeWatchProgram: FfiConverterRustBuffer<WatchProgram> {
             FfiConverterSequenceTypeTaskStep.INSTANCE.Write(value.Steps, stream);
             FfiConverterSequenceTypeSuccessRule.INSTANCE.Write(value.SuccessRules, stream);
             FfiConverterOptionalString.INSTANCE.Write(value.SemanticCriterion, stream);
+            FfiConverterSequenceTypeOutputExtractor.INSTANCE.Write(value.Extractors, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.AnswerTemplate, stream);
             FfiConverterTypeNotificationPolicy.INSTANCE.Write(value.Notification, stream);
     }
 }
@@ -4133,6 +4225,8 @@ internal record WatchRunRecord (
     JudgmentSource JudgmentSource,
     float? Confidence,
     string JudgmentReason,
+    string? Answer,
+    ExtractedValue[] ExtractedValues,
     StepRunRecord[] Steps,
     WatchNotification[] Notifications,
     string? Error
@@ -4151,6 +4245,8 @@ class FfiConverterTypeWatchRunRecord: FfiConverterRustBuffer<WatchRunRecord> {
             JudgmentSource: FfiConverterTypeJudgmentSource.INSTANCE.Read(stream),
             Confidence: FfiConverterOptionalFloat.INSTANCE.Read(stream),
             JudgmentReason: FfiConverterString.INSTANCE.Read(stream),
+            Answer: FfiConverterOptionalString.INSTANCE.Read(stream),
+            ExtractedValues: FfiConverterSequenceTypeExtractedValue.INSTANCE.Read(stream),
             Steps: FfiConverterSequenceTypeStepRunRecord.INSTANCE.Read(stream),
             Notifications: FfiConverterSequenceTypeWatchNotification.INSTANCE.Read(stream),
             Error: FfiConverterOptionalString.INSTANCE.Read(stream)
@@ -4166,6 +4262,8 @@ class FfiConverterTypeWatchRunRecord: FfiConverterRustBuffer<WatchRunRecord> {
             + FfiConverterTypeJudgmentSource.INSTANCE.AllocationSize(value.JudgmentSource)
             + FfiConverterOptionalFloat.INSTANCE.AllocationSize(value.Confidence)
             + FfiConverterString.INSTANCE.AllocationSize(value.JudgmentReason)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Answer)
+            + FfiConverterSequenceTypeExtractedValue.INSTANCE.AllocationSize(value.ExtractedValues)
             + FfiConverterSequenceTypeStepRunRecord.INSTANCE.AllocationSize(value.Steps)
             + FfiConverterSequenceTypeWatchNotification.INSTANCE.AllocationSize(value.Notifications)
             + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Error);
@@ -4179,6 +4277,8 @@ class FfiConverterTypeWatchRunRecord: FfiConverterRustBuffer<WatchRunRecord> {
             FfiConverterTypeJudgmentSource.INSTANCE.Write(value.JudgmentSource, stream);
             FfiConverterOptionalFloat.INSTANCE.Write(value.Confidence, stream);
             FfiConverterString.INSTANCE.Write(value.JudgmentReason, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.Answer, stream);
+            FfiConverterSequenceTypeExtractedValue.INSTANCE.Write(value.ExtractedValues, stream);
             FfiConverterSequenceTypeStepRunRecord.INSTANCE.Write(value.Steps, stream);
             FfiConverterSequenceTypeWatchNotification.INSTANCE.Write(value.Notifications, stream);
             FfiConverterOptionalString.INSTANCE.Write(value.Error, stream);
@@ -5683,6 +5783,173 @@ class FfiConverterTypeOperationVerification: FfiConverterRustBuffer<OperationVer
             case OperationVerification.ConfigurationReadBack: stream.WriteInt(2); break;
             case OperationVerification.Incomplete: stream.WriteInt(3); break;
             default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeOperationVerification.Write()", value));
+        }
+    }
+}
+
+
+
+
+
+
+
+internal record ParseOp {
+
+    public record Grep (
+        string Pattern,
+        bool CaseSensitive,
+        bool Regex,
+        bool Invert
+    ) : ParseOp {}
+
+    public record Field (
+        string? Delimiter,
+        uint Index
+    ) : ParseOp {}
+
+    public record RegexCapture (
+        string Pattern,
+        uint Group,
+        bool CaseSensitive
+    ) : ParseOp {}
+
+    public record JsonField (
+        string Path
+    ) : ParseOp {}
+
+    public record Line (
+        uint Index
+    ) : ParseOp {}
+
+    public record Exists (
+        string? TrueValue,
+        string? FalseValue
+    ) : ParseOp {}
+
+    public record Count: ParseOp {}
+
+
+
+
+}
+
+class FfiConverterTypeParseOp : FfiConverterRustBuffer<ParseOp>{
+    public static FfiConverterRustBuffer<ParseOp> INSTANCE = new FfiConverterTypeParseOp();
+
+    public override ParseOp Read(BigEndianStream stream) {
+        var value = stream.ReadInt();
+        switch (value) {
+            case 1:
+                return new ParseOp.Grep(
+                    FfiConverterString.INSTANCE.Read(stream),
+                    FfiConverterBoolean.INSTANCE.Read(stream),
+                    FfiConverterBoolean.INSTANCE.Read(stream),
+                    FfiConverterBoolean.INSTANCE.Read(stream)
+                );
+            case 2:
+                return new ParseOp.Field(
+                    FfiConverterOptionalString.INSTANCE.Read(stream),
+                    FfiConverterUInt32.INSTANCE.Read(stream)
+                );
+            case 3:
+                return new ParseOp.RegexCapture(
+                    FfiConverterString.INSTANCE.Read(stream),
+                    FfiConverterUInt32.INSTANCE.Read(stream),
+                    FfiConverterBoolean.INSTANCE.Read(stream)
+                );
+            case 4:
+                return new ParseOp.JsonField(
+                    FfiConverterString.INSTANCE.Read(stream)
+                );
+            case 5:
+                return new ParseOp.Line(
+                    FfiConverterUInt32.INSTANCE.Read(stream)
+                );
+            case 6:
+                return new ParseOp.Exists(
+                    FfiConverterOptionalString.INSTANCE.Read(stream),
+                    FfiConverterOptionalString.INSTANCE.Read(stream)
+                );
+            case 7:
+                return new ParseOp.Count(
+                );
+            default:
+                throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeParseOp.Read()", value));
+        }
+    }
+
+    public override int AllocationSize(ParseOp value) {
+        switch (value) {
+            case ParseOp.Grep variant_value:
+                return 4
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.Pattern)
+                    + FfiConverterBoolean.INSTANCE.AllocationSize(variant_value.CaseSensitive)
+                    + FfiConverterBoolean.INSTANCE.AllocationSize(variant_value.Regex)
+                    + FfiConverterBoolean.INSTANCE.AllocationSize(variant_value.Invert);
+            case ParseOp.Field variant_value:
+                return 4
+                    + FfiConverterOptionalString.INSTANCE.AllocationSize(variant_value.Delimiter)
+                    + FfiConverterUInt32.INSTANCE.AllocationSize(variant_value.Index);
+            case ParseOp.RegexCapture variant_value:
+                return 4
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.Pattern)
+                    + FfiConverterUInt32.INSTANCE.AllocationSize(variant_value.Group)
+                    + FfiConverterBoolean.INSTANCE.AllocationSize(variant_value.CaseSensitive);
+            case ParseOp.JsonField variant_value:
+                return 4
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.Path);
+            case ParseOp.Line variant_value:
+                return 4
+                    + FfiConverterUInt32.INSTANCE.AllocationSize(variant_value.Index);
+            case ParseOp.Exists variant_value:
+                return 4
+                    + FfiConverterOptionalString.INSTANCE.AllocationSize(variant_value.TrueValue)
+                    + FfiConverterOptionalString.INSTANCE.AllocationSize(variant_value.FalseValue);
+            case ParseOp.Count variant_value:
+                return 4;
+            default:
+                throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeParseOp.AllocationSize()", value));
+        }
+    }
+
+    public override void Write(ParseOp value, BigEndianStream stream) {
+        switch (value) {
+            case ParseOp.Grep variant_value:
+                stream.WriteInt(1);
+                FfiConverterString.INSTANCE.Write(variant_value.Pattern, stream);
+                FfiConverterBoolean.INSTANCE.Write(variant_value.CaseSensitive, stream);
+                FfiConverterBoolean.INSTANCE.Write(variant_value.Regex, stream);
+                FfiConverterBoolean.INSTANCE.Write(variant_value.Invert, stream);
+                break;
+            case ParseOp.Field variant_value:
+                stream.WriteInt(2);
+                FfiConverterOptionalString.INSTANCE.Write(variant_value.Delimiter, stream);
+                FfiConverterUInt32.INSTANCE.Write(variant_value.Index, stream);
+                break;
+            case ParseOp.RegexCapture variant_value:
+                stream.WriteInt(3);
+                FfiConverterString.INSTANCE.Write(variant_value.Pattern, stream);
+                FfiConverterUInt32.INSTANCE.Write(variant_value.Group, stream);
+                FfiConverterBoolean.INSTANCE.Write(variant_value.CaseSensitive, stream);
+                break;
+            case ParseOp.JsonField variant_value:
+                stream.WriteInt(4);
+                FfiConverterString.INSTANCE.Write(variant_value.Path, stream);
+                break;
+            case ParseOp.Line variant_value:
+                stream.WriteInt(5);
+                FfiConverterUInt32.INSTANCE.Write(variant_value.Index, stream);
+                break;
+            case ParseOp.Exists variant_value:
+                stream.WriteInt(6);
+                FfiConverterOptionalString.INSTANCE.Write(variant_value.TrueValue, stream);
+                FfiConverterOptionalString.INSTANCE.Write(variant_value.FalseValue, stream);
+                break;
+            case ParseOp.Count variant_value:
+                stream.WriteInt(7);
+                break;
+            default:
+                throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeParseOp.Write()", value));
         }
     }
 }
@@ -9181,6 +9448,52 @@ class FfiConverterSequenceTypeDeviceAddressRecord: FfiConverterRustBuffer<Device
 
 
 
+class FfiConverterSequenceTypeExtractedValue: FfiConverterRustBuffer<ExtractedValue[]> {
+    public static FfiConverterSequenceTypeExtractedValue INSTANCE = new FfiConverterSequenceTypeExtractedValue();
+
+    public override ExtractedValue[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new ExtractedValue[length];
+        var readFn = FfiConverterTypeExtractedValue.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(ExtractedValue[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypeExtractedValue.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(ExtractedValue[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypeExtractedValue.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
 class FfiConverterSequenceTypeHistoryEntry: FfiConverterRustBuffer<HistoryEntry[]> {
     public static FfiConverterSequenceTypeHistoryEntry INSTANCE = new FfiConverterSequenceTypeHistoryEntry();
 
@@ -9312,6 +9625,52 @@ class FfiConverterSequenceTypeOperationAuditRecord: FfiConverterRustBuffer<Opera
 
         stream.WriteInt(value.Length);
         var writerFn = FfiConverterTypeOperationAuditRecord.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
+class FfiConverterSequenceTypeOutputExtractor: FfiConverterRustBuffer<OutputExtractor[]> {
+    public static FfiConverterSequenceTypeOutputExtractor INSTANCE = new FfiConverterSequenceTypeOutputExtractor();
+
+    public override OutputExtractor[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new OutputExtractor[length];
+        var readFn = FfiConverterTypeOutputExtractor.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(OutputExtractor[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypeOutputExtractor.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(OutputExtractor[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypeOutputExtractor.INSTANCE.Write;
         value.ForEach(item => writerFn(item, stream));
     }
 }
@@ -9864,6 +10223,52 @@ class FfiConverterSequenceTypeChatAttachment: FfiConverterRustBuffer<ChatAttachm
 
         stream.WriteInt(value.Length);
         var writerFn = FfiConverterTypeChatAttachment.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
+class FfiConverterSequenceTypeParseOp: FfiConverterRustBuffer<ParseOp[]> {
+    public static FfiConverterSequenceTypeParseOp INSTANCE = new FfiConverterSequenceTypeParseOp();
+
+    public override ParseOp[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new ParseOp[length];
+        var readFn = FfiConverterTypeParseOp.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(ParseOp[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypeParseOp.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(ParseOp[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypeParseOp.INSTANCE.Write;
         value.ForEach(item => writerFn(item, stream));
     }
 }

@@ -1,3 +1,4 @@
+use super::parse_ir::{validate_extractors, ExtractedValue, OutputExtractor};
 use super::step::TaskStep;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -243,6 +244,10 @@ pub struct ExecutionIr {
     #[serde(default)]
     pub semantic_criterion: Option<String>,
     #[serde(default)]
+    pub extractors: Vec<OutputExtractor>,
+    #[serde(default)]
+    pub answer_template: Option<String>,
+    #[serde(default)]
     pub notification: NotificationPolicy,
 }
 
@@ -298,6 +303,7 @@ impl ExecutionIr {
                 }
             }
         }
+        validate_extractors(&self.extractors, self.answer_template.as_deref(), &step_ids)?;
         Ok(())
     }
 }
@@ -348,6 +354,10 @@ pub struct WatchRunRecord {
     pub judgment_source: JudgmentSource,
     pub confidence: Option<f32>,
     pub judgment_reason: String,
+    #[serde(default)]
+    pub answer: Option<String>,
+    #[serde(default)]
+    pub extracted_values: Vec<ExtractedValue>,
     #[serde(default)]
     pub steps: Vec<StepRunRecord>,
     #[serde(default)]

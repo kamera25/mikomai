@@ -94,14 +94,35 @@ fn is_change_tool(tool: &str) -> bool {
 pub(crate) fn extract_deterministic_steps(
     events: &[AgentHistoryEvent],
 ) -> Vec<mikomai_core::watch::TaskStep> {
+    extract_steps_and_samples(events).0
+}
+
+pub(crate) fn extract_history_parse_context(
+    events: &[AgentHistoryEvent],
+) -> (Vec<(String, String)>, Option<String>) {
+    let (_, samples) = extract_steps_and_samples(events);
+    let final_answer = events.iter().rev().find_map(|event| match &event.payload {
+        AgentHistoryPayload::Finished {
+            answer: Some(ans), ..
+        } if !ans.trim().is_empty() => Some(ans.clone()),
+        _ => None,
+    });
+    (samples, final_answer)
+}
+
+fn extract_steps_and_samples(
+    events: &[AgentHistoryEvent],
+) -> (Vec<mikomai_core::watch::TaskStep>, Vec<(String, String)>) {
     use mikomai_core::watch::TaskStep;
     let mut steps: Vec<TaskStep> = Vec::new();
-    let mut seen = std::collections::HashSet::new();
+    let mut seen: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let mut samples: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let mut last_action_step_id: Option<String> = None;
 
     for event in events {
         match &event.payload {
             AgentHistoryPayload::Approval { .. } => {
-                return Vec::new();
+                return (Vec::new(), Vec::new());
             }
             AgentHistoryPayload::Action {
                 tool: Some(tool),
@@ -110,9 +131,10 @@ pub(crate) fn extract_deterministic_steps(
             } => {
                 let name = tool.trim();
                 if is_change_tool(name) {
-                    return Vec::new();
+                    return (Vec::new(), Vec::new());
                 }
                 if is_ignored_metadata_tool(name) {
+                    last_action_step_id = None;
                     continue;
                 }
                 let args = parameters.as_ref().map(sv_to_json);
@@ -120,13 +142,34 @@ pub(crate) fn extract_deterministic_steps(
                 let Ok(step) =
                     TaskStep::from_recorded_call(step_id, name, target.as_deref(), args.as_ref())
                 else {
-                    return Vec::new();
+                    return (Vec::new(), Vec::new());
                 };
-                if seen.insert(step.execution_signature()) {
+                let sig = step.execution_signature();
+                let resolved_id = if let Some(existing_id) = seen.get(&sig) {
+                    existing_id.clone()
+                } else {
+                    let id = step.id.clone();
+                    seen.insert(sig, id.clone());
                     steps.push(step);
+                    id
+                };
+                last_action_step_id = Some(resolved_id);
+            }
+            AgentHistoryPayload::Result {
+                success, output, ..
+            } => {
+                if *success != Some(false) {
+                    if let (Some(step_id), Some(text)) = (
+                        last_action_step_id.take(),
+                        output.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+                    ) {
+                        samples.entry(step_id).or_insert_with(|| text.to_owned());
+                    }
+                } else {
+                    last_action_step_id = None;
                 }
             }
-            AgentHistoryPayload::Observation { data, .. } => {
+            AgentHistoryPayload::Observation { output, data } => {
                 let raw = sv_to_json(data);
                 let source = raw.get("source");
                 let origin = raw
@@ -146,7 +189,7 @@ pub(crate) fn extract_deterministic_steps(
                     continue;
                 };
                 if is_change_tool(tool_name) {
-                    return Vec::new();
+                    return (Vec::new(), Vec::new());
                 }
                 if is_ignored_metadata_tool(tool_name) {
                     continue;
@@ -168,17 +211,44 @@ pub(crate) fn extract_deterministic_steps(
                 let Ok(step) =
                     TaskStep::from_recorded_call(step_id, tool_name, target, parsed_args.as_ref())
                 else {
-                    return Vec::new();
+                    return (Vec::new(), Vec::new());
                 };
-                if seen.insert(step.execution_signature()) {
+                let sig = step.execution_signature();
+                let resolved_id = if let Some(existing_id) = seen.get(&sig) {
+                    existing_id.clone()
+                } else {
+                    let id = step.id.clone();
+                    seen.insert(sig, id.clone());
                     steps.push(step);
+                    id
+                };
+                let succeeded = source
+                    .and_then(|s| s.get("success"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                if succeeded {
+                    let sample = output
+                        .as_deref()
+                        .or_else(|| raw.get("content").and_then(Value::as_str))
+                        .or_else(|| raw.get("raw").and_then(Value::as_str))
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    if let Some(text) = sample {
+                        samples
+                            .entry(resolved_id)
+                            .or_insert_with(|| text.to_owned());
+                    }
                 }
             }
             _ => {}
         }
     }
 
-    steps
+    let ordered_samples: Vec<(String, String)> = steps
+        .iter()
+        .filter_map(|step| samples.remove(&step.id).map(|out| (step.id.clone(), out)))
+        .collect();
+    (steps, ordered_samples)
 }
 fn text(value: &Value, key: &str) -> Option<String> {
     value.get(key).and_then(Value::as_str).map(str::to_owned)
@@ -486,6 +556,10 @@ mod tests {
             mikomai_core::watch::TaskTool::SelfNetworkTestConnection
         );
         assert_eq!(history.deterministic_steps[1].port, Some(22));
+        let (samples, _) = extract_history_parse_context(&history.events);
+        assert_eq!(samples.len(), 2);
+        assert_eq!(samples[0], ("step-1".into(), "Gi0/1 is up".into()));
+        assert_eq!(samples[1], ("step-2".into(), "tcp ok".into()));
 
         let mut with_approval = events.clone();
         with_approval

@@ -551,3 +551,151 @@ pub fn nev_fast_route(message: &str) -> Option<mikomai_core::dispatch::LegacySho
         }
     }
 }
+
+pub fn model_available() -> bool {
+    if crate::api::TaskContext::current().is_none() {
+        return false;
+    }
+    if apple_selected() {
+        apple_ready().is_ok()
+    } else {
+        crate::shared_service()
+            .llama
+            .status()
+            .ok()
+            .is_some_and(|s| !s.is_empty())
+    }
+}
+
+/// Generates deterministic output-parsing IR (`extractors` + `answer_template`)
+/// from the task goal, step definitions, and optional sample outputs using the active LLM.
+/// Returns `None` when no model is available or the output cannot be validated.
+pub fn generate_task_parse_ir(
+    goal: &str,
+    steps: &[mikomai_core::watch::TaskStep],
+    sample_outputs: &[(String, String)],
+    original_answer: Option<&str>,
+) -> Option<mikomai_core::watch::GeneratedParseIr> {
+    if goal.trim().is_empty() || steps.is_empty() || !model_available() {
+        return None;
+    }
+    let prompt =
+        mikomai_core::watch::build_parse_ir_prompt(goal, steps, sample_outputs, original_answer);
+    let grammar = mikomai_core::watch::parse_ir_gbnf_grammar();
+    let backend = if apple_selected() {
+        "apple"
+    } else {
+        "llamacpp"
+    };
+    crate::debug_trace::emit(
+        "debug",
+        serde_json::json!({
+            "event": "task_parse_ir_request",
+            "backend": backend,
+            "goal": goal,
+            "step_count": steps.len(),
+            "sample_count": sample_outputs.len(),
+        }),
+    );
+
+    let raw_result = (|| {
+        let _lease = crate::scheduling::inference_lease(crate::scheduling::Priority::Planner)?;
+        if apple_selected() {
+            #[cfg(target_os = "macos")]
+            {
+                apple_ready()?;
+                apple_session(mikomai_core::watch::PARSE_IR_SYSTEM_PROMPT)?.respond(&prompt)
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                Err("AFM 3 Core はこの OS では利用できません".into())
+            }
+        } else {
+            crate::shared_service()
+                .llama
+                .infer_constrained(&prompt, grammar)
+        }
+    })();
+
+    let raw = match raw_result {
+        Ok(text) => text,
+        Err(error) => {
+            crate::debug_trace::emit(
+                "debug",
+                serde_json::json!({
+                    "event": "task_parse_ir_skipped",
+                    "backend": backend,
+                    "reason": error,
+                }),
+            );
+            return None;
+        }
+    };
+
+    let valid_step_ids: std::collections::HashSet<String> =
+        steps.iter().map(|s| s.id.clone()).collect();
+    match mikomai_core::watch::parse_generated_parse_ir(&raw, &valid_step_ids) {
+        Ok(parsed) => {
+            let preview_steps: Vec<mikomai_core::watch::StepRunRecord> = sample_outputs
+                .iter()
+                .filter_map(|(step_id, output)| {
+                    steps
+                        .iter()
+                        .find(|s| s.id == *step_id)
+                        .map(|step| mikomai_core::watch::StepRunRecord {
+                            step_id: step.id.clone(),
+                            tool: step.tool,
+                            target: step
+                                .device
+                                .clone()
+                                .or_else(|| step.host.clone())
+                                .unwrap_or_else(|| "localhost".into()),
+                            command: step.display_command(),
+                            output: output.clone(),
+                            error: None,
+                            duration_ms: 0,
+                        })
+                })
+                .collect();
+            let preview_ir = mikomai_core::watch::ExecutionIr {
+                version: 1,
+                schedule: mikomai_core::watch::TaskSchedule::Interval { every_seconds: 300 },
+                steps: steps.to_vec(),
+                success_rules: vec![mikomai_core::watch::SuccessRule::NoError],
+                semantic_criterion: None,
+                extractors: parsed.extractors.clone(),
+                answer_template: parsed.answer_template.clone(),
+                notification: mikomai_core::watch::NotificationPolicy::default(),
+            };
+            let (preview_values, preview_answer) = if preview_steps.is_empty() {
+                (Vec::new(), None)
+            } else {
+                mikomai_core::watch::evaluate_extractors(&preview_ir, &preview_steps)
+            };
+            crate::debug_trace::emit(
+                "debug",
+                serde_json::json!({
+                    "event": "task_parse_ir_generated",
+                    "backend": backend,
+                    "extractor_count": parsed.extractors.len(),
+                    "answer_template": parsed.answer_template,
+                    "preview_values": preview_values,
+                    "preview_answer": preview_answer,
+                }),
+            );
+            Some(parsed)
+        }
+        Err(error) => {
+            crate::debug_trace::emit(
+                "debug",
+                serde_json::json!({
+                    "event": "task_parse_ir_invalid",
+                    "backend": backend,
+                    "error": error,
+                    "raw": raw,
+                }),
+            );
+            None
+        }
+    }
+}

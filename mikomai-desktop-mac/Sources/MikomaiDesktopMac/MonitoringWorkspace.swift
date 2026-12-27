@@ -231,6 +231,25 @@ struct MonitoringWorkspace: View {
                     }
                 }
             }
+
+            if !task.ir.extractors.isEmpty || (task.ir.answerTemplate?.isEmpty == false) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("回答パース IR")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    ForEach(Array(task.ir.extractors.enumerated()), id: \.offset) { _, extractor in
+                        Text("• \(ScheduledTaskPresentation.extractorSummary(extractor))")
+                            .font(.system(size: 12, design: .monospaced))
+                            .textSelection(.enabled)
+                    }
+                    if let template = task.ir.answerTemplate, !template.isEmpty {
+                        Text("テンプレート: \(template)")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -270,10 +289,21 @@ struct MonitoringWorkspace: View {
                     .disabled(model.updatingWatches)
                     .help("この実行ログを削除")
                 }
-                Text(record.judgmentReason)
-                    .font(.system(size: 13))
-                    .foregroundStyle(record.outcome == .failed ? Color.red : Color.primary)
-                    .textSelection(.enabled)
+                if let answer = record.answer, !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text(answer)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(Color.primary)
+                        .textSelection(.enabled)
+                    Text(record.judgmentReason)
+                        .font(.system(size: 12))
+                        .foregroundStyle(record.outcome == .failed ? Color.red : Color.secondary)
+                        .textSelection(.enabled)
+                } else {
+                    Text(record.judgmentReason)
+                        .font(.system(size: 13))
+                        .foregroundStyle(record.outcome == .failed ? Color.red : Color.primary)
+                        .textSelection(.enabled)
+                }
 
                 if !record.notifications.isEmpty {
                     ForEach(Array(record.notifications.enumerated()), id: \.offset) { _, n in
@@ -285,6 +315,27 @@ struct MonitoringWorkspace: View {
 
                 if isExpanded {
                     Divider()
+                    if !record.extractedValues.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("抽出結果")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            ForEach(Array(record.extractedValues.enumerated()), id: \.offset) { _, item in
+                                HStack(alignment: .top, spacing: 8) {
+                                    Text(item.label ?? item.name)
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(.secondary)
+                                    Text(item.value)
+                                        .font(.system(size: 12, design: .monospaced))
+                                        .textSelection(.enabled)
+                                    Spacer(minLength: 0)
+                                }
+                            }
+                        }
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 4))
+                    }
                     ForEach(record.steps, id: \.stepId) { step in
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
@@ -368,6 +419,15 @@ struct TaskProposalCard: View {
                 ForEach(ir.steps, id: \.id) { step in
                     Text("• \(ScheduledTaskPresentation.stepSummary(step))")
                         .font(.system(size: 12, design: .monospaced))
+                }
+                if !ir.extractors.isEmpty {
+                    Text("回答パース IR:")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    ForEach(Array(ir.extractors.enumerated()), id: \.offset) { _, extractor in
+                        Text("• \(ScheduledTaskPresentation.extractorSummary(extractor))")
+                            .font(.system(size: 11, design: .monospaced))
+                    }
                 }
             }
             HStack {

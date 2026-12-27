@@ -488,6 +488,8 @@ public sealed class UniFfiMikomaiClient : IMikomaiClient, EventListener
                 new SuccessRule.NumericCompare("s1", "usage", op, draft.Threshold)
             },
             null,
+            Array.Empty<OutputExtractor>(),
+            null,
             new NotificationPolicy(true, true, false, draft.NotificationMessage));
     }
 
@@ -550,7 +552,8 @@ public sealed class UniFfiMikomaiClient : IMikomaiClient, EventListener
                 h.Steps.Select(st => new WatchStepRunItem(
                     st.StepId, st.Tool.ToString(), st.Target, st.Command, st.Output, st.Error, st.DurationMs)).ToArray(),
                 h.Notifications.Select(n => n.Message).ToArray(),
-                h.Error)).ToArray());
+                h.Error,
+                h.Answer)).ToArray());
     }
 
     private static TaskEventModel MapEvent(TaskEvent ev)

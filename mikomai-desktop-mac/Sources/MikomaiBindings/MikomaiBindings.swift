@@ -1872,6 +1872,68 @@ public func FfiConverterTypeDiagnosticRecord_lower(_ value: DiagnosticRecord) ->
 }
 
 
+public struct ExtractedValue: Equatable, Hashable {
+    public var name: String
+    public var label: String?
+    public var value: String
+    public var matched: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(name: String, label: String?, value: String, matched: Bool) {
+        self.name = name
+        self.label = label
+        self.value = value
+        self.matched = matched
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ExtractedValue: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeExtractedValue: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ExtractedValue {
+        return
+            try ExtractedValue(
+                name: FfiConverterString.read(from: &buf),
+                label: FfiConverterOptionString.read(from: &buf),
+                value: FfiConverterString.read(from: &buf),
+                matched: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ExtractedValue, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterOptionString.write(value.label, into: &buf)
+        FfiConverterString.write(value.value, into: &buf)
+        FfiConverterBool.write(value.matched, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeExtractedValue_lift(_ buf: RustBuffer) throws -> ExtractedValue {
+    return try FfiConverterTypeExtractedValue.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeExtractedValue_lower(_ value: ExtractedValue) -> RustBuffer {
+    return FfiConverterTypeExtractedValue.lower(value)
+}
+
+
 public struct HistoryEntry: Equatable, Hashable {
     public var role: ChatRole
     public var text: String
@@ -2503,6 +2565,76 @@ public func FfiConverterTypeOperationPlanRecord_lift(_ buf: RustBuffer) throws -
 #endif
 public func FfiConverterTypeOperationPlanRecord_lower(_ value: OperationPlanRecord) -> RustBuffer {
     return FfiConverterTypeOperationPlanRecord.lower(value)
+}
+
+
+public struct OutputExtractor: Equatable, Hashable {
+    public var name: String
+    public var stepId: String
+    public var label: String?
+    public var ops: [ParseOp]
+    public var defaultValue: String?
+    public var joinAll: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(name: String, stepId: String, label: String?, ops: [ParseOp], defaultValue: String?, joinAll: Bool) {
+        self.name = name
+        self.stepId = stepId
+        self.label = label
+        self.ops = ops
+        self.defaultValue = defaultValue
+        self.joinAll = joinAll
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension OutputExtractor: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOutputExtractor: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OutputExtractor {
+        return
+            try OutputExtractor(
+                name: FfiConverterString.read(from: &buf),
+                stepId: FfiConverterString.read(from: &buf),
+                label: FfiConverterOptionString.read(from: &buf),
+                ops: FfiConverterSequenceTypeParseOp.read(from: &buf),
+                defaultValue: FfiConverterOptionString.read(from: &buf),
+                joinAll: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: OutputExtractor, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.stepId, into: &buf)
+        FfiConverterOptionString.write(value.label, into: &buf)
+        FfiConverterSequenceTypeParseOp.write(value.ops, into: &buf)
+        FfiConverterOptionString.write(value.defaultValue, into: &buf)
+        FfiConverterBool.write(value.joinAll, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOutputExtractor_lift(_ buf: RustBuffer) throws -> OutputExtractor {
+    return try FfiConverterTypeOutputExtractor.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOutputExtractor_lower(_ value: OutputExtractor) -> RustBuffer {
+    return FfiConverterTypeOutputExtractor.lower(value)
 }
 
 
@@ -3804,16 +3936,20 @@ public struct WatchProgram: Equatable, Hashable {
     public var steps: [TaskStep]
     public var successRules: [SuccessRule]
     public var semanticCriterion: String?
+    public var extractors: [OutputExtractor]
+    public var answerTemplate: String?
     public var notification: NotificationPolicy
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(version: UInt8, schedule: TaskSchedule, steps: [TaskStep], successRules: [SuccessRule], semanticCriterion: String?, notification: NotificationPolicy) {
+    public init(version: UInt8, schedule: TaskSchedule, steps: [TaskStep], successRules: [SuccessRule], semanticCriterion: String?, extractors: [OutputExtractor], answerTemplate: String?, notification: NotificationPolicy) {
         self.version = version
         self.schedule = schedule
         self.steps = steps
         self.successRules = successRules
         self.semanticCriterion = semanticCriterion
+        self.extractors = extractors
+        self.answerTemplate = answerTemplate
         self.notification = notification
     }
 
@@ -3838,6 +3974,8 @@ public struct FfiConverterTypeWatchProgram: FfiConverterRustBuffer {
                 steps: FfiConverterSequenceTypeTaskStep.read(from: &buf),
                 successRules: FfiConverterSequenceTypeSuccessRule.read(from: &buf),
                 semanticCriterion: FfiConverterOptionString.read(from: &buf),
+                extractors: FfiConverterSequenceTypeOutputExtractor.read(from: &buf),
+                answerTemplate: FfiConverterOptionString.read(from: &buf),
                 notification: FfiConverterTypeNotificationPolicy.read(from: &buf)
         )
     }
@@ -3848,6 +3986,8 @@ public struct FfiConverterTypeWatchProgram: FfiConverterRustBuffer {
         FfiConverterSequenceTypeTaskStep.write(value.steps, into: &buf)
         FfiConverterSequenceTypeSuccessRule.write(value.successRules, into: &buf)
         FfiConverterOptionString.write(value.semanticCriterion, into: &buf)
+        FfiConverterSequenceTypeOutputExtractor.write(value.extractors, into: &buf)
+        FfiConverterOptionString.write(value.answerTemplate, into: &buf)
         FfiConverterTypeNotificationPolicy.write(value.notification, into: &buf)
     }
 }
@@ -3876,13 +4016,15 @@ public struct WatchRunRecord: Equatable, Hashable {
     public var judgmentSource: JudgmentSource
     public var confidence: Float?
     public var judgmentReason: String
+    public var answer: String?
+    public var extractedValues: [ExtractedValue]
     public var steps: [StepRunRecord]
     public var notifications: [WatchNotification]
     public var error: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(runId: String, startedAt: String, completedAt: String, outcome: RunOutcome, judgmentSource: JudgmentSource, confidence: Float?, judgmentReason: String, steps: [StepRunRecord], notifications: [WatchNotification], error: String?) {
+    public init(runId: String, startedAt: String, completedAt: String, outcome: RunOutcome, judgmentSource: JudgmentSource, confidence: Float?, judgmentReason: String, answer: String?, extractedValues: [ExtractedValue], steps: [StepRunRecord], notifications: [WatchNotification], error: String?) {
         self.runId = runId
         self.startedAt = startedAt
         self.completedAt = completedAt
@@ -3890,6 +4032,8 @@ public struct WatchRunRecord: Equatable, Hashable {
         self.judgmentSource = judgmentSource
         self.confidence = confidence
         self.judgmentReason = judgmentReason
+        self.answer = answer
+        self.extractedValues = extractedValues
         self.steps = steps
         self.notifications = notifications
         self.error = error
@@ -3918,6 +4062,8 @@ public struct FfiConverterTypeWatchRunRecord: FfiConverterRustBuffer {
                 judgmentSource: FfiConverterTypeJudgmentSource.read(from: &buf),
                 confidence: FfiConverterOptionFloat.read(from: &buf),
                 judgmentReason: FfiConverterString.read(from: &buf),
+                answer: FfiConverterOptionString.read(from: &buf),
+                extractedValues: FfiConverterSequenceTypeExtractedValue.read(from: &buf),
                 steps: FfiConverterSequenceTypeStepRunRecord.read(from: &buf),
                 notifications: FfiConverterSequenceTypeWatchNotification.read(from: &buf),
                 error: FfiConverterOptionString.read(from: &buf)
@@ -3932,6 +4078,8 @@ public struct FfiConverterTypeWatchRunRecord: FfiConverterRustBuffer {
         FfiConverterTypeJudgmentSource.write(value.judgmentSource, into: &buf)
         FfiConverterOptionFloat.write(value.confidence, into: &buf)
         FfiConverterString.write(value.judgmentReason, into: &buf)
+        FfiConverterOptionString.write(value.answer, into: &buf)
+        FfiConverterSequenceTypeExtractedValue.write(value.extractedValues, into: &buf)
         FfiConverterSequenceTypeStepRunRecord.write(value.steps, into: &buf)
         FfiConverterSequenceTypeWatchNotification.write(value.notifications, into: &buf)
         FfiConverterOptionString.write(value.error, into: &buf)
@@ -5782,6 +5930,132 @@ public func FfiConverterTypeOperationVerification_lift(_ buf: RustBuffer) throws
 #endif
 public func FfiConverterTypeOperationVerification_lower(_ value: OperationVerification) -> RustBuffer {
     return FfiConverterTypeOperationVerification.lower(value)
+}
+
+
+
+
+public enum ParseOp: Equatable, Hashable {
+
+    case grep(pattern: String, caseSensitive: Bool, regex: Bool, invert: Bool
+    )
+    case field(delimiter: String?, index: UInt32
+    )
+    case regexCapture(pattern: String, group: UInt32, caseSensitive: Bool
+    )
+    case jsonField(path: String
+    )
+    case line(index: UInt32
+    )
+    case exists(trueValue: String?, falseValue: String?
+    )
+    case count
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ParseOp: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeParseOp: FfiConverterRustBuffer {
+    typealias SwiftType = ParseOp
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ParseOp {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .grep(pattern: try FfiConverterString.read(from: &buf), caseSensitive: try FfiConverterBool.read(from: &buf), regex: try FfiConverterBool.read(from: &buf), invert: try FfiConverterBool.read(from: &buf)
+        )
+
+        case 2: return .field(delimiter: try FfiConverterOptionString.read(from: &buf), index: try FfiConverterUInt32.read(from: &buf)
+        )
+
+        case 3: return .regexCapture(pattern: try FfiConverterString.read(from: &buf), group: try FfiConverterUInt32.read(from: &buf), caseSensitive: try FfiConverterBool.read(from: &buf)
+        )
+
+        case 4: return .jsonField(path: try FfiConverterString.read(from: &buf)
+        )
+
+        case 5: return .line(index: try FfiConverterUInt32.read(from: &buf)
+        )
+
+        case 6: return .exists(trueValue: try FfiConverterOptionString.read(from: &buf), falseValue: try FfiConverterOptionString.read(from: &buf)
+        )
+
+        case 7: return .count
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ParseOp, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case let .grep(pattern,caseSensitive,regex,invert):
+            writeInt(&buf, Int32(1))
+            FfiConverterString.write(pattern, into: &buf)
+            FfiConverterBool.write(caseSensitive, into: &buf)
+            FfiConverterBool.write(regex, into: &buf)
+            FfiConverterBool.write(invert, into: &buf)
+
+
+        case let .field(delimiter,index):
+            writeInt(&buf, Int32(2))
+            FfiConverterOptionString.write(delimiter, into: &buf)
+            FfiConverterUInt32.write(index, into: &buf)
+
+
+        case let .regexCapture(pattern,group,caseSensitive):
+            writeInt(&buf, Int32(3))
+            FfiConverterString.write(pattern, into: &buf)
+            FfiConverterUInt32.write(group, into: &buf)
+            FfiConverterBool.write(caseSensitive, into: &buf)
+
+
+        case let .jsonField(path):
+            writeInt(&buf, Int32(4))
+            FfiConverterString.write(path, into: &buf)
+
+
+        case let .line(index):
+            writeInt(&buf, Int32(5))
+            FfiConverterUInt32.write(index, into: &buf)
+
+
+        case let .exists(trueValue,falseValue):
+            writeInt(&buf, Int32(6))
+            FfiConverterOptionString.write(trueValue, into: &buf)
+            FfiConverterOptionString.write(falseValue, into: &buf)
+
+
+        case .count:
+            writeInt(&buf, Int32(7))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeParseOp_lift(_ buf: RustBuffer) throws -> ParseOp {
+    return try FfiConverterTypeParseOp.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeParseOp_lower(_ value: ParseOp) -> RustBuffer {
+    return FfiConverterTypeParseOp.lower(value)
 }
 
 
@@ -9163,6 +9437,31 @@ fileprivate struct FfiConverterSequenceTypeDeviceAddressRecord: FfiConverterRust
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeExtractedValue: FfiConverterRustBuffer {
+    typealias SwiftType = [ExtractedValue]
+
+    public static func write(_ value: [ExtractedValue], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeExtractedValue.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ExtractedValue] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ExtractedValue]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeExtractedValue.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeHistoryEntry: FfiConverterRustBuffer {
     typealias SwiftType = [HistoryEntry]
 
@@ -9230,6 +9529,31 @@ fileprivate struct FfiConverterSequenceTypeOperationAuditRecord: FfiConverterRus
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeOperationAuditRecord.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeOutputExtractor: FfiConverterRustBuffer {
+    typealias SwiftType = [OutputExtractor]
+
+    public static func write(_ value: [OutputExtractor], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeOutputExtractor.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [OutputExtractor] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [OutputExtractor]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeOutputExtractor.read(from: &buf))
         }
         return seq
     }
@@ -9530,6 +9854,31 @@ fileprivate struct FfiConverterSequenceTypeChatAttachment: FfiConverterRustBuffe
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeChatAttachment.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeParseOp: FfiConverterRustBuffer {
+    typealias SwiftType = [ParseOp]
+
+    public static func write(_ value: [ParseOp], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeParseOp.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ParseOp] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ParseOp]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeParseOp.read(from: &buf))
         }
         return seq
     }

@@ -306,12 +306,31 @@ pub(crate) fn register_task_from_history(
     } else {
         name.to_owned()
     };
+    let goal_for_parse = if history.initial_prompt.trim().is_empty() {
+        name.as_str()
+    } else {
+        history.initial_prompt.as_str()
+    };
+    let (sample_outputs, original_answer) =
+        crate::history::extract_history_parse_context(&history.events);
+    let generated_parse = crate::llm_runtime::generate_task_parse_ir(
+        goal_for_parse,
+        &history.deterministic_steps,
+        &sample_outputs,
+        original_answer.as_deref(),
+    );
+    let (extractors, answer_template) = match generated_parse {
+        Some(gen) => (gen.extractors, gen.answer_template),
+        None => (Vec::new(), None),
+    };
     let ir = domain::ExecutionIr {
         version: 1,
         schedule,
         steps: history.deterministic_steps,
         success_rules: vec![domain::SuccessRule::NoError],
         semantic_criterion: None,
+        extractors,
+        answer_template,
         notification: domain::NotificationPolicy::default(),
     };
     ir.validate()?;
@@ -340,6 +359,15 @@ impl WatchRunResult {
     pub(crate) fn display_text(&self) -> String {
         if let Some(error) = self.record.as_ref().and_then(|r| r.error.clone()) {
             return error;
+        }
+        if let Some(answer) = self
+            .record
+            .as_ref()
+            .and_then(|r| r.answer.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return answer.to_owned();
         }
         if let Some(record) = &self.record {
             if !record.judgment_reason.is_empty() {

@@ -33,6 +33,8 @@ fn request() -> CreateWatchRequest {
                 case_sensitive: false,
             }],
             semantic_criterion: None,
+            extractors: Vec::new(),
+            answer_template: None,
             notification: NotificationPolicy {
                 enabled: true,
                 on_failure: true,

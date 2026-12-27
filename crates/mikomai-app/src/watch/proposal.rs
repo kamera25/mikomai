@@ -104,6 +104,11 @@ pub(crate) fn maybe_propose_from_chat(
         s.device = device.clone();
         s.resource = Some("cpu".into());
         s
+    } else if lower.contains("arp") || lower.contains("mac") {
+        let mut s = domain::TaskStep::empty("step-1", domain::TaskTool::GetState);
+        s.device = device.clone();
+        s.resource = Some("arp".into());
+        s
     } else if trimmed.contains("ルート") || lower.contains("route") {
         let mut s = domain::TaskStep::empty(
             "step-1",
@@ -133,12 +138,20 @@ pub(crate) fn maybe_propose_from_chat(
     }
 
     let notify_enabled = trimmed.contains("通知") || trimmed.contains("アラート");
+    let steps = vec![step.clone()];
+    let (extractors, answer_template) =
+        match crate::llm_runtime::generate_task_parse_ir(trimmed, &steps, &[], None) {
+            Some(gen) => (gen.extractors, gen.answer_template),
+            None => (Vec::new(), None),
+        };
     let ir = domain::ExecutionIr {
         version: 1,
         schedule: schedule.clone(),
-        steps: vec![step.clone()],
+        steps,
         success_rules: vec![domain::SuccessRule::NoError],
         semantic_criterion: None,
+        extractors,
+        answer_template,
         notification: domain::NotificationPolicy {
             enabled: notify_enabled,
             on_failure: true,

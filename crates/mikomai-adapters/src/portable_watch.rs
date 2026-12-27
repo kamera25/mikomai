@@ -419,6 +419,8 @@ async fn execute_task(
                         judgment_source: JudgmentSource::Deterministic,
                         confidence: None,
                         judgment_reason: "実行がキャンセルされました".into(),
+                        answer: None,
+                        extracted_values: Vec::new(),
                         steps: step_records,
                         notifications: Vec::new(),
                         error: Some(err),
@@ -498,6 +500,12 @@ async fn execute_task(
             }
         };
 
+    let (extracted_values, answer) = if step_records.iter().any(|s| s.error.is_some()) {
+        (Vec::new(), None)
+    } else {
+        evaluate_extractors(&watch.ir, &step_records)
+    };
+
     let mut notifications = Vec::new();
     let policy = &watch.ir.notification;
     if policy.enabled {
@@ -506,7 +514,11 @@ async fn execute_task(
             || (policy.on_condition_match && condition_matched);
         if should_notify {
             let msg = if policy.message.trim().is_empty() {
-                format!("{}: {}", watch.name, judgment_reason)
+                format!(
+                    "{}: {}",
+                    watch.name,
+                    answer.as_deref().unwrap_or(&judgment_reason)
+                )
             } else {
                 policy.message.clone()
             };
@@ -537,6 +549,8 @@ async fn execute_task(
         judgment_source,
         confidence,
         judgment_reason,
+        answer,
+        extracted_values,
         steps: step_records,
         notifications,
         error,
@@ -668,6 +682,8 @@ mod tests {
                     case_sensitive: false,
                 }],
                 semantic_criterion: None,
+                extractors: Vec::new(),
+                answer_template: None,
                 notification: NotificationPolicy {
                     enabled: true,
                     on_failure: true,
@@ -791,5 +807,94 @@ mod tests {
             WatchStatus::Completed
         );
         assert!(service.due_at(Utc::now()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn runs_parse_ir_and_populates_answer_extracted_values_and_notification() {
+        let store = TestStore::default();
+        let service = store.service();
+        let mut req = base_request(TaskSchedule::Interval { every_seconds: 60 });
+        req.name = "NakaokuGW ARP 確認".into();
+        req.ir.steps[0].id = "step-1".into();
+        req.ir.steps[0].tool = TaskTool::GetState;
+        req.ir.steps[0].command = None;
+        req.ir.steps[0].resource = Some("arp".into());
+        req.ir.success_rules = vec![SuccessRule::NoError];
+        req.ir.extractors = vec![
+            OutputExtractor {
+                name: "found".into(),
+                step_id: "step-1".into(),
+                label: Some("有無".into()),
+                ops: vec![
+                    ParseOp::Grep {
+                        pattern: "1c:7c:98:eb:49:f0".into(),
+                        case_sensitive: false,
+                        regex: false,
+                        invert: false,
+                    },
+                    ParseOp::Exists {
+                        true_value: Some("あります".into()),
+                        false_value: Some("ありません".into()),
+                    },
+                ],
+                default_value: None,
+                join_all: false,
+            },
+            OutputExtractor {
+                name: "ip".into(),
+                step_id: "step-1".into(),
+                label: Some("IP".into()),
+                ops: vec![
+                    ParseOp::Grep {
+                        pattern: "1c:7c:98:eb:49:f0".into(),
+                        case_sensitive: false,
+                        regex: false,
+                        invert: false,
+                    },
+                    ParseOp::Field {
+                        delimiter: None,
+                        index: 1,
+                    },
+                ],
+                default_value: Some("なし".into()),
+                join_all: false,
+            },
+        ];
+        req.ir.answer_template = Some("1c:7c:98:eb:49:f0 は{{found}}（IP: {{ip}}）".into());
+        req.ir.notification = NotificationPolicy {
+            enabled: true,
+            on_failure: true,
+            on_condition_match: true,
+            message: String::new(),
+        };
+        let created = service.create(req).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let exec = MockExecutor {
+            outputs: vec![Ok(
+                "Internet 192.168.10.25 4 1c:7c:98:eb:49:f0 ARPA LAN1".into()
+            )],
+            calls: AtomicUsize::new(0),
+            nev_label: None,
+            nev_confidence: 0.0,
+        };
+        let record = rt
+            .block_on(service.run_now(created.id, &exec))
+            .unwrap()
+            .unwrap();
+        assert_eq!(record.outcome, RunOutcome::Succeeded);
+        assert_eq!(
+            record.answer.as_deref(),
+            Some("1c:7c:98:eb:49:f0 はあります（IP: 192.168.10.25）")
+        );
+        assert_eq!(record.extracted_values.len(), 2);
+        assert_eq!(record.extracted_values[0].value, "あります");
+        assert_eq!(record.extracted_values[1].value, "192.168.10.25");
+        assert_eq!(record.notifications.len(), 1);
+        assert_eq!(
+            record.notifications[0].message,
+            "NakaokuGW ARP 確認: 1c:7c:98:eb:49:f0 はあります（IP: 192.168.10.25）"
+        );
     }
 }

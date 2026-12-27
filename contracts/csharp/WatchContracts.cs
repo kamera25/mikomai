@@ -28,6 +28,20 @@ static class WatchContracts {
                     new SuccessRule.Contains("s1", "up", false)
                 },
                 null,
+                new[] {
+                    new OutputExtractor(
+                        "found",
+                        "s1",
+                        "有無",
+                        new ParseOp[] {
+                            new ParseOp.Grep("up", false, false, false),
+                            new ParseOp.Exists("あり", "なし")
+                        },
+                        null,
+                        false
+                    )
+                },
+                "状態: {{found}}",
                 new NotificationPolicy(true, true, false, "異常検知")
             );
             WatchChangeRecord Mutate(WatchMutation mutation) {

@@ -339,6 +339,172 @@ impl From<SuccessRule> for domain::SuccessRule {
     }
 }
 
+#[derive(uniffi::Enum, Clone, Debug)]
+pub enum ParseOp {
+    Grep {
+        pattern: String,
+        case_sensitive: bool,
+        regex: bool,
+        invert: bool,
+    },
+    Field {
+        delimiter: Option<String>,
+        index: u32,
+    },
+    RegexCapture {
+        pattern: String,
+        group: u32,
+        case_sensitive: bool,
+    },
+    JsonField {
+        path: String,
+    },
+    Line {
+        index: u32,
+    },
+    Exists {
+        true_value: Option<String>,
+        false_value: Option<String>,
+    },
+    Count,
+}
+impl From<domain::ParseOp> for ParseOp {
+    fn from(v: domain::ParseOp) -> Self {
+        match v {
+            domain::ParseOp::Grep {
+                pattern,
+                case_sensitive,
+                regex,
+                invert,
+            } => Self::Grep {
+                pattern,
+                case_sensitive,
+                regex,
+                invert,
+            },
+            domain::ParseOp::Field { delimiter, index } => Self::Field {
+                delimiter,
+                index: index as u32,
+            },
+            domain::ParseOp::RegexCapture {
+                pattern,
+                group,
+                case_sensitive,
+            } => Self::RegexCapture {
+                pattern,
+                group: group as u32,
+                case_sensitive,
+            },
+            domain::ParseOp::JsonField { path } => Self::JsonField { path },
+            domain::ParseOp::Line { index } => Self::Line {
+                index: index as u32,
+            },
+            domain::ParseOp::Exists {
+                true_value,
+                false_value,
+            } => Self::Exists {
+                true_value,
+                false_value,
+            },
+            domain::ParseOp::Count => Self::Count,
+        }
+    }
+}
+impl From<ParseOp> for domain::ParseOp {
+    fn from(v: ParseOp) -> Self {
+        match v {
+            ParseOp::Grep {
+                pattern,
+                case_sensitive,
+                regex,
+                invert,
+            } => Self::Grep {
+                pattern,
+                case_sensitive,
+                regex,
+                invert,
+            },
+            ParseOp::Field { delimiter, index } => Self::Field {
+                delimiter,
+                index: index as usize,
+            },
+            ParseOp::RegexCapture {
+                pattern,
+                group,
+                case_sensitive,
+            } => Self::RegexCapture {
+                pattern,
+                group: group as usize,
+                case_sensitive,
+            },
+            ParseOp::JsonField { path } => Self::JsonField { path },
+            ParseOp::Line { index } => Self::Line {
+                index: index as usize,
+            },
+            ParseOp::Exists {
+                true_value,
+                false_value,
+            } => Self::Exists {
+                true_value,
+                false_value,
+            },
+            ParseOp::Count => Self::Count,
+        }
+    }
+}
+
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct OutputExtractor {
+    pub name: String,
+    pub step_id: String,
+    pub label: Option<String>,
+    pub ops: Vec<ParseOp>,
+    pub default_value: Option<String>,
+    pub join_all: bool,
+}
+impl From<domain::OutputExtractor> for OutputExtractor {
+    fn from(v: domain::OutputExtractor) -> Self {
+        Self {
+            name: v.name,
+            step_id: v.step_id,
+            label: v.label,
+            ops: v.ops.into_iter().map(Into::into).collect(),
+            default_value: v.default_value,
+            join_all: v.join_all,
+        }
+    }
+}
+impl From<OutputExtractor> for domain::OutputExtractor {
+    fn from(v: OutputExtractor) -> Self {
+        Self {
+            name: v.name,
+            step_id: v.step_id,
+            label: v.label,
+            ops: v.ops.into_iter().map(Into::into).collect(),
+            default_value: v.default_value,
+            join_all: v.join_all,
+        }
+    }
+}
+
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct ExtractedValue {
+    pub name: String,
+    pub label: Option<String>,
+    pub value: String,
+    pub matched: bool,
+}
+impl From<domain::ExtractedValue> for ExtractedValue {
+    fn from(v: domain::ExtractedValue) -> Self {
+        Self {
+            name: v.name,
+            label: v.label,
+            value: v.value,
+            matched: v.matched,
+        }
+    }
+}
+
 #[derive(uniffi::Record, Clone, Debug)]
 pub struct NotificationPolicy {
     pub enabled: bool,
@@ -374,6 +540,8 @@ pub struct WatchProgram {
     pub steps: Vec<TaskStep>,
     pub success_rules: Vec<SuccessRule>,
     pub semantic_criterion: Option<String>,
+    pub extractors: Vec<OutputExtractor>,
+    pub answer_template: Option<String>,
     pub notification: NotificationPolicy,
 }
 impl From<domain::ExecutionIr> for WatchProgram {
@@ -384,6 +552,8 @@ impl From<domain::ExecutionIr> for WatchProgram {
             steps: v.steps.into_iter().map(Into::into).collect(),
             success_rules: v.success_rules.into_iter().map(Into::into).collect(),
             semantic_criterion: v.semantic_criterion,
+            extractors: v.extractors.into_iter().map(Into::into).collect(),
+            answer_template: v.answer_template,
             notification: v.notification.into(),
         }
     }
@@ -401,6 +571,8 @@ impl TryFrom<WatchProgram> for domain::ExecutionIr {
                 .collect::<Result<_, _>>()?,
             success_rules: v.success_rules.into_iter().map(Into::into).collect(),
             semantic_criterion: v.semantic_criterion,
+            extractors: v.extractors.into_iter().map(Into::into).collect(),
+            answer_template: v.answer_template,
             notification: v.notification.into(),
         })
     }
@@ -533,6 +705,8 @@ pub struct WatchRunRecord {
     pub judgment_source: JudgmentSource,
     pub confidence: Option<f32>,
     pub judgment_reason: String,
+    pub answer: Option<String>,
+    pub extracted_values: Vec<ExtractedValue>,
     pub steps: Vec<StepRunRecord>,
     pub notifications: Vec<WatchNotification>,
     pub error: Option<String>,
@@ -547,6 +721,8 @@ impl From<domain::WatchRunRecord> for WatchRunRecord {
             judgment_source: v.judgment_source.into(),
             confidence: v.confidence,
             judgment_reason: v.judgment_reason,
+            answer: v.answer,
+            extracted_values: v.extracted_values.into_iter().map(Into::into).collect(),
             steps: v.steps.into_iter().map(Into::into).collect(),
             notifications: v.notifications.into_iter().map(Into::into).collect(),
             error: v.error,
@@ -750,6 +926,26 @@ mod tests {
                 case_sensitive: false,
             }],
             semantic_criterion: Some("interface stays up".into()),
+            extractors: vec![OutputExtractor {
+                name: "state".into(),
+                step_id: "step-1".into(),
+                label: Some("状態".into()),
+                ops: vec![
+                    ParseOp::Grep {
+                        pattern: "up".into(),
+                        case_sensitive: false,
+                        regex: false,
+                        invert: false,
+                    },
+                    ParseOp::Exists {
+                        true_value: Some("あり".into()),
+                        false_value: Some("なし".into()),
+                    },
+                ],
+                default_value: None,
+                join_all: false,
+            }],
+            answer_template: Some("状態: {{state}}".into()),
             notification: NotificationPolicy {
                 enabled: true,
                 on_failure: true,

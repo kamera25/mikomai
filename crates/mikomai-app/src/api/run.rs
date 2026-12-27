@@ -375,11 +375,27 @@ impl Engine {
                 Ok((kind, text))
             }
             Command::Chat { request } => {
-                if let Some(proposal) = crate::watch::maybe_propose_from_chat(
-                    &self.service,
-                    &request.message,
-                    &request.devices,
-                ) {
+                let proposal_service = self.service.clone();
+                let proposal_message = request.message.clone();
+                let proposal_devices = request.devices.clone();
+                let proposal_ctx = TaskContext::current();
+                let maybe_proposal = tokio::task::spawn_blocking(move || {
+                    let run = || {
+                        crate::watch::maybe_propose_from_chat(
+                            &proposal_service,
+                            &proposal_message,
+                            &proposal_devices,
+                        )
+                    };
+                    if let Some(ctx) = proposal_ctx {
+                        ctx.scope_sync(run)
+                    } else {
+                        run()
+                    }
+                })
+                .await
+                .map_err(|_| AppError::internal("task proposal worker failed"))?;
+                if let Some(proposal) = maybe_proposal {
                     let summary = proposal.summary.clone();
                     self.event_payload(
                         id,

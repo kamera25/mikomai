@@ -173,7 +173,11 @@ public sealed record WatchRunItem(
     string JudgmentReason,
     IReadOnlyList<WatchStepRunItem> Steps,
     IReadOnlyList<string> Notifications,
-    string? Error);
+    string? Error,
+    string? Answer = null)
+{
+    public string DisplaySummary => string.IsNullOrWhiteSpace(Answer) ? JudgmentReason : Answer;
+}
 
 public sealed record WatchItem(
     string Id,

@@ -33,6 +33,20 @@ struct WatchContractTests {
             ],
             successRules: [.contains(stepId: "s1", pattern: "up", caseSensitive: false)],
             semanticCriterion: nil,
+            extractors: [
+                OutputExtractor(
+                    name: "found",
+                    stepId: "s1",
+                    label: "有無",
+                    ops: [
+                        .grep(pattern: "up", caseSensitive: false, regex: false, invert: false),
+                        .exists(trueValue: "あり", falseValue: "なし")
+                    ],
+                    defaultValue: nil,
+                    joinAll: false
+                )
+            ],
+            answerTemplate: "状態: {{found}}",
             notification: NotificationPolicy(enabled: true, onFailure: true, onConditionMatch: false, message: "異常検知")
         )
         let created = try await NativeWatches.mutate(.create(request: WatchCreateRequest(name: name, ir: program)), service: service)

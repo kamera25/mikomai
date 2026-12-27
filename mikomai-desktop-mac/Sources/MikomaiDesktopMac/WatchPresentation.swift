@@ -112,6 +112,37 @@ enum ScheduledTaskPresentation {
         }
     }
 
+    static func parseOpSummary(_ op: ParseOp) -> String {
+        switch op {
+        case let .grep(pattern, _, regex, invert):
+            let cmd = invert ? "grep -v" : "grep"
+            return regex ? "\(cmd) /\(pattern)/" : "\(cmd) \"\(pattern)\""
+        case let .field(delimiter, index):
+            if let delimiter, !delimiter.isEmpty {
+                return "field[\(index)] (\"\(delimiter)\")"
+            }
+            return "field[\(index)]"
+        case let .regexCapture(pattern, group, _):
+            return "regex /\(pattern)/ group \(group)"
+        case let .jsonField(path):
+            return "json.\(path)"
+        case let .line(index):
+            return "line[\(index)]"
+        case let .exists(trueValue, falseValue):
+            if let trueValue, let falseValue {
+                return "exists (\(trueValue) / \(falseValue))"
+            }
+            return "exists"
+        case .count:
+            return "count"
+        }
+    }
+
+    static func extractorSummary(_ extractor: OutputExtractor) -> String {
+        let pipeline = extractor.ops.map(parseOpSummary).joined(separator: " → ")
+        return "\(extractor.name) [\(extractor.stepId)]: \(pipeline)"
+    }
+
     static func notificationSummary(_ policy: NotificationPolicy) -> String {
         guard policy.enabled else { return "通知オフ" }
         var triggers: [String] = []

@@ -263,6 +263,8 @@ mod tests {
                         }],
                         success_rules: vec![SuccessRule::NoError],
                         semantic_criterion: None,
+                        extractors: Vec::new(),
+                        answer_template: None,
                         notification: NotificationPolicy {
                             enabled: false,
                             on_failure: false,
