@@ -39,7 +39,7 @@
   - [x] `KnowledgeStore` を `doc-*.json` 群から SQLite `knowledge_docs` テーブルへ移行し、`chat.rs` の重複フォールバックを撤去
   - [x] `__MIKOMAI_CHOICE__` を型付き `TaskEventPayload::Choice` イベントへ置換し、`TaskEventPayload::from_legacy` および `Engine::event(String)` を完全撤去
   - [ ] 残タスク（継続改善）:
-    - [ ] `Result<_, String>`（現在 384）の残りファイルを段階的に型付き化
-    - [ ] `shared_service()`（現在 40）/ `implicit_context_lookups`（現在 59）の完全撤去
+    - [ ] `Result<_, String>`（現在 379）の残りファイルを段階的に型付き化
+    - [ ] `shared_service()`（現在 34）/ `implicit_context_lookups`（現在 53）の完全撤去
     - [ ] `mikomai-app` から `mikomai-adapters` 具象依存の分離
     - [ ] Windows 実機 / CI 項目および `DeviceLockManager` の最終仕上げ

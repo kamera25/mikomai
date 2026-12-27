@@ -1,7 +1,5 @@
 //! Operation audit records and persisted agent task history.
 use crate::error::{AppError, AppResult};
-#[cfg(test)]
-use crate::service::shared_service;
 use mikomai_core::domain::OperationPlan;
 use mikomai_core::TaskSnapshot;
 
@@ -59,10 +57,6 @@ pub(super) struct PersistedAgentAudit {
     pub(super) last_event_at: chrono::DateTime<chrono::Utc>,
 }
 
-#[cfg(test)]
-pub(super) fn read_agent_audit(task_id: uuid::Uuid) -> Result<Option<PersistedAgentAudit>, String> {
-    read_agent_audit_for(&shared_service(), task_id)
-}
 fn agent_records(
     service: &crate::MikomaiService,
 ) -> Result<serde_json::Map<String, serde_json::Value>, String> {
@@ -120,13 +114,6 @@ pub(super) fn delete_all_agent_audits_for(service: &crate::MikomaiService) -> Re
         tasks.remove("agent");
         Ok(())
     })
-}
-#[cfg(test)]
-pub(super) fn persist_agent_audit(
-    snapshot: &TaskSnapshot,
-    event: serde_json::Value,
-) -> Result<(), String> {
-    persist_agent_audit_for(&shared_service(), snapshot, event)
 }
 pub(crate) fn persist_agent_audit_for(
     service: &crate::MikomaiService,
@@ -239,11 +226,6 @@ pub(super) fn resume_saved_agent_task_for(
         Some("agent_task_resume".into()),
     ));
     Ok(snapshot)
-}
-
-#[cfg(test)]
-pub(super) fn resume_saved_agent_task(task_id: uuid::Uuid) -> Result<TaskSnapshot, String> {
-    resume_saved_agent_task_for(&shared_service(), task_id).map_err(String::from)
 }
 
 pub(super) fn audit_operation_for(

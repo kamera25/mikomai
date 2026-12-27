@@ -48,11 +48,6 @@ pub(super) fn generic_execution_claims_for(
         .map_err(Clone::clone)
 }
 
-pub(super) fn generic_execution_claims(
-) -> Result<std::sync::Arc<Mutex<std::collections::HashSet<String>>>, String> {
-    generic_execution_claims_for(&shared_service())
-}
-
 fn persist_generic_execution_claims_for(
     service: &crate::MikomaiService,
     claims: &std::collections::HashSet<String>,
@@ -64,12 +59,6 @@ fn persist_generic_execution_claims_for(
                 .map_err(|e| crate::error::AppError::internal(e.to_string()))?,
         )
         .map_err(crate::error::AppError::storage)
-}
-
-fn persist_generic_execution_claims(
-    claims: &std::collections::HashSet<String>,
-) -> Result<(), String> {
-    persist_generic_execution_claims_for(&shared_service(), claims).map_err(String::from)
 }
 
 pub(super) fn persist_operation_plans_for(
@@ -87,12 +76,6 @@ pub(super) fn persist_operation_plans_for(
         )
         .map_err(crate::error::AppError::internal)?
         .map_err(crate::error::AppError::storage)
-}
-
-pub(super) fn persist_operation_plans(
-    plans: &HashMap<String, OperationPlan>,
-) -> Result<(), String> {
-    persist_operation_plans_for(&shared_service(), plans).map_err(String::from)
 }
 
 pub(super) fn validate_native_config_command(command: &str) -> Result<(), String> {
@@ -354,11 +337,6 @@ pub(crate) fn approve_plan_for(
     Ok(())
 }
 
-#[cfg(test)]
-pub(crate) fn approve_plan(id: &str, hash: &str) -> Result<(), String> {
-    approve_plan_for(&shared_service(), id, hash)
-}
-
 pub(crate) fn reject_plan_for(
     service: &std::sync::Arc<crate::MikomaiService>,
     id: &str,
@@ -407,16 +385,17 @@ pub(super) async fn execute_approved_operation(
             return Err("approved operation has not been claimed for execution".into());
         }
         OperationGate::authorize(&plan, Some(&hash))?;
-        let claims_owner = generic_execution_claims()?;
+        let service = shared_service();
+        let claims_owner = generic_execution_claims_for(&service)?;
         let mut claims = claims_owner
             .lock()
             .map_err(|_| "operation execution state is unavailable".to_string())?;
         if !claims.insert(id.clone()) {
             return Err("approved operation has already been executed or claimed".into());
         }
-        if let Err(error) = persist_generic_execution_claims(&claims) {
+        if let Err(error) = persist_generic_execution_claims_for(&service, &claims) {
             claims.remove(&id);
-            return Err(error);
+            return Err(error.into());
         }
         plan
     };

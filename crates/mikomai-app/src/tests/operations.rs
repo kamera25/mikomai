@@ -16,11 +16,13 @@ fn approved_write_claim_survives_runtime_reinitialization() {
         crate::MikomaiService::at(&root),
     )));
     next.with_scope(|| {
-        assert!(crate::operations::generic_execution_claims()
-            .unwrap()
-            .lock()
-            .unwrap()
-            .contains(&claim));
+        assert!(
+            crate::operations::generic_execution_claims_for(&next.service)
+                .unwrap()
+                .lock()
+                .unwrap()
+                .contains(&claim)
+        );
     });
 }
 
@@ -48,10 +50,10 @@ fn operation_plan_binds_hash_approval_and_single_execution_claim() {
         let id = plan.id.to_string();
         let hash = &plan.plan_hash;
         assert!(claim_operation_fixture(&test_engine.service, &id, hash).is_err());
-        assert!(crate::operations::approve_plan(&id, "wrong-hash").is_err());
+        assert!(crate::operations::approve_plan_for(&test_engine.service, &id, "wrong-hash").is_err());
         let fetched = test_engine.query_request(crate::queries::Query::OperationPlan { plan_id: id.clone() }).unwrap();
         assert!(matches!(fetched, crate::queries::QueryResponse::OperationPlan { record } if record.status == mikomai_core::OperationStatus::Pending));
-        crate::operations::approve_plan(&id, hash).unwrap();
+        crate::operations::approve_plan_for(&test_engine.service, &id, hash).unwrap();
         claim_operation_fixture(&test_engine.service, &id, hash).unwrap();
         assert!(claim_operation_fixture(&test_engine.service, &id, hash).is_err());
         let generic_plan = crate::operations::create_generic_plan("edge-01", "network_config", snapshot, serde_json::json!({"commands":["hostname edge-01"]}), "Approved maintenance window").unwrap();
@@ -77,7 +79,7 @@ fn async_approved_ftp_operation_transfers_on_worker_without_blocking_and_rejects
     })
 }
 
-fn async_upload_worker(service: &crate::MikomaiService, ftp: bool) {
+fn async_upload_worker(service: &std::sync::Arc<crate::MikomaiService>, ftp: bool) {
     use std::sync::{
         atomic::{AtomicUsize, Ordering},
         mpsc, Arc,
@@ -230,7 +232,8 @@ fn async_upload_worker(service: &crate::MikomaiService, ftp: bool) {
     assert_eq!(status, 1);
     assert!(text.contains("not been claimed"));
     assert_eq!(unapproved.calls.load(Ordering::SeqCst), 1);
-    crate::operations::approve_plan(id.to_str().unwrap(), hash.to_str().unwrap()).unwrap();
+    crate::operations::approve_plan_for(service, id.to_str().unwrap(), hash.to_str().unwrap())
+        .unwrap();
     claim_operation_fixture(service, id.to_str().unwrap(), hash.to_str().unwrap()).unwrap();
     let (wrong_hash, rx) = submit(&id, &CString::new("wrong").unwrap());
     assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap().0, 1);

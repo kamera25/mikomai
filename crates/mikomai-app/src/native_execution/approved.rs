@@ -232,7 +232,7 @@ pub fn execute_approved_with_cancel(
             .lock()
             .map_err(|_| "operation state unavailable")?;
         plans.get_mut(id).ok_or("plan missing")?.status = status;
-        crate::operations::persist_operation_plans(&plans)
+        crate::operations::persist_operation_plans_for(&service, &plans).map_err(String::from)
     })();
     use crate::operation_result::{
         OperationExecutionRecord, OperationOutcome, OperationVerification,

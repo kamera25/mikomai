@@ -61,19 +61,24 @@ fn old_agent_events_are_rejected_while_native_audits_can_resume() {
         let path = root.join("agent-events").join(format!("{id}.json"));
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, r#"{"events":[{"event_type":"task_started"}]}"#).unwrap();
-        assert!(crate::audit::read_agent_audit(id).unwrap().is_none());
+        assert!(crate::audit::read_agent_audit_for(&test_engine.service, id)
+            .unwrap()
+            .is_none());
         let mut snapshot = mikomai_core::TaskSnapshot::new("resume native investigation");
         snapshot.evidence.push(mikomai_core::Evidence::from_tool(
             "CPU usage 91%",
             Some("router".into()),
             Some("get_state".into()),
         ));
-        crate::audit::persist_agent_audit(
+        crate::audit::persist_agent_audit_for(
+            &test_engine.service,
             &snapshot,
             serde_json::json!({"event_type":"task_started"}),
         )
         .unwrap();
-        let resumed = crate::audit::resume_saved_agent_task(snapshot.task.id).unwrap();
+        let resumed =
+            crate::audit::resume_saved_agent_task_for(&test_engine.service, snapshot.task.id)
+                .unwrap();
         assert_ne!(resumed.task.id, snapshot.task.id);
         assert_eq!(resumed.evidence[0].content, "CPU usage 91%");
         crate::audit::delete_agent_audit_for(&test_engine.service, snapshot.task.id).unwrap();
@@ -95,10 +100,18 @@ fn agent_task_deletion_removes_single_and_all_audits() {
         let mut snap2 = mikomai_core::TaskSnapshot::new("task 2");
         snap2.task.id = id2;
 
-        crate::audit::persist_agent_audit(&snap1, serde_json::json!({"event_type":"task_started"}))
-            .unwrap();
-        crate::audit::persist_agent_audit(&snap2, serde_json::json!({"event_type":"task_started"}))
-            .unwrap();
+        crate::audit::persist_agent_audit_for(
+            &test_engine.service,
+            &snap1,
+            serde_json::json!({"event_type":"task_started"}),
+        )
+        .unwrap();
+        crate::audit::persist_agent_audit_for(
+            &test_engine.service,
+            &snap2,
+            serde_json::json!({"event_type":"task_started"}),
+        )
+        .unwrap();
 
         assert_eq!(
             crate::audit::list_agent_audits_for(&test_engine.service)
