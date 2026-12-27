@@ -7,7 +7,6 @@ use crate::chat::{chat_with_paths, prepare_typed_attachments_for, ChatListener};
 use crate::chat_input::ChatRequest;
 use crate::native_transport::{execute_fast_route, NativeReadOnlyTransport};
 use crate::runtime_support::{expand_tilde, portable_runtime};
-use crate::service::shared_service;
 use crate::{attachment_upload, debug_trace, llm_runtime};
 use mikomai_adapters::headless::JsonTaskRepository;
 use mikomai_adapters::portable_device::{CredentialedReadOnlyTransport, ReadOnlyToolRegistry};
@@ -18,18 +17,21 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-pub(super) fn pending_agent_tasks() -> Arc<Mutex<HashMap<uuid::Uuid, TaskSnapshot>>> {
-    shared_service()
+pub(super) fn pending_agent_tasks_for(
+    service: &crate::MikomaiService,
+) -> Arc<Mutex<HashMap<uuid::Uuid, TaskSnapshot>>> {
+    service
         .pending_agent_tasks
         .get_or_init(|| Arc::new(Mutex::new(HashMap::new())))
         .clone()
 }
 
-pub(super) fn resume_pending_agent_task(
+pub(super) fn resume_pending_agent_task_for(
+    service: &crate::MikomaiService,
     id: uuid::Uuid,
     selection: String,
 ) -> Result<TaskSnapshot, String> {
-    let task_owner = pending_agent_tasks();
+    let task_owner = pending_agent_tasks_for(service);
     let mut task = task_owner
         .lock()
         .map_err(|_| "pending agent task state is unavailable".to_string())?
@@ -53,10 +55,12 @@ pub(crate) struct ExplicitResume {
 /// Runs a portable multi-step agent loop using the native read-only transport
 /// and operation proposal adapter.
 pub(crate) fn invoke_agent(
+    service: Arc<crate::MikomaiService>,
     request: &ChatRequest,
     listener: Option<Arc<dyn ChatListener>>,
 ) -> Result<String, String> {
     run_agent_chat_inner(
+        service,
         request,
         listener,
         Arc::new(NativeReadOnlyTransport),
@@ -68,6 +72,7 @@ pub(crate) fn invoke_agent(
 /// Runs a portable multi-step agent loop resuming an explicit task ID without
 /// legacy `__MIKOMAI_RESUME__*` text framing.
 pub(crate) fn invoke_agent_with_resume(
+    service: Arc<crate::MikomaiService>,
     request: &ChatRequest,
     listener: Option<Arc<dyn ChatListener>>,
     resume_id: Option<uuid::Uuid>,
@@ -76,6 +81,7 @@ pub(crate) fn invoke_agent_with_resume(
     selection: Option<String>,
 ) -> Result<String, String> {
     run_agent_chat_inner(
+        service,
         request,
         listener,
         Arc::new(NativeReadOnlyTransport),
@@ -98,10 +104,18 @@ pub(crate) fn run_agent_chat(
     transport: Arc<dyn CredentialedReadOnlyTransport>,
     proposal: Option<Arc<dyn OperationProposalPort>>,
 ) -> Result<String, String> {
-    run_agent_chat_inner(request, listener, transport, proposal, None)
+    run_agent_chat_inner(
+        crate::api::current_engine().service.clone(),
+        request,
+        listener,
+        transport,
+        proposal,
+        None,
+    )
 }
 
 fn run_agent_chat_inner(
+    app_service: Arc<crate::MikomaiService>,
     request: &ChatRequest,
     listener: Option<Arc<dyn ChatListener>>,
     transport: Arc<dyn CredentialedReadOnlyTransport>,
@@ -109,7 +123,6 @@ fn run_agent_chat_inner(
     explicit_resume: Option<ExplicitResume>,
 ) -> Result<String, String> {
     request.validate().map_err(|error| error.user_message)?;
-    let app_service = shared_service();
     debug_trace::with_listener(listener.clone(), || {
         let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let incoming = request.message.clone();
@@ -382,7 +395,7 @@ fn run_agent_chat_inner(
             let repository = JsonTaskRepository::default();
             let manager = TaskManager::new(repository.clone());
             let mut task = if let Some(id) = resume_id {
-                resume_pending_agent_task(id, selection.unwrap_or_default())?
+                resume_pending_agent_task_for(&app_service, id, selection.unwrap_or_default())?
             } else if let Some(id) = saved_resume_id {
                 resume_saved_agent_task_for(&app_service, id).map_err(String::from)?
             } else {
@@ -441,7 +454,7 @@ fn run_agent_chat_inner(
                     serde_json::json!({"event_type":"state_updated","task_id":task_id,"status":snapshot.status,"timestamp":chrono::Utc::now()}),
                 );
                 if snapshot.status == mikomai_core::domain::TaskStatus::AwaitingInput {
-                    let pending_owner = pending_agent_tasks();
+                    let pending_owner = pending_agent_tasks_for(&app_service);
                     let mut pending = pending_owner
                         .lock()
                         .map_err(|_| "pending agent task state is unavailable".to_string())?;

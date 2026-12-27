@@ -35,6 +35,9 @@ impl Engine {
             scheduler: TaskScheduler::default(),
         }
     }
+    pub fn service(&self) -> &Arc<crate::MikomaiService> {
+        &self.service
+    }
     /// Enter a service-owned context while compatibility callbacks are migrated.
     pub fn with_scope<T>(self: &Arc<Self>, job: impl FnOnce() -> T) -> T {
         let (keep, cancel) = watch::channel(false);

@@ -1,4 +1,4 @@
-use super::{active_watch_service, STORE_DOC_KEY};
+use super::{active_runtime_for, STORE_DOC_KEY};
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub enum WatchMutation {
@@ -55,8 +55,11 @@ impl WatchMutation {
         }
         Ok(())
     }
-    pub(crate) fn apply(self) -> Result<WatchChangeRecord, String> {
-        let service = active_watch_service()?;
+    pub(crate) fn apply_for(
+        self,
+        app_service: &crate::MikomaiService,
+    ) -> Result<WatchChangeRecord, String> {
+        let service = active_runtime_for(app_service)?.service.clone();
         let definition = match self {
             Self::Create { request } => service.create(request)?,
             Self::Update { id, request } => service.update(

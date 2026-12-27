@@ -25,11 +25,6 @@ pub(super) fn operation_plans_for(
         .map_err(Clone::clone)
 }
 
-pub(super) fn operation_plans(
-) -> Result<std::sync::Arc<Mutex<HashMap<String, OperationPlan>>>, String> {
-    operation_plans_for(&shared_service())
-}
-
 pub(super) fn generic_execution_claims_for(
     service: &crate::MikomaiService,
 ) -> Result<std::sync::Arc<Mutex<std::collections::HashSet<String>>>, String> {
@@ -360,6 +355,7 @@ pub(crate) fn reject_plan_for(
 
 // Authorization and the persisted execution claim are shared by native execution.
 pub(super) async fn execute_approved_operation(
+    service: std::sync::Arc<crate::MikomaiService>,
     id: String,
     hash: String,
     credentials_json: String,
@@ -367,7 +363,7 @@ pub(super) async fn execute_approved_operation(
     let credentials: serde_json::Value = serde_json::from_str(&credentials_json)
         .map_err(|e| format!("invalid ephemeral credential payload: {e}"))?;
     let plan = {
-        let plans_owner = operation_plans()?;
+        let plans_owner = operation_plans_for(&service)?;
         let plans = plans_owner
             .lock()
             .map_err(|_| "operation plan state is unavailable".to_string())?;
@@ -385,7 +381,6 @@ pub(super) async fn execute_approved_operation(
             return Err("approved operation has not been claimed for execution".into());
         }
         OperationGate::authorize(&plan, Some(&hash))?;
-        let service = shared_service();
         let claims_owner = generic_execution_claims_for(&service)?;
         let mut claims = claims_owner
             .lock()
@@ -612,7 +607,7 @@ mod typed_plan_tests {
             .unwrap();
         let second = Arc::new(Engine::new(Arc::new(crate::MikomaiService::at(root))));
         second.with_scope(|| {
-            operation_plans().unwrap();
+            operation_plans_for(&second.service).unwrap();
         });
         let wrong = first
             .submit(Command::ApproveOperation {

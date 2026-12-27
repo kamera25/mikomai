@@ -1,5 +1,5 @@
 use super::mutations::{WatchChangeRecord, WatchMutation};
-use super::{active_runtime, domain, start, RunGuard};
+use super::{active_runtime_for, domain, start, RunGuard};
 use crate::api::TaskContext;
 use std::sync::{atomic::Ordering, Arc};
 use tokio::sync::watch;
@@ -334,11 +334,12 @@ pub(crate) fn register_task_from_history(
         notification: domain::NotificationPolicy::default(),
     };
     ir.validate()?;
-    let _ = start(&crate::api::current_engine());
+    let engine = crate::api::current_engine();
+    let _ = start(&engine);
     WatchMutation::Create {
         request: domain::CreateWatchRequest { name, ir },
     }
-    .apply()
+    .apply_for(&engine.service)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -392,10 +393,11 @@ impl WatchRunResult {
     }
 }
 pub(crate) async fn run(
+    service: &crate::MikomaiService,
     watch_id: String,
     cancel: &watch::Receiver<bool>,
 ) -> Result<(WatchRunResult, RunGuard), String> {
-    let runtime = active_runtime()?;
+    let runtime = active_runtime_for(service)?;
     let task_id = TaskContext::current().ok_or("task context missing")?.id;
     runtime
         .jobs

@@ -223,7 +223,10 @@ pub(crate) fn interface_command(
 }
 
 /// Individual connection registration; no bulk file import path.
-pub fn register_connection(record: &Value) -> Result<(), String> {
+pub fn register_connection_for(
+    service: &crate::MikomaiService,
+    record: &Value,
+) -> Result<(), String> {
     crate::service::validate_document("connections", &json!([record]))?;
     if let Some(error) = validate_connection(record) {
         return Err(error);
@@ -232,7 +235,7 @@ pub fn register_connection(record: &Value) -> Result<(), String> {
         .as_str()
         .and_then(|id| uuid::Uuid::parse_str(id).ok())
         .ok_or("connection ID must be a UUID")?;
-    crate::shared_service().update_internal("connections", |value| {
+    service.update_internal("connections", |value| {
         if !value.is_array() {
             *value = json!([]);
         }

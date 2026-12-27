@@ -282,7 +282,7 @@ impl Engine {
             }
             Command::RunWatch { watch_id } => {
                 permit.take();
-                let (result, _watch_guard) = crate::watch::run(watch_id, &cancel)
+                let (result, _watch_guard) = crate::watch::run(&self.service, watch_id, &cancel)
                     .await
                     .map_err(AppError::from_legacy_message)?;
                 let terminal = result.terminal_kind();
@@ -298,8 +298,10 @@ impl Engine {
             Command::MutateWatch { mutation } => {
                 let context = TaskContext::current()
                     .ok_or_else(|| AppError::internal("task context missing"))?;
-                let change =
-                    tokio::task::spawn_blocking(move || context.scope_sync(|| mutation.apply()))
+                let service = self.service.clone();
+                let change = tokio::task::spawn_blocking(move || {
+                    context.scope_sync(|| mutation.apply_for(&service))
+                })
                         .await
                         .map_err(|_| AppError::internal("watch update worker failed"))?
                         .map_err(AppError::from_legacy_message)?;
@@ -405,9 +407,11 @@ impl Engine {
                 let task_cancel = cancel.clone();
                 let context = TaskContext::current()
                     .ok_or_else(|| AppError::internal("task context missing"))?;
+                let service = self.service.clone();
                 let result = tokio::task::spawn_blocking(move || {
                     context.scope_sync(|| {
                         crate::native_execution::execute_approved_with_cancel(
+                            service,
                             &plan_id,
                             &plan_hash,
                             task_cancel,
@@ -476,10 +480,11 @@ impl Engine {
                 let mut context = TaskContext::current()
                     .ok_or_else(|| AppError::internal("task context missing"))?;
                 context.slot = Some(slot.clone());
+                let service = self.service.clone();
                 let mut job = tokio::task::spawn_blocking(move || {
                     context.scope_sync(|| {
                         if agent {
-                            crate::agent_chat::invoke_agent(&request, Some(sink))
+                            crate::agent_chat::invoke_agent(service, &request, Some(sink))
                         } else {
                             crate::chat::assistant_chat(&request, Some(sink))
                         }
@@ -520,6 +525,7 @@ impl Engine {
                 let mut context = TaskContext::current()
                     .ok_or_else(|| AppError::internal("task context missing"))?;
                 context.slot = Some(slot.clone());
+                let service = self.service.clone();
                 let mut job = tokio::task::spawn_blocking(move || {
                     context.scope_sync(|| {
                         let (resume_id, saved_resume_id, goal, selection) = if saved {
@@ -533,6 +539,7 @@ impl Engine {
                             )
                         };
                         crate::agent_chat::invoke_agent_with_resume(
+                            service,
                             &request,
                             Some(sink),
                             resume_id,

@@ -22,6 +22,7 @@ pub(super) fn claim_operation(
 }
 
 pub fn execute_approved_with_cancel(
+    service: std::sync::Arc<crate::MikomaiService>,
     id: &str,
     hash: &str,
     mut cancel: watch::Receiver<bool>,
@@ -29,7 +30,6 @@ pub fn execute_approved_with_cancel(
     if *cancel.borrow() {
         return Err("cancelled".into());
     }
-    let service = crate::shared_service();
     let canonical_id = crate::operations::validate_plan_id(id)?;
     let id = canonical_id.as_str();
     let plan = crate::operations::stored_plan(&service, id)?;
@@ -183,6 +183,7 @@ pub fn execute_approved_with_cancel(
         drop(secrets);
         service
             .run(crate::operations::execute_approved_operation(
+                service.clone(),
                 id.into(),
                 hash.into(),
                 secrets_json.to_string(),
@@ -227,7 +228,7 @@ pub fn execute_approved_with_cancel(
     };
     let worker_cancelled = matches!(&outcome, Ok(result) if result.status == "cancelled");
     let save_result = (|| -> Result<(), String> {
-        let plans_owner = crate::operations::operation_plans()?;
+        let plans_owner = crate::operations::operation_plans_for(&service)?;
         let mut plans = plans_owner
             .lock()
             .map_err(|_| "operation state unavailable")?;

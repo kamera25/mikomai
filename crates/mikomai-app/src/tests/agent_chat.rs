@@ -16,12 +16,12 @@ fn choice_resume_keeps_agent_task_and_continues_to_the_next_tool() {
         None,
         Some("ask_user_choice".into()),
     ));
-    crate::agent_chat::pending_agent_tasks()
+    crate::agent_chat::pending_agent_tasks_for(&test_engine.service)
         .lock()
         .unwrap()
         .insert(task_id, pending);
 
-    let resumed = crate::agent_chat::resume_pending_agent_task(task_id, "はい".into()).unwrap();
+    let resumed = crate::agent_chat::resume_pending_agent_task_for(&test_engine.service, task_id, "はい".into()).unwrap();
     assert_eq!(resumed.task.id, task_id);
     assert_eq!(resumed.task.goal, "DHCPRequestを実行");
     assert_eq!(

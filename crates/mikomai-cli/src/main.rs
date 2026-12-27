@@ -244,7 +244,7 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
         Some("device-register") => {
             if args.len()!=8{return Err("device-register <id> <name> <host/serial-path> <device-type> <transport> <port> <username>".into());}
             let record=serde_json::json!({"id":args[1],"name":args[2],"host":args[3],"deviceType":args[4],"connectionType":args[5],"port":args[6],"username":args[7]});
-            mikomai_app::native_features::register_connection(&record)?;Ok("Device registered".into())
+            mikomai_app::native_features::register_connection_for(engine.service(), &record)?;Ok("Device registered".into())
         }
         Some("operation-create") => {
             let connection_id = args.get(1).ok_or("connection ID required")?.clone();

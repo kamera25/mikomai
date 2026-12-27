@@ -12,10 +12,7 @@ pub(crate) use mutations::load_definitions;
 pub use mutations::{WatchChangeRecord, WatchMutation};
 pub(crate) use proposal::maybe_propose_from_chat;
 
-use crate::{
-    api::{Command, Engine},
-    service::shared_service,
-};
+use crate::api::{Command, Engine};
 use std::collections::HashMap;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -76,13 +73,6 @@ pub(super) fn active_runtime_for(
         .filter(|s| s.runtime.active.load(Ordering::SeqCst))
         .map(|s| s.runtime.clone())
         .ok_or_else(|| "Task scheduler has not been started".into())
-}
-pub(super) fn active_runtime() -> Result<Arc<WatchRuntime>, String> {
-    active_runtime_for(&shared_service())
-}
-pub(super) fn active_watch_service(
-) -> Result<Arc<mikomai_adapters::portable_watch::PortableWatchService>, String> {
-    Ok(active_runtime()?.service.clone())
 }
 pub(crate) fn start(engine: &Arc<Engine>) -> Result<(), String> {
     let service = engine.service.clone();

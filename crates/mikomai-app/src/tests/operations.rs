@@ -103,6 +103,7 @@ fn async_upload_worker(service: &std::sync::Arc<crate::MikomaiService>, ftp: boo
         let runtime = service.runtime().unwrap();
         let job = runtime.spawn(context.clone().scope(
             crate::operations::execute_approved_operation(
+                service.clone(),
                 id.to_str().unwrap().to_owned(),
                 hash.to_str().unwrap().to_owned(),
                 r#"{"password":"worker-secret"}"#.to_owned(),

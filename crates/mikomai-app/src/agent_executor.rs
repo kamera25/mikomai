@@ -1,5 +1,5 @@
 //! Agent tool execution and canonical network observations.
-use crate::operations::operation_plans;
+use crate::operations::operation_plans_for;
 use crate::runtime_support::{portable_graph, portable_runtime, rag_ingested_paths};
 use crate::{debug_trace, llm_runtime};
 use mikomai_adapters::portable_device::CredentialedReadOnlyTransport;
@@ -317,7 +317,7 @@ impl ToolExecutorPort for AgentExecutor {
                     .or_else(|| args.get("planId"))
                     .and_then(serde_json::Value::as_str)
                     .ok_or_else(|| "operation plan id is required".to_string())?;
-                let plans_owner = operation_plans()?;
+                let plans_owner = operation_plans_for(&self.service)?;
                 let plans = plans_owner
                     .lock()
                     .map_err(|_| "operation plan store lock is poisoned".to_string())?;

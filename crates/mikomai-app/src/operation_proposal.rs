@@ -119,6 +119,7 @@ mod tests {
             );
             let (_cancel_owner, cancel) = tokio::sync::watch::channel(false);
             assert!(crate::native_execution::execute_approved_with_cancel(
+                engine.service.clone(),
                 &plan.id.to_string(),
                 &plan.plan_hash,
                 cancel,
