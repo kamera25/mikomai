@@ -60,10 +60,7 @@ impl PortableWatchService {
         persist: Arc<WatchPersistence>,
     ) -> AdapterResult<Self> {
         for watch in &watches {
-            watch
-                .ir
-                .validate()
-                .map_err(AdapterError::invalid_input)?;
+            watch.ir.validate().map_err(AdapterError::invalid_input)?;
         }
         Ok(Self {
             persist,

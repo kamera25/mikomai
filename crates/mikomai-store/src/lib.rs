@@ -228,9 +228,10 @@ fn configure_connection(conn: &Connection, persistent: bool) -> StoreResult<()> 
     if persistent {
         conn.pragma_update(None, "journal_mode", "WAL")
             .map_err(|e| StoreError::sqlite(format!("Failed to enable SQLite WAL mode: {e}")))?;
-        conn.pragma_update(None, "synchronous", "NORMAL").map_err(|e| {
-            StoreError::sqlite(format!("Failed to set SQLite synchronous mode: {e}"))
-        })?;
+        conn.pragma_update(None, "synchronous", "NORMAL")
+            .map_err(|e| {
+                StoreError::sqlite(format!("Failed to set SQLite synchronous mode: {e}"))
+            })?;
     }
     Ok(())
 }

@@ -92,8 +92,9 @@ impl SnmpTransportPort for UdpSnmpTransport {
         } else {
             "0.0.0.0:0"
         };
-        let sock = UdpSocket::bind(local)
-            .map_err(|e| CoreError::protocol(format!("SNMP UDP ソケット作成に失敗しました: {e}")))?;
+        let sock = UdpSocket::bind(local).map_err(|e| {
+            CoreError::protocol(format!("SNMP UDP ソケット作成に失敗しました: {e}"))
+        })?;
         sock.set_read_timeout(Some(timeout))
             .map_err(|e| CoreError::protocol(e.to_string()))?;
         let mut buf = vec![0u8; 65_535];

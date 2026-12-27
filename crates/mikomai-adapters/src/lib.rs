@@ -1,7 +1,7 @@
 //! Infrastructure adapters for persistence, knowledge, inference, and devices.
 pub mod arp_state;
-pub mod error;
 pub mod embedding_gemma2;
+pub mod error;
 pub mod headless;
 pub mod inference;
 pub mod interface_state;

@@ -952,7 +952,9 @@ fn execute_pdu_with_transport(
         }
         SnmpVersion::V3 => {
             if v3_state.is_none() {
-                *v3_state = Some(discover_v3_engine_with_transport(transport, remote, target)?);
+                *v3_state = Some(discover_v3_engine_with_transport(
+                    transport, remote, target,
+                )?);
             }
             let st = v3_state.as_mut().unwrap();
             let msg = build_v3_packet(target, st, req_id, pdu, true, false)?;

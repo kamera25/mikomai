@@ -232,26 +232,26 @@ impl DeviceLockManager {
     }
 }
 
-    pub fn inference_lease(priority: Priority) -> Result<InferenceLease, String> {
-        let context = crate::api::TaskContext::current().ok_or("inference context missing")?;
-        let service = context.engine.service.clone();
-        let queue = service.inference_queue.clone();
-        let mut cancel = context.cancel.clone();
-        let mut lease = service.run(queue.acquire(priority, &mut cancel))??;
-        crate::llm_runtime::reset_cancellation_for(&service);
-        let active_id = lease.1;
-        let observed = queue.clone();
-        let cancel_service = service.clone();
-        lease.2 = Some(service.runtime()?.spawn(context.scope(async move {
-            if cancel.changed().await.is_ok() && *cancel.borrow() {
-                let state = crate::sync::lock_recover(&observed.state);
-                if state.active && state.active_id == active_id {
-                    crate::llm_runtime::cancel_for(&cancel_service);
-                }
+pub fn inference_lease(priority: Priority) -> Result<InferenceLease, String> {
+    let context = crate::api::TaskContext::current().ok_or("inference context missing")?;
+    let service = context.engine.service.clone();
+    let queue = service.inference_queue.clone();
+    let mut cancel = context.cancel.clone();
+    let mut lease = service.run(queue.acquire(priority, &mut cancel))??;
+    crate::llm_runtime::reset_cancellation_for(&service);
+    let active_id = lease.1;
+    let observed = queue.clone();
+    let cancel_service = service.clone();
+    lease.2 = Some(service.runtime()?.spawn(context.scope(async move {
+        if cancel.changed().await.is_ok() && *cancel.borrow() {
+            let state = crate::sync::lock_recover(&observed.state);
+            if state.active && state.active_id == active_id {
+                crate::llm_runtime::cancel_for(&cancel_service);
             }
-        })));
-        Ok(lease)
-    }
+        }
+    })));
+    Ok(lease)
+}
 
 pub fn current_cancellation() -> Option<watch::Receiver<bool>> {
     crate::api::TaskContext::current().map(|context| context.cancel)

@@ -27,10 +27,7 @@ pub fn suggest_hosts(
     let mut suggestions = Vec::new();
     let mut seen_ips: HashSet<String> = HashSet::new();
 
-    if query.is_empty()
-        || "localhost".contains(&lowered_query)
-        || localhost_label.contains(query)
-    {
+    if query.is_empty() || "localhost".contains(&lowered_query) || localhost_label.contains(query) {
         suggestions.push(HostSuggestionEntry {
             hostname: "localhost".to_owned(),
             ip: localhost_label.to_owned(),

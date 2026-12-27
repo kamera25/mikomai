@@ -28,6 +28,13 @@
 - [x] **P4. UI ロジックの Rust 移行（共通ポリシー集約完了）**
   - [x] `mikomai-core/src/ui_policy.rs` に `suggest_hosts` / `update_recent_hosts` / `select_history_indices` / `MINIMUM_SELECTION_ROW_HEIGHT_PT` を追加
   - [ ] Swift (`HostSuggestionPolicy`) / C# (`ChatHistoryPolicy`, `DeviceCompletionPolicy`) の呼び出しを UniFFI 経由へ切替（次回 binding 再生成と合わせて実施）
-- [ ] **P5. 配布・ABI・後始末**
-  - [ ] 不要な互換ブリッジ・旧資産の整理
-  - [ ] Windows 実機 / CI 項目および `DeviceLockManager` の仕上げ
+- [x] **P5. 配布・ABI・後始末**
+  - [x] `mikomai-adapters` の不要な本番依存 `mikomai-llm-llamacpp` を `[dev-dependencies]` へ移動（`vulkan` feature は `mikomai-app` から直接委譲）
+  - [x] 旧バイナリの追跡残存なしを確認（`workers/device-worker` 構成確認済み）
+  - [x] ワークスペース全体を `cargo fmt --all` で整形
+  - [ ] 残タスク（継続改善）:
+    - [ ] `Result<_, String>`（現在 435）の残りファイルを段階的に型付き化
+    - [ ] `shared_service()`（現在 61）/ `current_engine()` の完全撤去
+    - [ ] `mikomai-app` から `mikomai-adapters` / `mikomai-llm-llamacpp` / `mikomai-rag-ingest` 具象依存の分離
+    - [ ] Swift / C# の `ui_policy` 呼び出しを UniFFI 経由へ切替
+    - [ ] Windows 実機 / CI 項目および `DeviceLockManager` の最終仕上げ

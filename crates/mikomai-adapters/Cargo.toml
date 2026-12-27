@@ -6,7 +6,6 @@ rust-version.workspace = true
 
 [features]
 default = []
-vulkan = ["mikomai-llm-llamacpp/vulkan"]
 test-memory-secrets = []
 onnx-embedding = ["dep:hf-hub", "dep:ort", "dep:tokenizers"]
 
@@ -26,8 +25,10 @@ hf-hub = { version = "0.5.0", default-features = false, features = ["ureq", "nat
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "api-24", "download-binaries", "tls-native"], optional = true }
 tokenizers = { version = "1.0.0", features = ["regex"], optional = true }
 
-mikomai-llm-llamacpp = { path = "../mikomai-llm-llamacpp" }
 base64 = "0.23"
+
+[dev-dependencies]
+mikomai-llm-llamacpp = { path = "../mikomai-llm-llamacpp" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "=4.2.0", features = ["apple-native-keyring-store"] }

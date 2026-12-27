@@ -6,7 +6,7 @@ rust-version.workspace = true
 
 [features]
 default = []
-vulkan = ["mikomai-adapters/vulkan"]
+vulkan = ["mikomai-llm-llamacpp/vulkan"]
 onnx-embedding = ["mikomai-adapters/onnx-embedding"]
 
 [dependencies]

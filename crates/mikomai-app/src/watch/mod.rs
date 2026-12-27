@@ -98,8 +98,9 @@ pub(crate) fn start() -> Result<(), String> {
         mikomai_adapters::portable_watch::PortableWatchService::with_store(
             watches,
             Arc::new(move |watches| {
-                let value = serde_json::to_value(watches)
-                    .map_err(|e| mikomai_adapters::error::AdapterError::serialization(e.to_string()))?;
+                let value = serde_json::to_value(watches).map_err(|e| {
+                    mikomai_adapters::error::AdapterError::serialization(e.to_string())
+                })?;
                 weak_owner
                     .upgrade()
                     .ok_or_else(|| {

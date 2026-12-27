@@ -93,9 +93,13 @@ impl From<mikomai_adapters::error::AdapterError> for AppError {
             A::Cancelled => Self::cancelled(error.message),
             A::Timeout => Self::timeout(error.message),
             A::Storage => Self::storage(error.message),
-            A::Unavailable | A::Secret | A::Network | A::Device | A::Serialization | A::LockPoisoned | A::Internal => {
-                Self::internal(error.message)
-            }
+            A::Unavailable
+            | A::Secret
+            | A::Network
+            | A::Device
+            | A::Serialization
+            | A::LockPoisoned
+            | A::Internal => Self::internal(error.message),
         }
     }
 }
