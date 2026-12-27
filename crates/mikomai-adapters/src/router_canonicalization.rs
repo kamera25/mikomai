@@ -597,7 +597,7 @@ mod tests {
     fn real_llm_router_selection_grammar() {
         let model =
             std::env::var("MIKOMAI_ROUTER_TEST_MODEL").expect("set MIKOMAI_ROUTER_TEST_MODEL");
-        let backend = crate::local_llama::LocalInference::default();
+        let backend = mikomai_llm_llamacpp::LocalInference::default();
         backend.load(std::path::Path::new(&model)).unwrap();
         backend.set_params(0.0, 1.0, 8192, 2048).unwrap();
         let result = canonicalize(

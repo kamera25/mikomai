@@ -131,7 +131,6 @@ internal sealed class FakeMikomaiClient : IMikomaiClient
     public ModelStatusModel LoadModelStatus() => InitialModelStatus;
     public IReadOnlyList<ModelPresetItem> LoadModelPresets() => Array.Empty<ModelPresetItem>();
     public IReadOnlyList<string> LoadDeviceTypes() => new[] { "cisco_ios", "fitelnet_f220" };
-    public IReadOnlyList<string> LoadLegacyLocations() => Array.Empty<string>();
     public string ResolveDispatchMode(string message, IReadOnlyList<string> deviceNames) { LastDispatchDeviceNames = deviceNames; return "Agent"; }
     public void Dispose() { }
 }

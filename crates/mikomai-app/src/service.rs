@@ -29,7 +29,7 @@ pub struct MikomaiService {
     pub(crate) inference_queue: std::sync::Arc<crate::scheduling::InferenceQueue>,
     pub(crate) watch_runtime: OnceLock<std::sync::Arc<Mutex<Option<WatchController>>>>,
     pub(crate) apple_selected: AtomicBool,
-    pub(crate) llama: mikomai_adapters::local_llama::LocalInference,
+    pub(crate) llama: mikomai_llm_llamacpp::LocalInference,
     #[cfg(target_os = "macos")]
     pub(crate) apple_cancellation: std::sync::Arc<AtomicBool>,
     runtime: OnceLock<Result<tokio::runtime::Runtime, String>>,

@@ -12,7 +12,39 @@ pub fn with_listener<T>(
 pub fn emit(kind: &str, payload: serde_json::Value) {
     let _ = LISTENER.try_with(|listener| {
         if let Some(listener) = listener {
-            let record = serde_json::json!({"timestamp": chrono::Utc::now(), "kind": kind, "payload": payload});
+            let now = chrono::Utc::now();
+            if let Ok(category) = crate::event_kind::TaskEventKind::from_wire(kind) {
+                let tool_result = if category == crate::event_kind::TaskEventKind::ToolResponse {
+                    match (
+                        payload.get("tool").and_then(serde_json::Value::as_str),
+                        payload.get("output").and_then(serde_json::Value::as_str),
+                        payload.get("success").and_then(serde_json::Value::as_bool),
+                    ) {
+                        (Some(tool), Some(output), Some(succeeded)) => {
+                            Some(crate::event_payload::ToolObservation {
+                                tool: tool.to_owned(),
+                                output: output.to_owned(),
+                                succeeded,
+                            })
+                        }
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                let typed = crate::event_payload::TaskEventPayload::Diagnostic {
+                    record: crate::event_payload::DiagnosticRecord {
+                        timestamp: Some(now.to_rfc3339()),
+                        kind: category,
+                        data: payload.clone().into(),
+                        tool_result,
+                    },
+                };
+                if listener.emit_typed(crate::event_kind::TaskEventKind::Debug, typed) {
+                    return;
+                }
+            }
+            let record = serde_json::json!({"timestamp": now, "kind": kind, "payload": payload});
             listener.stream(&format!("__MIKOMAI_DEBUG__{record}"), false);
         }
     });

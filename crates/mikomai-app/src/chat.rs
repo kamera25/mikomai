@@ -13,6 +13,16 @@ use std::sync::Arc;
 /// Owned, synchronous Rust notification boundary for chat and diagnostics.
 pub trait ChatListener: Send + Sync {
     fn stream(&self, text: &str, done: bool);
+    /// Emit a typed event directly without legacy `__MIKOMAI_*__` string framing.
+    /// Implementations that only handle raw text (e.g. closure test listeners) fall
+    /// back to `stream()`.
+    fn emit_typed(
+        &self,
+        _kind: crate::event_kind::TaskEventKind,
+        _payload: crate::event_payload::TaskEventPayload,
+    ) -> bool {
+        false
+    }
 }
 impl<F: Fn(&str, bool) + Send + Sync> ChatListener for F {
     fn stream(&self, text: &str, done: bool) {

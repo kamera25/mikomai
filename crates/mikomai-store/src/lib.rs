@@ -136,6 +136,9 @@ impl SqliteStore {
 }
 
 pub fn save_document_on(conn: &Connection, collection: &str, value: &Value) -> Result<(), String> {
+    if app::is_normalized_only_collection(collection) {
+        return app::sync_collection_on(conn, collection, value);
+    }
     let payload = serde_json::to_string(value).map_err(|e| e.to_string())?;
     let now = Utc::now().to_rfc3339();
     let _ = load_document_on(conn, collection)?;
@@ -158,35 +161,13 @@ pub fn commit_operation_state_on(
     plans: &Value,
     approvals: &Value,
 ) -> Result<(), String> {
-    let _ = load_document_on(conn, "approvals")?;
-    let plans_json = serde_json::to_string(plans).map_err(|e| e.to_string())?;
-    let approvals_json = serde_json::to_string(approvals).map_err(|e| e.to_string())?;
-    let now = Utc::now().to_rfc3339();
-    conn.execute(
-        "INSERT INTO app_documents (collection, schema_version, payload, updated_at)
-         VALUES ('operations', 1, ?1, ?2)
-         ON CONFLICT(collection) DO UPDATE SET
-             schema_version = 1,
-             payload = excluded.payload,
-             updated_at = excluded.updated_at",
-        params![plans_json, now],
-    )
-    .map_err(|e| format!("Failed to save operations state: {e}"))?;
-    conn.execute(
-        "INSERT INTO app_documents (collection, schema_version, payload, updated_at)
-         VALUES ('approvals', 1, ?1, ?2)
-         ON CONFLICT(collection) DO UPDATE SET
-             schema_version = 1,
-             payload = excluded.payload,
-             updated_at = excluded.updated_at",
-        params![approvals_json, now],
-    )
-    .map_err(|e| format!("Failed to save approvals state: {e}"))?;
-    app::sync_operations_on(conn, plans, approvals)?;
-    Ok(())
+    app::sync_operations_on(conn, plans, approvals)
 }
 
 pub fn load_document_on(conn: &Connection, collection: &str) -> Result<Option<Value>, String> {
+    if app::is_normalized_only_collection(collection) {
+        return app::load_normalized_collection_on(conn, collection);
+    }
     let row: Option<(i64, String)> = conn
         .query_row(
             "SELECT schema_version, payload FROM app_documents WHERE collection = ?1",

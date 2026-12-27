@@ -47,7 +47,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<OperationAuditItem> AuditRecords => AgentTaskStore.AuditRecords;
     public ObservableCollection<ModelPresetItem> ModelPresets => SettingsStore.ModelPresets;
     public ObservableCollection<string> DeviceTypes => ConnectionStore.DeviceTypes;
-    public ObservableCollection<string> LegacyLocations => SettingsStore.LegacyLocations;
 
     public ChatScrollFollowState ScrollFollow => Chat.ScrollFollow;
     public Task TaskRegistrationDrainTask => AgentTaskStore.TaskRegistrationDrainTask;

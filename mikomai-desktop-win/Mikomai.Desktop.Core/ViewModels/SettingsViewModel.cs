@@ -15,7 +15,6 @@ public sealed partial class SettingsViewModel : ObservableObject
     private readonly Action<string> _log;
 
     public ObservableCollection<ModelPresetItem> ModelPresets { get; } = new();
-    public ObservableCollection<string> LegacyLocations { get; } = new();
 
     [ObservableProperty] private SettingsModel _settings = SettingsModel.Default;
     [ObservableProperty] private ModelStatusModel _modelStatus = new(LlmBackendKind.LlamaCpp, ReadinessKind.Unknown, null, null);
@@ -39,7 +38,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         Settings = _client.LoadSettings();
         ModelStatus = _client.LoadModelStatus();
         CollectionHelpers.ReplaceAll(ModelPresets, _client.LoadModelPresets());
-        CollectionHelpers.ReplaceAll(LegacyLocations, _client.LoadLegacyLocations());
         AutoConfigureModelIfPresent();
     }
 

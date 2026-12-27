@@ -54,6 +54,5 @@ public interface IMikomaiClient : IDisposable
     ModelStatusModel LoadModelStatus();
     IReadOnlyList<ModelPresetItem> LoadModelPresets();
     IReadOnlyList<string> LoadDeviceTypes();
-    IReadOnlyList<string> LoadLegacyLocations();
     string ResolveDispatchMode(string message, IReadOnlyList<string> deviceNames);
 }

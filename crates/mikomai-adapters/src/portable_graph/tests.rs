@@ -468,14 +468,13 @@ mod canonical_concurrency_tests {
             .await
             .unwrap();
         assert!(client.approve_operation(&id, "wrong").await.is_err());
-        // Simulate schema incompatibility in approvals table to confirm rollback.
+        // Simulate write failure in approvals table to confirm atomic rollback.
         owner
             .store
             .with_conn(|conn| {
-                conn.execute(
-                    "INSERT OR REPLACE INTO app_documents (collection, schema_version, payload, updated_at)
-                     VALUES ('approvals', 999, '{}', '2026-01-01T00:00:00Z')",
-                    [],
+                conn.execute_batch(
+                    "CREATE TRIGGER fail_approvals_insert BEFORE INSERT ON approvals
+                     BEGIN SELECT RAISE(ABORT, 'simulated approvals write failure'); END;",
                 )
                 .map_err(|e| e.to_string())?;
                 Ok(())
@@ -493,11 +492,8 @@ mod canonical_concurrency_tests {
         owner
             .store
             .with_conn(|conn| {
-                conn.execute(
-                    "DELETE FROM app_documents WHERE collection = 'approvals'",
-                    [],
-                )
-                .map_err(|e| e.to_string())?;
+                conn.execute_batch("DROP TRIGGER fail_approvals_insert;")
+                    .map_err(|e| e.to_string())?;
                 Ok(())
             })
             .unwrap();
@@ -510,9 +506,9 @@ mod canonical_concurrency_tests {
         owner
             .store
             .with_conn(|conn| {
-                conn.execute(
-                    "UPDATE app_documents SET schema_version = 999 WHERE collection = 'approvals'",
-                    [],
+                conn.execute_batch(
+                    "CREATE TRIGGER fail_approvals_insert BEFORE INSERT ON approvals
+                     BEGIN SELECT RAISE(ABORT, 'simulated approvals write failure'); END;",
                 )
                 .map_err(|e| e.to_string())?;
                 Ok(())
@@ -530,11 +526,8 @@ mod canonical_concurrency_tests {
         owner
             .store
             .with_conn(|conn| {
-                conn.execute(
-                    "UPDATE app_documents SET schema_version = 1 WHERE collection = 'approvals'",
-                    [],
-                )
-                .map_err(|e| e.to_string())?;
+                conn.execute_batch("DROP TRIGGER fail_approvals_insert;")
+                    .map_err(|e| e.to_string())?;
                 Ok(())
             })
             .unwrap();

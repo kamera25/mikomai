@@ -4,22 +4,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 #[cfg(any(target_os = "macos", test))]
-pub(super) const MACOS_APP_DATA_MARKERS: &[&str] = &[
-    "mikomai.sqlite3",
-    "artifacts",
-    "knowledge",
-    "models",
-    "agent-events",
-];
-
-#[cfg(any(target_os = "macos", test))]
-pub(super) fn macos_dir_has_canonical_data(dir: &Path) -> bool {
-    MACOS_APP_DATA_MARKERS
-        .iter()
-        .any(|marker| dir.join(marker).exists())
-}
-
-#[cfg(any(target_os = "macos", test))]
 pub(super) fn resolve_macos_app_data_dir(home: &Path) -> PathBuf {
     let support = home.join("Library/Application Support");
     support.join("Mikomai")

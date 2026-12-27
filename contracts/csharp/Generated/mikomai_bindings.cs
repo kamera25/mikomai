@@ -6166,9 +6166,6 @@ internal record Query {
     public record LoadSettings: Query {}
 
 
-    public record LegacyLocations: Query {}
-
-
     public record LoadSessions: Query {}
 
 
@@ -6311,103 +6308,100 @@ class FfiConverterTypeQuery : FfiConverterRustBuffer<Query>{
                 return new Query.LoadSettings(
                 );
             case 10:
-                return new Query.LegacyLocations(
-                );
-            case 11:
                 return new Query.LoadSessions(
                 );
-            case 12:
+            case 11:
                 return new Query.EditSessions(
                     FfiConverterTypeSessionStateRecord.INSTANCE.Read(stream),
                     FfiConverterTypeSessionEdit.INSTANCE.Read(stream),
                     FfiConverterDouble.INSTANCE.Read(stream)
                 );
-            case 13:
+            case 12:
                 return new Query.LoadConnections(
                 );
-            case 14:
+            case 13:
                 return new Query.ConnectionPolicy(
                     FfiConverterTypeConnectionRecord.INSTANCE.Read(stream),
                     FfiConverterString.INSTANCE.Read(stream)
                 );
-            case 15:
+            case 14:
                 return new Query.SelectConnectionType(
                     FfiConverterTypeConnectionRecord.INSTANCE.Read(stream),
                     FfiConverterString.INSTANCE.Read(stream)
                 );
-            case 16:
+            case 15:
                 return new Query.ApplyCredentialFlags(
                     FfiConverterTypeConnectionRecord.INSTANCE.Read(stream),
                     FfiConverterOptionalBoolean.INSTANCE.Read(stream),
                     FfiConverterOptionalBoolean.INSTANCE.Read(stream)
                 );
-            case 17:
+            case 16:
                 return new Query.SaveConnectionInList(
                     FfiConverterTypeConnectionRecord.INSTANCE.Read(stream),
                     FfiConverterSequenceTypeConnectionRecord.INSTANCE.Read(stream)
                 );
-            case 18:
+            case 17:
                 return new Query.RemoveConnectionFromList(
                     FfiConverterString.INSTANCE.Read(stream),
                     FfiConverterSequenceTypeConnectionRecord.INSTANCE.Read(stream)
                 );
-            case 19:
+            case 18:
                 return new Query.Task(
                     FfiConverterString.INSTANCE.Read(stream)
                 );
-            case 20:
+            case 19:
                 return new Query.ModelPresets(
                 );
-            case 21:
+            case 20:
                 return new Query.DeviceCatalog(
                 );
-            case 22:
+            case 21:
                 return new Query.CanonicalDeviceId(
                     FfiConverterString.INSTANCE.Read(stream)
                 );
-            case 23:
+            case 22:
                 return new Query.PublicIp(
                     FfiConverterString.INSTANCE.Read(stream)
                 );
-            case 24:
+            case 23:
                 return new Query.CpuCommand(
                     FfiConverterString.INSTANCE.Read(stream)
                 );
-            case 25:
+            case 24:
                 return new Query.CpuUsage(
                     FfiConverterString.INSTANCE.Read(stream)
                 );
-            case 26:
+            case 25:
                 return new Query.ArpCommand(
                     FfiConverterString.INSTANCE.Read(stream)
                 );
-            case 27:
+            case 26:
                 return new Query.ConfigCommand(
                     FfiConverterString.INSTANCE.Read(stream)
                 );
-            case 28:
+            case 27:
                 return new Query.InterfaceCommand(
                     FfiConverterString.INSTANCE.Read(stream),
                     FfiConverterOptionalString.INSTANCE.Read(stream)
                 );
-            case 29:
+            case 28:
                 return new Query.PingParse(
                     FfiConverterString.INSTANCE.Read(stream)
                 );
-            case 30:
+            case 29:
                 return new Query.PingArguments(
                     FfiConverterTypePingSpec.INSTANCE.Read(stream)
                 );
-            case 31:
+            case 30:
                 return new Query.NetworkError(
                     FfiConverterString.INSTANCE.Read(stream)
                 );
-            case 32:
+            case 31:
                 return new Query.DiagnosticHost(
                     FfiConverterString.INSTANCE.Read(stream),
                     FfiConverterSequenceTypeDeviceAddressRecord.INSTANCE.Read(stream)
                 );
-            case 33:
+            case 32:
                 return new Query.DryRun(
                     FfiConverterBoolean.INSTANCE.Read(stream),
                     FfiConverterString.INSTANCE.Read(stream)
@@ -6441,8 +6435,6 @@ class FfiConverterTypeQuery : FfiConverterRustBuffer<Query>{
                 return 4
                     + FfiConverterTypeHostNetworkRequest.INSTANCE.AllocationSize(variant_value.Request);
             case Query.LoadSettings variant_value:
-                return 4;
-            case Query.LegacyLocations variant_value:
                 return 4;
             case Query.LoadSessions variant_value:
                 return 4;
@@ -6559,105 +6551,102 @@ class FfiConverterTypeQuery : FfiConverterRustBuffer<Query>{
             case Query.LoadSettings variant_value:
                 stream.WriteInt(9);
                 break;
-            case Query.LegacyLocations variant_value:
+            case Query.LoadSessions variant_value:
                 stream.WriteInt(10);
                 break;
-            case Query.LoadSessions variant_value:
-                stream.WriteInt(11);
-                break;
             case Query.EditSessions variant_value:
-                stream.WriteInt(12);
+                stream.WriteInt(11);
                 FfiConverterTypeSessionStateRecord.INSTANCE.Write(variant_value.State, stream);
                 FfiConverterTypeSessionEdit.INSTANCE.Write(variant_value.Edit, stream);
                 FfiConverterDouble.INSTANCE.Write(variant_value.Now, stream);
                 break;
             case Query.LoadConnections variant_value:
-                stream.WriteInt(13);
+                stream.WriteInt(12);
                 break;
             case Query.ConnectionPolicy variant_value:
-                stream.WriteInt(14);
+                stream.WriteInt(13);
                 FfiConverterTypeConnectionRecord.INSTANCE.Write(variant_value.Connection, stream);
                 FfiConverterString.INSTANCE.Write(variant_value.Base, stream);
                 break;
             case Query.SelectConnectionType variant_value:
-                stream.WriteInt(15);
+                stream.WriteInt(14);
                 FfiConverterTypeConnectionRecord.INSTANCE.Write(variant_value.Connection, stream);
                 FfiConverterString.INSTANCE.Write(variant_value.Kind, stream);
                 break;
             case Query.ApplyCredentialFlags variant_value:
-                stream.WriteInt(16);
+                stream.WriteInt(15);
                 FfiConverterTypeConnectionRecord.INSTANCE.Write(variant_value.Connection, stream);
                 FfiConverterOptionalBoolean.INSTANCE.Write(variant_value.PasswordPresent, stream);
                 FfiConverterOptionalBoolean.INSTANCE.Write(variant_value.EnablePresent, stream);
                 break;
             case Query.SaveConnectionInList variant_value:
-                stream.WriteInt(17);
+                stream.WriteInt(16);
                 FfiConverterTypeConnectionRecord.INSTANCE.Write(variant_value.Connection, stream);
                 FfiConverterSequenceTypeConnectionRecord.INSTANCE.Write(variant_value.Connections, stream);
                 break;
             case Query.RemoveConnectionFromList variant_value:
-                stream.WriteInt(18);
+                stream.WriteInt(17);
                 FfiConverterString.INSTANCE.Write(variant_value.Id, stream);
                 FfiConverterSequenceTypeConnectionRecord.INSTANCE.Write(variant_value.Connections, stream);
                 break;
             case Query.Task variant_value:
-                stream.WriteInt(19);
+                stream.WriteInt(18);
                 FfiConverterString.INSTANCE.Write(variant_value.TaskId, stream);
                 break;
             case Query.ModelPresets variant_value:
-                stream.WriteInt(20);
+                stream.WriteInt(19);
                 break;
             case Query.DeviceCatalog variant_value:
-                stream.WriteInt(21);
+                stream.WriteInt(20);
                 break;
             case Query.CanonicalDeviceId variant_value:
-                stream.WriteInt(22);
+                stream.WriteInt(21);
                 FfiConverterString.INSTANCE.Write(variant_value.Value, stream);
                 break;
             case Query.PublicIp variant_value:
-                stream.WriteInt(23);
+                stream.WriteInt(22);
                 FfiConverterString.INSTANCE.Write(variant_value.Value, stream);
                 break;
             case Query.CpuCommand variant_value:
-                stream.WriteInt(24);
+                stream.WriteInt(23);
                 FfiConverterString.INSTANCE.Write(variant_value.DeviceType, stream);
                 break;
             case Query.CpuUsage variant_value:
-                stream.WriteInt(25);
+                stream.WriteInt(24);
                 FfiConverterString.INSTANCE.Write(variant_value.Output, stream);
                 break;
             case Query.ArpCommand variant_value:
-                stream.WriteInt(26);
+                stream.WriteInt(25);
                 FfiConverterString.INSTANCE.Write(variant_value.DeviceType, stream);
                 break;
             case Query.ConfigCommand variant_value:
-                stream.WriteInt(27);
+                stream.WriteInt(26);
                 FfiConverterString.INSTANCE.Write(variant_value.DeviceType, stream);
                 break;
             case Query.InterfaceCommand variant_value:
-                stream.WriteInt(28);
+                stream.WriteInt(27);
                 FfiConverterString.INSTANCE.Write(variant_value.DeviceType, stream);
                 FfiConverterOptionalString.INSTANCE.Write(variant_value.Interface, stream);
                 break;
             case Query.PingParse variant_value:
-                stream.WriteInt(29);
+                stream.WriteInt(28);
                 FfiConverterString.INSTANCE.Write(variant_value.Input, stream);
                 break;
             case Query.PingArguments variant_value:
-                stream.WriteInt(30);
+                stream.WriteInt(29);
                 FfiConverterTypePingSpec.INSTANCE.Write(variant_value.Command, stream);
                 break;
             case Query.NetworkError variant_value:
-                stream.WriteInt(31);
+                stream.WriteInt(30);
                 FfiConverterString.INSTANCE.Write(variant_value.Output, stream);
                 break;
             case Query.DiagnosticHost variant_value:
-                stream.WriteInt(32);
+                stream.WriteInt(31);
                 FfiConverterString.INSTANCE.Write(variant_value.Host, stream);
                 FfiConverterSequenceTypeDeviceAddressRecord.INSTANCE.Write(variant_value.Connections, stream);
                 break;
             case Query.DryRun variant_value:
-                stream.WriteInt(33);
+                stream.WriteInt(32);
                 FfiConverterBoolean.INSTANCE.Write(variant_value.ProcessSucceeded, stream);
                 FfiConverterString.INSTANCE.Write(variant_value.Output, stream);
                 break;
@@ -6709,10 +6698,6 @@ internal record QueryResponse {
 
     public record Settings (
         SettingsRecord? SettingsValue
-    ) : QueryResponse {}
-
-    public record LegacyLocations (
-        string[] Paths
     ) : QueryResponse {}
 
     public record Sessions (
@@ -6838,82 +6823,78 @@ class FfiConverterTypeQueryResponse : FfiConverterRustBuffer<QueryResponse>{
                     FfiConverterOptionalTypeSettingsRecord.INSTANCE.Read(stream)
                 );
             case 10:
-                return new QueryResponse.LegacyLocations(
-                    FfiConverterSequenceString.INSTANCE.Read(stream)
-                );
-            case 11:
                 return new QueryResponse.Sessions(
                     FfiConverterOptionalTypeSessionStateRecord.INSTANCE.Read(stream)
                 );
-            case 12:
+            case 11:
                 return new QueryResponse.Connections(
                     FfiConverterSequenceTypeConnectionRecord.INSTANCE.Read(stream)
                 );
-            case 13:
+            case 12:
                 return new QueryResponse.ConnectionPolicy(
                     FfiConverterTypeConnectionPolicy.INSTANCE.Read(stream)
                 );
-            case 14:
+            case 13:
                 return new QueryResponse.Connection(
                     FfiConverterTypeConnectionRecord.INSTANCE.Read(stream)
                 );
-            case 15:
+            case 14:
                 return new QueryResponse.Task(
                     FfiConverterTypeSnapshot.INSTANCE.Read(stream)
                 );
-            case 16:
+            case 15:
                 return new QueryResponse.ModelPresets(
                     FfiConverterSequenceTypeModelPresetRecord.INSTANCE.Read(stream)
                 );
-            case 17:
+            case 16:
                 return new QueryResponse.DeviceCatalog(
                     FfiConverterTypeDeviceCatalogRecord.INSTANCE.Read(stream)
                 );
-            case 18:
+            case 17:
                 return new QueryResponse.CanonicalDeviceId(
                     FfiConverterString.INSTANCE.Read(stream)
                 );
-            case 19:
+            case 18:
                 return new QueryResponse.PublicIp(
                     FfiConverterBoolean.INSTANCE.Read(stream)
                 );
-            case 20:
+            case 19:
                 return new QueryResponse.CpuCommand(
                     FfiConverterString.INSTANCE.Read(stream)
                 );
-            case 21:
+            case 20:
                 return new QueryResponse.CpuUsage(
                     FfiConverterOptionalDouble.INSTANCE.Read(stream)
                 );
-            case 22:
+            case 21:
                 return new QueryResponse.ArpCommand(
                     FfiConverterString.INSTANCE.Read(stream)
                 );
-            case 23:
+            case 22:
                 return new QueryResponse.ConfigCommand(
                     FfiConverterString.INSTANCE.Read(stream)
                 );
-            case 24:
+            case 23:
                 return new QueryResponse.InterfaceCommand(
                     FfiConverterString.INSTANCE.Read(stream)
                 );
-            case 25:
+            case 24:
                 return new QueryResponse.PingParse(
                     FfiConverterOptionalTypePingSpec.INSTANCE.Read(stream)
                 );
-            case 26:
+            case 25:
                 return new QueryResponse.PingArguments(
                     FfiConverterOptionalSequenceString.INSTANCE.Read(stream)
                 );
-            case 27:
+            case 26:
                 return new QueryResponse.NetworkError(
                     FfiConverterOptionalTypeDeviceOutputError.INSTANCE.Read(stream)
                 );
-            case 28:
+            case 27:
                 return new QueryResponse.DiagnosticHost(
                     FfiConverterTypeHostResolution.INSTANCE.Read(stream)
                 );
-            case 29:
+            case 28:
                 return new QueryResponse.DryRun(
                     FfiConverterBoolean.INSTANCE.Read(stream)
                 );
@@ -6951,9 +6932,6 @@ class FfiConverterTypeQueryResponse : FfiConverterRustBuffer<QueryResponse>{
             case QueryResponse.Settings variant_value:
                 return 4
                     + FfiConverterOptionalTypeSettingsRecord.INSTANCE.AllocationSize(variant_value.SettingsValue);
-            case QueryResponse.LegacyLocations variant_value:
-                return 4
-                    + FfiConverterSequenceString.INSTANCE.AllocationSize(variant_value.Paths);
             case QueryResponse.Sessions variant_value:
                 return 4
                     + FfiConverterOptionalTypeSessionStateRecord.INSTANCE.AllocationSize(variant_value.State);
@@ -7054,84 +7032,80 @@ class FfiConverterTypeQueryResponse : FfiConverterRustBuffer<QueryResponse>{
                 stream.WriteInt(9);
                 FfiConverterOptionalTypeSettingsRecord.INSTANCE.Write(variant_value.SettingsValue, stream);
                 break;
-            case QueryResponse.LegacyLocations variant_value:
-                stream.WriteInt(10);
-                FfiConverterSequenceString.INSTANCE.Write(variant_value.Paths, stream);
-                break;
             case QueryResponse.Sessions variant_value:
-                stream.WriteInt(11);
+                stream.WriteInt(10);
                 FfiConverterOptionalTypeSessionStateRecord.INSTANCE.Write(variant_value.State, stream);
                 break;
             case QueryResponse.Connections variant_value:
-                stream.WriteInt(12);
+                stream.WriteInt(11);
                 FfiConverterSequenceTypeConnectionRecord.INSTANCE.Write(variant_value.ConnectionsValue, stream);
                 break;
             case QueryResponse.ConnectionPolicy variant_value:
-                stream.WriteInt(13);
+                stream.WriteInt(12);
                 FfiConverterTypeConnectionPolicy.INSTANCE.Write(variant_value.Policy, stream);
                 break;
             case QueryResponse.Connection variant_value:
-                stream.WriteInt(14);
+                stream.WriteInt(13);
                 FfiConverterTypeConnectionRecord.INSTANCE.Write(variant_value.ConnectionValue, stream);
                 break;
             case QueryResponse.Task variant_value:
-                stream.WriteInt(15);
+                stream.WriteInt(14);
                 FfiConverterTypeSnapshot.INSTANCE.Write(variant_value.Snapshot, stream);
                 break;
             case QueryResponse.ModelPresets variant_value:
-                stream.WriteInt(16);
+                stream.WriteInt(15);
                 FfiConverterSequenceTypeModelPresetRecord.INSTANCE.Write(variant_value.Presets, stream);
                 break;
             case QueryResponse.DeviceCatalog variant_value:
-                stream.WriteInt(17);
+                stream.WriteInt(16);
                 FfiConverterTypeDeviceCatalogRecord.INSTANCE.Write(variant_value.Catalog, stream);
                 break;
             case QueryResponse.CanonicalDeviceId variant_value:
-                stream.WriteInt(18);
+                stream.WriteInt(17);
                 FfiConverterString.INSTANCE.Write(variant_value.Value, stream);
                 break;
             case QueryResponse.PublicIp variant_value:
-                stream.WriteInt(19);
+                stream.WriteInt(18);
                 FfiConverterBoolean.INSTANCE.Write(variant_value.IsGlobal, stream);
                 break;
             case QueryResponse.CpuCommand variant_value:
-                stream.WriteInt(20);
+                stream.WriteInt(19);
                 FfiConverterString.INSTANCE.Write(variant_value.Command, stream);
                 break;
             case QueryResponse.CpuUsage variant_value:
-                stream.WriteInt(21);
+                stream.WriteInt(20);
                 FfiConverterOptionalDouble.INSTANCE.Write(variant_value.Value, stream);
                 break;
             case QueryResponse.ArpCommand variant_value:
-                stream.WriteInt(22);
+                stream.WriteInt(21);
                 FfiConverterString.INSTANCE.Write(variant_value.Command, stream);
                 break;
             case QueryResponse.ConfigCommand variant_value:
-                stream.WriteInt(23);
+                stream.WriteInt(22);
                 FfiConverterString.INSTANCE.Write(variant_value.Command, stream);
                 break;
             case QueryResponse.InterfaceCommand variant_value:
-                stream.WriteInt(24);
+                stream.WriteInt(23);
                 FfiConverterString.INSTANCE.Write(variant_value.Command, stream);
                 break;
             case QueryResponse.PingParse variant_value:
-                stream.WriteInt(25);
+                stream.WriteInt(24);
                 FfiConverterOptionalTypePingSpec.INSTANCE.Write(variant_value.Command, stream);
                 break;
             case QueryResponse.PingArguments variant_value:
-                stream.WriteInt(26);
+                stream.WriteInt(25);
                 FfiConverterOptionalSequenceString.INSTANCE.Write(variant_value.Arguments, stream);
                 break;
             case QueryResponse.NetworkError variant_value:
-                stream.WriteInt(27);
+                stream.WriteInt(26);
                 FfiConverterOptionalTypeDeviceOutputError.INSTANCE.Write(variant_value.Error, stream);
                 break;
             case QueryResponse.DiagnosticHost variant_value:
-                stream.WriteInt(28);
+                stream.WriteInt(27);
                 FfiConverterTypeHostResolution.INSTANCE.Write(variant_value.Resolution, stream);
                 break;
             case QueryResponse.DryRun variant_value:
-                stream.WriteInt(29);
+                stream.WriteInt(28);
                 FfiConverterBoolean.INSTANCE.Write(variant_value.Accepted, stream);
                 break;
             default:

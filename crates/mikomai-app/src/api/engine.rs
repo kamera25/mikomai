@@ -645,4 +645,11 @@ impl crate::chat::ChatListener for ChatSink {
             let _ = self.engine.cancel(&self.id);
         }
     }
+
+    fn emit_typed(&self, kind: TaskEventKind, payload: TaskEventPayload) -> bool {
+        if self.engine.event_payload(&self.id, kind, payload).is_err() {
+            let _ = self.engine.cancel(&self.id);
+        }
+        true
+    }
 }

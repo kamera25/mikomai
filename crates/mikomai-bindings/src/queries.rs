@@ -558,7 +558,6 @@ pub enum Query {
         request: HostNetworkRequest,
     },
     LoadSettings,
-    LegacyLocations,
     LoadSessions,
     EditSessions {
         state: SessionStateRecord,
@@ -654,7 +653,6 @@ impl From<Query> for mikomai_app::queries::Query {
                 request: request.into(),
             },
             V::LoadSettings => Self::LoadSettings,
-            V::LegacyLocations => Self::LegacyLocations,
             V::LoadSessions => Self::LoadSessions,
             V::EditSessions { state, edit, now } => Self::EditSessions {
                 state: state.into(),
@@ -742,7 +740,6 @@ pub enum QueryResponse {
     ModelStatus { status: ModelStatusRecord },
     HostNetwork { observation: HostNetworkObservation },
     Settings { settings: Option<SettingsRecord> },
-    LegacyLocations { paths: Vec<String> },
     Sessions { state: Option<SessionStateRecord> },
     Connections { connections: Vec<ConnectionRecord> },
     ConnectionPolicy { policy: ConnectionPolicy },
@@ -798,7 +795,6 @@ impl From<mikomai_app::queries::QueryResponse> for QueryResponse {
             V::Settings { settings } => Self::Settings {
                 settings: settings.map(Into::into),
             },
-            V::LegacyLocations { paths } => Self::LegacyLocations { paths },
             V::Sessions { state } => Self::Sessions {
                 state: state.map(Into::into),
             },

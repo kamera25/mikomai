@@ -155,7 +155,17 @@ for line in sys.stdin:
                 }
                 engine
                     .service
-                    .save_internal("operations", &serde_json::json!([]))
+                    .graph()
+                    .unwrap()
+                    .store()
+                    .with_conn(|conn| {
+                        conn.execute(
+                            "UPDATE operations SET plan_json = '[]' WHERE id = ?1",
+                            [&id],
+                        )
+                        .map_err(|e| e.to_string())?;
+                        Ok(())
+                    })
                     .unwrap();
                 std::fs::write(root.join("continue"), "yes").unwrap();
             }

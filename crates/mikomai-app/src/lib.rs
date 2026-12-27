@@ -43,7 +43,7 @@ pub use service::MikomaiService;
 
 /// Configures backend inference logging for callers such as `mikomai-cli`.
 pub fn configure_logging(debug: bool) {
-    mikomai_adapters::local_llama::logging::configure(debug);
+    mikomai_llm_llamacpp::logging::configure(debug);
 }
 
 #[cfg(test)]

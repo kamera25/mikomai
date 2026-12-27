@@ -85,26 +85,97 @@ impl ReporterPort for AgentReporter {
         let Some(listener) = &self.listener else {
             return;
         };
-        let text = match event {
+        match event {
             ReportEvent::TaskStarted { .. } => {
-                format!(
-                    "__MIKOMAI_AGENT_PROGRESS__{}",
-                    serde_json::json!({"phase":"開始", "nextAction":"調査計画を作成", "detail":"目的と対象を確認しています"})
-                )
+                let typed = crate::event_payload::TaskEventPayload::Progress {
+                    progress: crate::event_payload::AgentProgress {
+                        phase: "開始".into(),
+                        next_action: "調査計画を作成".into(),
+                        detail: "目的と対象を確認しています".into(),
+                    },
+                };
+                if listener.emit_typed(crate::event_kind::TaskEventKind::Stream, typed) {
+                    return;
+                }
+                listener.stream(
+                    &format!(
+                        "__MIKOMAI_AGENT_PROGRESS__{}",
+                        serde_json::json!({"phase":"開始", "nextAction":"調査計画を作成", "detail":"目的と対象を確認しています"})
+                    ),
+                    false,
+                );
             }
-            ReportEvent::Evidence { evidence, .. } => format!(
-                "__MIKOMAI_AGENT_PROGRESS__{}",
-                serde_json::json!({"phase":"結果整理", "nextAction":"追加調査または回答を判断", "detail":mikomai_core::audit::redact(&serde_json::json!({"output":evidence.content}))["output"].as_str().unwrap_or("").chars().take(12000).collect::<String>()})
-            ),
-            ReportEvent::ApprovalRequired { plan, message, .. } => format!(
-                "__MIKOMAI_APPROVAL_PLAN__{}\n{}",
-                serde_json::to_string(&plan).unwrap_or_default(),
-                message
-            ),
-            ReportEvent::Status { status, .. } if status.starts_with("dispatch:") => String::new(),
-            ReportEvent::Status { status, .. } => format!("__MIKOMAI_AGENT_PROGRESS__{status}"),
-            ReportEvent::Completed { answer, .. } => answer,
-        };
-        listener.stream(&text, false);
+            ReportEvent::Evidence { evidence, .. } => {
+                let detail: String =
+                    mikomai_core::audit::redact(&serde_json::json!({"output":evidence.content}))
+                        ["output"]
+                        .as_str()
+                        .unwrap_or("")
+                        .chars()
+                        .take(12000)
+                        .collect();
+                let typed = crate::event_payload::TaskEventPayload::Progress {
+                    progress: crate::event_payload::AgentProgress {
+                        phase: "結果整理".into(),
+                        next_action: "追加調査または回答を判断".into(),
+                        detail: detail.clone(),
+                    },
+                };
+                if listener.emit_typed(crate::event_kind::TaskEventKind::Stream, typed) {
+                    return;
+                }
+                listener.stream(
+                    &format!(
+                        "__MIKOMAI_AGENT_PROGRESS__{}",
+                        serde_json::json!({"phase":"結果整理", "nextAction":"追加調査または回答を判断", "detail":detail})
+                    ),
+                    false,
+                );
+            }
+            ReportEvent::ApprovalRequired { plan, message, .. } => {
+                let typed = crate::event_payload::TaskEventPayload::Approval {
+                    request: crate::event_payload::ApprovalRequest {
+                        id: plan.id.to_string(),
+                        plan_hash: plan.plan_hash.clone(),
+                        tool_id: plan.tool_id.clone(),
+                        target: plan.target.clone(),
+                        rationale: plan.rationale.clone(),
+                        status: plan.status,
+                        args: plan.args.clone().into(),
+                        message: message.clone(),
+                    },
+                };
+                if listener.emit_typed(crate::event_kind::TaskEventKind::OperationPlan, typed) {
+                    return;
+                }
+                listener.stream(
+                    &format!(
+                        "__MIKOMAI_APPROVAL_PLAN__{}\n{}",
+                        serde_json::to_string(&plan).unwrap_or_default(),
+                        message
+                    ),
+                    false,
+                );
+            }
+            ReportEvent::Status { status, .. } if status.starts_with("dispatch:") => {
+                listener.stream("", false);
+            }
+            ReportEvent::Status { status, .. } => {
+                if let Ok(progress) =
+                    serde_json::from_str::<crate::event_payload::AgentProgress>(&status)
+                {
+                    if listener.emit_typed(
+                        crate::event_kind::TaskEventKind::Stream,
+                        crate::event_payload::TaskEventPayload::Progress { progress },
+                    ) {
+                        return;
+                    }
+                }
+                listener.stream(&format!("__MIKOMAI_AGENT_PROGRESS__{status}"), false);
+            }
+            ReportEvent::Completed { answer, .. } => {
+                listener.stream(&answer, false);
+            }
+        }
     }
 }

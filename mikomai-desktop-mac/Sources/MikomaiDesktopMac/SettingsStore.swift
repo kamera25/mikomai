@@ -60,12 +60,6 @@ final class SettingsStore: ObservableObject {
     }
 
     func loadSettings() {
-        defer {
-            let directories = LegacyDataNotice.existingDirectories
-            if !directories.isEmpty {
-                settingsStatusMessage += "\n旧版のデータは読み込みません。不要な場合はFinderで次のディレクトリを確認して削除してください: " + directories.joined(separator: ", ")
-            }
-        }
         let loaded: (settings: AppSettings, url: URL, source: String?)
         do { loaded = try SettingsManager.load(service: service) }
         catch {

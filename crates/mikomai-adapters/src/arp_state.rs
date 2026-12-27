@@ -267,7 +267,7 @@ mod tests {
     #[ignore = "requires an explicitly configured local GGUF model"]
     async fn real_llm_canonicalization_and_graph_cache() {
         let model = std::env::var("MIKOMAI_ARP_TEST_MODEL").expect("set MIKOMAI_ARP_TEST_MODEL");
-        let backend = crate::local_llama::LocalInference::default();
+        let backend = mikomai_llm_llamacpp::LocalInference::default();
         backend.load(std::path::Path::new(&model)).unwrap();
         backend.set_params(0.0, 1.0, 8192, 2048).unwrap();
         let path = std::env::var_os("MIKOMAI_ARP_TEST_DB")
@@ -300,7 +300,7 @@ mod tests {
             format_choice_prompt, softmax_choices, ChoiceDecision, ChoiceQuestion, DecisionPort,
             NevPolicy, NEV_CHOICE_SYSTEM_PROMPT,
         };
-        struct LlamaDecisionPort(crate::local_llama::LocalInference);
+        struct LlamaDecisionPort(mikomai_llm_llamacpp::LocalInference);
         impl DecisionPort for LlamaDecisionPort {
             fn score_choice(
                 &self,
@@ -343,7 +343,7 @@ mod tests {
             }
         }
         let model = std::env::var("MIKOMAI_ARP_TEST_MODEL").expect("set MIKOMAI_ARP_TEST_MODEL");
-        let backend = crate::local_llama::LocalInference::default();
+        let backend = mikomai_llm_llamacpp::LocalInference::default();
         backend.load(std::path::Path::new(&model)).unwrap();
         backend.set_params(0.0, 1.0, 8192, 512).unwrap();
         let port = LlamaDecisionPort(backend);

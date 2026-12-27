@@ -435,6 +435,93 @@ pub fn sync_audit_on(conn: &Connection, value: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// Returns true for collections whose canonical source of truth is a
+/// normalized v2 table (never written to `app_documents`).
+pub fn is_normalized_only_collection(collection: &str) -> bool {
+    matches!(collection, "operations" | "approvals" | "audit")
+}
+
+/// Load a normalized-only collection directly from its v2 table.
+pub fn load_normalized_collection_on(
+    conn: &Connection,
+    collection: &str,
+) -> Result<Option<Value>, String> {
+    match collection {
+        "operations" => load_operations_on(conn),
+        "approvals" => load_approvals_on(conn),
+        "audit" => load_audit_on(conn),
+        _ => Ok(None),
+    }
+}
+
+pub fn load_operations_on(conn: &Connection) -> Result<Option<Value>, String> {
+    let mut stmt = conn
+        .prepare("SELECT id, plan_json FROM operations ORDER BY updated_at ASC, id ASC")
+        .map_err(|e| format!("Failed to prepare operations query: {e}"))?;
+    let rows = stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .map_err(|e| format!("Failed to query operations: {e}"))?;
+    let mut map = serde_json::Map::new();
+    for row in rows {
+        let (id, plan_json) = row.map_err(|e| format!("Failed to read operation row: {e}"))?;
+        let plan: Value = serde_json::from_str(&plan_json)
+            .map_err(|e| format!("Failed to decode operation plan '{id}': {e}"))?;
+        map.insert(id, plan);
+    }
+    if map.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(Value::Object(map)))
+    }
+}
+
+pub fn load_approvals_on(conn: &Connection) -> Result<Option<Value>, String> {
+    let mut stmt = conn
+        .prepare("SELECT operation_id, plan_hash, status FROM approvals ORDER BY operation_id ASC")
+        .map_err(|e| format!("Failed to prepare approvals query: {e}"))?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(|e| format!("Failed to query approvals: {e}"))?;
+    let mut map = serde_json::Map::new();
+    for row in rows {
+        let (op_id, plan_hash, status) =
+            row.map_err(|e| format!("Failed to read approval row: {e}"))?;
+        map.insert(op_id, json!({ "plan_hash": plan_hash, "status": status }));
+    }
+    if map.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(Value::Object(map)))
+    }
+}
+
+pub fn load_audit_on(conn: &Connection) -> Result<Option<Value>, String> {
+    let mut stmt = conn
+        .prepare("SELECT payload_json FROM audit_logs ORDER BY rowid ASC")
+        .map_err(|e| format!("Failed to prepare audit_logs query: {e}"))?;
+    let rows = stmt
+        .query_map([], |r| r.get::<_, String>(0))
+        .map_err(|e| format!("Failed to query audit_logs: {e}"))?;
+    let mut records = Vec::new();
+    for row in rows {
+        let payload_json = row.map_err(|e| format!("Failed to read audit_logs row: {e}"))?;
+        let record: Value = serde_json::from_str(&payload_json)
+            .map_err(|e| format!("Failed to decode audit_logs payload: {e}"))?;
+        records.push(record);
+    }
+    if records.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(Value::Array(records)))
+    }
+}
+
 /// Returns row counts for all normalized v2 application tables (for tests/diagnostics).
 pub fn normalized_table_counts(conn: &Connection) -> Result<Value, String> {
     let tables = [

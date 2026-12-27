@@ -430,15 +430,6 @@ public sealed class UniFfiMikomaiClient : IMikomaiClient, EventListener
         return Array.Empty<string>();
     }
 
-    public IReadOnlyList<string> LoadLegacyLocations()
-    {
-        if (_service.Query(new Query.LegacyLocations()) is QueryResponse.LegacyLocations response)
-        {
-            return response.Paths;
-        }
-        return Array.Empty<string>();
-    }
-
     public string ResolveDispatchMode(string message, IReadOnlyList<string> deviceNames)
     {
         if (_service.Query(new Query.Dispatch(message, deviceNames.ToArray())) is QueryResponse.Dispatch response)

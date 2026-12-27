@@ -2093,6 +2093,7 @@ dependencies = [
  "chrono",
  "mikomai-adapters",
  "mikomai-core",
+ "mikomai-llm-llamacpp",
  "mikomai-rag-ingest",
  "mikomai-topology",
  "mikomai-vendors",

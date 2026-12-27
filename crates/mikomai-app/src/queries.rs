@@ -107,7 +107,6 @@ pub enum Query {
         request: mikomai_core::host_network::HostNetworkRequest,
     },
     LoadSettings,
-    LegacyLocations,
     LoadSessions,
     EditSessions {
         state: crate::sessions::SessionStateRecord,
@@ -209,9 +208,6 @@ pub enum QueryResponse {
     Settings {
         settings: Option<crate::settings::SettingsRecord>,
     },
-    LegacyLocations {
-        paths: Vec<String>,
-    },
     Sessions {
         state: Option<crate::sessions::SessionStateRecord>,
     },
@@ -297,9 +293,6 @@ pub(crate) fn evaluate(query: Query) -> Result<QueryResponse, AppError> {
         }
         Q::ModelStatus => return Err(AppError::internal("model query requires its Engine")),
         Q::LoadSettings => return Err(AppError::internal("settings query requires its Engine")),
-        Q::LegacyLocations => R::LegacyLocations {
-            paths: crate::settings::legacy_locations(),
-        },
         Q::LoadSessions => return Err(AppError::internal("sessions query requires its Engine")),
         Q::EditSessions { state, edit, now } => {
             if !now.is_finite() {
