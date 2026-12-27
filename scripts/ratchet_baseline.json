@@ -1,0 +1,10 @@
+{
+  "shared_service": 79,
+  "current_engine": 24,
+  "result_string": 467,
+  "serde_json_value": 273,
+  "thread_local": 0,
+  "extern_c": 7,
+  "swift_core_lines": 2499,
+  "win_policies_lines": 558
+}

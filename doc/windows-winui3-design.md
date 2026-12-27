@@ -2,7 +2,7 @@
 
 ## 1. 概要とスコープ
 
-[greenfield_redesign.md](greenfield_redesign.md) の **Stage 7（Windows x64 Rust基盤・ワーカー・CI）** と **Stage 8（WinUI 3 アプリ）** を対象に、Windows x64 向けのネイティブデスクトップアプリケーションを設計・実装する。
+[architecture.md](architecture.md)（旧 [greenfield_redesign.md](archive/greenfield_redesign.md)）の **Stage 7（Windows x64 Rust基盤・ワーカー・CI）** と **Stage 8（WinUI 3 アプリ）** を対象に、Windows x64 向けのネイティブデスクトップアプリケーションを設計・実装する。
 
 - 対象プラットフォーム: **Windows x64 (`x86_64-pc-windows-msvc`)** のみ（ARM64 / 32bit は対象外）
 - 実装順序: Stage 7（Rust 基盤・CI）→ Stage 8（`mikomai-desktop-win/`）
@@ -24,7 +24,7 @@
 | LLM 推論バックエンド | `mikomai-llm-llamacpp` にオプショナル `vulkan` feature を追加。Windows リリース / CI では Vulkan 有効でビルドし、初期化失敗時は CPU 推論へ自動フォールバック |
 | `SecretsPort` | `keyring` クレートの Windows ネイティブストア（Credential Manager）を有効化 |
 | `HostNetworkPort` | `windows` クレート（IP Helper API: `GetIpNetTable2` / `GetIpForwardTable2`）でネイティブ実装 |
-| データ・キャッシュ保存先 | 運用データ（SurrealDB・設定・アーティファクト）: `%APPDATA%\Mikomai\`、大容量モデルキャッシュ（FastEmbed E5 等）: `%LOCALAPPDATA%\Mikomai\models\` |
+| データ・キャッシュ保存先 | 運用データ（SQLite WAL・設定・アーティファクト）: `%APPDATA%\Mikomai\`、大容量モデルキャッシュ: `%LOCALAPPDATA%\Mikomai\models\` |
 
 ## 3. ディレクトリ構成
 

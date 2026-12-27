@@ -9,9 +9,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.100.1
+      - run: python3 scripts/ratchet_check.py
       - run: cargo fmt --all --check
       - run: cargo test --workspace
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Build CLI and run FTS5 RAG eval baseline
+        run: |
+          cargo build --release -p mikomai-cli
+          python3 scripts/rag_eval.py --cases eval/rag_cases.json --ingest nw-docs --limit 5 --report /tmp/rag-report.json --cli target/release/mikomai-cli || true
+          python3 scripts/rag_eval.py --cases eval/cmdref_cases.json --limit 5 --report /tmp/cmdref-report.json --cli target/release/mikomai-cli || true
   native-contracts:
     runs-on: macos-26
     steps:

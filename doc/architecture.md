@@ -1,0 +1,89 @@
+# Mikomai Architecture（唯一の設計正本）
+
+> [!NOTE]
+> 基準: `main` @ `a253bce`（2026-12-27）。
+> 旧設計書（`greenfield_redesign.md`、`refactoring-plan.md`、`mikomai-app-stage*.md`、`tauri-retirement.md`）は [`archive/`](archive/) へ退避済みです。
+
+## 1. 方針・決定事項
+
+| 項目 | 決定 |
+| --- | --- |
+| 対象プラットフォーム | **macOS arm64（SwiftUI）+ Windows x64（WinUI 3）**。macOS Intel / Windows ARM64 / 32bit は対象外 |
+| 言語間ブリッジ | **UniFFI + uniffi-bindgen-cs**（`crates/mikomai-bindings` 1 crate から Swift / C# を生成） |
+| 永続化ストア | **SQLite WAL + FTS5（正規化 v3 テーブル）**（`crates/mikomai-store`）。旧 SurrealDB 方針は廃止済み |
+| ベンダー抽象化 | 宣言的ドライバレジストリ（`crates/mikomai-vendors`） |
+| 構成図生成 | 純 Rust の `nwdiag` パース・レイアウト・SVG レンダラー（`crates/mikomai-topology`）。Python `nwdiag` 非依存 |
+| SNMP | RustCrypto ベースのネイティブ SNMPv2c / v3（通信 I/O はアダプター層へ分離予定） |
+| 機器接続 | **Netmiko ワーカー維持**（SSH / Telnet / Serial TTL SessionPool + Cisco 設定変換ヘルパー） |
+| 推論バックエンド | macOS: llama.cpp Metal / Apple FM。Windows x64: llama.cpp Vulkan（CPU 自動フォールバック） |
+| 資格情報 | OS Keychain / Credential Manager（`keyring` 経由）。DB には参照 ID のみ保存 |
+| 同時実行 | `TaskScheduler`（同時 5 タスク）+ `InferenceQueue`（直列・優先度付き）+ `DeviceLockManager` |
+| 旧データ / 取込 | 旧 JSON 移行・CSV/JSON 接続インポートは廃止済み |
+
+## 2. 目標レイヤー構成
+
+```mermaid
+flowchart TB
+  subgraph UI["UI（表示・入力・通知・ファイル選択のみ）"]
+    Mac["macOS: SwiftUI"]
+    Win["Windows x64: WinUI 3 (C#)"]
+    CLI["mikomai-cli"]
+  end
+  Mac --> Bind["mikomai-bindings<br/>(UniFFI / 合成ルート)"]
+  Win --> Bind
+  Bind --> App["mikomai-app<br/>(API / MikomaiService / Scheduler / Lock / Gate)"]
+  CLI --> App
+  Bind --> Ad["mikomai-adapters / llm-* / store"]
+  CLI --> Ad
+  App --> Core["mikomai-core<br/>(ドメイン・ポリシー・エージェント・Ports / I/O なし)"]
+  App --> Vendors["mikomai-vendors"]
+  App --> Topo["mikomai-topology"]
+  Ad -.implements.-> Core
+  Ad --> Store["mikomai-store (SQLite WAL + FTS5)"]
+  Ad --> Worker["workers/device-worker (Python Netmiko)"]
+```
+
+### 各クレートの責務
+
+| クレート | 責務 | 許可する内部依存 |
+| --- | --- | --- |
+| `mikomai-core` | 純粋ドメイン・承認ゲート・エージェント・Port trait（I/O なし） | なし |
+| `mikomai-vendors` | 宣言的マルチベンダードライバ・CLI/SNMP ヒント | なし |
+| `mikomai-store` | SQLite WAL + FTS5 + 正規化 v3 スキーマ・マイグレーション | なし |
+| `mikomai-llm` | `InferencePort` 共通契約 | `mikomai-core` |
+| `mikomai-topology` | `nwdiag` パース・レイアウト・日本語 SVG 生成 | `mikomai-core` |
+| `mikomai-llm-llamacpp` | llama.cpp 推論バックエンド（Metal / Vulkan / CPU） | `mikomai-core`, `mikomai-llm` |
+| `mikomai-llm-apple` | Apple Foundation Models バックエンド（macOS 専用、workspace exclude） | `mikomai-llm` |
+| `mikomai-rag-ingest` | ドキュメント抽出・チャンク・FTS5 インジェスト（OpenConfig IR 対応） | `mikomai-core`, `mikomai-store`（※移行中） |
+| `mikomai-adapters` | Graph / RAG / Keychain / HostNetwork / SNMP 通信 / Netmiko ワーカークライアント | `mikomai-core`, `mikomai-store`, `mikomai-vendors`, `mikomai-llm*` |
+| `mikomai-app` | `MikomaiService`・型付き Command/Query/Event・Scheduler・DeviceLockManager | `mikomai-core`, `mikomai-vendors`, `mikomai-topology`, `mikomai-llm`（※移行中） |
+| `mikomai-bindings` | UniFFI 公開 API + 合成ルート（Swift / C# 共通） | `mikomai-app`, `mikomai-adapters` 等 |
+| `mikomai-cli` | CLI + `--debug-jsonl`（TaskEvent 出力）+ 合成ルート | `mikomai-app`, `mikomai-adapters` 等 |
+
+## 3. 公開 API 契約（UniFFI / CLI）
+
+- 呼び出し: `submit(Command) -> TaskId` / `query(Query) -> Snapshot` / `cancel(TaskId)` / `subscribe(EventListener)`。
+- 状態: `TaskState` enum（`Queued`, `Running`, `AwaitingUser`, `AwaitingApproval`, `WaitingDevice`, `Completed`, `Failed`, `Cancelled`）。
+- イベント: `TaskEvent { task_id, seq, version, kind, payload }`（version 2、型付き enum / Record）。
+- エラー: 層別型（`CoreError` / `AdapterError` / `AppError`）から境界で `ApiError` へ変換する。公開 API に `String` エラーや生 `serde_json::Value` を漏らさない。
+- 契約テスト: `contracts/fixtures/task-lifecycle.json` で Swift / C# / CLI のイベント列一致を検証する。
+
+## 4. 機器単位の排他制御・同時実行
+
+- `TaskScheduler`: 同時実行 5 タスク（設定変更可）。待機・承認待ち中は実行枠を解放。
+- `InferenceQueue`: ローカル LLM 推論は直列実行（優先度: 対話最終回答 > Planner > Watch）。
+- `DeviceLockManager`:
+  - R1: 機器ごとに読み取り共有・変更排他（変更待機中は後続読み取りも待機）。
+  - R2: シリアルポートは読み取り/変更を問わず常に排他。
+  - R3: 登録機器 ID を正とし、未登録時は解決 IP + port で識別。
+  - R4: 待機中は `WaitingDevice` 表示。期限超過（読取 60s / 変更 5m）は `AwaitingUser`。
+  - R5: Watch は変更ロック中の機器をスキップして記録。
+  - R6: プロセス間排他（変更・シリアル）はデータディレクトリ内の advisory file lock。
+  - R7: ロック取得・待機・タイムアウトを監査ログに記録。
+
+## 5. 品質ゲート（CI）
+
+- `cargo fmt --all --check` / `cargo clippy --workspace --all-targets -- -D warnings` / `cargo test --workspace`
+- `python3 scripts/ratchet_check.py`: 負債メトリクス（`shared_service`, `current_engine`, `Result<_, String>`, `serde_json::Value`, `extern "C"`, UI ロジック行数）の増加を防止する。
+- `scripts/test-contracts.sh`: Rust / Swift / C# / CLI の契約テスト。
+- FTS5 回帰評価（`eval/rag_cases.json` / `eval/cmdref_cases.json`）。
