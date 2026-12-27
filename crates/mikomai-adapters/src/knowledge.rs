@@ -199,15 +199,67 @@ fn format_answer(hits: &[SearchHit]) -> String {
     hits.iter()
         .enumerate()
         .map(|(index, hit)| {
+            let clean = sanitize_for_display(&hit.content);
             format!(
                 "### 根拠 {}: {}\n{}",
                 index + 1,
                 hit.title,
-                hit.content.trim()
+                clean.trim()
             )
         })
         .collect::<Vec<_>>()
         .join("\n\n")
+}
+
+/// Strip YAML frontmatter, internal `[Context: ...]` / `[TreeLink: ...]` markers,
+/// and internal `## LLM向け...` extraction rule sections before showing docs to users.
+pub fn sanitize_for_display(raw: &str) -> String {
+    let body = if let Some(rest) = raw.strip_prefix("---\n") {
+        if let Some(end) = rest.find("\n---\n") {
+            &rest[end + 5..]
+        } else if let Some(end) = rest.find("\n---") {
+            rest[end + 4..].trim_start_matches('\n')
+        } else {
+            raw
+        }
+    } else if let Some(rest) = raw.strip_prefix("---\r\n") {
+        if let Some(end) = rest.find("\r\n---\r\n") {
+            &rest[end + 7..]
+        } else {
+            raw
+        }
+    } else {
+        raw
+    };
+
+    let mut out = Vec::new();
+    let mut skip_internal_section = false;
+    for line in body.lines() {
+        let trimmed = line.trim();
+        // Skip internal LLM-only extraction rule sections until next heading of same/higher level.
+        if let Some(heading) = trimmed.strip_prefix('#') {
+            let h = heading.trim_start_matches('#').trim();
+            if h.contains("LLM向け")
+                || h.contains("LLM用")
+                || h.to_ascii_lowercase().contains("llm extraction")
+            {
+                skip_internal_section = true;
+                continue;
+            }
+            if skip_internal_section {
+                skip_internal_section = false;
+            }
+        }
+        if skip_internal_section {
+            continue;
+        }
+        if trimmed.starts_with("[Context:") || trimmed.starts_with("[TreeLink:") {
+            continue;
+        }
+        out.push(line);
+    }
+    let cleaned = out.join("\n");
+    cleaned.trim().to_owned()
 }
 fn collect_markdown(path: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
     if path.is_file() {
@@ -466,5 +518,19 @@ mod tests {
             "unexpected Yamaha doc in F220 results"
         );
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn sanitize_for_display_strips_frontmatter_markers_and_llm_internal_rules() {
+        let raw = "---\nbrand: furukawa_fitelnet\ntarget_model: F220\n---\n\n[Context: furukawa_fitelnet]\n[TreeLink: brand=yamaha path=x]\n\n## 概要\nF220 VLAN\n\n## LLM向けの推論・抽出ルール (重要)\n1. 内部指示\n\n## 設定コマンドテンプレート\n```config\ninterface GigaEthernet 1/1\n vlan-id 10\n```\n";
+        let clean = sanitize_for_display(raw);
+        assert!(!clean.contains("brand:"));
+        assert!(!clean.contains("[Context:"));
+        assert!(!clean.contains("[TreeLink:"));
+        assert!(!clean.contains("LLM向け"));
+        assert!(!clean.contains("内部指示"));
+        assert!(clean.contains("## 概要"));
+        assert!(clean.contains("## 設定コマンドテンプレート"));
+        assert!(clean.contains("vlan-id 10"));
     }
 }

@@ -8,6 +8,7 @@ rust-version.workspace = true
 default = []
 vulkan = ["mikomai-llm-llamacpp/vulkan"]
 test-memory-secrets = []
+onnx-embedding = ["dep:hf-hub", "dep:ort", "dep:tokenizers"]
 
 [dependencies]
 mikomai-core = { path = "../../mikomai-core" }
@@ -21,9 +22,9 @@ sha2 = "0.10"
 chrono = { version = "0.4.46", features = ["serde"] }
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "rt", "time", "net", "fs", "io-util", "sync", "process", "macros"] }
 serialport = { version = "4.10.1", default-features = false }
-hf-hub = { version = "0.5.0", default-features = false, features = ["ureq", "native-tls"] }
-ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "api-24", "download-binaries", "tls-native"] }
-tokenizers = { version = "1.0.0", features = ["regex"] }
+hf-hub = { version = "0.5.0", default-features = false, features = ["ureq", "native-tls"], optional = true }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "api-24", "download-binaries", "tls-native"], optional = true }
+tokenizers = { version = "1.0.0", features = ["regex"], optional = true }
 
 mikomai-llm-llamacpp = { path = "../mikomai-llm-llamacpp" }
 base64 = "0.23"

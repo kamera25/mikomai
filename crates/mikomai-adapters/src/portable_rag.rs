@@ -264,20 +264,57 @@ impl PortableRag {
         );
 
         let mut candidates = vec_res?;
+        let mut ranked_lists: Vec<Vec<RagChunkCandidate>> = Vec::new();
+        ranked_lists.push(candidates.clone());
+        if !idx_vec_res.is_empty() {
+            ranked_lists.push(idx_vec_res.clone());
+        }
+        let lex_vec = lex_res?;
+        if !lex_vec.is_empty() {
+            ranked_lists.push(lex_vec.clone());
+        }
+        if !idx_lex_res.is_empty() {
+            ranked_lists.push(idx_lex_res.clone());
+        }
         let mut seen: HashSet<_> = candidates
             .iter()
             .map(|candidate| (candidate.path.clone(), candidate.chunk_index))
             .collect();
-        for extra in idx_vec_res
-            .into_iter()
-            .chain(lex_res?)
-            .chain(idx_lex_res)
-        {
+        for extra in idx_vec_res.into_iter().chain(lex_vec).chain(idx_lex_res) {
             if seen.insert((extra.path.clone(), extra.chunk_index)) {
                 candidates.push(extra);
             }
         }
+        let candidates = fuse_rrf(&ranked_lists, 60.0);
         Ok(format_search_results(candidates, query))
+    }
+
+    /// Hybrid lexical search using SQLite FTS5 BM25 + CJK substring fallback.
+    /// Works with zero embedding model and strips internal prompt/frontmatter noise.
+    pub async fn search_hybrid_lexical(
+        &self,
+        query: &str,
+        brand_filter: Option<&str>,
+    ) -> Result<RagSearchResult, String> {
+        if query.trim().is_empty() {
+            return Err("NW-DB search query is required".to_owned());
+        }
+        let brand = brand_filter
+            .filter(|value| !value.trim().is_empty())
+            .and_then(normalize_brand);
+        let terms = lexical_terms(query);
+        let fts_hits = self
+            .graph
+            .search_rag_lexical(query, brand.as_deref())
+            .await
+            .unwrap_or_default();
+        let sub_hits = self
+            .graph
+            .search_rag_substring(&terms, brand.as_deref(), 20)
+            .await
+            .unwrap_or_default();
+        let fused = fuse_rrf(&[fts_hits, sub_hits], 60.0);
+        Ok(format_search_results(fused, query))
     }
 
     /// Resolve only cited titles and summaries before an LLM chooses sources.
@@ -534,10 +571,36 @@ fn evidence_score(candidate: &RagChunkCandidate, query: &str) -> Option<f32> {
     ((candidate.distance <= 0.85 || lexical >= 0.5) && score >= 0.32).then_some(score)
 }
 
+fn fuse_rrf(lists: &[Vec<RagChunkCandidate>], k: f32) -> Vec<RagChunkCandidate> {
+    let mut scores: HashMap<(String, usize), (f32, RagChunkCandidate)> = HashMap::new();
+    for list in lists {
+        for (rank, candidate) in list.iter().enumerate() {
+            let key = (candidate.path.clone(), candidate.chunk_index);
+            let boost = 1.0 / (k + (rank as f32) + 1.0);
+            scores
+                .entry(key)
+                .and_modify(|(total, existing)| {
+                    *total += boost;
+                    if candidate.distance < existing.distance {
+                        existing.distance = candidate.distance;
+                    }
+                })
+                .or_insert_with(|| (boost, candidate.clone()));
+        }
+    }
+    let mut fused: Vec<(f32, RagChunkCandidate)> = scores.into_values().collect();
+    fused.sort_by(|a, b| {
+        b.0.total_cmp(&a.0)
+            .then_with(|| a.1.distance.total_cmp(&b.1.distance))
+    });
+    fused.into_iter().map(|(_, c)| c).collect()
+}
+
 fn format_citation(citation: &RagCitation, text: &str) -> String {
+    let clean = crate::knowledge::sanitize_for_display(text);
     format!(
         "\n--- 根拠 [{}] (ソース: {}, 類似度スコア: {:.2}) ---\n{}\n",
-        citation.rank, citation.source_path, citation.similarity_score, text
+        citation.rank, citation.source_path, citation.similarity_score, clean
     )
 }
 
@@ -806,6 +869,21 @@ mod tests {
         assert_eq!(result.citations[0].rank, 1);
         assert!(result.output.contains("根拠 [1]"));
         assert!(result.output.contains("類似度スコア:"));
+    }
+
+    #[test]
+    fn fuse_rrf_prioritizes_candidates_appearing_in_multiple_rankings() {
+        let mk = |path: &str, idx: usize, dist: f32| RagChunkCandidate {
+            path: path.into(),
+            text: path.into(),
+            brand: "furukawa_fitelnet".into(),
+            chunk_index: idx,
+            distance: dist,
+        };
+        let vec_list = vec![mk("a.md", 0, 0.1), mk("b.md", 0, 0.2)];
+        let fts_list = vec![mk("b.md", 0, 0.4), mk("c.md", 0, 0.5)];
+        let fused = fuse_rrf(&[vec_list, fts_list], 60.0);
+        assert_eq!(fused[0].path, "b.md");
     }
 
     #[test]
