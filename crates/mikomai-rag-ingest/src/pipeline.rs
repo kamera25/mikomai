@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
+#[allow(clippy::too_many_arguments)]
 pub fn ingest_file_to_dir(
     input: &Path,
     out_root: &Path,
@@ -21,9 +22,17 @@ pub fn ingest_file_to_dir(
     enricher: Option<&dyn IrEnricher>,
 ) -> Result<IngestSummary, String> {
     let extracted = extract_file(input)?;
-    ingest_extracted_to_dir(&extracted, out_root, vendor_override, domain_override, mode, enricher)
+    ingest_extracted_to_dir(
+        &extracted,
+        out_root,
+        vendor_override,
+        domain_override,
+        mode,
+        enricher,
+    )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn ingest_bytes_to_dir(
     source_name: &str,
     bytes: &[u8],
@@ -35,7 +44,14 @@ pub fn ingest_bytes_to_dir(
     enricher: Option<&dyn IrEnricher>,
 ) -> Result<IngestSummary, String> {
     let extracted = extract_bytes(source_name, bytes, format)?;
-    ingest_extracted_to_dir(&extracted, out_root, vendor_override, domain_override, mode, enricher)
+    ingest_extracted_to_dir(
+        &extracted,
+        out_root,
+        vendor_override,
+        domain_override,
+        mode,
+        enricher,
+    )
 }
 
 pub fn ingest_extracted_to_dir(
@@ -111,7 +127,10 @@ pub fn ingest_extracted_to_dir(
         total_constraints += doc.frontmatter.constraints.len();
     }
 
-    let primary_domain = domains.first().cloned().unwrap_or_else(|| "system".to_owned());
+    let primary_domain = domains
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "system".to_owned());
 
     Ok(IngestSummary {
         source_name: extracted.source_name.clone(),
@@ -167,10 +186,7 @@ pub fn update_domain_index(
         index_doc.concepts = vec![
             format!("領域概要: {}", cat.summary_ja),
             format!("ルートYANGパス: `{}`", cat.root_path),
-            format!(
-                "関連YANGモジュール数: {}",
-                cat.modules.len()
-            ),
+            format!("関連YANGモジュール数: {}", cat.modules.len()),
         ];
     }
 

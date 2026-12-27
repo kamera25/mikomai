@@ -17,7 +17,7 @@ bash .agents/skills/mikomai-regression/scripts/run_regression.sh
 実行経路は変更され得るため、まず [package.json](../package.json) の `scripts.cli` と呼び出し先を確認してください。現在の実装は次のとおりです。
 
 - `npm run cli` は `cargo run -p mikomai-cli --` を実行し、[`mikomai-cli`](../crates/mikomai-cli/src/main.rs) を起動する。
-- GGUFモデル設定時、CLI と Swift は共有 `mikomai-ffi` 経由で同じローカル LLM と multilingual E5 RAG、SurrealDB graph/RAG を使う。モデル未設定時のCLIは決定的なMarkdown検索へフォールバックする。Swift のAgent tool executionにはSwift callbackが入り、設定変更、serial送信、FTP/TFTP転送はSwiftの承認UIを経由する。
+- GGUFモデル設定時、CLI と Swift は共有アプリケーション層（`mikomai-app`）経由で同じローカル LLM と SQLite FTS5 / RRF ハイブリッド RAG（ベクトル検索は任意拡張）を使う。モデル未設定時の CLI はフロントマターや内部抽出指示を除外したクリーンなローカル検索へフォールバックする。設定変更、serial送信、FTP/TFTP転送は承認ゲート（`OperationGate`）を経由する。
 - CLI の成功は回答生成とローカル RAG の経路を確認する。Swift UI、選択端末へのSSH/serial操作、承認後の実機変更はそれぞれ別途確認し、fake/loopback成功を実機成功と扱わない。
 
 ## Antigravity モバイル実行時の Git Push
@@ -64,7 +64,7 @@ npm run --silent cli -- chat "F220のVLAN設定方法を教えて" --json
 - `cli_request` の入力・backendと、`llm_request` / `llm_response` または `agent_event` の処理内容を確認する。モデル未設定時のMarkdown経路でLLMの検証を合格にしない。
 - パイプを使う場合は、後段のパーサーだけでなく CLI 自身の終了コードも保持する。終了コードは実行直後に取得する。
 - `--json` の追加検証ではstdout全体を単一のJSONとしてパースする。余分な行を削除したり、最後のJSONだけ抽出して成功扱いにしない。
-- 現在のCLI JSON指定は `--json` / `-j`。実行環境、モデル、資料、`MIKOMAI_GRAPH_DB_PATH` と `MIKOMAI_E5_CACHE_DIR` を再現に必要な範囲で記録する。通常の検索先はmacOS Application Support内のSurrealDBとE5 cache。
+- 現在のCLI JSON指定は `--json` / `-j`。実行環境、モデル、資料、`MIKOMAI_GRAPH_DB_PATH` を再現に必要な範囲で記録する。通常の保存先は macOS Application Support 内の `Mikomai/mikomai.sqlite3`。
 - 実行が完了するまで待ち、出力途中や回答表示直後だけで成功としない。タイムアウト・中断は成功に含めず、停止時点を記録する。
 
 ## 3. 成否を二段階で判定する

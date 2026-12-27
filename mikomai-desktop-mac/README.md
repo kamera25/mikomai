@@ -37,8 +37,8 @@ macOS 向けのネイティブ SwiftUI デスクトップアプリケーショ�
     ├── [mikomai-core] (ドメイン・エージェント判断・NW正規化)
     └── [mikomai-adapters]
           ├── [mikomai-llm-llamacpp / apple] (推論)
-          ├── FastEmbed E5 (ベクトル RAG)
-          ├── SurrealDB / RocksDB (データ永続化)
+          ├── SQLite FTS5 + RRF (ハイブリッド RAG)
+          ├── SQLite WAL (mikomai.sqlite3 永続化)
           └── Netmiko Worker (SSH / Telnet / Serial 機器通信)
 ```
 
@@ -63,7 +63,7 @@ macOS 向けのネイティブ SwiftUI デスクトップアプリケーショ�
 ## 設定と保存場所
 
 - **設定ファイル**: `~/Library/Application Support/Mikomai/settings.json`
-- **データベース (SurrealDB)**: `~/Library/Application Support/Mikomai/surrealdb/`
+- **データベース (SQLite WAL)**: `~/Library/Application Support/Mikomai/mikomai.sqlite3`
 - **監視設定・タスク**: `~/Library/Application Support/Mikomai/watches.json`
 - **生成アーティファクト (NW図 SVG 等)**: `~/Library/Application Support/Mikomai/artifacts/`
 - **後方互換**: 既存の `~/Library/Application Support/MikomaiDesktopMac/` にデータがある場合はフォールバック参照します

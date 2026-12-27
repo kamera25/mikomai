@@ -120,10 +120,11 @@ pub fn classify_text(text: &str, title: &str) -> DomainClassification {
 
     let mut paths = vec![best.0.root_path.clone()];
     for (domain, score) in scored.iter().skip(1).take(2) {
-        if *score >= best.1.saturating_mul(2) / 3 && *score >= 4 {
-            if !paths.contains(&domain.root_path) {
-                paths.push(domain.root_path.clone());
-            }
+        if *score >= best.1.saturating_mul(2) / 3
+            && *score >= 4
+            && !paths.contains(&domain.root_path)
+        {
+            paths.push(domain.root_path.clone());
         }
     }
 
@@ -158,9 +159,15 @@ fn title_domain_hint(lower_title: &str) -> Option<&'static str> {
         (&["bfd"], "bfd"),
         (&["vlan", "switchport"], "vlan"),
         (&["nat", "napt", "masquerade", "map-e"], "nat"),
-        (&["アクセスリスト", "access-list", "フィルタ", "filter", "acl"], "acl"),
+        (
+            &["アクセスリスト", "access-list", "フィルタ", "filter", "acl"],
+            "acl",
+        ),
         (&["route-map", "routing-policy", "経路制御"], "policy"),
-        (&["ポリシールーティング", "policy-based", "pbr"], "policy-forwarding"),
+        (
+            &["ポリシールーティング", "policy-based", "pbr"],
+            "policy-forwarding",
+        ),
         (&["vrf", "bridge", "ブリッジ"], "network-instance"),
         (
             &[
@@ -186,10 +193,29 @@ fn title_domain_hint(lower_title: &str) -> Option<&'static str> {
             "security",
         ),
         (&["dhcp"], "relay-agent"),
-        (&["qos", "cos", "優先制御", "帯域制御", "ポリシーマップ", "クラスマップ"], "qos"),
-        (&["マルチキャスト", "multicast", "igmp", "pim", "mld"], "multicast"),
         (
-            &["sflow", "netflow", "サンプリング", "パケットキャプチャ", "アプリケーション解析"],
+            &[
+                "qos",
+                "cos",
+                "優先制御",
+                "帯域制御",
+                "ポリシーマップ",
+                "クラスマップ",
+            ],
+            "qos",
+        ),
+        (
+            &["マルチキャスト", "multicast", "igmp", "pim", "mld"],
+            "multicast",
+        ),
+        (
+            &[
+                "sflow",
+                "netflow",
+                "サンプリング",
+                "パケットキャプチャ",
+                "アプリケーション解析",
+            ],
             "sampling",
         ),
         (
@@ -212,7 +238,10 @@ fn title_domain_hint(lower_title: &str) -> Option<&'static str> {
         (&["lacp", "link aggregation", "etherchannel"], "lacp"),
         (&["spanning-tree", "stp", "rstp", "ループ検出"], "stp"),
         (&["openflow"], "openflow"),
-        (&["static", "rip", "ルーティング", "routing"], "local-routing"),
+        (
+            &["static", "rip", "ルーティング", "routing"],
+            "local-routing",
+        ),
         (
             &[
                 "インタフェース",
@@ -245,7 +274,19 @@ fn title_domain_hint(lower_title: &str) -> Option<&'static str> {
             ],
             "interfaces",
         ),
-        (&["アラーム", "ハードウェア", "usb", "外部メモリ", "状態の表示", "platform", "統計", "保守"], "platform"),
+        (
+            &[
+                "アラーム",
+                "ハードウェア",
+                "usb",
+                "外部メモリ",
+                "状態の表示",
+                "platform",
+                "統計",
+                "保守",
+            ],
+            "platform",
+        ),
         (
             &[
                 "snmp",
@@ -374,7 +415,7 @@ pub fn inspect_tree(
 ) -> Vec<TreeSummaryNode> {
     let docs = root
         .filter(|p| p.is_dir())
-        .map(|p| crate::ir::load_ir_documents_from_dir(p))
+        .map(crate::ir::load_ir_documents_from_dir)
         .unwrap_or_default();
 
     let mut index_by_domain: BTreeMap<String, IrDocument> = BTreeMap::new();
@@ -402,7 +443,9 @@ pub fn inspect_tree(
         }
     }
 
-    let query_lower = query.map(|q| q.trim().to_ascii_lowercase()).filter(|q| !q.is_empty());
+    let query_lower = query
+        .map(|q| q.trim().to_ascii_lowercase())
+        .filter(|q| !q.is_empty());
 
     OPENCONFIG_CATALOG
         .domains
@@ -418,7 +461,9 @@ pub fn inspect_tree(
                 || d.title.to_ascii_lowercase().contains(q)
                 || d.summary_ja.to_ascii_lowercase().contains(q)
                 || d.root_path.to_ascii_lowercase().contains(q)
-                || d.keywords.iter().any(|k| k.to_ascii_lowercase().contains(q))
+                || d.keywords
+                    .iter()
+                    .any(|k| k.to_ascii_lowercase().contains(q))
                 || d.modules
                     .iter()
                     .any(|m| m.name.to_ascii_lowercase().contains(q))

@@ -84,10 +84,16 @@ impl KnowledgeStore {
             .map(|term| {
                 let df = docs
                     .iter()
-                    .filter(|(_, tp, body, _, _)| tp.contains(term.as_str()) || body.contains(term.as_str()))
+                    .filter(|(_, tp, body, _, _)| {
+                        tp.contains(term.as_str()) || body.contains(term.as_str())
+                    })
                     .count() as f32;
                 let idf = ((total_docs + 1.0) / (df + 1.0)).ln() + 1.0;
-                let stop_factor = if is_generic_query_word(term) { 0.25 } else { 1.0 };
+                let stop_factor = if is_generic_query_word(term) {
+                    0.25
+                } else {
+                    1.0
+                };
                 (term.clone(), idf * stop_factor)
             })
             .collect();
@@ -200,12 +206,7 @@ fn format_answer(hits: &[SearchHit]) -> String {
         .enumerate()
         .map(|(index, hit)| {
             let clean = sanitize_for_display(&hit.content);
-            format!(
-                "### 根拠 {}: {}\n{}",
-                index + 1,
-                hit.title,
-                clean.trim()
-            )
+            format!("### 根拠 {}: {}\n{}", index + 1, hit.title, clean.trim())
         })
         .collect::<Vec<_>>()
         .join("\n\n")
@@ -399,7 +400,9 @@ fn query_terms(query: &str) -> Vec<String> {
         current.clear();
     };
     for character in query.chars() {
-        if character.is_ascii_alphanumeric() || (current_is_ascii && (character == '-' || character == '_')) {
+        if character.is_ascii_alphanumeric()
+            || (current_is_ascii && (character == '-' || character == '_'))
+        {
             if !current.is_empty() && !current_is_ascii {
                 flush(&mut current, &mut terms);
             }
@@ -441,8 +444,7 @@ mod tests {
         .unwrap();
         let store = KnowledgeStore::at(&index);
         assert_eq!(store.ingest(&input).unwrap(), 1);
-        let hits =
-            mikomai_core::block_on(store.search("F220のVLAN設定方法を教えて", 3)).unwrap();
+        let hits = mikomai_core::block_on(store.search("F220のVLAN設定方法を教えて", 3)).unwrap();
         assert_eq!(hits.len(), 1);
         assert!(hits[0].content.contains("VLAN"));
         assert!(hits[0]
@@ -462,8 +464,7 @@ mod tests {
         let store = KnowledgeStore::at(&index);
         store.ingest(&input).unwrap();
         let planner = KnowledgePlanner::new(&store);
-        let decision =
-            mikomai_core::block_on(planner.plan(&TaskSnapshot::new("VLAN"))).unwrap();
+        let decision = mikomai_core::block_on(planner.plan(&TaskSnapshot::new("VLAN"))).unwrap();
         assert!(
             matches!(decision, PlanDecision::Complete { brief } if brief.contains("根拠 1") && brief.contains("vlan-id 10"))
         );

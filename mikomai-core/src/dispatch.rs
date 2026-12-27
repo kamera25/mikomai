@@ -36,7 +36,10 @@ cached_regex!(
     mac_address_regex,
     r"(?i)(?:[0-9a-f]{1,2}[:-]){5}[0-9a-f]{1,2}|(?:[0-9a-f]{4}\.){2}[0-9a-f]{4}"
 );
-cached_regex!(tnc_host_regex, r"(?i)(?:-computername\s+|tnc\s+)([a-z0-9_.:-]+)");
+cached_regex!(
+    tnc_host_regex,
+    r"(?i)(?:-computername\s+|tnc\s+)([a-z0-9_.:-]+)"
+);
 cached_regex!(tnc_port_regex, r"(?i)-port\s+(\d+)");
 cached_regex!(
     traceroute_host_regex,
@@ -189,8 +192,7 @@ fn explicit_probe_shortcut(message: &str) -> Option<LegacyShortcut> {
         token
             .chars()
             .any(|ch| ch.is_control() || ";|&$`()<>\\\"'".contains(ch))
-            || token.chars().any(|ch| !ch.is_ascii())
-                && !matches!(*token, "回数" | "回" | "サイズ" | "フラグメント禁止")
+            || !token.is_ascii() && !matches!(*token, "回数" | "回" | "サイズ" | "フラグメント禁止")
     }) {
         return None;
     }
@@ -448,10 +450,7 @@ pub fn legacy_shortcut(goal: &str) -> Option<LegacyShortcut> {
         ));
     }
     if lower.contains("test-netconnection") || lower.contains("tnc ") {
-        let host = tnc_host_regex()
-            .captures(normalized)?
-            .get(1)?
-            .as_str();
+        let host = tnc_host_regex().captures(normalized)?.get(1)?.as_str();
         let port = tnc_port_regex()
             .captures(normalized)
             .and_then(|c| c.get(1))

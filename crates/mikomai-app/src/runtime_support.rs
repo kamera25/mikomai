@@ -65,7 +65,7 @@ pub(super) fn portable_app_data_dir() -> Result<PathBuf, String> {
     #[cfg(target_os = "macos")]
     {
         let home = home_dir().ok_or_else(|| "home directory is unavailable".to_string())?;
-        return Ok(resolve_macos_app_data_dir(&home));
+        Ok(resolve_macos_app_data_dir(&home))
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {

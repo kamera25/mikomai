@@ -6,13 +6,14 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{atomic::AtomicBool, Mutex, OnceLock};
 
+type SharedMap<K, V> = OnceLock<Result<std::sync::Arc<Mutex<HashMap<K, V>>>, String>>;
+
 #[derive(Default)]
 pub struct MikomaiService {
     watch_control_lane: OnceLock<std::sync::Arc<tokio::sync::Semaphore>>,
     model_configuration_lane: OnceLock<std::sync::Arc<tokio::sync::Semaphore>>,
     host_network: OnceLock<std::sync::Arc<dyn mikomai_core::host_network::HostNetworkPort>>,
-    pub(crate) operation_plans:
-        OnceLock<Result<std::sync::Arc<Mutex<HashMap<String, OperationPlan>>>, String>>,
+    pub(crate) operation_plans: SharedMap<String, OperationPlan>,
     pub(crate) generic_execution_claims:
         OnceLock<Result<std::sync::Arc<Mutex<HashSet<String>>>, String>>,
     pub(crate) pending_agent_tasks:
@@ -169,14 +170,13 @@ impl MikomaiService {
                 None => future.await,
             }
         };
-        if tokio::runtime::Handle::try_current().is_err() && current_thread_has_8mib_stack() {
+        if tokio::runtime::Handle::try_current().is_err() {
             return Ok(runtime.block_on(future));
         }
         let run_scoped = || {
             std::thread::scope(|scope| {
                 std::thread::Builder::new()
                     .name("mikomai-service-run".into())
-                    .stack_size(8 * 1024 * 1024)
                     .spawn_scoped(scope, || runtime.block_on(future))
                     .map_err(|e| format!("failed to spawn application job thread: {e}"))?
                     .join()
@@ -184,16 +184,12 @@ impl MikomaiService {
             })
         };
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            // Return this runtime worker to Tokio while synchronous callers wait
-            // for database work. Otherwise a one-worker runtime deadlocks itself.
             if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread {
                 tokio::task::block_in_place(run_scoped)
             } else {
                 run_scoped()
             }
         } else {
-            // Foreign callers (e.g. Swift GCD / cooperative threads on macOS) may
-            // have small stacks (512 KiB) that SurrealDB/RocksDB inline commits exceed.
             run_scoped()
         }
     }
@@ -245,22 +241,6 @@ impl MikomaiService {
     }
 }
 
-fn current_thread_has_8mib_stack() -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        extern "C" {
-            fn pthread_self() -> *mut std::ffi::c_void;
-            fn pthread_get_stacksize_np(thread: *mut std::ffi::c_void) -> usize;
-        }
-        // SAFETY: querying the calling pthread's configured stack size is read-only and thread-local.
-        unsafe { pthread_get_stacksize_np(pthread_self()) >= 8 * 1024 * 1024 }
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        false
-    }
-}
-
 /// Compatibility access for legacy callback signatures. No process singleton:
 /// each caller must enter the context of the service it owns.
 pub(crate) fn shared_service() -> std::sync::Arc<MikomaiService> {
@@ -273,20 +253,13 @@ impl Drop for MikomaiService {
                 state.take();
             }
         }
-        // Release connection/channel owners while their runtime still exists.
-        // Otherwise a recovered DB can retain its lock after shutdown.
         let graph = self.portable_graph.take().and_then(|state| {
             state
                 .into_inner()
                 .unwrap_or_else(|error| error.into_inner())
         });
-        let store_lease = graph.as_ref().and_then(|graph| graph.shutdown_lease());
         drop(graph);
         if let Some(Ok(runtime)) = self.runtime.take() {
-            // A service can disappear on its own runtime worker, where blocking or
-            // dropping a Tokio runtime panics/deadlocks. On a synchronous thread
-            // (e.g. CLI exit), join the shutdown thread so SurrealDB/RocksDB finish
-            // closing before C++ static destructors run at process exit.
             let in_tokio_runtime = tokio::runtime::Handle::try_current().is_ok();
             let shutdown = std::thread::spawn(move || {
                 let deadline = std::time::Instant::now() + std::time::Duration::from_secs(65);
@@ -296,7 +269,6 @@ impl Drop for MikomaiService {
                     std::thread::sleep(std::time::Duration::from_millis(10));
                 }
                 runtime.shutdown_timeout(std::time::Duration::from_secs(1));
-                drop(store_lease);
             });
             if !in_tokio_runtime {
                 let _ = shutdown.join();

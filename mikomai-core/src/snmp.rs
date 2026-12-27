@@ -262,7 +262,9 @@ pub fn parse_oid(input: &str) -> Result<Vec<u32>, String> {
         parts.push(num);
     }
     if parts.len() < 2 {
-        return Err(format!("OID は少なくとも2つの数値を含めてください: {input}"));
+        return Err(format!(
+            "OID は少なくとも2つの数値を含めてください: {input}"
+        ));
     }
     if parts[0] > 2 || (parts[0] < 2 && parts[1] >= 40) {
         return Err(format!("OID の先頭アークが不正です: {input}"));
@@ -295,7 +297,9 @@ fn format_octet_string(bytes: &[u8]) -> String {
         return String::new();
     }
     if let Ok(s) = std::str::from_utf8(bytes) {
-        if s.chars().all(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t')) {
+        if s.chars()
+            .all(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))
+        {
             return s.to_string();
         }
     }
@@ -351,8 +355,7 @@ fn ber_int(value: i64) -> Vec<u8> {
     let mut start = 0;
     while start < 7 {
         let next = bytes[start + 1];
-        if (bytes[start] == 0x00 && next & 0x80 == 0)
-            || (bytes[start] == 0xff && next & 0x80 != 0)
+        if (bytes[start] == 0x00 && next & 0x80 == 0) || (bytes[start] == 0xff && next & 0x80 != 0)
         {
             start += 1;
         } else {
@@ -472,10 +475,7 @@ fn decode_oid(payload: &[u8]) -> Result<Vec<u32>, String> {
             }
             let b = payload[i];
             i += 1;
-            arc = arc
-                .checked_shl(7)
-                .ok_or("BER OID オーバーフロー")?
-                | ((b & 0x7f) as u32);
+            arc = arc.checked_shl(7).ok_or("BER OID オーバーフロー")? | ((b & 0x7f) as u32);
             cont = b & 0x80 != 0;
             steps += 1;
         }
@@ -508,7 +508,13 @@ fn decode_value(tag: u8, payload: &[u8]) -> Result<SnmpValue, String> {
     })
 }
 
-fn encode_pdu(pdu_tag: u8, request_id: i32, error_status: i64, error_index: i64, oids: &[Vec<u32>]) -> Vec<u8> {
+fn encode_pdu(
+    pdu_tag: u8,
+    request_id: i32,
+    error_status: i64,
+    error_index: i64,
+    oids: &[Vec<u32>],
+) -> Vec<u8> {
     let varbinds: Vec<Vec<u8>> = oids
         .iter()
         .map(|oid| ber_seq(&[ber_oid(oid), ber_null()]))
@@ -680,7 +686,9 @@ fn build_v3_packet(
         (0x04u8, 0usize, false, false)
     } else {
         match target.v3_security_level {
-            SnmpSecurityLevel::NoAuthNoPriv => (if reportable { 0x04 } else { 0x00 }, 0, false, false),
+            SnmpSecurityLevel::NoAuthNoPriv => {
+                (if reportable { 0x04 } else { 0x00 }, 0, false, false)
+            }
             SnmpSecurityLevel::AuthNoPriv => (
                 (if reportable { 0x04 } else { 0x00 }) | 0x01,
                 target.v3_auth_protocol.alg().mac_len(),
@@ -727,23 +735,28 @@ fn build_v3_packet(
         (scoped_pdu, Vec::new())
     };
 
-    let username = if discovery { "" } else { target.v3_username.as_str() };
+    let username = if discovery {
+        ""
+    } else {
+        target.v3_username.as_str()
+    };
     let zero_mac = vec![0u8; auth_len];
     let usm_bytes = encode_usm_params(state, username, &zero_mac, &priv_params);
-    let mut packet = ber_seq(&[
-        ber_int(3),
-        global_data,
-        ber_octet(&usm_bytes),
-        msg_data,
-    ]);
+    let mut packet = ber_seq(&[ber_int(3), global_data, ber_octet(&usm_bytes), msg_data]);
 
     if use_auth {
         let auth_key = target
             .v3_auth_protocol
             .alg()
             .localize_key(&target.v3_auth_passphrase, &state.engine_id);
-        let mac = target.v3_auth_protocol.alg().hmac_truncated(&auth_key, &packet);
-        if let Some(pos) = packet.windows(auth_len).position(|w| w == zero_mac.as_slice()) {
+        let mac = target
+            .v3_auth_protocol
+            .alg()
+            .hmac_truncated(&auth_key, &packet);
+        if let Some(pos) = packet
+            .windows(auth_len)
+            .position(|w| w == zero_mac.as_slice())
+        {
             packet[pos..pos + auth_len].copy_from_slice(&mac);
         } else {
             return Err("SNMPv3 認証パラメータの埋め込み位置が見つかりません".into());
@@ -753,11 +766,13 @@ fn build_v3_packet(
     Ok(packet)
 }
 
+type DecodedV3Packet = (V3EngineState, u8, i32, i64, i64, Vec<SnmpVarBind>);
+
 fn decode_v3_packet_inner(
     target: &SnmpTarget,
     packet: &[u8],
     allow_requests: bool,
-) -> Result<(V3EngineState, u8, i32, i64, i64, Vec<SnmpVarBind>), String> {
+) -> Result<DecodedV3Packet, String> {
     let (tag, body, _) = decode_tlv(packet)?;
     if tag != TAG_SEQ {
         return Err("SNMPv3 メッセージが不正です".into());
@@ -786,7 +801,11 @@ fn decode_v3_packet_inner(
         }
         let mut salt_b = [0u8; 8];
         salt_b.copy_from_slice(&priv_params);
-        let (iv, _) = aes128_iv(state.engine_boots, state.engine_time, u64::from_be_bytes(salt_b));
+        let (iv, _) = aes128_iv(
+            state.engine_boots,
+            state.engine_time,
+            u64::from_be_bytes(salt_b),
+        );
         let priv_key_full = target
             .v3_auth_protocol
             .alg()
@@ -809,10 +828,7 @@ fn decode_v3_packet_inner(
     Ok((state, pdu_tag, req_id, err_status, err_index, vbs))
 }
 
-fn decode_v3_packet(
-    target: &SnmpTarget,
-    packet: &[u8],
-) -> Result<(V3EngineState, u8, i32, i64, i64, Vec<SnmpVarBind>), String> {
+fn decode_v3_packet(target: &SnmpTarget, packet: &[u8]) -> Result<DecodedV3Packet, String> {
     decode_v3_packet_inner(target, packet, false)
 }
 
@@ -896,6 +912,7 @@ fn error_status_message(status: i64, index: i64) -> String {
     format!("SNMP エラー応答: {name} (status={status}, index={index})")
 }
 
+#[allow(clippy::too_many_arguments)]
 fn execute_pdu(
     sock: &UdpSocket,
     remote: SocketAddr,
@@ -941,7 +958,10 @@ fn execute_pdu(
 }
 
 pub fn snmp_get(target: &SnmpTarget, oids: &[&str]) -> Result<Vec<SnmpVarBind>, String> {
-    let parsed: Vec<Vec<u32>> = oids.iter().map(|s| parse_oid(s)).collect::<Result<_, _>>()?;
+    let parsed: Vec<Vec<u32>> = oids
+        .iter()
+        .map(|s| parse_oid(s))
+        .collect::<Result<_, _>>()?;
     let remote = resolve_addr(&target.host, target.port)?;
     let sock = bind_for(&remote)?;
     let mut v3 = None;
@@ -949,11 +969,24 @@ pub fn snmp_get(target: &SnmpTarget, oids: &[&str]) -> Result<Vec<SnmpVarBind>, 
 }
 
 pub fn snmp_get_next(target: &SnmpTarget, oids: &[&str]) -> Result<Vec<SnmpVarBind>, String> {
-    let parsed: Vec<Vec<u32>> = oids.iter().map(|s| parse_oid(s)).collect::<Result<_, _>>()?;
+    let parsed: Vec<Vec<u32>> = oids
+        .iter()
+        .map(|s| parse_oid(s))
+        .collect::<Result<_, _>>()?;
     let remote = resolve_addr(&target.host, target.port)?;
     let sock = bind_for(&remote)?;
     let mut v3 = None;
-    execute_pdu(&sock, remote, target, &mut v3, 1, PDU_GET_NEXT, 0, 0, &parsed)
+    execute_pdu(
+        &sock,
+        remote,
+        target,
+        &mut v3,
+        1,
+        PDU_GET_NEXT,
+        0,
+        0,
+        &parsed,
+    )
 }
 
 pub fn snmp_get_bulk(
@@ -964,7 +997,10 @@ pub fn snmp_get_bulk(
     if target.version == SnmpVersion::V1 {
         return Err("SNMPv1 は GetBulk に対応していません".into());
     }
-    let parsed: Vec<Vec<u32>> = oids.iter().map(|s| parse_oid(s)).collect::<Result<_, _>>()?;
+    let parsed: Vec<Vec<u32>> = oids
+        .iter()
+        .map(|s| parse_oid(s))
+        .collect::<Result<_, _>>()?;
     let remote = resolve_addr(&target.host, target.port)?;
     let sock = bind_for(&remote)?;
     let mut v3 = None;
@@ -1079,21 +1115,17 @@ mod tests {
     #[test]
     fn mock_udp_v2c_get_and_walk() {
         let server = UdpSocket::bind("127.0.0.1:0").unwrap();
-        server.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        server
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
         let addr = server.local_addr().unwrap();
-        let tree = vec![
+        let tree = [
             (
                 vec![1, 3, 6, 1, 2, 1, 1, 1, 0],
                 ber_octet(b"Mikomai Test Router"),
             ),
-            (
-                vec![1, 3, 6, 1, 2, 1, 1, 5, 0],
-                ber_octet(b"core-rtr-01"),
-            ),
-            (
-                vec![1, 3, 6, 1, 2, 1, 2, 1, 0],
-                ber_int(4),
-            ),
+            (vec![1, 3, 6, 1, 2, 1, 1, 5, 0], ber_octet(b"core-rtr-01")),
+            (vec![1, 3, 6, 1, 2, 1, 2, 1, 0], ber_int(4)),
         ];
         let handle = thread::spawn(move || {
             let mut buf = [0u8; 4096];
@@ -1163,7 +1195,9 @@ mod tests {
     #[test]
     fn mock_udp_v3_auth_priv_get() {
         let server = UdpSocket::bind("127.0.0.1:0").unwrap();
-        server.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        server
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
         let addr = server.local_addr().unwrap();
         let engine_id = vec![0x80, 0x00, 0x1f, 0x88, 0x01, 0x02, 0x03, 0x04];
         let target = SnmpTarget {
@@ -1191,7 +1225,13 @@ mod tests {
                 engine_time: 1234,
                 salt: 0,
             };
-            let report = encode_pdu(PDU_REPORT, 1, 0, 0, &[vec![1, 3, 6, 1, 6, 3, 15, 1, 1, 4, 0]]);
+            let report = encode_pdu(
+                PDU_REPORT,
+                1,
+                0,
+                0,
+                &[vec![1, 3, 6, 1, 6, 3, 15, 1, 1, 4, 0]],
+            );
             let disc_resp = build_v3_packet(&st_clone, &mut st, 1, report, false, true).unwrap();
             server.send_to(&disc_resp, peer).unwrap();
 
@@ -1208,7 +1248,15 @@ mod tests {
                 &[1, 3, 6, 1, 2, 1, 1, 5, 0],
                 ber_octet(b"secure-rtr"),
             )]));
-            let resp = build_v3_packet(&st_clone, &mut st, req_id, ber_tlv(PDU_GET_RESPONSE, &pdu), false, false).unwrap();
+            let resp = build_v3_packet(
+                &st_clone,
+                &mut st,
+                req_id,
+                ber_tlv(PDU_GET_RESPONSE, &pdu),
+                false,
+                false,
+            )
+            .unwrap();
             server.send_to(&resp, peer).unwrap();
         });
 

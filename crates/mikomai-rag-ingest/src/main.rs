@@ -1,5 +1,5 @@
 //! Standalone CLI for parsing PDF/HTML/MD/TXT documents into OpenConfig-indexed
-//! IR Markdown, ingesting into Mikomai's SurrealDB RAG store, validating vendor
+//! IR Markdown, ingesting into Mikomai's SQLite RAG store, validating vendor
 //! configurations against IR constraints, and linting copyright-safety.
 
 use mikomai_rag_ingest::lint::lint_directory;
@@ -86,7 +86,10 @@ fn has_flag(args: &[String], name: &str) -> bool {
 
 fn positional_args(args: &[String]) -> Vec<String> {
     let mut out = Vec::new();
-    let value_flags = ["--out", "--db", "--vendor", "--domain", "--mode", "--model", "--ir-dir", "--config", "--file", "--source", "--query"];
+    let value_flags = [
+        "--out", "--db", "--vendor", "--domain", "--mode", "--model", "--ir-dir", "--config",
+        "--file", "--source", "--query",
+    ];
     let mut i = 0;
     while i < args.len() {
         let a = args[i].as_str();
@@ -132,25 +135,24 @@ fn cmd_parse(args: &[String], allow_db: bool) -> Result<(), String> {
     collect_supported_files(&input, &mut files)?;
     files.sort();
     if files.is_empty() {
-        return Err(format!("No supported documents found at {}", input.display()));
+        return Err(format!(
+            "No supported documents found at {}",
+            input.display()
+        ));
     }
 
     let mut summaries = Vec::new();
     for file in &files {
-        let summary = ingest_file_to_dir(
-            file,
-            &out_dir,
-            vendor,
-            domain.as_deref(),
-            mode,
-            None,
-        )?;
+        let summary = ingest_file_to_dir(file, &out_dir, vendor, domain.as_deref(), mode, None)?;
         summaries.push(summary);
     }
 
     let mut db_chunks: Option<usize> = None;
     if !skip_db {
-        db_chunks = Some(ingest_into_surreal(&out_dir, flag_value(args, "--db").map(PathBuf::from))?);
+        db_chunks = Some(ingest_into_sqlite(
+            &out_dir,
+            flag_value(args, "--db").map(PathBuf::from),
+        )?);
     }
 
     if json {
@@ -186,13 +188,14 @@ fn cmd_parse(args: &[String], allow_db: bool) -> Result<(), String> {
 }
 
 #[cfg(feature = "store")]
-fn ingest_into_surreal(docs_dir: &Path, explicit_db: Option<PathBuf>) -> Result<usize, String> {
+fn ingest_into_sqlite(docs_dir: &Path, explicit_db: Option<PathBuf>) -> Result<usize, String> {
     let db_path = explicit_db
         .or_else(|| std::env::var_os("MIKOMAI_GRAPH_DB_PATH").map(PathBuf::from))
         .unwrap_or_else(default_graph_path);
     let rt = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     rt.block_on(async move {
-        let graph = mikomai_adapters::portable_graph::PortableGraph::initialize_at(&db_path).await?;
+        let graph =
+            mikomai_adapters::portable_graph::PortableGraph::initialize_at(&db_path).await?;
         let rag = mikomai_adapters::portable_rag::PortableRag::new(
             graph,
             std::sync::Arc::new(mikomai_adapters::embedding_gemma2::EmbeddingGemma2::new()),
@@ -202,7 +205,7 @@ fn ingest_into_surreal(docs_dir: &Path, explicit_db: Option<PathBuf>) -> Result<
 }
 
 #[cfg(not(feature = "store"))]
-fn ingest_into_surreal(_docs_dir: &Path, _explicit_db: Option<PathBuf>) -> Result<usize, String> {
+fn ingest_into_sqlite(_docs_dir: &Path, _explicit_db: Option<PathBuf>) -> Result<usize, String> {
     Err("This binary was built without the 'store' feature; use --skip-db or rebuild with default features.".into())
 }
 
@@ -225,7 +228,8 @@ fn default_graph_path() -> PathBuf {
 
 fn cmd_validate(args: &[String]) -> Result<(), String> {
     let vendor_str = flag_value(args, "--vendor").ok_or("--vendor is required")?;
-    let vendor = Vendor::parse(&vendor_str).ok_or_else(|| format!("unknown vendor: {vendor_str}"))?;
+    let vendor =
+        Vendor::parse(&vendor_str).ok_or_else(|| format!("unknown vendor: {vendor_str}"))?;
     let model = flag_value(args, "--model");
     let config = if let Some(text) = flag_value(args, "--config") {
         text
@@ -245,7 +249,10 @@ fn cmd_validate(args: &[String]) -> Result<(), String> {
     let dir_refs: Vec<&Path> = ir_dirs.iter().map(PathBuf::as_path).collect();
     let report = validate_config_against_dirs(&config, vendor, model.as_deref(), &dir_refs);
     if has_flag(args, "--json") {
-        println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+        );
     } else {
         println!("{}", report.format_markdown());
     }
@@ -269,7 +276,10 @@ fn cmd_lint(args: &[String]) -> Result<(), String> {
     let source_refs: Vec<&Path> = sources.iter().map(PathBuf::as_path).collect();
     let report = lint_directory(&dir, copyright_safe, &source_refs)?;
     if has_flag(args, "--json") {
-        println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+        );
     } else {
         println!(
             "IR lint: ok={}, checked={}, errors={}, warnings={}",
@@ -300,14 +310,12 @@ fn cmd_tree(args: &[String]) -> Result<(), String> {
         None => None,
     };
     let query = flag_value(args, "--query");
-    let nodes = inspect_tree(
-        root.as_deref(),
-        domain.as_deref(),
-        vendor,
-        query.as_deref(),
-    );
+    let nodes = inspect_tree(root.as_deref(), domain.as_deref(), vendor, query.as_deref());
     if has_flag(args, "--json") {
-        println!("{}", serde_json::to_string_pretty(&nodes).map_err(|e| e.to_string())?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&nodes).map_err(|e| e.to_string())?
+        );
     } else {
         print!("{}", format_tree_text(&nodes));
     }

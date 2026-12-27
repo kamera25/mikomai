@@ -4,7 +4,6 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
-from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 WORKER_PATH = ROOT / "workers" / "device-worker" / "worker.py"
@@ -79,16 +78,9 @@ class DeviceWorkerUnitTests(unittest.TestCase):
             "unsupported_device_type",
         )
 
-    def test_nwdiag_wrapper_and_netmiko_patches_have_no_import_side_effects(self):
-        wrapper = _load_module("mikomai_nwdiag_wrapper_test", ASSETS_NETWORK / "nwdiag_wrapper.py")
-        self.assertFalse(wrapper._PATCHES_APPLIED)
+    def test_netmiko_patches_have_no_import_side_effects(self):
         patches = _load_module("mikomai_netmiko_patches_test", ASSETS_NETWORK / "netmiko_patches.py")
         self.assertFalse(patches._PATCHES_APPLIED)
-        # Missing Pillow should raise a descriptive RuntimeError only when explicitly invoked.
-        with mock.patch.dict(sys.modules, {"PIL": None}):
-            with self.assertRaises(RuntimeError) as ctx:
-                wrapper.apply_compat_patches()
-            self.assertIn("Pillow", str(ctx.exception))
 
     def test_session_pool_reuses_and_evicts_expired_sessions(self):
         class FakeConn:

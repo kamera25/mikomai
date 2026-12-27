@@ -9,7 +9,7 @@ use std::path::Path;
 
 pub(super) enum Outcome {
     Ask(String),
-    Plan(OperationPlan, String),
+    Plan(Box<OperationPlan>, String),
 }
 
 pub(super) fn prepare(
@@ -109,7 +109,7 @@ pub(super) fn prepare(
         }
     };
     let answer = format!("### ✅ 承認待ち\n添付ファイル「{name}」（{} bytes）を {target}:{port} へ{label}でアップロードする計画を作成しました。画像の解析は行わず、元のファイルをそのまま送信します。承認後に転送を開始します。", bytes.len());
-    Ok(Some(Outcome::Plan(plan, answer)))
+    Ok(Some(Outcome::Plan(Box::new(plan), answer)))
 }
 
 /// Read once and pin verified bytes in the worker, closing the approval/I/O gap.

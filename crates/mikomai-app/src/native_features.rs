@@ -76,6 +76,7 @@ pub fn accepts_dry_run(process_succeeded: bool, output: &str) -> bool {
             .is_some_and(|rows| !rows.is_empty() && rows.iter().all(|r| r["ok"] == true))
 }
 
+#[allow(clippy::items_after_test_module)]
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -93,7 +93,13 @@ pub trait VendorDriver: Send + Sync {
 
     /// Returns human-readable warnings for obviously destructive CLI lines.
     fn forbidden_config_patterns(&self) -> &'static [&'static str] {
-        &["erase ", "format ", "write erase", "reload", "delete flash:"]
+        &[
+            "erase ",
+            "format ",
+            "write erase",
+            "reload",
+            "delete flash:",
+        ]
     }
 
     fn validate_config_lines(&self, lines: &[String]) -> Vec<String> {
@@ -125,8 +131,19 @@ struct CiscoDriver;
 static CISCO_META: VendorMetadata = VendorMetadata {
     id: VendorId::CiscoIos,
     display_name: "Cisco IOS / IOS-XE / NX-OS",
-    query_keywords: &["cisco", "catalyst", "ios-xe", "ios xe", "nx-os", "nxos", "ios"],
-    device_type_aliases: &["cisco", "cisco_ios", "cisco_xe", "cisco_xr", "cisco_nxos", "ios", "ios_xe", "catalyst"],
+    query_keywords: &[
+        "cisco", "catalyst", "ios-xe", "ios xe", "nx-os", "nxos", "ios",
+    ],
+    device_type_aliases: &[
+        "cisco",
+        "cisco_ios",
+        "cisco_xe",
+        "cisco_xr",
+        "cisco_nxos",
+        "ios",
+        "ios_xe",
+        "catalyst",
+    ],
     path_markers: &["/cisco/", "cisco_ios", "cisco_xe", "cisco_nxos"],
     default_netmiko_ssh: "cisco_ios",
 };
@@ -162,7 +179,11 @@ impl VendorDriver for JuniperDriver {
         "show system processes extensive | match CPU"
     }
     fn forbidden_config_patterns(&self) -> &'static [&'static str] {
-        &["request system reboot", "request system zeroize", "request system halt"]
+        &[
+            "request system reboot",
+            "request system zeroize",
+            "request system halt",
+        ]
     }
     fn extract_snmp_hint(&self, text: &str) -> Option<SnmpHintFragment> {
         static RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -229,8 +250,18 @@ struct FitelnetDriver;
 static FITELNET_META: VendorMetadata = VendorMetadata {
     id: VendorId::FurukawaFitelnet,
     display_name: "Furukawa FITELnet",
-    query_keywords: &["f220", "f221", "fx201", "fx310", "fitelnet", "furukawa", "fitel"],
-    device_type_aliases: &["furukawa_fitelnet", "fitelnet", "furukawa", "f220", "f221", "fx201", "fx310"],
+    query_keywords: &[
+        "f220", "f221", "fx201", "fx310", "fitelnet", "furukawa", "fitel",
+    ],
+    device_type_aliases: &[
+        "furukawa_fitelnet",
+        "fitelnet",
+        "furukawa",
+        "f220",
+        "f221",
+        "fx201",
+        "fx310",
+    ],
     path_markers: &["/fitelnet/", "furukawa_fitelnet", "fitelnet"],
     default_netmiko_ssh: "furukawa_fitelnet",
 };
@@ -524,7 +555,10 @@ mod tests {
 
     #[test]
     fn infers_all_major_vendor_brands_consistently() {
-        assert_eq!(infer_rag_brand("F220のVLAN設定方法"), Some("furukawa_fitelnet"));
+        assert_eq!(
+            infer_rag_brand("F220のVLAN設定方法"),
+            Some("furukawa_fitelnet")
+        );
         assert_eq!(infer_rag_brand("Yamaha RTX1300 設定"), Some("yamaha"));
         assert_eq!(infer_rag_brand("NEC IX2215 BGP設定"), Some("nec_ix"));
         assert_eq!(infer_rag_brand("UNIVERGE IX3315"), Some("nec_ix"));
@@ -536,17 +570,31 @@ mod tests {
 
     #[test]
     fn driver_commands_and_yamaha_lan_validation_work() {
-        assert_eq!(driver_for_device_type("yamaha").show_config_command(), "show config");
-        assert_eq!(driver_for_device_type("juniper_junos").show_config_command(), "show configuration");
+        assert_eq!(
+            driver_for_device_type("yamaha").show_config_command(),
+            "show config"
+        );
+        assert_eq!(
+            driver_for_device_type("juniper_junos").show_config_command(),
+            "show configuration"
+        );
         assert_eq!(driver_for_device_type("nec_ix").cpu_command(), "show cpu");
-        assert_eq!(driver_for_device_type("arista_eos").cpu_command(), "show processes top once");
-        assert!(driver_for_device_type("yamaha").interface_command(Some("LAN1")).is_ok());
-        assert!(driver_for_device_type("yamaha").interface_command(Some("Gi0/1")).is_err());
+        assert_eq!(
+            driver_for_device_type("arista_eos").cpu_command(),
+            "show processes top once"
+        );
+        assert!(driver_for_device_type("yamaha")
+            .interface_command(Some("LAN1"))
+            .is_ok());
+        assert!(driver_for_device_type("yamaha")
+            .interface_command(Some("Gi0/1"))
+            .is_err());
     }
 
     #[test]
     fn extracts_snmp_hints_across_vendors() {
-        let cisco = extract_snmp_hints("hostname sw1\nsnmp-server community ReadOnly RO\n").unwrap();
+        let cisco =
+            extract_snmp_hints("hostname sw1\nsnmp-server community ReadOnly RO\n").unwrap();
         assert_eq!(cisco.community.as_deref(), Some("ReadOnly"));
 
         let yamaha = extract_snmp_hints("snmp community read-only yamcomm\n").unwrap();

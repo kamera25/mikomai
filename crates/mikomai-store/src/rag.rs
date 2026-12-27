@@ -49,8 +49,9 @@ fn encode_f32_le(values: &[f32]) -> Vec<u8> {
 
 fn decode_f32_le(bytes: &[u8]) -> Vec<f32> {
     let mut out = Vec::with_capacity(bytes.len() / 4);
-    for chunk in bytes.chunks_exact(4) {
-        out.push(f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+    let (chunks, _) = bytes.as_chunks::<4>();
+    for chunk in chunks {
+        out.push(f32::from_le_bytes(*chunk));
     }
     out
 }
@@ -122,7 +123,11 @@ pub fn build_fts5_query(raw: &str) -> Option<String> {
 
 impl SqliteStore {
     /// Atomically replace all chunks and FTS5 index entries for `path`.
-    pub fn replace_rag_document(&self, path: &str, chunks: &[StoredRagChunk]) -> Result<(), String> {
+    pub fn replace_rag_document(
+        &self,
+        path: &str,
+        chunks: &[StoredRagChunk],
+    ) -> Result<(), String> {
         self.with_transaction(|conn| {
             conn.execute("DELETE FROM rag_chunks_fts WHERE path = ?1", params![path])
                 .map_err(|e| format!("Failed to clear old FTS entries for {path}: {e}"))?;

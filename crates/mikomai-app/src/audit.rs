@@ -209,7 +209,7 @@ pub(super) fn list_agent_audits_for(
         .map(serde_json::from_value)
         .collect::<Result<_, _>>()
         .map_err(|e| e.to_string())?;
-    audits.sort_by(|a, b| b.last_event_at.cmp(&a.last_event_at));
+    audits.sort_by_key(|a| std::cmp::Reverse(a.last_event_at));
     Ok(audits)
 }
 

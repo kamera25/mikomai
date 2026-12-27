@@ -407,8 +407,11 @@ mod canonical_concurrency_tests {
         owner
             .store
             .with_conn(|conn| {
-                conn.execute("DELETE FROM app_documents WHERE collection = 'approvals'", [])
-                    .map_err(|e| e.to_string())?;
+                conn.execute(
+                    "DELETE FROM app_documents WHERE collection = 'approvals'",
+                    [],
+                )
+                .map_err(|e| e.to_string())?;
                 Ok(())
             })
             .unwrap();

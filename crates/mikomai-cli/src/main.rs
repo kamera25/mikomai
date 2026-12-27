@@ -595,8 +595,8 @@ fn extract_attach_flags(
                 .and_then(|e| e.to_str())
                 .unwrap_or("")
                 .to_ascii_lowercase();
-            let data = std::fs::read(&path)
-                .map_err(|e| format!("Failed to read attachment {p}: {e}"))?;
+            let data =
+                std::fs::read(&path).map_err(|e| format!("Failed to read attachment {p}: {e}"))?;
             let mime_type = match ext.as_str() {
                 "pdf" => "application/pdf",
                 "html" | "htm" => "text/html",
@@ -673,7 +673,7 @@ fn chat(
         "cli_request",
         serde_json::json!({
             "query": goal, "history": "", "attachments": "", "devices_json": devices_json,
-            "mode": if use_agent { "agent" } else if local_ndp { if mikomai_core::network::ndp::is_command(&goal) { "fast_router" } else { "agent" } } else if interface_check.is_some() { "agent" } else if next_hop.is_some() { "agent" } else if local_route.is_some() || port_check.is_some() { "fast_router" } else if local_mac.is_some() { "agent" } else { "worker" }, "documents": docs, "knowledge": knowledge,
+            "mode": if use_agent { "agent" } else if local_ndp { if mikomai_core::network::ndp::is_command(&goal) { "fast_router" } else { "agent" } } else if interface_check.is_some() || next_hop.is_some() || local_mac.is_some() { "agent" } else if local_route.is_some() || port_check.is_some() { "fast_router" } else { "worker" }, "documents": docs, "knowledge": knowledge,
             "backend": if greeting_reply.is_some() { "deterministic_reply" } else if local_ndp { "local_ndp" } else if interface_check.is_some() { "native_device_transport" } else if port_check.is_some() { "local_tcp" } else if local_route.is_some() { "local_route" } else if local_mac.is_some() { "local_arp" } else if model_path.is_some() { "local_model" } else { "markdown" }
         }),
     );
@@ -698,20 +698,18 @@ fn chat(
                 },
             })?;
             let mut seq = 0;
-            let emit_event =
-                |trace: &mut debug_trace::Trace<_>, event: &mikomai_app::api::TaskEvent| {
-                    use mikomai_app::api::TaskEventPayload as P;
-                    match &event.payload {
-                        P::Stream { text, done } => trace.stream(text, *done),
-                        P::Diagnostic { record } => {
-                            trace.emit(record.kind.as_str(), record.data.clone().into())
-                        }
-                        P::Progress { .. } => {
-                            trace.emit("agent_event", event.payload.trace_value())
-                        }
-                        _ => trace.emit(event.kind.as_str(), event.payload.trace_value()),
+            let emit_event = |trace: &mut debug_trace::Trace<_>,
+                              event: &mikomai_app::api::TaskEvent| {
+                use mikomai_app::api::TaskEventPayload as P;
+                match &event.payload {
+                    P::Stream { text, done } => trace.stream(text, *done),
+                    P::Diagnostic { record } => {
+                        trace.emit(record.kind.as_str(), record.data.clone().into())
                     }
-                };
+                    P::Progress { .. } => trace.emit("agent_event", event.payload.trace_value()),
+                    _ => trace.emit(event.kind.as_str(), event.payload.trace_value()),
+                }
+            };
             loop {
                 while let Ok(event) = rx.try_recv() {
                     if event.task_id == id && event.seq > seq {

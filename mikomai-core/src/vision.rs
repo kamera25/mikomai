@@ -183,22 +183,14 @@ mod tests {
         let vision = Vision(Mutex::new(Vec::new()));
         let mut invalid = image();
         invalid.data = b"pretend this is an image".to_vec();
-        assert!(crate::block_on(analyze_attachments(
-            "色は？",
-            "",
-            vec![invalid],
-            &vision
-        ))
-        .is_err());
+        assert!(
+            crate::block_on(analyze_attachments("色は？", "", vec![invalid], &vision)).is_err()
+        );
         let mut oversized = image();
         oversized.data[16..20].copy_from_slice(&1_000_000u32.to_be_bytes());
-        assert!(crate::block_on(analyze_attachments(
-            "色は？",
-            "",
-            vec![oversized],
-            &vision
-        ))
-        .is_err());
+        assert!(
+            crate::block_on(analyze_attachments("色は？", "", vec![oversized], &vision)).is_err()
+        );
         assert!(vision.0.lock().unwrap().is_empty());
     }
     #[test]
@@ -223,13 +215,8 @@ mod tests {
     #[test]
     fn text_only_input_never_requires_vision() {
         let vision = Vision(Mutex::new(Vec::new()));
-        let result = crate::block_on(analyze_attachments(
-            "質問",
-            "参考資料",
-            vec![],
-            &vision,
-        ))
-        .unwrap();
+        let result =
+            crate::block_on(analyze_attachments("質問", "参考資料", vec![], &vision)).unwrap();
         assert_eq!(result, "参考資料");
         assert!(vision.0.lock().unwrap().is_empty());
     }

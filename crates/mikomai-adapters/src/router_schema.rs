@@ -177,7 +177,7 @@ pub(crate) fn validate_normalized(value: &Value) -> Result<(), String> {
                     }
                 }
                 // OpenConfig SPIs are uint64. Store decimal strings to retain
-                // values beyond SurrealDB's signed integer range without loss.
+                // values beyond signed 64-bit integer range without loss.
                 if resource.table == "ike_sa"
                     && matches!(field.name.as_str(), "initiator_spi" | "responder_spi")
                 {

@@ -19,7 +19,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 const INITIAL_SCHEMA_SQL: &str = include_str!("../migrations/0001_initial.sql");
-const SCHEMA_VERSION: i64 = 1;
+const NORMALIZED_APP_SQL: &str = include_str!("../migrations/0002_normalized_app.sql");
+const MIGRATIONS: &[(i64, &str)] = &[(1, INITIAL_SCHEMA_SQL), (2, NORMALIZED_APP_SQL)];
 
 /// Thread-safe handle to a SQLite database opened in WAL mode.
 ///
@@ -175,11 +176,7 @@ impl SqliteStore {
     }
 }
 
-pub fn save_document_on(
-    conn: &Connection,
-    collection: &str,
-    value: &Value,
-) -> Result<(), String> {
+pub fn save_document_on(conn: &Connection, collection: &str, value: &Value) -> Result<(), String> {
     let payload = serde_json::to_string(value).map_err(|e| e.to_string())?;
     let now = Utc::now().to_rfc3339();
     let _ = load_document_on(conn, collection)?;
@@ -241,9 +238,7 @@ pub fn load_document_on(conn: &Connection, collection: &str) -> Result<Option<Va
         None => Ok(None),
         Some((version, payload)) => {
             if version != 1 {
-                return Err(format!(
-                    "unsupported {collection} schema version {version}"
-                ));
+                return Err(format!("unsupported {collection} schema version {version}"));
             }
             serde_json::from_str(&payload)
                 .map(Some)
@@ -286,23 +281,29 @@ fn configure_connection(conn: &Connection, persistent: bool) -> Result<(), Strin
 }
 
 fn migrate(conn: &Connection) -> Result<(), String> {
-    conn.execute_batch(INITIAL_SCHEMA_SQL)
-        .map_err(|e| format!("Failed to apply SQLite schema: {e}"))?;
-    let existing: Option<i64> = conn
-        .query_row(
-            "SELECT version FROM schema_migrations WHERE version = ?1",
-            params![SCHEMA_VERSION],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(|e| format!("Failed to read schema_migrations: {e}"))?;
-    if existing.is_none() {
-        let now = Utc::now().to_rfc3339();
-        conn.execute(
-            "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
-            params![SCHEMA_VERSION, now],
-        )
-        .map_err(|e| format!("Failed to record schema migration: {e}"))?;
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);",
+    )
+    .map_err(|e| format!("Failed to initialize schema_migrations: {e}"))?;
+    for &(version, sql) in MIGRATIONS {
+        let existing: Option<i64> = conn
+            .query_row(
+                "SELECT version FROM schema_migrations WHERE version = ?1",
+                params![version],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| format!("Failed to read schema_migrations: {e}"))?;
+        if existing.is_none() {
+            conn.execute_batch(sql)
+                .map_err(|e| format!("Failed to apply SQLite migration v{version}: {e}"))?;
+            let now = Utc::now().to_rfc3339();
+            conn.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+                params![version, now],
+            )
+            .map_err(|e| format!("Failed to record schema migration v{version}: {e}"))?;
+        }
     }
     Ok(())
 }

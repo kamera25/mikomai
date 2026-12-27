@@ -197,16 +197,7 @@ impl PortableWatchService {
         let mut due = Vec::new();
         for (id, schedule) in enabled {
             if let TaskSchedule::Once { run_at } = schedule {
-                if store.next_due.get(&id).is_none() {
-                    if run_at <= now {
-                        // Missed one-shot runs while app was closed are skipped
-                        // only if far in the past? Keep strict policy: if already
-                        // armed or within current run window, schedule next check.
-                        store.next_due.insert(id, run_at);
-                    } else {
-                        store.next_due.insert(id, run_at);
-                    }
-                }
+                store.next_due.entry(id).or_insert(run_at);
                 if let Some(&next) = store.next_due.get(&id) {
                     if next <= now {
                         due.push(id);

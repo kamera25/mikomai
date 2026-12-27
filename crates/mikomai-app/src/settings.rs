@@ -136,9 +136,9 @@ pub(crate) fn legacy_locations() -> Vec<String> {
     #[cfg(target_os = "macos")]
     {
         let active_data_dir = crate::runtime_support::portable_app_data_dir().ok();
-        return crate::runtime_support::home_dir()
+        crate::runtime_support::home_dir()
             .map(|home| macos_legacy_locations(&home, active_data_dir.as_deref()))
-            .unwrap_or_default();
+            .unwrap_or_default()
     }
     #[cfg(target_os = "windows")]
     let paths: Vec<std::path::PathBuf> = std::env::var_os("APPDATA")
@@ -265,8 +265,10 @@ mod tests {
     }
     #[test]
     fn invalid_settings_cannot_start_store_command() {
-        let mut settings = SettingsRecord::default();
-        settings.temperature = f64::INFINITY;
+        let settings = SettingsRecord {
+            temperature: f64::INFINITY,
+            ..Default::default()
+        };
         let engine = crate::api::test_engine();
         assert_eq!(
             engine

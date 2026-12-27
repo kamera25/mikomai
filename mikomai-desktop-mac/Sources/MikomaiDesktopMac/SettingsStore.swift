@@ -81,7 +81,7 @@ final class SettingsStore: ObservableObject {
         self.isSettingsLoaded = source != nil
 
         if loadedSettings.llmBackend == .apple && supportsAppleModelOS {
-            settingsStatusMessage = "SurrealDB の設定を読み込みました: \(url.path)"
+            settingsStatusMessage = "設定を読み込みました: \(url.path)"
             selectedPresetId = AppleModelPolicy.presetID
             modelPath = loadedSettings.modelPath ?? ""
             loadModel(isWorking: false)
@@ -93,7 +93,7 @@ final class SettingsStore: ObservableObject {
         }
 
         if source != nil {
-            self.settingsStatusMessage = "SurrealDB の設定を読み込みました: \(url.path)"
+            self.settingsStatusMessage = "設定を読み込みました: \(url.path)"
             if let path = loadedSettings.modelPath, !path.isEmpty {
                 let expanded = (path as NSString).expandingTildeInPath
                 self.modelPath = expanded
@@ -160,7 +160,7 @@ final class SettingsStore: ObservableObject {
         do {
             try SettingsManager.save(toSave, service: service)
             self.isSettingsLoaded = true
-            self.settingsStatusMessage = "SurrealDB の設定を保存しました: \(settingsFileURL.path)"
+            self.settingsStatusMessage = "設定を保存しました: \(settingsFileURL.path)"
             applyInferenceParams()
         } catch {
             self.settingsStatusMessage = "設定の保存に失敗しました: \(error.localizedDescription)"

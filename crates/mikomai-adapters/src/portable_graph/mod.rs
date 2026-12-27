@@ -1,6 +1,5 @@
 //! Portable, local-first network graph & canonical store adapter backed by SQLite WAL.
 //!
-//! Replaces SurrealDB/RocksDB and its Unix-only IPC broker with `mikomai-store`.
 //! Multi-process GUI + CLI concurrency is handled natively by SQLite WAL mode
 //! and `busy_timeout` on macOS, Windows, and Linux.
 
@@ -23,10 +22,6 @@ use serde_json::json;
 use serde_json::Value;
 use std::path::Path;
 
-/// Lightweight shutdown lease kept for API compatibility with `MikomaiService`.
-#[derive(Clone)]
-pub struct StoreShutdownLease;
-
 #[derive(Clone)]
 pub struct PortableGraph {
     pub(super) store: SqliteStore,
@@ -35,10 +30,6 @@ pub struct PortableGraph {
 }
 
 impl PortableGraph {
-    pub fn shutdown_lease(&self) -> Option<StoreShutdownLease> {
-        Some(StoreShutdownLease)
-    }
-
     pub fn store(&self) -> &SqliteStore {
         &self.store
     }
@@ -98,7 +89,8 @@ impl PortableGraph {
                 let name = record["name"].as_str().unwrap_or(key);
                 let obs = record["observation_id"].as_str();
                 let observed_at = record["observed_at"].as_str();
-                self.store.upsert_device(key, name, obs, observed_at, &record)
+                self.store
+                    .upsert_device(key, name, obs, observed_at, &record)
             }
             "graph_edge" => {
                 let edge_key = record["key"].as_str().unwrap_or(key);

@@ -69,14 +69,14 @@ private struct MibManagementSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("SNMP MIB-DB（SurrealDB）").font(.system(size: 15, weight: .semibold))
+                Text("SNMP MIB-DB（SQLite）").font(.system(size: 15, weight: .semibold))
                 Spacer()
                 AccessibleButton("MIB 一覧を更新") {
                     refreshMibs()
                 }
                 .accessibleButtonStyle(.standard)
             }
-            Text("標準 MIB（IETF/IANA）はライセンス準拠で Built-in されています。拡張 MIB（.mib / .my / .smi）をここにドロップすると既存 SurrealDB の MIB-DB にインストールされます。")
+            Text("標準 MIB（IETF/IANA）はライセンス準拠で Built-in されています。拡張 MIB（.mib / .my / .smi）をここにドロップすると SQLite の MIB-DB にインストールされます。")
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
 

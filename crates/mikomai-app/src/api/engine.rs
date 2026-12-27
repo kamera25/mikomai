@@ -333,7 +333,7 @@ impl Engine {
             };
             snapshot.events.push(event.clone());
             // Stream and Debug deltas happen hundreds of times per turn; keeping them in memory
-            // and persisting on lifecycle/terminal transitions avoids O(N^2) SurrealDB writes.
+            // and persisting on lifecycle/terminal transitions avoids O(N^2) SQLite writes.
             let persist_snapshot = if is_transient {
                 None
             } else {

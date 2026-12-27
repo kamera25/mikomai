@@ -1,4 +1,4 @@
-//! LLM and embedding adapters. Concrete llama/fastembed implementations stay
+//! LLM and embedding adapters. Concrete llama.cpp implementations stay
 //! behind this boundary so the core never owns model lifetime.
 pub struct FnInference<F>(pub F);
 impl<F> mikomai_core::port::InferencePort for FnInference<F>

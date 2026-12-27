@@ -224,6 +224,7 @@ pub fn answer_streaming(
 }
 
 #[cfg(test)]
+#[allow(clippy::items_after_test_module)]
 mod tests {
     #[test]
     #[cfg(target_os = "macos")]

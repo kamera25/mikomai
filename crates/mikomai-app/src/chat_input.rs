@@ -27,7 +27,7 @@ pub enum ChatAttachment {
         data: Vec<u8>,
     },
     /// Document file (PDF, HTML, Markdown, or plain text) intended for
-    /// local-mode RAG ingestion into `knowledge_dir` and SurrealDB.
+    /// local-mode RAG ingestion into `knowledge_dir` and SQLite.
     File {
         name: String,
         mime_type: String,

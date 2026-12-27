@@ -321,11 +321,7 @@ impl PortableGraph {
                 visited.insert(record_key(root));
             }
         }
-        let kinds: Vec<String> = request
-            .relations
-            .iter()
-            .flat_map(|r| r.kinds())
-            .collect();
+        let kinds: Vec<String> = request.relations.iter().flat_map(|r| r.kinds()).collect();
         let mut frontier = visited.clone();
         let mut edge_keys = BTreeSet::new();
         for _ in 0..request.depth {

@@ -174,8 +174,12 @@ fn intra_threads() -> usize {
 
 fn load_model() -> Result<LoadedEmbedder, String> {
     let cache = EmbeddingGemma2::cache_path();
-    std::fs::create_dir_all(&cache)
-        .map_err(|e| format!("could not create EmbeddingGemma 2 cache {}: {e}", cache.display()))?;
+    std::fs::create_dir_all(&cache).map_err(|e| {
+        format!(
+            "could not create EmbeddingGemma 2 cache {}: {e}",
+            cache.display()
+        )
+    })?;
 
     let api = ApiBuilder::new()
         .with_cache_dir(cache)
@@ -289,7 +293,9 @@ fn run_batch(loaded: &mut LoadedEmbedder, batch: &[&str]) -> Result<Vec<Vec<f32>
     let (shape, data) = value
         .try_extract_tensor::<f32>()
         .map_err(|e| format!("EmbeddingGemma 2 output extraction failed: {e}"))?;
-    if shape.len() != 2 || shape[0] as usize != batch_size || shape[1] as usize != EMBEDDING_DIMENSION
+    if shape.len() != 2
+        || shape[0] as usize != batch_size
+        || shape[1] as usize != EMBEDDING_DIMENSION
     {
         return Err(format!(
             "EmbeddingGemma 2 returned unexpected shape {:?} (expected [{batch_size}, {EMBEDDING_DIMENSION}])",

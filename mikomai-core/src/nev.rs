@@ -382,8 +382,8 @@ ws ::= [ \t\n\r]*
 /// and to validate extracted hosts against actual source text.
 pub fn extract_host_candidates(message: &str) -> Vec<String> {
     static HOST_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let re = HOST_RE
-        .get_or_init(|| regex::Regex::new(r"[A-Za-z0-9][A-Za-z0-9.:-]{0,253}").unwrap());
+    let re =
+        HOST_RE.get_or_init(|| regex::Regex::new(r"[A-Za-z0-9][A-Za-z0-9.:-]{0,253}").unwrap());
     let mut out = Vec::new();
     for m in re.find_iter(message) {
         let token = m.as_str().trim_end_matches(['.', ':', '-']);

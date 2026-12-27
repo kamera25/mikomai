@@ -17,7 +17,7 @@ pub fn list_serial_ports() -> Vec<String> {
             .map(|p| p.path().to_string_lossy().into_owned())
             .collect();
         ports.sort();
-        return ports;
+        ports
     }
     #[cfg(not(target_os = "macos"))]
     {

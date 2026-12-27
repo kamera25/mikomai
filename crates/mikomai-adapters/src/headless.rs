@@ -29,7 +29,9 @@ pub struct StdoutReporter {
 }
 impl ReporterPort for StdoutReporter {
     fn report(&self, event: ReportEvent) {
-        self.events.lock().ok().map(|mut events| events.push(event));
+        if let Ok(mut events) = self.events.lock() {
+            events.push(event);
+        }
     }
 }
 

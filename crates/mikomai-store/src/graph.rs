@@ -190,6 +190,7 @@ impl SqliteStore {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn upsert_entity(
         &self,
         entity_table: &str,
@@ -237,6 +238,7 @@ impl SqliteStore {
 
     /// Atomically upsert a router resource entity and its citation edge only if
     /// no newer `observed_at` record already exists (prevents out-of-order overwrite).
+    #[allow(clippy::too_many_arguments)]
     pub fn upsert_router_entity_if_newer(
         &self,
         entity_table: &str,
@@ -365,7 +367,11 @@ impl SqliteStore {
         })
     }
 
-    pub fn entities_by_device(&self, entity_table: &str, device_name: &str) -> Result<Vec<Value>, String> {
+    pub fn entities_by_device(
+        &self,
+        entity_table: &str,
+        device_name: &str,
+    ) -> Result<Vec<Value>, String> {
         self.with_conn(|conn| {
             let mut stmt = conn
                 .prepare(
@@ -375,7 +381,9 @@ impl SqliteStore {
                 )
                 .map_err(|e| e.to_string())?;
             let rows = stmt
-                .query_map(params![entity_table, device_name], |r| r.get::<_, String>(0))
+                .query_map(params![entity_table, device_name], |r| {
+                    r.get::<_, String>(0)
+                })
                 .map_err(|e| e.to_string())?;
             decode_json_rows(rows)
         })
@@ -388,8 +396,12 @@ impl SqliteStore {
         value: &str,
     ) -> Result<Vec<Value>, String> {
         let sql = match column {
-            "address" => "SELECT data_json FROM graph_entities WHERE entity_table = ?1 AND address = ?2",
-            "entity_key" => "SELECT data_json FROM graph_entities WHERE entity_table = ?1 AND entity_key = ?2",
+            "address" => {
+                "SELECT data_json FROM graph_entities WHERE entity_table = ?1 AND address = ?2"
+            }
+            "entity_key" => {
+                "SELECT data_json FROM graph_entities WHERE entity_table = ?1 AND entity_key = ?2"
+            }
             "name" => "SELECT data_json FROM graph_entities WHERE entity_table = ?1 AND name = ?2",
             _ => return Err(format!("Unsupported entity lookup column: {column}")),
         };
@@ -441,9 +453,8 @@ impl SqliteStore {
              LIMIT ?"
         );
         self.with_conn(|conn| {
-            let mut values: Vec<rusqlite::types::Value> = Vec::with_capacity(
-                kinds.len() + frontier.len() * 2 + 1,
-            );
+            let mut values: Vec<rusqlite::types::Value> =
+                Vec::with_capacity(kinds.len() + frontier.len() * 2 + 1);
             for k in kinds {
                 values.push(k.clone().into());
             }

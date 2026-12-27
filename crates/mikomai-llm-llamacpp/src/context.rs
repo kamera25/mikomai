@@ -195,7 +195,11 @@ pub(super) fn build_sampler(
     } else if (repetition_penalty - 1.0).abs() > 1e-6 {
         // Pre-filter the 262K vocabulary before penalties so llama_sampler_penalties_apply
         // only checks top candidates instead of hashing all 262K tokens per step.
-        samplers.push(LlamaSampler::top_k(if temperature <= 1e-6 { 256 } else { 64 }));
+        samplers.push(LlamaSampler::top_k(if temperature <= 1e-6 {
+            256
+        } else {
+            64
+        }));
     } else if temperature > 1e-6 {
         samplers.push(LlamaSampler::top_k(64));
     }

@@ -13,7 +13,8 @@ fn named_yamaha_manual_query_executes_filtered_rag_without_device_io() {
                 Ok(inputs
                     .iter()
                     .map(|_| {
-                        let mut vector = vec![0.0; mikomai_adapters::embedding_gemma2::EMBEDDING_DIMENSION];
+                        let mut vector =
+                            vec![0.0; mikomai_adapters::embedding_gemma2::EMBEDDING_DIMENSION];
                         vector[0] = 1.0;
                         vector
                     })
@@ -76,8 +77,7 @@ fn named_yamaha_manual_query_executes_filtered_rag_without_device_io() {
             Some("yamaha")
         );
         drop(executor);
-        // SurrealDB may still be closing background tasks on the service runtime.
-        // The isolated temporary directory can be reclaimed after process exit.
+        // Remove isolated temporary directory after test completion.
         let _ = std::fs::remove_dir_all(root);
     })
 }

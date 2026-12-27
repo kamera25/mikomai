@@ -32,7 +32,7 @@ npm run --silent cli -- chat "F220のVLAN設定方法を教えて" --json
 
 JSONLでは `cli_request`、内部の `llm_request` / `llm_response` または `agent_event`、最後の `core_response` を確認します。成功時は `core_response.payload.status == 0` と空でない `payload.text` が必要です。内部記録で変更箇所を通ったことを確認できない場合、その機能は未検証として報告してください。`--debug` はstderrの詳細ログ用であり、`--debug-jsonl` の代用にはなりません。`--json` / `-j` と `--debug-jsonl` は同時指定できません。
 
-GGUFモデル設定時、`npm run cli` は共通FFIを通り、Swift UIと同じローカルLLM・E5 RAG/SurrealDB検索を使います。モデル未設定時は決定的なMarkdown検索へフォールバックします。CLIで確認できないSwift画面操作、Swift callbackを介した実機接続、承認後の実機変更は別に検証してください。`ok: true` と回答の存在だけで内容検証を完了しないでください。
+GGUFモデル設定時、`npm run cli` は共通アプリケーション層を通り、Swift UIと同じローカルLLM・SQLite FTS5 / RRF ハイブリッド RAG（ベクトル検索は任意拡張）を使います。モデル未設定時はフロントマターや内部指示を除外したクリーンなローカル検索応答を返します。CLIで確認できないSwift画面操作、Swift callbackを介した実機接続、承認後の実機変更は別に検証してください。`ok: true` と回答の存在だけで内容検証を完了しないでください。
 
 ## FastRouterと自然文フォールバックの検証
 

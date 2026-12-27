@@ -1,4 +1,4 @@
-//! App-layer SNMP execution and SurrealDB MIB-DB integration.
+//! App-layer SNMP execution and SQLite MIB-DB integration.
 
 use crate::connections::ConnectionRecord;
 use crate::runtime_support::{portable_graph, portable_runtime};
@@ -80,7 +80,7 @@ pub fn target_from_record(
     })
 }
 
-/// Ensure built-in IETF/IANA standard MIBs are seeded into SurrealDB, and return all MIB objects.
+/// Ensure built-in IETF/IANA standard MIBs are seeded into SQLite, and return all MIB objects.
 pub fn load_mib_objects() -> Result<Vec<MibObjectRecord>, String> {
     let graph = portable_graph()?;
     portable_runtime()?.block_on(async {
@@ -89,7 +89,7 @@ pub fn load_mib_objects() -> Result<Vec<MibObjectRecord>, String> {
     })
 }
 
-/// List all MIB modules currently installed in SurrealDB (auto-seeding built-ins).
+/// List all MIB modules currently installed in SQLite (auto-seeding built-ins).
 pub fn list_mib_modules() -> Result<Vec<MibModuleRecord>, String> {
     let graph = portable_graph()?;
     portable_runtime()?.block_on(async {
@@ -98,14 +98,15 @@ pub fn list_mib_modules() -> Result<Vec<MibModuleRecord>, String> {
     })
 }
 
-/// Parse and install a dropped MIB file into SurrealDB MIB-DB.
+/// Parse and install a dropped MIB file into SQLite MIB-DB.
 pub fn install_mib_bytes(
     filename: &str,
     bytes: &[u8],
     vendor: &str,
 ) -> Result<MibModuleRecord, String> {
-    let text = std::str::from_utf8(bytes)
-        .map_err(|_| format!("MIB ファイルは UTF-8/ASCII テキストである必要があります: {filename}"))?;
+    let text = std::str::from_utf8(bytes).map_err(|_| {
+        format!("MIB ファイルは UTF-8/ASCII テキストである必要があります: {filename}")
+    })?;
     let fallback = std::path::Path::new(filename)
         .file_stem()
         .and_then(|s| s.to_str())
@@ -124,13 +125,13 @@ pub fn install_mib_bytes(
     Ok(module)
 }
 
-/// Delete a user-installed MIB module from SurrealDB.
+/// Delete a user-installed MIB module from SQLite.
 pub fn delete_mib_module(module_name: &str) -> Result<(), String> {
     let graph = portable_graph()?;
     portable_runtime()?.block_on(async { graph.delete_mib_module(module_name).await })
 }
 
-/// Resolve an OID or symbol (e.g. `"sysDescr.0"`, `"IF-MIB::ifName"`) using SurrealDB MIB-DB.
+/// Resolve an OID or symbol (e.g. `"sysDescr.0"`, `"IF-MIB::ifName"`) using SQLite MIB-DB.
 pub fn resolve_oid(input: &str) -> Result<String, String> {
     let objects = load_mib_objects().unwrap_or_else(|_| {
         mikomai_core::mib::builtin_mib_modules()
@@ -187,14 +188,14 @@ pub fn execute_snmp_tool(tool: &str, connection: &Value, args: &Value) -> Result
 /// Default OID subtree for standard `get_state` resources so SNMP can fulfill or back up SSH/Telnet.
 pub fn resource_to_snmp_oid(resource: &str) -> Option<&'static str> {
     match resource {
-        "system" => Some("1.3.6.1.2.1.1"),                 // SNMPv2-MIB::system
-        "interfaces" => Some("1.3.6.1.2.1.2.2"),           // IF-MIB::ifTable
-        "arp" => Some("1.3.6.1.2.1.4.22"),                 // IP-MIB::ipNetToMediaTable
-        "routes" => Some("1.3.6.1.2.1.4.24.4"),            // IP-FORWARD-MIB::ipCidrRouteTable
-        "cpu" => Some("1.3.6.1.2.1.25.3.3.1.2"),           // HOST-RESOURCES-MIB::hrProcessorLoad
-        "lldp" => Some("1.0.8802.1.1.2.1.4.1"),            // LLDP-MIB::lldpRemTable
+        "system" => Some("1.3.6.1.2.1.1"),       // SNMPv2-MIB::system
+        "interfaces" => Some("1.3.6.1.2.1.2.2"), // IF-MIB::ifTable
+        "arp" => Some("1.3.6.1.2.1.4.22"),       // IP-MIB::ipNetToMediaTable
+        "routes" => Some("1.3.6.1.2.1.4.24.4"),  // IP-FORWARD-MIB::ipCidrRouteTable
+        "cpu" => Some("1.3.6.1.2.1.25.3.3.1.2"), // HOST-RESOURCES-MIB::hrProcessorLoad
+        "lldp" => Some("1.0.8802.1.1.2.1.4.1"),  // LLDP-MIB::lldpRemTable
         "mac_table" | "mac_entry" => Some("1.3.6.1.2.1.17.4.3"), // BRIDGE-MIB::dot1dTpFdbTable
-        "platform_component" => Some("1.3.6.1.2.1.47.1.1.1.1"),  // ENTITY-MIB::entPhysicalTable
+        "platform_component" => Some("1.3.6.1.2.1.47.1.1.1.1"), // ENTITY-MIB::entPhysicalTable
         _ => None,
     }
 }
@@ -219,10 +220,7 @@ pub fn test_snmp_connection(
     };
     match snmp_get(&target, &["1.3.6.1.2.1.1.5.0"]) {
         Ok(vbs) => {
-            let sys_name = vbs
-                .first()
-                .map(|v| v.value.as_str())
-                .unwrap_or("(empty)");
+            let sys_name = vbs.first().map(|v| v.value.as_str()).unwrap_or("(empty)");
             (
                 true,
                 format!(

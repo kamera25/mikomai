@@ -4,7 +4,7 @@
 //! from public RFC registries (MIB-2 / SNMPv2 / IF-MIB / IP-MIB / TCP-MIB / UDP-MIB /
 //! HOST-RESOURCES-MIB / ENTITY-MIB / BRIDGE-MIB / LLDP-MIB / EtherLike-MIB).
 //! Custom vendor MIB files dropped by users (`.mib`, `.my`, `.txt`) are parsed into
-//! `MibModuleRecord` + `MibObjectRecord` and persisted inside Mikomai's existing SurrealDB.
+//! `MibModuleRecord` + `MibObjectRecord` and persisted inside Mikomai's SQLite DB.
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -32,63 +32,246 @@ pub struct MibObjectRecord {
 
 /// Built-in standard MIB definitions (OID, symbol, module, syntax, description).
 /// Derived strictly from public IETF RFC / IANA standard assignments (no proprietary vendor text).
+type RawMibObject<'a> = (&'a str, &'a str, &'a str, &'a str);
+type RawMibModule<'a> = (&'a str, &'a str, &'a [RawMibObject<'a>]);
+
 pub fn builtin_mib_modules() -> Vec<(MibModuleRecord, Vec<MibObjectRecord>)> {
-    let raw: &[(&str, &str, &[(&str, &str, &str, &str)])] = &[
+    let raw: &[RawMibModule<'_>] = &[
         (
             "SNMPv2-SMI",
             "IETF RFC 2578 (Standard / Permissive)",
             &[
-                ("1.3.6.1", "internet", "OBJECT IDENTIFIER", "IETF Internet root"),
-                ("1.3.6.1.1", "directory", "OBJECT IDENTIFIER", "OSI directory"),
-                ("1.3.6.1.2", "mgmt", "OBJECT IDENTIFIER", "Management subtree"),
+                (
+                    "1.3.6.1",
+                    "internet",
+                    "OBJECT IDENTIFIER",
+                    "IETF Internet root",
+                ),
+                (
+                    "1.3.6.1.1",
+                    "directory",
+                    "OBJECT IDENTIFIER",
+                    "OSI directory",
+                ),
+                (
+                    "1.3.6.1.2",
+                    "mgmt",
+                    "OBJECT IDENTIFIER",
+                    "Management subtree",
+                ),
                 ("1.3.6.1.2.1", "mib-2", "OBJECT IDENTIFIER", "MIB-2 root"),
-                ("1.3.6.1.3", "experimental", "OBJECT IDENTIFIER", "Experimental subtree"),
-                ("1.3.6.1.4", "private", "OBJECT IDENTIFIER", "Private subtree"),
-                ("1.3.6.1.4.1", "enterprises", "OBJECT IDENTIFIER", "IANA enterprise numbers"),
+                (
+                    "1.3.6.1.3",
+                    "experimental",
+                    "OBJECT IDENTIFIER",
+                    "Experimental subtree",
+                ),
+                (
+                    "1.3.6.1.4",
+                    "private",
+                    "OBJECT IDENTIFIER",
+                    "Private subtree",
+                ),
+                (
+                    "1.3.6.1.4.1",
+                    "enterprises",
+                    "OBJECT IDENTIFIER",
+                    "IANA enterprise numbers",
+                ),
                 ("1.3.6.1.6", "snmpV2", "OBJECT IDENTIFIER", "SNMPv2 subtree"),
-                ("1.3.6.1.6.3", "snmpModules", "OBJECT IDENTIFIER", "SNMPv2 modules"),
+                (
+                    "1.3.6.1.6.3",
+                    "snmpModules",
+                    "OBJECT IDENTIFIER",
+                    "SNMPv2 modules",
+                ),
             ],
         ),
         (
             "SNMPv2-MIB",
             "IETF RFC 3418 (Standard / Permissive)",
             &[
-                ("1.3.6.1.2.1.1", "system", "OBJECT IDENTIFIER", "System group"),
-                ("1.3.6.1.2.1.1.1", "sysDescr", "DisplayString", "System textual description"),
-                ("1.3.6.1.2.1.1.2", "sysObjectID", "OBJECT IDENTIFIER", "Vendor authoritative identification"),
-                ("1.3.6.1.2.1.1.3", "sysUpTime", "TimeTicks", "Time since management re-init"),
-                ("1.3.6.1.2.1.1.4", "sysContact", "DisplayString", "Contact person for managed node"),
-                ("1.3.6.1.2.1.1.5", "sysName", "DisplayString", "Administratively assigned node name"),
-                ("1.3.6.1.2.1.1.6", "sysLocation", "DisplayString", "Physical location of node"),
-                ("1.3.6.1.2.1.1.7", "sysServices", "Integer32", "Services offered by node"),
-                ("1.3.6.1.2.1.11", "snmp", "OBJECT IDENTIFIER", "SNMP statistics group"),
-                ("1.3.6.1.6.3.15.1.1.4", "usmStatsUnknownEngineIDs", "Counter32", "USM unknown engineID counter"),
+                (
+                    "1.3.6.1.2.1.1",
+                    "system",
+                    "OBJECT IDENTIFIER",
+                    "System group",
+                ),
+                (
+                    "1.3.6.1.2.1.1.1",
+                    "sysDescr",
+                    "DisplayString",
+                    "System textual description",
+                ),
+                (
+                    "1.3.6.1.2.1.1.2",
+                    "sysObjectID",
+                    "OBJECT IDENTIFIER",
+                    "Vendor authoritative identification",
+                ),
+                (
+                    "1.3.6.1.2.1.1.3",
+                    "sysUpTime",
+                    "TimeTicks",
+                    "Time since management re-init",
+                ),
+                (
+                    "1.3.6.1.2.1.1.4",
+                    "sysContact",
+                    "DisplayString",
+                    "Contact person for managed node",
+                ),
+                (
+                    "1.3.6.1.2.1.1.5",
+                    "sysName",
+                    "DisplayString",
+                    "Administratively assigned node name",
+                ),
+                (
+                    "1.3.6.1.2.1.1.6",
+                    "sysLocation",
+                    "DisplayString",
+                    "Physical location of node",
+                ),
+                (
+                    "1.3.6.1.2.1.1.7",
+                    "sysServices",
+                    "Integer32",
+                    "Services offered by node",
+                ),
+                (
+                    "1.3.6.1.2.1.11",
+                    "snmp",
+                    "OBJECT IDENTIFIER",
+                    "SNMP statistics group",
+                ),
+                (
+                    "1.3.6.1.6.3.15.1.1.4",
+                    "usmStatsUnknownEngineIDs",
+                    "Counter32",
+                    "USM unknown engineID counter",
+                ),
             ],
         ),
         (
             "IF-MIB",
             "IETF RFC 2863 (Standard / Permissive)",
             &[
-                ("1.3.6.1.2.1.2", "interfaces", "OBJECT IDENTIFIER", "Interfaces group"),
-                ("1.3.6.1.2.1.2.1", "ifNumber", "Integer32", "Number of network interfaces"),
-                ("1.3.6.1.2.1.2.2", "ifTable", "SEQUENCE OF IfEntry", "Interface table"),
-                ("1.3.6.1.2.1.2.2.1.1", "ifIndex", "InterfaceIndex", "Unique interface index"),
-                ("1.3.6.1.2.1.2.2.1.2", "ifDescr", "DisplayString", "Interface description"),
-                ("1.3.6.1.2.1.2.2.1.3", "ifType", "IANAifType", "Interface type"),
+                (
+                    "1.3.6.1.2.1.2",
+                    "interfaces",
+                    "OBJECT IDENTIFIER",
+                    "Interfaces group",
+                ),
+                (
+                    "1.3.6.1.2.1.2.1",
+                    "ifNumber",
+                    "Integer32",
+                    "Number of network interfaces",
+                ),
+                (
+                    "1.3.6.1.2.1.2.2",
+                    "ifTable",
+                    "SEQUENCE OF IfEntry",
+                    "Interface table",
+                ),
+                (
+                    "1.3.6.1.2.1.2.2.1.1",
+                    "ifIndex",
+                    "InterfaceIndex",
+                    "Unique interface index",
+                ),
+                (
+                    "1.3.6.1.2.1.2.2.1.2",
+                    "ifDescr",
+                    "DisplayString",
+                    "Interface description",
+                ),
+                (
+                    "1.3.6.1.2.1.2.2.1.3",
+                    "ifType",
+                    "IANAifType",
+                    "Interface type",
+                ),
                 ("1.3.6.1.2.1.2.2.1.4", "ifMtu", "Integer32", "Interface MTU"),
-                ("1.3.6.1.2.1.2.2.1.5", "ifSpeed", "Gauge32", "Estimated bandwidth (bps)"),
-                ("1.3.6.1.2.1.2.2.1.6", "ifPhysAddress", "PhysAddress", "Interface MAC/physical address"),
-                ("1.3.6.1.2.1.2.2.1.7", "ifAdminStatus", "INTEGER", "Desired state (1=up,2=down,3=testing)"),
-                ("1.3.6.1.2.1.2.2.1.8", "ifOperStatus", "INTEGER", "Operational state (1=up,2=down)"),
-                ("1.3.6.1.2.1.2.2.1.10", "ifInOctets", "Counter32", "Inbound octets"),
-                ("1.3.6.1.2.1.2.2.1.14", "ifInErrors", "Counter32", "Inbound errors"),
-                ("1.3.6.1.2.1.2.2.1.16", "ifOutOctets", "Counter32", "Outbound octets"),
-                ("1.3.6.1.2.1.2.2.1.20", "ifOutErrors", "Counter32", "Outbound errors"),
-                ("1.3.6.1.2.1.31.1.1.1.1", "ifName", "DisplayString", "Interface textual name"),
-                ("1.3.6.1.2.1.31.1.1.1.6", "ifHCInOctets", "Counter64", "64-bit inbound octets"),
-                ("1.3.6.1.2.1.31.1.1.1.10", "ifHCOutOctets", "Counter64", "64-bit outbound octets"),
-                ("1.3.6.1.2.1.31.1.1.1.15", "ifHighSpeed", "Gauge32", "Interface speed (Mbps)"),
-                ("1.3.6.1.2.1.31.1.1.1.18", "ifAlias", "DisplayString", "Interface alias/description"),
+                (
+                    "1.3.6.1.2.1.2.2.1.5",
+                    "ifSpeed",
+                    "Gauge32",
+                    "Estimated bandwidth (bps)",
+                ),
+                (
+                    "1.3.6.1.2.1.2.2.1.6",
+                    "ifPhysAddress",
+                    "PhysAddress",
+                    "Interface MAC/physical address",
+                ),
+                (
+                    "1.3.6.1.2.1.2.2.1.7",
+                    "ifAdminStatus",
+                    "INTEGER",
+                    "Desired state (1=up,2=down,3=testing)",
+                ),
+                (
+                    "1.3.6.1.2.1.2.2.1.8",
+                    "ifOperStatus",
+                    "INTEGER",
+                    "Operational state (1=up,2=down)",
+                ),
+                (
+                    "1.3.6.1.2.1.2.2.1.10",
+                    "ifInOctets",
+                    "Counter32",
+                    "Inbound octets",
+                ),
+                (
+                    "1.3.6.1.2.1.2.2.1.14",
+                    "ifInErrors",
+                    "Counter32",
+                    "Inbound errors",
+                ),
+                (
+                    "1.3.6.1.2.1.2.2.1.16",
+                    "ifOutOctets",
+                    "Counter32",
+                    "Outbound octets",
+                ),
+                (
+                    "1.3.6.1.2.1.2.2.1.20",
+                    "ifOutErrors",
+                    "Counter32",
+                    "Outbound errors",
+                ),
+                (
+                    "1.3.6.1.2.1.31.1.1.1.1",
+                    "ifName",
+                    "DisplayString",
+                    "Interface textual name",
+                ),
+                (
+                    "1.3.6.1.2.1.31.1.1.1.6",
+                    "ifHCInOctets",
+                    "Counter64",
+                    "64-bit inbound octets",
+                ),
+                (
+                    "1.3.6.1.2.1.31.1.1.1.10",
+                    "ifHCOutOctets",
+                    "Counter64",
+                    "64-bit outbound octets",
+                ),
+                (
+                    "1.3.6.1.2.1.31.1.1.1.15",
+                    "ifHighSpeed",
+                    "Gauge32",
+                    "Interface speed (Mbps)",
+                ),
+                (
+                    "1.3.6.1.2.1.31.1.1.1.18",
+                    "ifAlias",
+                    "DisplayString",
+                    "Interface alias/description",
+                ),
             ],
         ),
         (
@@ -96,28 +279,108 @@ pub fn builtin_mib_modules() -> Vec<(MibModuleRecord, Vec<MibObjectRecord>)> {
             "IETF RFC 4293 (Standard / Permissive)",
             &[
                 ("1.3.6.1.2.1.4", "ip", "OBJECT IDENTIFIER", "IP group"),
-                ("1.3.6.1.2.1.4.1", "ipForwarding", "INTEGER", "IP forwarding enabled"),
-                ("1.3.6.1.2.1.4.20", "ipAddrTable", "SEQUENCE OF IpAddrEntry", "IPv4 address table"),
-                ("1.3.6.1.2.1.4.20.1.1", "ipAdEntAddr", "IpAddress", "IPv4 address"),
-                ("1.3.6.1.2.1.4.20.1.2", "ipAdEntIfIndex", "INTEGER", "Interface index for IPv4 address"),
-                ("1.3.6.1.2.1.4.20.1.3", "ipAdEntNetMask", "IpAddress", "Subnet mask"),
-                ("1.3.6.1.2.1.4.22", "ipNetToMediaTable", "SEQUENCE OF IpNetToMediaEntry", "ARP table"),
-                ("1.3.6.1.2.1.4.22.1.2", "ipNetToMediaPhysAddress", "PhysAddress", "ARP MAC address"),
-                ("1.3.6.1.2.1.4.22.1.3", "ipNetToMediaNetAddress", "IpAddress", "ARP IP address"),
-                ("1.3.6.1.2.1.4.22.1.4", "ipNetToMediaType", "INTEGER", "ARP entry type"),
+                (
+                    "1.3.6.1.2.1.4.1",
+                    "ipForwarding",
+                    "INTEGER",
+                    "IP forwarding enabled",
+                ),
+                (
+                    "1.3.6.1.2.1.4.20",
+                    "ipAddrTable",
+                    "SEQUENCE OF IpAddrEntry",
+                    "IPv4 address table",
+                ),
+                (
+                    "1.3.6.1.2.1.4.20.1.1",
+                    "ipAdEntAddr",
+                    "IpAddress",
+                    "IPv4 address",
+                ),
+                (
+                    "1.3.6.1.2.1.4.20.1.2",
+                    "ipAdEntIfIndex",
+                    "INTEGER",
+                    "Interface index for IPv4 address",
+                ),
+                (
+                    "1.3.6.1.2.1.4.20.1.3",
+                    "ipAdEntNetMask",
+                    "IpAddress",
+                    "Subnet mask",
+                ),
+                (
+                    "1.3.6.1.2.1.4.22",
+                    "ipNetToMediaTable",
+                    "SEQUENCE OF IpNetToMediaEntry",
+                    "ARP table",
+                ),
+                (
+                    "1.3.6.1.2.1.4.22.1.2",
+                    "ipNetToMediaPhysAddress",
+                    "PhysAddress",
+                    "ARP MAC address",
+                ),
+                (
+                    "1.3.6.1.2.1.4.22.1.3",
+                    "ipNetToMediaNetAddress",
+                    "IpAddress",
+                    "ARP IP address",
+                ),
+                (
+                    "1.3.6.1.2.1.4.22.1.4",
+                    "ipNetToMediaType",
+                    "INTEGER",
+                    "ARP entry type",
+                ),
             ],
         ),
         (
             "IP-FORWARD-MIB",
             "IETF RFC 4292 (Standard / Permissive)",
             &[
-                ("1.3.6.1.2.1.4.24.4", "ipCidrRouteTable", "SEQUENCE OF IpCidrRouteEntry", "IPv4 CIDR route table"),
-                ("1.3.6.1.2.1.4.24.4.1.1", "ipCidrRouteDest", "IpAddress", "Route destination"),
-                ("1.3.6.1.2.1.4.24.4.1.2", "ipCidrRouteMask", "IpAddress", "Route mask"),
-                ("1.3.6.1.2.1.4.24.4.1.4", "ipCidrRouteNextHop", "IpAddress", "Route next hop"),
-                ("1.3.6.1.2.1.4.24.4.1.5", "ipCidrRouteIfIndex", "Integer32", "Route outgoing interface index"),
-                ("1.3.6.1.2.1.4.24.4.1.7", "ipCidrRouteProto", "INTEGER", "Routing protocol"),
-                ("1.3.6.1.2.1.4.24.7", "inetCidrRouteTable", "SEQUENCE OF InetCidrRouteEntry", "IPv4/IPv6 CIDR route table"),
+                (
+                    "1.3.6.1.2.1.4.24.4",
+                    "ipCidrRouteTable",
+                    "SEQUENCE OF IpCidrRouteEntry",
+                    "IPv4 CIDR route table",
+                ),
+                (
+                    "1.3.6.1.2.1.4.24.4.1.1",
+                    "ipCidrRouteDest",
+                    "IpAddress",
+                    "Route destination",
+                ),
+                (
+                    "1.3.6.1.2.1.4.24.4.1.2",
+                    "ipCidrRouteMask",
+                    "IpAddress",
+                    "Route mask",
+                ),
+                (
+                    "1.3.6.1.2.1.4.24.4.1.4",
+                    "ipCidrRouteNextHop",
+                    "IpAddress",
+                    "Route next hop",
+                ),
+                (
+                    "1.3.6.1.2.1.4.24.4.1.5",
+                    "ipCidrRouteIfIndex",
+                    "Integer32",
+                    "Route outgoing interface index",
+                ),
+                (
+                    "1.3.6.1.2.1.4.24.4.1.7",
+                    "ipCidrRouteProto",
+                    "INTEGER",
+                    "Routing protocol",
+                ),
+                (
+                    "1.3.6.1.2.1.4.24.7",
+                    "inetCidrRouteTable",
+                    "SEQUENCE OF InetCidrRouteEntry",
+                    "IPv4/IPv6 CIDR route table",
+                ),
             ],
         ),
         (
@@ -125,7 +388,12 @@ pub fn builtin_mib_modules() -> Vec<(MibModuleRecord, Vec<MibObjectRecord>)> {
             "IETF RFC 4022 (Standard / Permissive)",
             &[
                 ("1.3.6.1.2.1.6", "tcp", "OBJECT IDENTIFIER", "TCP group"),
-                ("1.3.6.1.2.1.6.9", "tcpCurrEstab", "Gauge32", "Established TCP connections"),
+                (
+                    "1.3.6.1.2.1.6.9",
+                    "tcpCurrEstab",
+                    "Gauge32",
+                    "Established TCP connections",
+                ),
             ],
         ),
         (
@@ -133,56 +401,156 @@ pub fn builtin_mib_modules() -> Vec<(MibModuleRecord, Vec<MibObjectRecord>)> {
             "IETF RFC 4113 (Standard / Permissive)",
             &[
                 ("1.3.6.1.2.1.7", "udp", "OBJECT IDENTIFIER", "UDP group"),
-                ("1.3.6.1.2.1.7.1", "udpInDatagrams", "Counter32", "Inbound UDP datagrams"),
-                ("1.3.6.1.2.1.7.4", "udpOutDatagrams", "Counter32", "Outbound UDP datagrams"),
+                (
+                    "1.3.6.1.2.1.7.1",
+                    "udpInDatagrams",
+                    "Counter32",
+                    "Inbound UDP datagrams",
+                ),
+                (
+                    "1.3.6.1.2.1.7.4",
+                    "udpOutDatagrams",
+                    "Counter32",
+                    "Outbound UDP datagrams",
+                ),
             ],
         ),
         (
             "HOST-RESOURCES-MIB",
             "IETF RFC 2790 (Standard / Permissive)",
             &[
-                ("1.3.6.1.2.1.25.1.1", "hrSystemUptime", "TimeTicks", "Host OS uptime"),
-                ("1.3.6.1.2.1.25.3.3.1.2", "hrProcessorLoad", "Integer32", "CPU load percentage"),
-                ("1.3.6.1.2.1.25.2.3.1.5", "hrStorageSize", "Integer32", "Storage/memory size"),
-                ("1.3.6.1.2.1.25.2.3.1.6", "hrStorageUsed", "Integer32", "Storage/memory used"),
+                (
+                    "1.3.6.1.2.1.25.1.1",
+                    "hrSystemUptime",
+                    "TimeTicks",
+                    "Host OS uptime",
+                ),
+                (
+                    "1.3.6.1.2.1.25.3.3.1.2",
+                    "hrProcessorLoad",
+                    "Integer32",
+                    "CPU load percentage",
+                ),
+                (
+                    "1.3.6.1.2.1.25.2.3.1.5",
+                    "hrStorageSize",
+                    "Integer32",
+                    "Storage/memory size",
+                ),
+                (
+                    "1.3.6.1.2.1.25.2.3.1.6",
+                    "hrStorageUsed",
+                    "Integer32",
+                    "Storage/memory used",
+                ),
             ],
         ),
         (
             "ENTITY-MIB",
             "IETF RFC 6933 (Standard / Permissive)",
             &[
-                ("1.3.6.1.2.1.47.1.1.1.1.2", "entPhysicalDescr", "SnmpAdminString", "Physical entity description"),
-                ("1.3.6.1.2.1.47.1.1.1.1.7", "entPhysicalName", "SnmpAdminString", "Physical entity name"),
-                ("1.3.6.1.2.1.47.1.1.1.1.11", "entPhysicalSerialNum", "SnmpAdminString", "Serial number"),
-                ("1.3.6.1.2.1.47.1.1.1.1.13", "entPhysicalModelName", "SnmpAdminString", "Model name"),
+                (
+                    "1.3.6.1.2.1.47.1.1.1.1.2",
+                    "entPhysicalDescr",
+                    "SnmpAdminString",
+                    "Physical entity description",
+                ),
+                (
+                    "1.3.6.1.2.1.47.1.1.1.1.7",
+                    "entPhysicalName",
+                    "SnmpAdminString",
+                    "Physical entity name",
+                ),
+                (
+                    "1.3.6.1.2.1.47.1.1.1.1.11",
+                    "entPhysicalSerialNum",
+                    "SnmpAdminString",
+                    "Serial number",
+                ),
+                (
+                    "1.3.6.1.2.1.47.1.1.1.1.13",
+                    "entPhysicalModelName",
+                    "SnmpAdminString",
+                    "Model name",
+                ),
             ],
         ),
         (
             "BRIDGE-MIB",
             "IETF RFC 4188 (Standard / Permissive)",
             &[
-                ("1.3.6.1.2.1.17.4.3.1.1", "dot1dTpFdbAddress", "MacAddress", "Learned MAC address"),
-                ("1.3.6.1.2.1.17.4.3.1.2", "dot1dTpFdbPort", "Integer32", "Bridge port number"),
-                ("1.3.6.1.2.1.17.4.3.1.3", "dot1dTpFdbStatus", "INTEGER", "FDB entry status"),
+                (
+                    "1.3.6.1.2.1.17.4.3.1.1",
+                    "dot1dTpFdbAddress",
+                    "MacAddress",
+                    "Learned MAC address",
+                ),
+                (
+                    "1.3.6.1.2.1.17.4.3.1.2",
+                    "dot1dTpFdbPort",
+                    "Integer32",
+                    "Bridge port number",
+                ),
+                (
+                    "1.3.6.1.2.1.17.4.3.1.3",
+                    "dot1dTpFdbStatus",
+                    "INTEGER",
+                    "FDB entry status",
+                ),
             ],
         ),
         (
             "LLDP-MIB",
             "IEEE 802.1AB (Standard / Permissive)",
             &[
-                ("1.0.8802.1.1.2.1.4.1.1.5", "lldpRemChassisId", "LldpChassisId", "Remote chassis ID"),
-                ("1.0.8802.1.1.2.1.4.1.1.7", "lldpRemPortId", "LldpPortId", "Remote port ID"),
-                ("1.0.8802.1.1.2.1.4.1.1.8", "lldpRemPortDesc", "SnmpAdminString", "Remote port description"),
-                ("1.0.8802.1.1.2.1.4.1.1.9", "lldpRemSysName", "SnmpAdminString", "Remote system name"),
-                ("1.0.8802.1.1.2.1.4.1.1.10", "lldpRemSysDesc", "SnmpAdminString", "Remote system description"),
+                (
+                    "1.0.8802.1.1.2.1.4.1.1.5",
+                    "lldpRemChassisId",
+                    "LldpChassisId",
+                    "Remote chassis ID",
+                ),
+                (
+                    "1.0.8802.1.1.2.1.4.1.1.7",
+                    "lldpRemPortId",
+                    "LldpPortId",
+                    "Remote port ID",
+                ),
+                (
+                    "1.0.8802.1.1.2.1.4.1.1.8",
+                    "lldpRemPortDesc",
+                    "SnmpAdminString",
+                    "Remote port description",
+                ),
+                (
+                    "1.0.8802.1.1.2.1.4.1.1.9",
+                    "lldpRemSysName",
+                    "SnmpAdminString",
+                    "Remote system name",
+                ),
+                (
+                    "1.0.8802.1.1.2.1.4.1.1.10",
+                    "lldpRemSysDesc",
+                    "SnmpAdminString",
+                    "Remote system description",
+                ),
             ],
         ),
         (
             "EtherLike-MIB",
             "IETF RFC 3635 (Standard / Permissive)",
             &[
-                ("1.3.6.1.2.1.10.7.2.1.19", "dot3StatsDuplexStatus", "INTEGER", "Ethernet duplex status"),
-                ("1.3.6.1.2.1.10.7.2.1.3", "dot3StatsFCSErrors", "Counter32", "FCS error count"),
+                (
+                    "1.3.6.1.2.1.10.7.2.1.19",
+                    "dot3StatsDuplexStatus",
+                    "INTEGER",
+                    "Ethernet duplex status",
+                ),
+                (
+                    "1.3.6.1.2.1.10.7.2.1.3",
+                    "dot3StatsFCSErrors",
+                    "Counter32",
+                    "FCS error count",
+                ),
             ],
         ),
     ];
@@ -312,8 +680,7 @@ pub fn parse_mib_text(
     let syntax_re = Regex::new(r"(?m)\bSYNTAX\s+([^\n]+)").map_err(|e| e.to_string())?;
     let access_re =
         Regex::new(r"(?m)\b(?:MAX-ACCESS|ACCESS)\s+([a-zA-Z0-9_-]+)").map_err(|e| e.to_string())?;
-    let desc_re =
-        Regex::new(r#"(?s)\bDESCRIPTION\s*"([^"]*)""#).map_err(|e| e.to_string())?;
+    let desc_re = Regex::new(r#"(?s)\bDESCRIPTION\s*"([^"]*)""#).map_err(|e| e.to_string())?;
 
     struct Pending {
         symbol: String,

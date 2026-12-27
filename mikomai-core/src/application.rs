@@ -5,12 +5,47 @@ use crate::domain::{
     TaskSnapshot, TaskStatus,
 };
 use crate::port::{
-    HistoryRepository, PlanDecision, PlannerPort, ReportEvent, ReporterPort,
-    ToolExecutorPort, ToolResult,
+    HistoryRepository, PlanDecision, PlannerPort, ReportEvent, ReporterPort, ToolExecutorPort,
+    ToolResult,
 };
 use crate::TaskRepository;
 use std::fmt;
 use uuid::Uuid;
+
+/// Typed outcome classification for chat responses, centralizing marker checks
+/// in one place instead of duplicating string prefix heuristics across layers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatOutcome {
+    Completed,
+    AwaitingUser,
+    AwaitingApproval,
+}
+
+impl ChatOutcome {
+    pub fn classify(response: &str) -> Self {
+        if response.starts_with("__MIKOMAI_CHOICE__")
+            || response.starts_with("### ❓")
+            || response.starts_with("__ASK_HUMAN__")
+        {
+            Self::AwaitingUser
+        } else if response.starts_with("__MIKOMAI_APPROVAL_PLAN__")
+            || response.starts_with("### ✅ 承認待ち")
+            || response.starts_with("### ✅")
+        {
+            Self::AwaitingApproval
+        } else {
+            Self::Completed
+        }
+    }
+
+    pub fn to_task_status(self) -> TaskStatus {
+        match self {
+            Self::AwaitingUser => TaskStatus::AwaitingInput,
+            Self::AwaitingApproval => TaskStatus::AwaitingApproval,
+            Self::Completed => TaskStatus::Completed,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApplicationError {
@@ -66,13 +101,7 @@ impl<R: TaskRepository> TaskManager<R> {
         self.update(&task).map_err(|error| error.to_string())?;
         match service.answer(task.clone()).await {
             Ok(answer) => {
-                task.status = if answer.starts_with("### ❓") {
-                    TaskStatus::AwaitingInput
-                } else if answer.starts_with("### ✅") {
-                    TaskStatus::AwaitingApproval
-                } else {
-                    TaskStatus::Completed
-                };
+                task.status = ChatOutcome::classify(&answer).to_task_status();
                 self.update(&task).map_err(|error| error.to_string())?;
                 Ok(answer)
             }
@@ -402,10 +431,8 @@ mod tests {
         let executor = FakeExecutor(Arc::new(Mutex::new(0)));
         let reporter = Events::default();
         let task = TaskSnapshot::new("sw1を診断");
-        let answer = crate::block_on(
-            ChatService::new(&planner, &executor, &reporter).answer(task),
-        )
-        .unwrap();
+        let answer =
+            crate::block_on(ChatService::new(&planner, &executor, &reporter).answer(task)).unwrap();
         assert_eq!(answer, "診断完了");
         assert_eq!(*executor.0.lock().unwrap(), 1);
         let events = reporter.0.lock().unwrap();
@@ -501,13 +528,9 @@ mod tests {
         ))
         .is_err());
         ChangeService::<FakeExecutor>::approve_plan(&mut plan, &id).unwrap();
-        let result = crate::block_on(service.execute_and_record(
-            Uuid::new_v4(),
-            &mut plan,
-            &id,
-            &history,
-        ))
-        .unwrap();
+        let result =
+            crate::block_on(service.execute_and_record(Uuid::new_v4(), &mut plan, &id, &history))
+                .unwrap();
         assert!(result.success);
         assert_eq!(*calls.lock().unwrap(), 1);
         assert_eq!(history.0.lock().unwrap().len(), 1);

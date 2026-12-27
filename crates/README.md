@@ -21,7 +21,7 @@ flowchart TD
   end
 
   subgraph Adapters ["アダプター層"]
-    MikomaiAdapters["crates/mikomai-adapters<br/>(SurrealDB, RAG, Worker, Keychain, Serial)"]
+    MikomaiAdapters["crates/mikomai-adapters<br/>(SQLite Graph/RAG, Worker, Keychain, Serial)"]
     MikomaiLlmCpp["crates/mikomai-llm-llamacpp<br/>(llama.cpp GGUF)"]
     MikomaiLlmApple["crates/mikomai-llm-apple<br/>(Apple FM / macOS only)"]
   end
@@ -54,7 +54,10 @@ flowchart TD
 | [`mikomai-llm`](mikomai-llm/) | `crates/mikomai-llm/` | LLM 推論契約の共通インターフェース。core の `InferencePort`、`StreamingInferencePort`、`VisionPort`、`InferenceCapabilities`、`ModelAvailability` などを再公開。 |
 | [`mikomai-llm-llamacpp`](mikomai-llm-llamacpp/) | `crates/mikomai-llm-llamacpp/` | `llama.cpp`（GGUF）による推論バックエンド。マルチスレッド、Metal / Vulkan / CPU 推論、ストリーミング、Vision、推論キャンセル制御を担当。 |
 | [`mikomai-llm-apple`](mikomai-llm-apple/) | `crates/mikomai-llm-apple/` | macOS 専用 Apple Foundation Models（`/usr/bin/fm` CLI）推論バックエンド。非 macOS の `--workspace` ビルドを阻害しないよう workspace member から除外（`exclude`）され、macOS target 依存でのみビルド。 |
-| [`mikomai-adapters`](mikomai-adapters/) | `crates/mikomai-adapters/` | インフラストラクチャアダプター。SurrealDB（RocksDB 組み込み）による永続化・グラフDB、FastEmbed（E5）による RAG、Python Netmiko ワーカープロセス連携、OS 資格情報（`keyring`）、シリアルポート制御、監査ログ、ルーター状態正規化など。 |
+| [`mikomai-store`](mikomai-store/) | `crates/mikomai-store/` | SQLite WAL + FTS5 + ベクトル検索基盤・マイグレーション。 |
+| [`mikomai-vendors`](mikomai-vendors/) | `crates/mikomai-vendors/` | 宣言的マルチベンダードライバ・CLI コマンド・SNMP ヒント抽出。 |
+| [`mikomai-topology`](mikomai-topology/) | `crates/mikomai-topology/` | 純 Rust ネットワーク構成図パーサ・レイアウト・SVG レンダラー。 |
+| [`mikomai-adapters`](mikomai-adapters/) | `crates/mikomai-adapters/` | インフラストラクチャアダプター。SQLite WAL（`mikomai-store`）による永続化・グラフDB、FTS5 / RRF ハイブリッド RAG（ONNX は任意 feature）、Python Netmiko ワーカー連携、OS 資格情報（`keyring`）、シリアルポート制御、監査ログ、ルーター状態正規化など。 |
 | [`mikomai-app`](mikomai-app/) | `crates/mikomai-app/` | アプリケーションオーケストレーション。`MikomaiService` がアプリ全体の状態（セッション、タスク、承認計画、排他制御等）と単一 Tokio Runtime を所有。`api` モジュール（`Command` / `Query` / `TaskEvent` / `Snapshot`）および所有型ブリッジを提供。 |
 | [`mikomai-bindings`](mikomai-bindings/) | `crates/mikomai-bindings/` | UniFFI によるネイティブ UI 向けバインディング。旧手書き C ABI（`mikomai-ffi`）を置き換え、1 つの定義から Swift / C# 向けの型安全な FFI コードを生成（`uniffi-bindgen` / `uniffi-bindgen-cs`）。 |
 | [`mikomai-cli`](mikomai-cli/) | `crates/mikomai-cli/` | コマンドラインツール。`chat`、`serve` などのサブコマンドを提供。`mikomai-app` や `mikomai-adapters` に直接依存し、`--debug-jsonl` による詳細トレース出力に対応。 |

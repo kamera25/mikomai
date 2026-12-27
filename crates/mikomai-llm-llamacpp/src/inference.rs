@@ -321,7 +321,9 @@ pub(super) fn infer_loaded<'a, F: FnMut(&str, bool)>(
     let batch_size = effective_batch_size(n_ctx) as usize;
     let mut batch = LlamaBatch::new(batch_size, 1);
     let mut pos = if let Some(request) = vision {
-        use llama_cpp_2::mtmd::{mtmd_default_marker, MtmdBitmap, MtmdContextParams, MtmdInputText};
+        use llama_cpp_2::mtmd::{
+            mtmd_default_marker, MtmdBitmap, MtmdContextParams, MtmdInputText,
+        };
         request.validate()?;
         let projector = state
             .vision

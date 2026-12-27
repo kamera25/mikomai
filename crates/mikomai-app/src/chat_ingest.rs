@@ -1,5 +1,5 @@
 //! Chat-driven document ingestion (PDF/HTML/MD/TXT) into `knowledge_dir`
-//! and SurrealDB RAG using `IngestMode::Local` (no copyright stripping for
+//! and SQLite RAG using `IngestMode::Local` (no copyright stripping for
 //! user-supplied local documents).
 
 use crate::chat_input::{ChatAttachment, ChatRequest};
@@ -37,9 +37,18 @@ pub(crate) fn is_ingest_only_prompt(prompt: &str) -> bool {
         && ["登録", "追加", "投入", "取り込", "インジェスト", "ingest"]
             .iter()
             .any(|kw| lower.contains(kw))
-        && !["教えて", "説明", "確認", "どう", "何", "?", "？", "設定方法"]
-            .iter()
-            .any(|kw| lower.contains(kw)))
+        && ![
+            "教えて",
+            "説明",
+            "確認",
+            "どう",
+            "何",
+            "?",
+            "？",
+            "設定方法",
+        ]
+        .iter()
+        .any(|kw| lower.contains(kw)))
 }
 
 fn resolve_ingest_root(request: &ChatRequest) -> Result<PathBuf, String> {
@@ -52,7 +61,7 @@ fn resolve_ingest_root(request: &ChatRequest) -> Result<PathBuf, String> {
 
 /// Parse all `ChatAttachment::File` items in `IngestMode::Local`, write their
 /// OpenConfig-indexed IR Markdown files to `knowledge_dir/ingested`, and
-/// immediately index them in SurrealDB `rag_chunk` (best-effort if E5 is offline).
+/// immediately index them in SQLite `rag_chunks` / FTS5.
 pub(crate) fn ingest_attached_documents(
     request: &ChatRequest,
 ) -> Result<Option<ChatIngestOutcome>, String> {
@@ -91,15 +100,17 @@ pub(crate) fn ingest_attached_documents(
             .extension()
             .and_then(|v| v.to_str())
             .unwrap_or("");
-        let format = SourceFormat::from_extension(ext).or_else(|| {
-            if mime.eq_ignore_ascii_case("application/pdf") {
-                Some(SourceFormat::Pdf)
-            } else if mime.eq_ignore_ascii_case("text/html") {
-                Some(SourceFormat::Html)
-            } else {
-                None
-            }
-        }).ok_or_else(|| format!("未対応のドキュメント形式です: {name}"))?;
+        let format = SourceFormat::from_extension(ext)
+            .or_else(|| {
+                if mime.eq_ignore_ascii_case("application/pdf") {
+                    Some(SourceFormat::Pdf)
+                } else if mime.eq_ignore_ascii_case("text/html") {
+                    Some(SourceFormat::Html)
+                } else {
+                    None
+                }
+            })
+            .ok_or_else(|| format!("未対応のドキュメント形式です: {name}"))?;
 
         let summary = ingest_bytes_to_dir(
             name,
@@ -124,7 +135,7 @@ pub(crate) fn ingest_attached_documents(
         }));
     }
 
-    // Index newly generated IR + OpenConfig index files into SurrealDB RAG.
+    // Index newly generated IR + OpenConfig index files into SQLite RAG.
     let mut db_chunks = 0usize;
     let mut db_warning = None;
     let index_attempt = (|| -> Result<usize, String> {
@@ -171,7 +182,10 @@ pub(crate) fn ingest_attached_documents(
             s.constraint_count,
         ));
         if !s.openconfig_paths.is_empty() {
-            md.push_str(&format!("  - OpenConfig: `{}`\n", s.openconfig_paths.join("`, `")));
+            md.push_str(&format!(
+                "  - OpenConfig: `{}`\n",
+                s.openconfig_paths.join("`, `")
+            ));
         }
     }
     md.push_str(&format!(
@@ -210,12 +224,15 @@ mod tests {
         assert!(is_ingest_only_prompt(""));
         assert!(is_ingest_only_prompt("添付ファイルを確認してください。"));
         assert!(is_ingest_only_prompt("RAGに登録して"));
-        assert!(!is_ingest_only_prompt("RAGに登録してVLANの設定方法を教えて"));
+        assert!(!is_ingest_only_prompt(
+            "RAGに登録してVLANの設定方法を教えて"
+        ));
     }
 
     #[test]
     fn ingest_attached_html_writes_local_mode_ir_and_index() {
-        let root = std::env::temp_dir().join(format!("mikomai-chat-ingest-{}", uuid::Uuid::new_v4()));
+        let root =
+            std::env::temp_dir().join(format!("mikomai-chat-ingest-{}", uuid::Uuid::new_v4()));
         let req = ChatRequest {
             version: 1,
             message: "RAGに登録して".into(),

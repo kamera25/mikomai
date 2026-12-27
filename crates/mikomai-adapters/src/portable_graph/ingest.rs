@@ -138,7 +138,9 @@ impl PortableGraph {
         &self,
         device: &str,
     ) -> Result<Option<mikomai_core::network::arp_state::ArpObservation>, String> {
-        let records = self.store.latest_observations(device, "arp", None, None, 10)?;
+        let records = self
+            .store
+            .latest_observations(device, "arp", None, None, 10)?;
         let Some(first) = records.first() else {
             return Ok(None);
         };
@@ -146,8 +148,7 @@ impl PortableGraph {
         let row = records
             .iter()
             .find(|c| {
-                c.collected_at == *timestamp
-                    && c.canonical.as_ref().is_some_and(|v| !v.is_null())
+                c.collected_at == *timestamp && c.canonical.as_ref().is_some_and(|v| !v.is_null())
             })
             .unwrap_or(first);
         let collected_at = DateTime::parse_from_rfc3339(&row.collected_at)

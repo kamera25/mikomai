@@ -20,9 +20,8 @@ members = [
 # --workspace on Linux/Windows must not build even an empty Apple crate.
 exclude = ["crates/mikomai-llm-apple"]
 
-# Optimize heavy third-party dependencies (SurrealDB HNSW/BM25, RocksDB, ONNX/ndarray,
-# tokenizers, serde_json, regex) even in dev/test builds while keeping fast incremental
-# compilation for workspace crates.
+# Optimize heavy third-party dependencies (SQLite, serde_json, regex) even in dev/test builds
+# while keeping fast incremental compilation for workspace crates.
 [profile.dev.package."*"]
 opt-level = 2
 

@@ -269,7 +269,7 @@ pub(crate) fn parse_event(event: &Value) -> Option<AgentHistoryEvent> {
     use AgentHistoryPayload as P;
     let name = event.get("event_type")?.as_str()?;
     let data = |value: &Value| StructuredValue::from(value.clone());
-    let parameters = || event.get("parameters").map(|v| data(v));
+    let parameters = || event.get("parameters").map(data);
     let payload = match name {
         "task_started" => P::Started {
             goal: text(event, "goal"),

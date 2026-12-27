@@ -121,7 +121,11 @@ pub fn render_svg(graph: &TopologyGraph, layout: &Layout) -> String {
             r##"<line x1="{:.1}" y1="{:.1}" x2="{:.1}" y2="{:.1}" stroke="#64748b" stroke-width="1.8"/>\"##,
             drop.x, drop.y1, drop.x, drop.y2
         );
-        let dot_y = if (drop.y1 - drop.y2).abs() > 0.1 { drop.y1 } else { drop.y2 };
+        let dot_y = if (drop.y1 - drop.y2).abs() > 0.1 {
+            drop.y1
+        } else {
+            drop.y2
+        };
         let _ = write!(
             s,
             r##"<circle cx="{:.1}" cy="{:.1}" r="3.2" fill="#2563eb"/>"##,
@@ -181,7 +185,11 @@ fn draw_node(s: &mut String, node: &NodeBox) {
         NodeKind::Server => ("#334155", "#f8fafc"),
     };
     let fill = node.color.as_deref().unwrap_or(default_fill);
-    let rx = if node.kind == NodeKind::Cloud { 24.0 } else { 8.0 };
+    let rx = if node.kind == NodeKind::Cloud {
+        24.0
+    } else {
+        8.0
+    };
 
     let _ = write!(
         s,

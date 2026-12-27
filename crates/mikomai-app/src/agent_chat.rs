@@ -77,6 +77,7 @@ pub(crate) fn run_agent_chat(
                 let answer = match outcome {
                     attachment_upload::Outcome::Ask(answer) => answer,
                     attachment_upload::Outcome::Plan(plan, answer) => {
+                        let plan = *plan;
                         if let Some(listener) = &listener {
                             let event = format!(
                                 "__MIKOMAI_APPROVAL_PLAN__{}",

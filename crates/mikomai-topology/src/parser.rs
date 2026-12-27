@@ -45,7 +45,9 @@ pub fn parse_nwdiag(input: &str) -> Result<TopologyGraph, String> {
                         stack.push(BlockKind::Root);
                         continue;
                     }
-                    return Err(format!("Schema must start with 'nwdiag {{', got '{header}'"));
+                    return Err(format!(
+                        "Schema must start with 'nwdiag {{', got '{header}'"
+                    ));
                 }
                 if let Some(name) = header.strip_prefix("network ") {
                     let net_id = unquote(name.trim());
@@ -164,7 +166,12 @@ fn apply_statement(graph: &mut TopologyGraph, scope: Option<BlockKind>, stmt: &s
     // Node declaration (possibly with `[attr = "val", ...]`)
     let (node_part, attrs) = split_node_and_attrs(stmt);
     let node_id = unquote(node_part.trim());
-    if node_id.is_empty() || matches!(node_id.as_str(), "default_node_color" | "default_network_color" | "default_group_color") {
+    if node_id.is_empty()
+        || matches!(
+            node_id.as_str(),
+            "default_node_color" | "default_network_color" | "default_group_color"
+        )
+    {
         return;
     }
     let node = graph.ensure_node(&node_id);

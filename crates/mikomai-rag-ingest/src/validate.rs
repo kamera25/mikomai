@@ -94,7 +94,11 @@ fn scope_matches(rule: &IrConstraint, model: Option<&str>) -> bool {
     };
     Regex::new(&format!("(?i){scope}"))
         .map(|re| re.is_match(actual))
-        .unwrap_or_else(|_| actual.to_ascii_lowercase().contains(&scope.to_ascii_lowercase()))
+        .unwrap_or_else(|_| {
+            actual
+                .to_ascii_lowercase()
+                .contains(&scope.to_ascii_lowercase())
+        })
 }
 
 fn evaluate_rule(
@@ -118,9 +122,9 @@ fn evaluate_rule(
         ConstraintKind::ConflictsWith => {
             if let Some(target_pat) = rule.target.as_deref() {
                 if let Ok(target_re) = Regex::new(&format!("(?im){target_pat}")) {
-                    let conflict = lines
-                        .iter()
-                        .find(|(n, l)| target_re.is_match(l) && (*n != line_no || target_pat != rule.when));
+                    let conflict = lines.iter().find(|(n, l)| {
+                        target_re.is_match(l) && (*n != line_no || target_pat != rule.when)
+                    });
                     if let Some((conflict_line, _)) = conflict {
                         issues.push(ValidationIssue {
                             rule_id: rule.id.clone(),
@@ -164,10 +168,7 @@ fn evaluate_rule(
             let triggered = match rule.target.as_deref() {
                 Some(target_pat) if !target_pat.trim().is_empty() => {
                     Regex::new(&format!("(?im){target_pat}"))
-                        .map(|re| {
-                            re.is_match(full_config)
-                                || model.is_some_and(|m| re.is_match(m))
-                        })
+                        .map(|re| re.is_match(full_config) || model.is_some_and(|m| re.is_match(m)))
                         .unwrap_or(false)
                 }
                 _ => true,

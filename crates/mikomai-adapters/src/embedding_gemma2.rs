@@ -34,6 +34,9 @@ impl EmbeddingGemma2 {
 
 #[cfg(not(feature = "onnx-embedding"))]
 impl crate::portable_rag::RagEmbedder for EmbeddingGemma2 {
+    fn is_available(&self) -> bool {
+        false
+    }
     fn embed(&self, inputs: &[String]) -> Result<Vec<Vec<f32>>, String> {
         if inputs.is_empty() {
             return Ok(Vec::new());

@@ -179,9 +179,9 @@ fn strip_comments(line: &str) -> String {
         if chars[i] == '"' {
             in_quote = !in_quote;
             result.push(chars[i]);
-        } else if !in_quote && i + 1 < chars.len() && chars[i] == '/' && chars[i + 1] == '/' {
-            break;
-        } else if !in_quote && chars[i] == '#' {
+        } else if !in_quote
+            && ((i + 1 < chars.len() && chars[i] == '/' && chars[i + 1] == '/') || chars[i] == '#')
+        {
             break;
         } else {
             result.push(chars[i]);

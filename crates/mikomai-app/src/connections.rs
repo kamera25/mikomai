@@ -68,7 +68,11 @@ impl Default for SnmpConfig {
 
 impl SnmpConfig {
     pub fn effective_port(&self) -> u16 {
-        self.port.parse::<u16>().ok().filter(|p| *p > 0).unwrap_or(161)
+        self.port
+            .parse::<u16>()
+            .ok()
+            .filter(|p| *p > 0)
+            .unwrap_or(161)
     }
     pub fn issue(&self) -> Option<ConnectionIssue> {
         let problem = |code, message: &str| {
@@ -131,7 +135,8 @@ impl SnmpConfig {
                 );
             }
         }
-        if self.context_name.chars().count() > 128 || self.context_name.chars().any(char::is_control)
+        if self.context_name.chars().count() > 128
+            || self.context_name.chars().any(char::is_control)
         {
             return problem(
                 ConnectionIssueCode::Snmp,

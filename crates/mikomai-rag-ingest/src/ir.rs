@@ -85,20 +85,31 @@ pub fn build_ir_documents(
         let domain_label = entry.map(|e| e.title.as_str()).unwrap_or(&domain);
 
         // Extract per-section command sets first so we never silently truncate a domain.
-        let mut sec_items: Vec<(&ExtractedSection, Vec<IrCommand>)> = Vec::with_capacity(secs.len());
+        let mut sec_items: Vec<(&ExtractedSection, Vec<IrCommand>)> =
+            Vec::with_capacity(secs.len());
         let mut total_cmds = 0usize;
         for sec in &secs {
-            let body = format!("### {} (p.{}-{})\n{}", sec.title, sec.start_page, sec.end_page, sec.text);
+            let body = format!(
+                "### {} (p.{}-{})\n{}",
+                sec.title, sec.start_page, sec.end_page, sec.text
+            );
             let cmds = extract_commands(&body, vendor, mode);
             total_cmds += cmds.len();
             sec_items.push((sec, cmds));
         }
 
         // Small domains stay in a single concise file.
-        if total_cmds <= MAX_COMMANDS_PER_IR_DOC || sec_items.len() == 1 && total_cmds <= MAX_COMMANDS_PER_IR_DOC {
+        if total_cmds <= MAX_COMMANDS_PER_IR_DOC
+            || sec_items.len() == 1 && total_cmds <= MAX_COMMANDS_PER_IR_DOC
+        {
             let combined_body = secs
                 .iter()
-                .map(|s| format!("### {} (p.{}-{})\n{}", s.title, s.start_page, s.end_page, s.text))
+                .map(|s| {
+                    format!(
+                        "### {} (p.{}-{})\n{}",
+                        s.title, s.start_page, s.end_page, s.text
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join("\n\n");
             let chapter_summary = secs
@@ -115,7 +126,8 @@ pub fn build_ir_documents(
                 domain_label,
                 slug.replace(['_', '-'], " ")
             );
-            let mut concepts = build_concepts(&domain_title, &domain, &commands, &constraints, mode);
+            let mut concepts =
+                build_concepts(&domain_title, &domain, &commands, &constraints, mode);
             if mode == IngestMode::Local {
                 concepts.push(format!("収録章: {}", truncate_chars(&chapter_summary, 140)));
             }
@@ -183,7 +195,10 @@ pub fn build_ir_documents(
                 unique
             };
 
-            let body = format!("### {} (p.{}-{})\n{}", sec.title, sec.start_page, sec.end_page, sec.text);
+            let body = format!(
+                "### {} (p.{}-{})\n{}",
+                sec.title, sec.start_page, sec.end_page, sec.text
+            );
             let all_constraints = extract_constraints(&body, &domain, vendor);
             let chunks: Vec<&[IrCommand]> = commands.chunks(MAX_COMMANDS_PER_IR_DOC).collect();
             let part_count = chunks.len();
@@ -214,11 +229,20 @@ pub fn build_ir_documents(
                     Vec::new()
                 };
                 let parameters = extract_parameters(&body, &cmd_vec);
-                let mut concepts = build_concepts(&doc_title, &domain, &cmd_vec, &chunk_constraints, mode);
+                let mut concepts =
+                    build_concepts(&doc_title, &domain, &cmd_vec, &chunk_constraints, mode);
                 concepts.push(format!("章: {}{part_label}", sec.title.trim()));
                 let keywords = collect_keywords(&doc_title, &domain, vendor, &cmd_vec);
-                let file_stem = format!("{}_{}_{}{}", vendor.as_brand(), slug, sec_slug, part_suffix);
-                let doc_id = format!("{}-{}-{}-{}{}", domain, vendor.as_brand(), slug, sec_slug, part_suffix);
+                let file_stem =
+                    format!("{}_{}_{}{}", vendor.as_brand(), slug, sec_slug, part_suffix);
+                let doc_id = format!(
+                    "{}-{}-{}-{}{}",
+                    domain,
+                    vendor.as_brand(),
+                    slug,
+                    sec_slug,
+                    part_suffix
+                );
                 let relative_path = format!("openconfig/{domain}/vendor/{file_stem}.md");
 
                 docs.push(IrDocument {
@@ -391,7 +415,13 @@ pub fn build_ir_document(
     let commands = extract_commands(&extracted.text, vendor, mode);
     let parameters = extract_parameters(&extracted.text, &commands);
     let constraints = extract_constraints(&extracted.text, &classification.domain, vendor);
-    let concepts = build_concepts(&extracted.title, &classification.domain, &commands, &constraints, mode);
+    let concepts = build_concepts(
+        &extracted.title,
+        &classification.domain,
+        &commands,
+        &constraints,
+        mode,
+    );
     let keywords = collect_keywords(&extracted.title, &classification.domain, vendor, &commands);
 
     let slug = slugify(&extracted.source_name);
@@ -654,7 +684,10 @@ pub fn load_ir_documents_from_dir(dir: &Path) -> Vec<IrDocument> {
 
 fn collect_md_files(path: &Path, out: &mut Vec<std::path::PathBuf>) {
     if path.is_file() {
-        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")) {
+        if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("md"))
+        {
             out.push(path.to_path_buf());
         }
         return;
@@ -1129,7 +1162,11 @@ pub fn extract_constraints(text: &str, domain: &str, vendor: Vendor) -> Vec<IrCo
         if tokens.is_empty() {
             continue;
         }
-        let dedup_key = format!("{}::{}", tokens[0], tokens.get(1).map(String::as_str).unwrap_or(""));
+        let dedup_key = format!(
+            "{}::{}",
+            tokens[0],
+            tokens.get(1).map(String::as_str).unwrap_or("")
+        );
         if !seen_when.insert(dedup_key) {
             continue;
         }
@@ -1194,21 +1231,80 @@ fn is_command_like_constraint_token(token: &str) -> bool {
     if lower.len() < 3
         || matches!(
             lower.as_str(),
-            "the" | "and" | "for" | "with" | "not" | "from" | "this" | "that" | "when" | "note"
-                | "default" | "true" | "false" | "none" | "null" | "error" | "warning"
+            "the"
+                | "and"
+                | "for"
+                | "with"
+                | "not"
+                | "from"
+                | "this"
+                | "that"
+                | "when"
+                | "note"
+                | "default"
+                | "true"
+                | "false"
+                | "none"
+                | "null"
+                | "error"
+                | "warning"
         )
     {
         return false;
     }
     [
-        "ip", "ipv6", "interface", "switchport", "vlan", "nat", "ospf", "bgp", "bfd", "tunnel",
-        "ipsec", "ike", "crypto", "dhcp", "dns", "ntp", "sntp", "snmp", "syslog", "logging",
-        "vrf", "vrrp", "qos", "queue", "route", "filter", "access-list", "channel-group",
-        "bridge", "pppoe", "l2tp", "pptp", "radius", "ssh", "http", "https", "lldp", "lacp",
-        "stp", "sflow", "twamp", "sla", "rip", "multicast", "igmp", "pim", "policy",
+        "ip",
+        "ipv6",
+        "interface",
+        "switchport",
+        "vlan",
+        "nat",
+        "ospf",
+        "bgp",
+        "bfd",
+        "tunnel",
+        "ipsec",
+        "ike",
+        "crypto",
+        "dhcp",
+        "dns",
+        "ntp",
+        "sntp",
+        "snmp",
+        "syslog",
+        "logging",
+        "vrf",
+        "vrrp",
+        "qos",
+        "queue",
+        "route",
+        "filter",
+        "access-list",
+        "channel-group",
+        "bridge",
+        "pppoe",
+        "l2tp",
+        "pptp",
+        "radius",
+        "ssh",
+        "http",
+        "https",
+        "lldp",
+        "lacp",
+        "stp",
+        "sflow",
+        "twamp",
+        "sla",
+        "rip",
+        "multicast",
+        "igmp",
+        "pim",
+        "policy",
     ]
     .iter()
-    .any(|kw| lower == *kw || lower.starts_with(&format!("{kw} ")) || lower.starts_with(&format!("{kw}-")))
+    .any(|kw| {
+        lower == *kw || lower.starts_with(&format!("{kw} ")) || lower.starts_with(&format!("{kw}-"))
+    })
 }
 
 fn build_concepts(
@@ -1220,7 +1316,10 @@ fn build_concepts(
 ) -> Vec<String> {
     let mut concepts = Vec::new();
     if let Some(entry) = openconfig::find_domain(domain) {
-        concepts.push(format!("OpenConfig領域: {} ({})", entry.title, entry.root_path));
+        concepts.push(format!(
+            "OpenConfig領域: {} ({})",
+            entry.title, entry.root_path
+        ));
     }
     if mode == IngestMode::Local {
         concepts.push(format!("ソースタイトル: {title}"));
@@ -1285,7 +1384,10 @@ fn infer_os_version(text: &str, vendor: Vendor) -> String {
         Vendor::NecIx => {
             if lower.contains("10.11") {
                 "Ver.10.11".into()
-            } else if let Some(cap) = Regex::new(r"(?i)version\s+(\d+\.\d+)").ok().and_then(|re| re.captures(&lower)) {
+            } else if let Some(cap) = Regex::new(r"(?i)version\s+(\d+\.\d+)")
+                .ok()
+                .and_then(|re| re.captures(&lower))
+            {
                 format!("Ver.{}", &cap[1])
             } else {
                 "IX-Series".into()

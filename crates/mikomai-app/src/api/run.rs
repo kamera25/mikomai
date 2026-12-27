@@ -466,16 +466,9 @@ impl Engine {
 }
 
 pub(crate) fn classify_chat_response_state(response: &str) -> TaskEventKind {
-    if response.starts_with("__MIKOMAI_CHOICE__")
-        || response.starts_with("### ❓")
-        || response.starts_with("__ASK_HUMAN__")
-    {
-        TaskEventKind::AwaitingUser
-    } else if response.starts_with("__MIKOMAI_APPROVAL_PLAN__")
-        || response.starts_with("### ✅ 承認待ち")
-    {
-        TaskEventKind::AwaitingApproval
-    } else {
-        TaskEventKind::Completed
+    match mikomai_core::application::ChatOutcome::classify(response) {
+        mikomai_core::application::ChatOutcome::AwaitingUser => TaskEventKind::AwaitingUser,
+        mikomai_core::application::ChatOutcome::AwaitingApproval => TaskEventKind::AwaitingApproval,
+        mikomai_core::application::ChatOutcome::Completed => TaskEventKind::Completed,
     }
 }

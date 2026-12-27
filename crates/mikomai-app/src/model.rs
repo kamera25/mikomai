@@ -320,8 +320,7 @@ mod tests {
     fn configuration_submission_order_and_queued_cancellation_are_preserved() {
         use mikomai_core::port::InferencePort;
         let engine = crate::api::test_engine();
-        let blocker =
-            mikomai_core::block_on(engine.service.reserve_model_configuration()).unwrap();
+        let blocker = mikomai_core::block_on(engine.service.reserve_model_configuration()).unwrap();
         let mut ids = vec![];
         for index in 1..=16 {
             let mut configuration = config();

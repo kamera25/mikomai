@@ -72,7 +72,7 @@ public static class DataPathsPolicy
     }
 
     public static string ArtifactsDirectory => Path.Combine(AppDataDirectory, "artifacts");
-    public static string SurrealDbDirectory => Path.Combine(AppDataDirectory, "mikomai.sqlite3");
+    public static string DatabasePath => Path.Combine(AppDataDirectory, "mikomai.sqlite3");
     public static string KnowledgeDirectory => Path.Combine(AppDataDirectory, "knowledge");
 
     public static string ExpandTilde(string path)

@@ -80,7 +80,10 @@ pub fn lint_directory(
                 severity: LintSeverity::Warning,
                 path: rel.clone(),
                 code: "unknown_openconfig_domain".into(),
-                message: format!("Domain '{}' is not in the OpenConfig catalog", doc.frontmatter.domain),
+                message: format!(
+                    "Domain '{}' is not in the OpenConfig catalog",
+                    doc.frontmatter.domain
+                ),
             });
         }
         if doc.frontmatter.doc_type == IrDocType::VendorIr && doc.frontmatter.brand.is_empty() {
@@ -242,7 +245,10 @@ fn compact_text(input: &str) -> String {
 
 fn collect_markdown(path: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     if path.is_file() {
-        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")) {
+        if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("md"))
+        {
             out.push(path.to_path_buf());
         }
         return Ok(());

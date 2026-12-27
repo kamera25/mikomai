@@ -24,22 +24,45 @@ pub enum NodeKind {
 
 impl NodeKind {
     pub fn infer(id: &str, label: &str, shape: Option<&str>) -> Self {
-        let hint = format!(
-            "{} {} {}",
-            shape.unwrap_or(""),
-            id,
-            label
-        )
-        .to_ascii_lowercase();
-        if hint.contains("cloud") || hint.contains("internet") || hint.contains("wan") || hint.contains("isp") {
+        let hint = format!("{} {} {}", shape.unwrap_or(""), id, label).to_ascii_lowercase();
+        if hint.contains("cloud")
+            || hint.contains("internet")
+            || hint.contains("wan")
+            || hint.contains("isp")
+        {
             Self::Cloud
-        } else if hint.contains("fw") || hint.contains("firewall") || hint.contains("utm") || hint.contains("forti") || hint.contains("palo") {
+        } else if hint.contains("fw")
+            || hint.contains("firewall")
+            || hint.contains("utm")
+            || hint.contains("forti")
+            || hint.contains("palo")
+        {
             Self::Firewall
-        } else if hint.contains("sw") || hint.contains("switch") || hint.contains("l2") || hint.contains("catalyst") || hint.contains("ap") {
+        } else if hint.contains("sw")
+            || hint.contains("switch")
+            || hint.contains("l2")
+            || hint.contains("catalyst")
+            || hint.contains("ap")
+        {
             Self::Switch
-        } else if hint.contains("rt") || hint.contains("rtr") || hint.contains("router") || hint.contains("gw") || hint.contains("rtx") || hint.contains("ix") || hint.contains("f220") || hint.contains("cisco") || hint.contains("juniper") {
+        } else if hint.contains("rt")
+            || hint.contains("rtr")
+            || hint.contains("router")
+            || hint.contains("gw")
+            || hint.contains("rtx")
+            || hint.contains("ix")
+            || hint.contains("f220")
+            || hint.contains("cisco")
+            || hint.contains("juniper")
+        {
             Self::Router
-        } else if hint.contains("pc") || hint.contains("client") || hint.contains("user") || hint.contains("host") || hint.contains("laptop") || hint.contains("mac") {
+        } else if hint.contains("pc")
+            || hint.contains("client")
+            || hint.contains("user")
+            || hint.contains("host")
+            || hint.contains("laptop")
+            || hint.contains("mac")
+        {
             Self::Client
         } else {
             Self::Server
@@ -203,7 +226,11 @@ nwdiag {
 }
 "##;
         let svg = render_nwdiag_svg(schema).unwrap();
-        assert!(svg.starts_with("<svg "), "svg header missing: {}", &svg[..40.min(svg.len())]);
+        assert!(
+            svg.starts_with("<svg "),
+            "svg header missing: {}",
+            &svg[..40.min(svg.len())]
+        );
         assert!(svg.ends_with("</svg>"));
         assert!(svg.contains("viewBox="));
         assert!(svg.contains("インターネット"));

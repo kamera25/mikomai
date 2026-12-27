@@ -232,7 +232,10 @@ pub fn extract_html(html: &str) -> String {
     for (pat, rep) in [
         (r"(?is)<li\b[^>]*>", "\n- "),
         (r"(?is)<br\s*/?>", "\n"),
-        (r"(?is)</?(?:p|div|section|article|main|header|table|thead|tbody|ul|ol|dl|dt|dd|blockquote)\b[^>]*>", "\n"),
+        (
+            r"(?is)</?(?:p|div|section|article|main|header|table|thead|tbody|ul|ol|dl|dt|dd|blockquote)\b[^>]*>",
+            "\n",
+        ),
     ] {
         if let Ok(re) = Regex::new(pat) {
             work = re.replace_all(&work, rep).into_owned();
@@ -290,12 +293,12 @@ fn decode_html_entities(input: &str) -> String {
         s = re_num
             .replace_all(&s, |caps: &regex::Captures<'_>| {
                 let raw = &caps[1];
-                let code = if let Some(hex) = raw.strip_prefix('x').or_else(|| raw.strip_prefix('X'))
-                {
-                    u32::from_str_radix(hex, 16).ok()
-                } else {
-                    raw.parse::<u32>().ok()
-                };
+                let code =
+                    if let Some(hex) = raw.strip_prefix('x').or_else(|| raw.strip_prefix('X')) {
+                        u32::from_str_radix(hex, 16).ok()
+                    } else {
+                        raw.parse::<u32>().ok()
+                    };
                 code.and_then(char::from_u32)
                     .map(|c| c.to_string())
                     .unwrap_or_else(|| caps[0].to_owned())
@@ -452,7 +455,7 @@ fn parse_tounicode_cmap(
             .captures_iter(&block[1])
             .map(|c| c.get(1).unwrap().as_str())
             .collect();
-        for pair in tokens.chunks_exact(2) {
+        for pair in tokens.as_chunks::<2>().0 {
             if let Ok(code) = u32::from_str_radix(pair[0], 16) {
                 let decoded = decode_utf16be_hex(pair[1]);
                 let mut chars = decoded.chars();
@@ -508,22 +511,21 @@ fn parse_tounicode_cmap(
 
 fn decode_utf16be_hex(hex: &str) -> String {
     let bytes = hex_to_bytes(hex);
-    if bytes.len() % 2 != 0 {
+    if !bytes.len().is_multiple_of(2) {
         return bytes.iter().map(|&b| b as char).collect();
     }
     let units: Vec<u16> = bytes
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|c| u16::from_be_bytes([c[0], c[1]]))
         .collect();
     String::from_utf16_lossy(&units)
 }
 
 fn hex_to_bytes(hex: &str) -> Vec<u8> {
-    let clean: Vec<u8> = hex
-        .bytes()
-        .filter(|b| b.is_ascii_hexdigit())
-        .collect();
-    let mut out = Vec::with_capacity((clean.len() + 1) / 2);
+    let clean: Vec<u8> = hex.bytes().filter(|b| b.is_ascii_hexdigit()).collect();
+    let mut out = Vec::with_capacity(clean.len().div_ceil(2));
     for pair in clean.chunks(2) {
         let hi = hex_nibble(pair[0]);
         let lo = if pair.len() == 2 {
@@ -700,7 +702,7 @@ fn append_pdf_token(
             if !cmap.is_empty() && bytes.len() >= 2 && bytes.len() % 2 == 0 {
                 let mut mapped = String::new();
                 let mut hits = 0usize;
-                for pair in bytes.chunks_exact(2) {
+                for pair in bytes.as_chunks::<2>().0 {
                     let code = u16::from_be_bytes([pair[0], pair[1]]) as u32;
                     if let Some(s) = cmap_multi.get(&code) {
                         mapped.push_str(s);
@@ -717,7 +719,9 @@ fn append_pdf_token(
             }
             if bytes.starts_with(&[0xfe, 0xff]) && bytes.len() >= 4 {
                 let units: Vec<u16> = bytes[2..]
-                    .chunks_exact(2)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|c| u16::from_be_bytes([c[0], c[1]]))
                     .collect();
                 out.push_str(&String::from_utf16_lossy(&units));
@@ -725,9 +729,11 @@ fn append_pdf_token(
                 for &byte in bytes {
                     if let Some(&ch) = cmap.get(&(byte as u32)) {
                         out.push(ch);
-                    } else if (0x20..=0x7e).contains(&byte) || byte == b'\n' || byte == b'\t' {
-                        out.push(byte as char);
-                    } else if byte >= 0xa0 {
+                    } else if (0x20..=0x7e).contains(&byte)
+                        || byte == b'\n'
+                        || byte == b'\t'
+                        || byte >= 0xa0
+                    {
                         out.push(byte as char);
                     }
                 }
@@ -735,7 +741,7 @@ fn append_pdf_token(
         }
         PdfToken::Hex(bytes) => {
             if !cmap.is_empty() && bytes.len() >= 2 && bytes.len() % 2 == 0 {
-                for pair in bytes.chunks_exact(2) {
+                for pair in bytes.as_chunks::<2>().0 {
                     let code = u16::from_be_bytes([pair[0], pair[1]]) as u32;
                     if let Some(s) = cmap_multi.get(&code) {
                         out.push_str(s);
@@ -747,7 +753,9 @@ fn append_pdf_token(
                 }
             } else if bytes.starts_with(&[0xfe, 0xff]) && bytes.len() >= 4 {
                 let units: Vec<u16> = bytes[2..]
-                    .chunks_exact(2)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|c| u16::from_be_bytes([c[0], c[1]]))
                     .collect();
                 out.push_str(&String::from_utf16_lossy(&units));

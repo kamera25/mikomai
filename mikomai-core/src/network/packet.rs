@@ -210,7 +210,7 @@ pub fn analyze_ethernet_frame_hex(input: &str) -> Result<String, String> {
         .chars()
         .filter(|ch| !ch.is_ascii_whitespace() && *ch != ':')
         .collect();
-    if compact.len() % 2 != 0 {
+    if !compact.len().is_multiple_of(2) {
         return Err("frame_hex must contain complete hexadecimal byte pairs".into());
     }
     if compact.len() / 2 > MAX_FRAME_BYTES {

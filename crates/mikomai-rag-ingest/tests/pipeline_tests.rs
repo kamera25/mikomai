@@ -59,8 +59,24 @@ fn openconfig_catalog_covers_all_51_domains_and_220_modules() {
     assert_eq!(cat.total_domains, 51);
     assert_eq!(cat.total_modules, 220);
     assert_eq!(cat.domains.len(), 51);
-    for required in ["interfaces", "vlan", "local-routing", "system", "bgp", "ospf", "acl", "nat", "security", "qos", "platform", "telemetry"] {
-        assert!(openconfig::find_domain(required).is_some(), "missing domain {required}");
+    for required in [
+        "interfaces",
+        "vlan",
+        "local-routing",
+        "system",
+        "bgp",
+        "ospf",
+        "acl",
+        "nat",
+        "security",
+        "qos",
+        "platform",
+        "telemetry",
+    ] {
+        assert!(
+            openconfig::find_domain(required).is_some(),
+            "missing domain {required}"
+        );
     }
 }
 
@@ -330,14 +346,30 @@ fn multi_chapter_document_splits_by_openconfig_domain_and_filters_prose_commands
     )
     .unwrap();
 
-    assert!(summary.domains.contains(&"ospf".to_owned()), "domains: {:?}", summary.domains);
-    assert!(summary.domains.contains(&"bgp".to_owned()), "domains: {:?}", summary.domains);
-    assert!(summary.domains.contains(&"nat".to_owned()), "domains: {:?}", summary.domains);
-    assert!(summary.constraint_count >= 1, "expected constraint without backticks");
+    assert!(
+        summary.domains.contains(&"ospf".to_owned()),
+        "domains: {:?}",
+        summary.domains
+    );
+    assert!(
+        summary.domains.contains(&"bgp".to_owned()),
+        "domains: {:?}",
+        summary.domains
+    );
+    assert!(
+        summary.domains.contains(&"nat".to_owned()),
+        "domains: {:?}",
+        summary.domains
+    );
+    assert!(
+        summary.constraint_count >= 1,
+        "expected constraint without backticks"
+    );
 
-    let ospf_md =
-        std::fs::read_to_string(out_dir.join("openconfig/ospf/vendor/furukawa_fitelnet_sample_cmdref.md"))
-            .unwrap();
+    let ospf_md = std::fs::read_to_string(
+        out_dir.join("openconfig/ospf/vendor/furukawa_fitelnet_sample_cmdref.md"),
+    )
+    .unwrap();
     assert!(ospf_md.contains("router ospf 1"), "ospf_md:\n{ospf_md}");
     assert!(
         !ospf_md.contains("OSPF パケットを送信する設定を行います"),
@@ -436,14 +468,20 @@ queue class filter num class1[/class2] [cos=cos] ip src_addr [dest_addr]
     ] {
         assert!(f_md.contains(expected), "missing `{expected}` in:\n{f_md}");
     }
-    assert!(!f_md.contains("class-map設定モードへの移行"), "prose leaked:\n{f_md}");
+    assert!(
+        !f_md.contains("class-map設定モードへの移行"),
+        "prose leaked:\n{f_md}"
+    );
 
     let y_md = std::fs::read_to_string(&y_sum.written_files[0]).unwrap();
     assert!(
         y_md.contains("queue class filter num class1[/class2] [cos=cos] ip src_addr [dest_addr]"),
         "missing Yamaha syntax in:\n{y_md}"
     );
-    assert!(!y_md.contains("クラス分けフィルタを定義します"), "prose leaked:\n{y_md}");
+    assert!(
+        !y_md.contains("クラス分けフィルタを定義します"),
+        "prose leaked:\n{y_md}"
+    );
 
     let _ = std::fs::remove_dir_all(out_dir);
 }

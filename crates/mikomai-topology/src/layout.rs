@@ -100,7 +100,12 @@ pub fn compute_layout(graph: &TopologyGraph) -> Layout {
         max_badge_w = max_badge_w.max(name_w).max(addr_w);
     }
 
-    let content_x = MARGIN_X + if graph.networks.is_empty() { 0.0 } else { max_badge_w + BADGE_GAP_X };
+    let content_x = MARGIN_X
+        + if graph.networks.is_empty() {
+            0.0
+        } else {
+            max_badge_w + BADGE_GAP_X
+        };
     let title_offset = if graph.title.is_some() { 40.0 } else { 0.0 };
 
     // Assign a stable horizontal column slot per node so multi-homed nodes sit
@@ -209,18 +214,30 @@ pub fn compute_layout(graph: &TopologyGraph) -> Layout {
     // Compute group bounding boxes.
     let mut groups = Vec::new();
     for g in &graph.groups {
-        let member_boxes: Vec<&NodeBox> = g
-            .members
-            .iter()
-            .filter_map(|id| nodes.get(id))
-            .collect();
+        let member_boxes: Vec<&NodeBox> = g.members.iter().filter_map(|id| nodes.get(id)).collect();
         if member_boxes.is_empty() {
             continue;
         }
-        let min_x = member_boxes.iter().map(|b| b.x).fold(f64::INFINITY, f64::min) - 18.0;
-        let min_y = member_boxes.iter().map(|b| b.y).fold(f64::INFINITY, f64::min) - 28.0;
-        let max_x = member_boxes.iter().map(|b| b.x + b.w).fold(f64::NEG_INFINITY, f64::max) + 18.0;
-        let max_y = member_boxes.iter().map(|b| b.y + b.h).fold(f64::NEG_INFINITY, f64::max) + 18.0;
+        let min_x = member_boxes
+            .iter()
+            .map(|b| b.x)
+            .fold(f64::INFINITY, f64::min)
+            - 18.0;
+        let min_y = member_boxes
+            .iter()
+            .map(|b| b.y)
+            .fold(f64::INFINITY, f64::min)
+            - 28.0;
+        let max_x = member_boxes
+            .iter()
+            .map(|b| b.x + b.w)
+            .fold(f64::NEG_INFINITY, f64::max)
+            + 18.0;
+        let max_y = member_boxes
+            .iter()
+            .map(|b| b.y + b.h)
+            .fold(f64::NEG_INFINITY, f64::max)
+            + 18.0;
         groups.push(GroupBox {
             name: g.label.clone().unwrap_or_else(|| g.name.clone()),
             color: g.color.clone().unwrap_or_else(|| "#eef4ff".into()),
@@ -235,12 +252,7 @@ pub fn compute_layout(graph: &TopologyGraph) -> Layout {
         .values()
         .map(|b| b.x + b.w)
         .fold(bus_right, f64::max)
-        .max(
-            groups
-                .iter()
-                .map(|g| g.x + g.w)
-                .fold(0.0f64, f64::max),
-        )
+        .max(groups.iter().map(|g| g.x + g.w).fold(0.0f64, f64::max))
         + MARGIN_X;
 
     let max_y = nodes
@@ -248,12 +260,7 @@ pub fn compute_layout(graph: &TopologyGraph) -> Layout {
         .map(|b| b.y + b.h)
         .fold(0.0f64, f64::max)
         .max(buses.iter().map(|b| b.y + 24.0).fold(0.0f64, f64::max))
-        .max(
-            groups
-                .iter()
-                .map(|g| g.y + g.h)
-                .fold(0.0f64, f64::max),
-        )
+        .max(groups.iter().map(|g| g.y + g.h).fold(0.0f64, f64::max))
         + MARGIN_Y;
 
     Layout {

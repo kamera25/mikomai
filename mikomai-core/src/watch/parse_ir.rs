@@ -287,11 +287,9 @@ fn resolve_json_path<'a>(
         }
         if let Some(obj) = cur.as_object() {
             cur = obj.get(segment)?;
-        } else if let Some(arr) = cur.as_array() {
-            let idx = segment.parse::<usize>().ok()?;
-            cur = arr.get(idx)?;
         } else {
-            return None;
+            let idx = segment.parse::<usize>().ok()?;
+            cur = cur.as_array()?.get(idx)?;
         }
     }
     Some(cur)

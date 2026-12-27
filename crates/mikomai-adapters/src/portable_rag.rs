@@ -18,6 +18,9 @@ const EMBEDDING_DIMENSION: usize = crate::embedding_gemma2::EMBEDDING_DIMENSION;
 /// Host-provided embedding implementation. Inputs are formatted with the
 /// EmbeddingGemma 2 task/document prefixes by this module.
 pub trait RagEmbedder: Send + Sync {
+    fn is_available(&self) -> bool {
+        true
+    }
     fn embed(&self, inputs: &[String]) -> Result<Vec<Vec<f32>>, String>;
 }
 
@@ -48,9 +51,7 @@ struct RankedChunk {
     score: f32,
 }
 
-/// RAG orchestration using the graph's existing embedded database handle.
-/// Cloning `PortableGraph` clones its Surreal handle; it does not create a
-/// second database owner or select another storage path.
+/// RAG orchestration using the graph's existing SQLite WAL database handle.
 pub struct PortableRag {
     graph: PortableGraph,
     embedder: Arc<dyn RagEmbedder>,
@@ -70,11 +71,7 @@ impl PortableRag {
         if files.is_empty() {
             return Ok(0);
         }
-        let existing_hashes = self
-            .graph
-            .rag_document_hashes()
-            .await
-            .unwrap_or_default();
+        let existing_hashes = self.graph.rag_document_hashes().await.unwrap_or_default();
 
         struct PendingDoc {
             source_path: String,
@@ -155,7 +152,7 @@ impl PortableRag {
             .map(|doc| vec![Vec::new(); doc.chunks.len()])
             .collect();
 
-        if !flat_inputs.is_empty() {
+        if !flat_inputs.is_empty() && self.embedder.is_available() {
             // Sort by byte length so similarly-sized chunks share a batch, avoiding
             // padding short OpenConfig index chunks out to 512 tokens.
             flat_inputs.sort_by_key(|(_, _, text)| text.len());
@@ -447,7 +444,7 @@ impl PortableRag {
                         if expanded.chars().count() >= MAX_CONTEXT_CHARS {
                             break;
                         }
-                        expanded.push_str(&row.text);
+                        expanded.push_str(&crate::knowledge::sanitize_for_display(&row.text));
                         expanded.push('\n');
                     }
                     docs_added += 1;
@@ -458,7 +455,7 @@ impl PortableRag {
                         if expanded.chars().count() >= MAX_CONTEXT_CHARS {
                             break;
                         }
-                        expanded.push_str(&row.text);
+                        expanded.push_str(&crate::knowledge::sanitize_for_display(&row.text));
                         expanded.push('\n');
                     }
                     docs_added += 1;
@@ -474,7 +471,7 @@ impl PortableRag {
                 if expanded.chars().count() >= MAX_CONTEXT_CHARS {
                     break;
                 }
-                expanded.push_str(&row.text);
+                expanded.push_str(&crate::knowledge::sanitize_for_display(&row.text));
                 expanded.push('\n');
             }
             docs_added += 1;

@@ -2507,7 +2507,9 @@ internal record ConnectionRecord (
     string Username,
     string DeviceType,
     bool HasPassword,
-    bool HasEnablePassword
+    bool HasEnablePassword,
+    SnmpConfig? Snmp,
+    bool SnmpPrompted
 ) {
 }
 
@@ -2525,7 +2527,9 @@ class FfiConverterTypeConnectionRecord: FfiConverterRustBuffer<ConnectionRecord>
             Username: FfiConverterString.INSTANCE.Read(stream),
             DeviceType: FfiConverterString.INSTANCE.Read(stream),
             HasPassword: FfiConverterBoolean.INSTANCE.Read(stream),
-            HasEnablePassword: FfiConverterBoolean.INSTANCE.Read(stream)
+            HasEnablePassword: FfiConverterBoolean.INSTANCE.Read(stream),
+            Snmp: FfiConverterOptionalTypeSnmpConfig.INSTANCE.Read(stream),
+            SnmpPrompted: FfiConverterBoolean.INSTANCE.Read(stream)
         );
     }
 
@@ -2540,7 +2544,9 @@ class FfiConverterTypeConnectionRecord: FfiConverterRustBuffer<ConnectionRecord>
             + FfiConverterString.INSTANCE.AllocationSize(value.Username)
             + FfiConverterString.INSTANCE.AllocationSize(value.DeviceType)
             + FfiConverterBoolean.INSTANCE.AllocationSize(value.HasPassword)
-            + FfiConverterBoolean.INSTANCE.AllocationSize(value.HasEnablePassword);
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.HasEnablePassword)
+            + FfiConverterOptionalTypeSnmpConfig.INSTANCE.AllocationSize(value.Snmp)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.SnmpPrompted);
     }
 
     public override void Write(ConnectionRecord value, BigEndianStream stream) {
@@ -2554,6 +2560,8 @@ class FfiConverterTypeConnectionRecord: FfiConverterRustBuffer<ConnectionRecord>
             FfiConverterString.INSTANCE.Write(value.DeviceType, stream);
             FfiConverterBoolean.INSTANCE.Write(value.HasPassword, stream);
             FfiConverterBoolean.INSTANCE.Write(value.HasEnablePassword, stream);
+            FfiConverterOptionalTypeSnmpConfig.INSTANCE.Write(value.Snmp, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.SnmpPrompted, stream);
     }
 }
 
@@ -3761,6 +3769,110 @@ class FfiConverterTypeSnapshot: FfiConverterRustBuffer<Snapshot> {
 
 
 
+internal record SnmpConfig (
+    bool Enabled,
+    string Version,
+    string Port,
+    string SecurityLevel,
+    string Username,
+    string AuthProtocol,
+    string PrivProtocol,
+    string ContextName,
+    bool HasCommunity,
+    bool HasAuthPassphrase,
+    bool HasPrivPassphrase
+) {
+}
+
+class FfiConverterTypeSnmpConfig: FfiConverterRustBuffer<SnmpConfig> {
+    public static FfiConverterTypeSnmpConfig INSTANCE = new FfiConverterTypeSnmpConfig();
+
+    public override SnmpConfig Read(BigEndianStream stream) {
+        return new SnmpConfig(
+            Enabled: FfiConverterBoolean.INSTANCE.Read(stream),
+            Version: FfiConverterString.INSTANCE.Read(stream),
+            Port: FfiConverterString.INSTANCE.Read(stream),
+            SecurityLevel: FfiConverterString.INSTANCE.Read(stream),
+            Username: FfiConverterString.INSTANCE.Read(stream),
+            AuthProtocol: FfiConverterString.INSTANCE.Read(stream),
+            PrivProtocol: FfiConverterString.INSTANCE.Read(stream),
+            ContextName: FfiConverterString.INSTANCE.Read(stream),
+            HasCommunity: FfiConverterBoolean.INSTANCE.Read(stream),
+            HasAuthPassphrase: FfiConverterBoolean.INSTANCE.Read(stream),
+            HasPrivPassphrase: FfiConverterBoolean.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(SnmpConfig value) {
+        return 0
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.Enabled)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Version)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Port)
+            + FfiConverterString.INSTANCE.AllocationSize(value.SecurityLevel)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Username)
+            + FfiConverterString.INSTANCE.AllocationSize(value.AuthProtocol)
+            + FfiConverterString.INSTANCE.AllocationSize(value.PrivProtocol)
+            + FfiConverterString.INSTANCE.AllocationSize(value.ContextName)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.HasCommunity)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.HasAuthPassphrase)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.HasPrivPassphrase);
+    }
+
+    public override void Write(SnmpConfig value, BigEndianStream stream) {
+            FfiConverterBoolean.INSTANCE.Write(value.Enabled, stream);
+            FfiConverterString.INSTANCE.Write(value.Version, stream);
+            FfiConverterString.INSTANCE.Write(value.Port, stream);
+            FfiConverterString.INSTANCE.Write(value.SecurityLevel, stream);
+            FfiConverterString.INSTANCE.Write(value.Username, stream);
+            FfiConverterString.INSTANCE.Write(value.AuthProtocol, stream);
+            FfiConverterString.INSTANCE.Write(value.PrivProtocol, stream);
+            FfiConverterString.INSTANCE.Write(value.ContextName, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.HasCommunity, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.HasAuthPassphrase, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.HasPrivPassphrase, stream);
+    }
+}
+
+
+
+internal record SnmpCredentialUpdate (
+    string ConnectionId,
+    string? Community,
+    string? AuthPassphrase,
+    string? PrivPassphrase
+) {
+}
+
+class FfiConverterTypeSnmpCredentialUpdate: FfiConverterRustBuffer<SnmpCredentialUpdate> {
+    public static FfiConverterTypeSnmpCredentialUpdate INSTANCE = new FfiConverterTypeSnmpCredentialUpdate();
+
+    public override SnmpCredentialUpdate Read(BigEndianStream stream) {
+        return new SnmpCredentialUpdate(
+            ConnectionId: FfiConverterString.INSTANCE.Read(stream),
+            Community: FfiConverterOptionalString.INSTANCE.Read(stream),
+            AuthPassphrase: FfiConverterOptionalString.INSTANCE.Read(stream),
+            PrivPassphrase: FfiConverterOptionalString.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(SnmpCredentialUpdate value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.ConnectionId)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Community)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.AuthPassphrase)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.PrivPassphrase);
+    }
+
+    public override void Write(SnmpCredentialUpdate value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.ConnectionId, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.Community, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.AuthPassphrase, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.PrivPassphrase, stream);
+    }
+}
+
+
+
 internal record StepRunRecord (
     string StepId,
     TaskTool Tool,
@@ -4896,6 +5008,10 @@ internal record Command {
         CredentialUpdate Update
     ) : Command {}
 
+    public record UpdateSnmpCredentials (
+        SnmpCredentialUpdate Update
+    ) : Command {}
+
     public record CreateOperationPlan (
         string ConnectionId,
         string Proposal,
@@ -4996,73 +5112,77 @@ class FfiConverterTypeCommand : FfiConverterRustBuffer<Command>{
                     FfiConverterTypeCredentialUpdate.INSTANCE.Read(stream)
                 );
             case 6:
+                return new Command.UpdateSnmpCredentials(
+                    FfiConverterTypeSnmpCredentialUpdate.INSTANCE.Read(stream)
+                );
+            case 7:
                 return new Command.CreateOperationPlan(
                     FfiConverterString.INSTANCE.Read(stream),
                     FfiConverterString.INSTANCE.Read(stream),
                     FfiConverterString.INSTANCE.Read(stream)
                 );
-            case 7:
+            case 8:
                 return new Command.ApproveOperation(
                     FfiConverterString.INSTANCE.Read(stream),
                     FfiConverterString.INSTANCE.Read(stream)
                 );
-            case 8:
+            case 9:
                 return new Command.RejectOperation(
                     FfiConverterString.INSTANCE.Read(stream),
                     FfiConverterString.INSTANCE.Read(stream)
                 );
-            case 9:
+            case 10:
                 return new Command.DeleteAgentTask(
                     FfiConverterString.INSTANCE.Read(stream)
                 );
-            case 10:
+            case 11:
                 return new Command.DeleteAllAgentTasks(
                 );
-            case 11:
+            case 12:
                 return new Command.RerunAgentTaskDeterministic(
                     FfiConverterString.INSTANCE.Read(stream)
                 );
-            case 12:
+            case 13:
                 return new Command.RegisterTaskFromAgentHistory(
                     FfiConverterString.INSTANCE.Read(stream),
                     FfiConverterString.INSTANCE.Read(stream)
                 );
-            case 13:
+            case 14:
                 return new Command.ConfigureModel(
                     FfiConverterTypeModelConfiguration.INSTANCE.Read(stream)
                 );
-            case 14:
+            case 15:
                 return new Command.SaveSettings(
                     FfiConverterTypeSettingsRecord.INSTANCE.Read(stream)
                 );
-            case 15:
+            case 16:
                 return new Command.SaveSessions(
                     FfiConverterTypeSessionStateRecord.INSTANCE.Read(stream)
                 );
-            case 16:
+            case 17:
                 return new Command.SaveConnections(
                     FfiConverterSequenceTypeConnectionRecord.INSTANCE.Read(stream)
                 );
-            case 17:
+            case 18:
                 return new Command.Chat(
                     FfiConverterTypeChatRequest.INSTANCE.Read(stream)
                 );
-            case 18:
+            case 19:
                 return new Command.ReadDevice(
                     FfiConverterString.INSTANCE.Read(stream),
                     FfiConverterSequenceString.INSTANCE.Read(stream),
                     FfiConverterUInt32.INSTANCE.Read(stream)
                 );
-            case 19:
+            case 20:
                 return new Command.TestConnection(
                     FfiConverterTypeConnectionTestRequest.INSTANCE.Read(stream)
                 );
-            case 20:
+            case 21:
                 return new Command.ExecuteApproved(
                     FfiConverterString.INSTANCE.Read(stream),
                     FfiConverterString.INSTANCE.Read(stream)
                 );
-            case 21:
+            case 22:
                 return new Command.Contract(
                     FfiConverterString.INSTANCE.Read(stream)
                 );
@@ -5086,6 +5206,9 @@ class FfiConverterTypeCommand : FfiConverterRustBuffer<Command>{
             case Command.UpdateCredentials variant_value:
                 return 4
                     + FfiConverterTypeCredentialUpdate.INSTANCE.AllocationSize(variant_value.Update);
+            case Command.UpdateSnmpCredentials variant_value:
+                return 4
+                    + FfiConverterTypeSnmpCredentialUpdate.INSTANCE.AllocationSize(variant_value.Update);
             case Command.CreateOperationPlan variant_value:
                 return 4
                     + FfiConverterString.INSTANCE.AllocationSize(variant_value.ConnectionId)
@@ -5166,75 +5289,79 @@ class FfiConverterTypeCommand : FfiConverterRustBuffer<Command>{
                 stream.WriteInt(5);
                 FfiConverterTypeCredentialUpdate.INSTANCE.Write(variant_value.Update, stream);
                 break;
-            case Command.CreateOperationPlan variant_value:
+            case Command.UpdateSnmpCredentials variant_value:
                 stream.WriteInt(6);
+                FfiConverterTypeSnmpCredentialUpdate.INSTANCE.Write(variant_value.Update, stream);
+                break;
+            case Command.CreateOperationPlan variant_value:
+                stream.WriteInt(7);
                 FfiConverterString.INSTANCE.Write(variant_value.ConnectionId, stream);
                 FfiConverterString.INSTANCE.Write(variant_value.Proposal, stream);
                 FfiConverterString.INSTANCE.Write(variant_value.Rationale, stream);
                 break;
             case Command.ApproveOperation variant_value:
-                stream.WriteInt(7);
-                FfiConverterString.INSTANCE.Write(variant_value.PlanId, stream);
-                FfiConverterString.INSTANCE.Write(variant_value.PlanHash, stream);
-                break;
-            case Command.RejectOperation variant_value:
                 stream.WriteInt(8);
                 FfiConverterString.INSTANCE.Write(variant_value.PlanId, stream);
                 FfiConverterString.INSTANCE.Write(variant_value.PlanHash, stream);
                 break;
-            case Command.DeleteAgentTask variant_value:
+            case Command.RejectOperation variant_value:
                 stream.WriteInt(9);
+                FfiConverterString.INSTANCE.Write(variant_value.PlanId, stream);
+                FfiConverterString.INSTANCE.Write(variant_value.PlanHash, stream);
+                break;
+            case Command.DeleteAgentTask variant_value:
+                stream.WriteInt(10);
                 FfiConverterString.INSTANCE.Write(variant_value.TaskId, stream);
                 break;
             case Command.DeleteAllAgentTasks variant_value:
-                stream.WriteInt(10);
+                stream.WriteInt(11);
                 break;
             case Command.RerunAgentTaskDeterministic variant_value:
-                stream.WriteInt(11);
+                stream.WriteInt(12);
                 FfiConverterString.INSTANCE.Write(variant_value.TaskId, stream);
                 break;
             case Command.RegisterTaskFromAgentHistory variant_value:
-                stream.WriteInt(12);
+                stream.WriteInt(13);
                 FfiConverterString.INSTANCE.Write(variant_value.TaskId, stream);
                 FfiConverterString.INSTANCE.Write(variant_value.ScheduleText, stream);
                 break;
             case Command.ConfigureModel variant_value:
-                stream.WriteInt(13);
+                stream.WriteInt(14);
                 FfiConverterTypeModelConfiguration.INSTANCE.Write(variant_value.Configuration, stream);
                 break;
             case Command.SaveSettings variant_value:
-                stream.WriteInt(14);
+                stream.WriteInt(15);
                 FfiConverterTypeSettingsRecord.INSTANCE.Write(variant_value.Settings, stream);
                 break;
             case Command.SaveSessions variant_value:
-                stream.WriteInt(15);
+                stream.WriteInt(16);
                 FfiConverterTypeSessionStateRecord.INSTANCE.Write(variant_value.State, stream);
                 break;
             case Command.SaveConnections variant_value:
-                stream.WriteInt(16);
+                stream.WriteInt(17);
                 FfiConverterSequenceTypeConnectionRecord.INSTANCE.Write(variant_value.Connections, stream);
                 break;
             case Command.Chat variant_value:
-                stream.WriteInt(17);
+                stream.WriteInt(18);
                 FfiConverterTypeChatRequest.INSTANCE.Write(variant_value.Request, stream);
                 break;
             case Command.ReadDevice variant_value:
-                stream.WriteInt(18);
+                stream.WriteInt(19);
                 FfiConverterString.INSTANCE.Write(variant_value.Target, stream);
                 FfiConverterSequenceString.INSTANCE.Write(variant_value.Commands, stream);
                 FfiConverterUInt32.INSTANCE.Write(variant_value.TimeoutSeconds, stream);
                 break;
             case Command.TestConnection variant_value:
-                stream.WriteInt(19);
+                stream.WriteInt(20);
                 FfiConverterTypeConnectionTestRequest.INSTANCE.Write(variant_value.Request, stream);
                 break;
             case Command.ExecuteApproved variant_value:
-                stream.WriteInt(20);
+                stream.WriteInt(21);
                 FfiConverterString.INSTANCE.Write(variant_value.PlanId, stream);
                 FfiConverterString.INSTANCE.Write(variant_value.PlanHash, stream);
                 break;
             case Command.Contract variant_value:
-                stream.WriteInt(21);
+                stream.WriteInt(22);
                 FfiConverterString.INSTANCE.Write(variant_value.FixtureJson, stream);
                 break;
             default:
@@ -5254,7 +5381,8 @@ internal enum ConnectionIssueCode: int {
     Host,
     Port,
     Username,
-    DeviceType
+    DeviceType,
+    Snmp
 }
 
 class FfiConverterTypeConnectionIssueCode: FfiConverterRustBuffer<ConnectionIssueCode> {
@@ -5268,6 +5396,7 @@ class FfiConverterTypeConnectionIssueCode: FfiConverterRustBuffer<ConnectionIssu
             case 3: return ConnectionIssueCode.Port;
             case 4: return ConnectionIssueCode.Username;
             case 5: return ConnectionIssueCode.DeviceType;
+            case 6: return ConnectionIssueCode.Snmp;
             default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeConnectionIssueCode.Read()", value));
         }
     }
@@ -5283,6 +5412,7 @@ class FfiConverterTypeConnectionIssueCode: FfiConverterRustBuffer<ConnectionIssu
             case ConnectionIssueCode.Port: stream.WriteInt(3); break;
             case ConnectionIssueCode.Username: stream.WriteInt(4); break;
             case ConnectionIssueCode.DeviceType: stream.WriteInt(5); break;
+            case ConnectionIssueCode.Snmp: stream.WriteInt(6); break;
             default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeConnectionIssueCode.Write()", value));
         }
     }
@@ -9035,6 +9165,37 @@ class FfiConverterOptionalTypeSettingsRecord: FfiConverterRustBuffer<SettingsRec
         } else {
             stream.WriteByte(1);
             FfiConverterTypeSettingsRecord.INSTANCE.Write((SettingsRecord)value, stream);
+        }
+    }
+}
+
+
+
+
+class FfiConverterOptionalTypeSnmpConfig: FfiConverterRustBuffer<SnmpConfig?> {
+    public static FfiConverterOptionalTypeSnmpConfig INSTANCE = new FfiConverterOptionalTypeSnmpConfig();
+
+    public override SnmpConfig? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterTypeSnmpConfig.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(SnmpConfig? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterTypeSnmpConfig.INSTANCE.AllocationSize((SnmpConfig)value);
+        }
+    }
+
+    public override void Write(SnmpConfig? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterTypeSnmpConfig.INSTANCE.Write((SnmpConfig)value, stream);
         }
     }
 }

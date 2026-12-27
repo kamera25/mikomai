@@ -150,10 +150,7 @@ mod tests {
 
     #[test]
     fn sha1_md5_and_aes128_cfb_vectors() {
-        assert_eq!(
-            hex(&md5_digest(b"abc")),
-            "900150983cd24fb0d6963f7d28e17f72"
-        );
+        assert_eq!(hex(&md5_digest(b"abc")), "900150983cd24fb0d6963f7d28e17f72");
         assert_eq!(
             hex(&sha1_digest(b"abc")),
             "a9993e364706816aba3e25717850c26c9cd0d89d"

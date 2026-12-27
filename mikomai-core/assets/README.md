@@ -6,11 +6,8 @@
 
 ```text
 assets/
-├── bin/                 # 配布用スタンドアロンバイナリ (PyInstaller 生成物)
-├── fonts/               # 構成図レンダリング用の日本語フォント
 ├── network/             # Python 製ネットワーク支援スクリプト群
 │   ├── config_helper.py    # Cisco 設定の構文検証およびベンダー間変換
-│   ├── nwdiag_wrapper.py   # nwdiag による SVG ネットワーク構成図生成
 │   └── netmiko_patches.py  # Telnet/暗号化等の互換性パッチ
 ├── templates/           # 設定変換用 Jinja2 テンプレート (Juniper, Arista 等)
 └── system_prompt.txt    # LLM 推論用の標準システムプロンプト
@@ -48,16 +45,9 @@ EOF
 
 ---
 
-### 2. `network/nwdiag_wrapper.py` (構成図の描画)
+### 2. ネットワーク構成図の描画
 
-nwdiag DSL から SVG ネットワーク構成図を生成します。
-
-```bash
-python3 mikomai-core/assets/network/nwdiag_wrapper.py -T svg -o network.svg input.diag
-```
-
-- **依存関係**: Python 環境に `nwdiag` および `Pillow` がインストールされている必要があります。
-- **フォント**: `fonts/` ディレクトリ内の日本語フォントを自動検出し、文字化けを防ぎます。
+構成図（SVG）の描画は純 Rust の `crates/mikomai-topology` へ移行済みです。Python / `nwdiag` / 同梱フォントは不要になりました。
 
 ---
 

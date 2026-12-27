@@ -145,9 +145,7 @@ fn single_ping_prose_finishes_without_post_probe_inference() {
             .lock()
             .unwrap()
             .push_back(Err("probe failed; replanning required".into()));
-        assert!(
-            crate::block_on(planner.plan_with_cancellation(&task, false)).is_err()
-        );
+        assert!(crate::block_on(planner.plan_with_cancellation(&task, false)).is_err());
     }
     for goal in [
         "NakaokuGWへPingして、ARPも確認して",
@@ -332,8 +330,7 @@ fn malformed_ping_followup_replans_using_existing_result() {
             .to_string(),
     );
     task.evidence.push(evidence);
-    let step =
-        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
+    let step = crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
     let PlanDecision::Complete { brief } = step else {
         panic!("must return the answer without another probe")
     };
@@ -375,8 +372,7 @@ fn compound_port_request_uses_planner_for_each_observation() {
     };
     let mut task = TaskSnapshot::new("NakaokuGW の22/tcpと443/tcpをチェックし結果を比較して");
     for port in [22, 443] {
-        let step =
-            crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
+        let step = crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
         let PlanDecision::Observe { tool, target, args } = step else {
             panic!("expected TCP observation")
         };
@@ -509,8 +505,7 @@ fn plotter_generates_valid_schema_and_preserves_completed_artifact_without_rephr
         approval: &approval,
     };
     let mut task = TaskSnapshot::new("前の構成のNW図を作って");
-    let decision =
-        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
+    let decision = crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
     let PlanDecision::Observe { tool, args, .. } = decision else {
         panic!("expected render call")
     };
@@ -778,8 +773,7 @@ fn interface_observation_replans_missing_target_before_execution() {
         approval: &approval,
     };
     let task = TaskSnapshot::new("R1でLAN1のリンク状態を観測してください");
-    let result =
-        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
+    let result = crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
     assert!(
         matches!(result, PlanDecision::Observe {target:Some(target), args, ..} if target == "R1" && args["refresh"] == true)
     );
@@ -847,8 +841,7 @@ fn general_conversation_without_references_answers_without_tool_planning() {
         approval: &approval,
     };
     let task = TaskSnapshot::new("ありがとう");
-    let result =
-        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
+    let result = crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
     assert!(matches!(result, PlanDecision::Complete { brief } if brief == "どういたしまして！"));
     assert!(planner_model.prompts.lock().unwrap().is_empty());
     assert_eq!(worker.prompts.lock().unwrap().len(), 1);
@@ -878,8 +871,7 @@ fn knowledge_miss_plans_with_agent_instead_of_answering_with_worker() {
         crate::dispatch::select_dispatch_mode(&task.task.goal),
         DispatchMode::Worker
     );
-    let result =
-        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
+    let result = crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
     assert!(matches!(result, PlanDecision::AskUser { .. }));
     assert_eq!(model.prompts.lock().unwrap().len(), 1);
 }
@@ -903,8 +895,7 @@ fn local_next_hop_is_observed_before_answering() {
         approval: &approval,
     };
     let mut task = TaskSnapshot::new("localhost の8.8.8.8 のネクストホップはどこですか？");
-    let decision =
-        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
+    let decision = crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
     let PlanDecision::Observe { tool, target, args } = decision else {
         panic!("route observation required")
     };
@@ -914,8 +905,7 @@ fn local_next_hop_is_observed_before_answering() {
         crate::Evidence::from_tool("gateway: 192.0.2.1\ninterface: en0", target, Some(tool));
     evidence.source.request = Some(args.to_string());
     task.evidence.push(evidence);
-    let result =
-        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
+    let result = crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
     assert!(
         matches!(result, PlanDecision::Complete { brief } if brief.contains("ネクストホップ: `192.0.2.1`"))
     );
@@ -946,8 +936,7 @@ fn failed_fast_router_attempt_reaches_planner_without_repeating_shortcut() {
         None,
         Some("self_network_traceroute".into()),
     ));
-    let result =
-        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
+    let result = crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
     assert!(matches!(result, PlanDecision::AskUser { .. }));
     let prompts = model.prompts.lock().unwrap();
     assert_eq!(prompts.len(), 1);

@@ -43,7 +43,8 @@ pub fn extract_snmp_hints_from_config(text: &str) -> ConfigSnmpHint {
     let mut hint = ConfigSnmpHint::default();
 
     // 1. Cisco / Arista / Fitelnet: `snmp-server community <comm> [RO|RW]`
-    if let Ok(re) = Regex::new(r"(?im)^\s*snmp-server\s+community\s+([^\s]+)(?:\s+(RO|RW|ro|rw))?") {
+    if let Ok(re) = Regex::new(r"(?im)^\s*snmp-server\s+community\s+([^\s]+)(?:\s+(RO|RW|ro|rw))?")
+    {
         if let Some(cap) = re.captures(text) {
             hint.detected = true;
             hint.version = Some("v2c".into());
@@ -119,7 +120,10 @@ pub fn extract_snmp_hints_from_config(text: &str) -> ConfigSnmpHint {
         if let Some(u) = &hint.v3_username {
             parts.push(format!("v3_user={u}"));
         }
-        hint.summary = format!("Config から SNMP 設定候補を検出しました（{}）", parts.join(", "));
+        hint.summary = format!(
+            "Config から SNMP 設定候補を検出しました（{}）",
+            parts.join(", ")
+        );
     }
     hint
 }

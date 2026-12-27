@@ -77,8 +77,9 @@ impl Vendor {
             .to_ascii_lowercase()
             .replace([' ', '-', '/'], "_");
         match normalized.as_str() {
-            "cisco" | "cisco_ios" | "cisco_xe" | "cisco_ios_xe" | "ios" | "ios_xe"
-            | "catalyst" => Some(Self::CiscoIos),
+            "cisco" | "cisco_ios" | "cisco_xe" | "cisco_ios_xe" | "ios" | "ios_xe" | "catalyst" => {
+                Some(Self::CiscoIos)
+            }
             "fitelnet" | "furukawa" | "furukawa_fitelnet" | "f220" | "fx201" | "fx310" => {
                 Some(Self::FurukawaFitelnet)
             }
@@ -120,7 +121,18 @@ impl Vendor {
             &["gigaethernet", "channel-group"],
         );
         let yamaha_hits = score_vendor(
-            &["yamaha", "ヤマハルーター", "rtx1210", "rtx1220", "rtx1300", "rtx830", "rtx840", "rtx3510", "vrx", "nvr510"],
+            &[
+                "yamaha",
+                "ヤマハルーター",
+                "rtx1210",
+                "rtx1220",
+                "rtx1300",
+                "rtx830",
+                "rtx840",
+                "rtx3510",
+                "vrx",
+                "nvr510",
+            ],
             &[
                 "rtx",
                 "lan1",
@@ -156,7 +168,12 @@ impl Vendor {
                 "ix3110",
                 "netmeister",
             ],
-            &["svintr-config", "enable-config", "gigaethernet0.0", "proxy-arp"],
+            &[
+                "svintr-config",
+                "enable-config",
+                "gigaethernet0.0",
+                "proxy-arp",
+            ],
         );
         let best = [
             (Self::FurukawaFitelnet, fitelnet_hits),
