@@ -1,4 +1,5 @@
-//! Portable structured planner decisions used by native and web runtimes.
+//! Portable structured planner decision DTO and JSON parser (`PlannerDecision`).
+//! Multi-step agent planning orchestration lives in `crate::agent::planner::AgentPlanner`.
 use crate::domain::ActionType;
 use serde::{Deserialize, Serialize};
 

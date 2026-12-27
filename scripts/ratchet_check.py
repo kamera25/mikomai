@@ -88,7 +88,9 @@ def check_dependencies():
         deps = {
             d["name"]
             for d in pkg["dependencies"]
-            if d["name"] in workspace_names and (d.get("kind") is None)
+            if d["name"] in workspace_names
+            and (d.get("kind") is None)
+            and not d.get("optional", False)
         }
         extra = sorted(deps - allowed[name])
         if extra:

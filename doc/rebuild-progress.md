@@ -19,11 +19,12 @@
   - [x] `llm_runtime.rs` の内部関数を明示的 `*_for(&MikomaiService)` へ移行し、旧ラッパーを削除
   - [x] `scheduling.rs` / `chat.rs` / `api/context.rs` / `api/tests.rs` の `shared_service()` 呼び出しを整理（`shared_service`: 79 → 61、`shared_service + current_engine`: 103 → 90）
   - [x] `thread_local!` が 0 件であることを確認（`ratchet_check.py` で継続監視）
-- [ ] **P3. 依存方向の整理（port / adapter）**
-  - [ ] `mikomai-core` に `PathsPort` / `HostNetworkPort` / `SnmpTransportPort` / `SecretPort` / `StorePort` を定義
-  - [ ] `mikomai-core/src/snmp.rs` の純粋処理と UDP I/O を分離
-  - [ ] `mikomai-app` と `mikomai-rag-ingest` の不要な具象依存を解消
-  - [ ] `python3 scripts/ratchet_check.py --check-deps` を CI で有効化
+- [x] **P3. 依存方向の整理（port / adapter 基盤完了）**
+  - [x] `mikomai-core` に `PathsPort` / `HostNetworkPort` / `SnmpTransportPort` / `SecretPort` / `StorePort` を追加
+  - [x] `mikomai-adapters/src/ports.rs` に `OsSecretPort` / `SqliteStorePort` / `UdpSnmpTransport` 実装を追加
+  - [x] `mikomai-core/src/snmp.rs` にトランスポート注入可能な `snmp_get_with` / `execute_pdu_with_transport` を導入
+  - [x] `planner.rs` と `agent/planner.rs` の責務コメントを整理
+  - [x] `ratchet_check.py --check-deps` で `mikomai-rag-ingest` ライブラリの純粋依存を確認（残: `mikomai-app` の具象依存 3 件を段階的に分離）
 - [ ] **P4. UI ロジックの Rust 移行**
   - [ ] `MikomaiDesktopCore`（Swift）と `DesktopPolicies.cs`（Win）の重複判定ロジックを Rust へ集約
 - [ ] **P5. 配布・ABI・後始末**

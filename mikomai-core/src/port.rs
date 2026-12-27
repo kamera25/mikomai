@@ -172,3 +172,55 @@ pub trait StreamingInferencePort: Send + Sync {
 pub trait VisionPort: Send + Sync {
     fn analyze<'a>(&'a self, request: &'a crate::vision::VisionRequest) -> PortFuture<'a, String>;
 }
+
+/// Platform-specific application directory paths.
+pub trait PathsPort: Send + Sync {
+    fn data_dir(&self) -> crate::error::CoreResult<std::path::PathBuf>;
+    fn model_cache_dir(&self) -> crate::error::CoreResult<std::path::PathBuf>;
+    fn knowledge_dir(&self) -> crate::error::CoreResult<std::path::PathBuf>;
+}
+
+/// Host OS network inspection (ARP/NDP tables, routing table, serial ports).
+pub trait HostNetworkPort: Send + Sync {
+    fn arp_table(&self) -> crate::error::CoreResult<String>;
+    fn route_table(&self) -> crate::error::CoreResult<String>;
+    fn serial_ports(&self) -> crate::error::CoreResult<Vec<String>>;
+}
+
+/// Raw UDP request/response exchange for SNMP so `mikomai-core` PDU logic can
+/// run without owning OS sockets.
+pub trait SnmpTransportPort: Send + Sync {
+    fn exchange(
+        &self,
+        remote: std::net::SocketAddr,
+        payload: &[u8],
+        timeout: std::time::Duration,
+        retries: u8,
+    ) -> crate::error::CoreResult<Vec<u8>>;
+}
+
+/// Credential reference operations backed by the OS keychain / credential manager.
+/// Implementations must never write secret values to logs or error messages.
+pub trait SecretPort: Send + Sync {
+    fn update_device(
+        &self,
+        id: &str,
+        password: Option<&str>,
+        enable_password: Option<&str>,
+    ) -> crate::error::CoreResult<()>;
+    fn update_snmp(
+        &self,
+        id: &str,
+        community: Option<&str>,
+        auth_passphrase: Option<&str>,
+        priv_passphrase: Option<&str>,
+    ) -> crate::error::CoreResult<()>;
+    fn fingerprint(&self, id: &str) -> crate::error::CoreResult<String>;
+}
+
+/// Canonical document persistence port backed by SQLite WAL.
+/// Payloads are JSON-encoded strings to avoid leaking untyped JSON ASTs across port boundaries.
+pub trait StorePort: Send + Sync {
+    fn load_document_json(&self, collection: &str) -> crate::error::CoreResult<Option<String>>;
+    fn save_document_json(&self, collection: &str, json: &str) -> crate::error::CoreResult<()>;
+}

@@ -1,3 +1,5 @@
+//! Multi-step agent planner orchestrating `InferencePort` and `OperationProposalPort`.
+//! Parsed single-step decision DTOs live in `crate::planner::PlannerDecision`.
 use super::inventory::{
     observation_succeeded, observed_request, ping_statistics_answer, ping_statistics_target,
     registered_arp_decision, registered_manual_query, single_ping_request, RegisteredDevice,

@@ -882,20 +882,35 @@ fn send_and_recv(
     Err(last_err)
 }
 
-fn discover_v3_engine(
-    sock: &UdpSocket,
+fn discover_v3_engine_with_transport(
+    transport: &dyn crate::port::SnmpTransportPort,
     remote: SocketAddr,
     target: &SnmpTarget,
 ) -> Result<V3EngineState, String> {
     let mut state = V3EngineState::default();
     let pdu = encode_pdu(PDU_GET, 1, 0, 0, &[]);
     let packet = build_v3_packet(target, &mut state, 1, pdu, true, true)?;
-    let resp = send_and_recv(sock, remote, &packet, target.timeout, target.retries)?;
+    let resp = transport.exchange(remote, &packet, target.timeout, target.retries)?;
     let (discovered, _, _, _, _, _) = decode_v3_packet(target, &resp)?;
     if discovered.engine_id.is_empty() {
         return Err("SNMPv3 engineID の取得に失敗しました".into());
     }
     Ok(discovered)
+}
+
+struct SocketTransport<'a>(&'a UdpSocket);
+
+impl crate::port::SnmpTransportPort for SocketTransport<'_> {
+    fn exchange(
+        &self,
+        remote: SocketAddr,
+        payload: &[u8],
+        timeout: Duration,
+        retries: u8,
+    ) -> crate::error::CoreResult<Vec<u8>> {
+        send_and_recv(self.0, remote, payload, timeout, retries)
+            .map_err(crate::error::CoreError::protocol)
+    }
 }
 
 fn error_status_message(status: i64, index: i64) -> String {
@@ -913,8 +928,8 @@ fn error_status_message(status: i64, index: i64) -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn execute_pdu(
-    sock: &UdpSocket,
+fn execute_pdu_with_transport(
+    transport: &dyn crate::port::SnmpTransportPort,
     remote: SocketAddr,
     target: &SnmpTarget,
     v3_state: &mut Option<V3EngineState>,
@@ -928,7 +943,7 @@ fn execute_pdu(
     match target.version {
         SnmpVersion::V1 | SnmpVersion::V2c => {
             let msg = encode_v1_v2c_message(target.version, &target.community, pdu);
-            let resp = send_and_recv(sock, remote, &msg, target.timeout, target.retries)?;
+            let resp = transport.exchange(remote, &msg, target.timeout, target.retries)?;
             let (_id, es, ei, vbs) = decode_v1_v2c_message(&resp)?;
             if es != 0 {
                 return Err(error_status_message(es, ei));
@@ -937,11 +952,11 @@ fn execute_pdu(
         }
         SnmpVersion::V3 => {
             if v3_state.is_none() {
-                *v3_state = Some(discover_v3_engine(sock, remote, target)?);
+                *v3_state = Some(discover_v3_engine_with_transport(transport, remote, target)?);
             }
             let st = v3_state.as_mut().unwrap();
             let msg = build_v3_packet(target, st, req_id, pdu, true, false)?;
-            let resp = send_and_recv(sock, remote, &msg, target.timeout, target.retries)?;
+            let resp = transport.exchange(remote, &msg, target.timeout, target.retries)?;
             let (new_st, rpdu_tag, _id, es, ei, vbs) = decode_v3_packet(target, &resp)?;
             st.engine_boots = new_st.engine_boots;
             st.engine_time = new_st.engine_time;
@@ -955,6 +970,48 @@ fn execute_pdu(
             Ok(vbs)
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn execute_pdu(
+    sock: &UdpSocket,
+    remote: SocketAddr,
+    target: &SnmpTarget,
+    v3_state: &mut Option<V3EngineState>,
+    req_id: i32,
+    pdu_tag: u8,
+    err_status: i64,
+    err_index: i64,
+    oids: &[Vec<u32>],
+) -> Result<Vec<SnmpVarBind>, String> {
+    execute_pdu_with_transport(
+        &SocketTransport(sock),
+        remote,
+        target,
+        v3_state,
+        req_id,
+        pdu_tag,
+        err_status,
+        err_index,
+        oids,
+    )
+}
+
+/// Transport-injectable SNMP GET for unit testing and adapter-owned UDP sockets.
+pub fn snmp_get_with(
+    transport: &dyn crate::port::SnmpTransportPort,
+    remote: SocketAddr,
+    target: &SnmpTarget,
+    oids: &[&str],
+) -> Result<Vec<SnmpVarBind>, String> {
+    let parsed: Vec<Vec<u32>> = oids
+        .iter()
+        .map(|s| parse_oid(s))
+        .collect::<Result<_, _>>()?;
+    let mut v3 = None;
+    execute_pdu_with_transport(
+        transport, remote, target, &mut v3, 1, PDU_GET, 0, 0, &parsed,
+    )
 }
 
 pub fn snmp_get(target: &SnmpTarget, oids: &[&str]) -> Result<Vec<SnmpVarBind>, String> {
