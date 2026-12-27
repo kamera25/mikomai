@@ -387,34 +387,27 @@ public enum HostSuggestionPolicy {
         recentIPs: [String],
         labels: HostSuggestionLabels
     ) -> [HostSuggestion] {
-        let loweredQuery = query.lowercased()
-        var suggestions: [HostSuggestion] = []
-        var seenIPs = Set<String>()
-
-        if query.isEmpty || "localhost".contains(loweredQuery) || labels.localhost.contains(query) {
-            suggestions.append(HostSuggestion(hostname: "localhost", ip: labels.localhost))
-            seenIPs.formUnion(["127.0.0.1", "localhost"])
+        guard case let .hostSuggestions(suggestions) = NativeQueries.request(
+            .suggestHosts(
+                query: query,
+                availableHosts: availableHosts.map { HostSuggestionEntry(hostname: $0.hostname, ip: $0.ip) },
+                recentIps: recentIPs,
+                localhostLabel: labels.localhost,
+                pastIpsLabel: labels.pastIps
+            )
+        ) else {
+            NativeQueries.unexpected()
         }
-
-        for host in availableHosts {
-            if host.hostname != "localhost",
-               (query.isEmpty || host.hostname.lowercased().contains(loweredQuery) || host.ip.contains(query)) {
-                suggestions.append(host)
-            }
-            seenIPs.insert(host.ip)
-        }
-
-        for ip in recentIPs where (query.isEmpty || ip.lowercased().contains(loweredQuery) || labels.pastIps.contains(query)) && !seenIPs.contains(ip) {
-            suggestions.append(HostSuggestion(hostname: ip, ip: labels.pastIps))
-            seenIPs.insert(ip)
-        }
-        return suggestions
+        return suggestions.map { HostSuggestion(hostname: $0.hostname, ip: $0.ip) }
     }
 
     public static func updateRecentHosts(_ hosts: [String], current: [String], limit: Int = 10) -> [String] {
-        guard !hosts.isEmpty else { return current }
-        var seen = Set<String>()
-        return (hosts + current).filter { seen.insert($0).inserted }.prefix(max(0, limit)).map { $0 }
+        guard case let .recentHosts(updated) = NativeQueries.request(
+            .updateRecentHosts(hosts: hosts, current: current, limit: UInt32(max(0, limit)))
+        ) else {
+            NativeQueries.unexpected()
+        }
+        return updated
     }
 }
 

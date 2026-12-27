@@ -631,6 +631,18 @@ pub enum Query {
         process_succeeded: bool,
         output: String,
     },
+    SuggestHosts {
+        query: String,
+        available_hosts: Vec<HostSuggestionEntry>,
+        recent_ips: Vec<String>,
+        localhost_label: String,
+        past_ips_label: String,
+    },
+    UpdateRecentHosts {
+        hosts: Vec<String>,
+        current: Vec<String>,
+        limit: u32,
+    },
 }
 impl From<Query> for mikomai_app::queries::Query {
     fn from(v: Query) -> Self {
@@ -726,6 +738,49 @@ impl From<Query> for mikomai_app::queries::Query {
                 process_succeeded,
                 output,
             },
+            V::SuggestHosts {
+                query,
+                available_hosts,
+                recent_ips,
+                localhost_label,
+                past_ips_label,
+            } => Self::SuggestHosts {
+                query,
+                available_hosts: available_hosts.into_iter().map(Into::into).collect(),
+                recent_ips,
+                localhost_label,
+                past_ips_label,
+            },
+            V::UpdateRecentHosts {
+                hosts,
+                current,
+                limit,
+            } => Self::UpdateRecentHosts {
+                hosts,
+                current,
+                limit,
+            },
+        }
+    }
+}
+#[derive(uniffi::Record)]
+pub struct HostSuggestionEntry {
+    pub hostname: String,
+    pub ip: String,
+}
+impl From<mikomai_app::queries::HostSuggestionEntry> for HostSuggestionEntry {
+    fn from(v: mikomai_app::queries::HostSuggestionEntry) -> Self {
+        Self {
+            hostname: v.hostname,
+            ip: v.ip,
+        }
+    }
+}
+impl From<HostSuggestionEntry> for mikomai_app::queries::HostSuggestionEntry {
+    fn from(v: HostSuggestionEntry) -> Self {
+        Self {
+            hostname: v.hostname,
+            ip: v.ip,
         }
     }
 }
@@ -759,6 +814,8 @@ pub enum QueryResponse {
     NetworkError { error: Option<DeviceOutputError> },
     DiagnosticHost { resolution: HostResolution },
     DryRun { accepted: bool },
+    HostSuggestions { suggestions: Vec<HostSuggestionEntry> },
+    RecentHosts { hosts: Vec<String> },
 }
 impl From<mikomai_app::queries::QueryResponse> for QueryResponse {
     fn from(v: mikomai_app::queries::QueryResponse) -> Self {
@@ -838,6 +895,10 @@ impl From<mikomai_app::queries::QueryResponse> for QueryResponse {
                 resolution: resolution.into(),
             },
             V::DryRun { accepted } => Self::DryRun { accepted },
+            V::HostSuggestions { suggestions } => Self::HostSuggestions {
+                suggestions: suggestions.into_iter().map(Into::into).collect(),
+            },
+            V::RecentHosts { hosts } => Self::RecentHosts { hosts },
         }
     }
 }

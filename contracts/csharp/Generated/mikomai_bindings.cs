@@ -2919,6 +2919,36 @@ class FfiConverterTypeHostNetworkObservation: FfiConverterRustBuffer<HostNetwork
 
 
 
+internal record HostSuggestionEntry (
+    string Hostname,
+    string Ip
+) {
+}
+
+class FfiConverterTypeHostSuggestionEntry: FfiConverterRustBuffer<HostSuggestionEntry> {
+    public static FfiConverterTypeHostSuggestionEntry INSTANCE = new FfiConverterTypeHostSuggestionEntry();
+
+    public override HostSuggestionEntry Read(BigEndianStream stream) {
+        return new HostSuggestionEntry(
+            Hostname: FfiConverterString.INSTANCE.Read(stream),
+            Ip: FfiConverterString.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(HostSuggestionEntry value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.Hostname)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Ip);
+    }
+
+    public override void Write(HostSuggestionEntry value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.Hostname, stream);
+            FfiConverterString.INSTANCE.Write(value.Ip, stream);
+    }
+}
+
+
+
 internal record ModelConfiguration (
     RuntimeLlmBackend Backend,
     string? ModelPath,
@@ -6288,6 +6318,20 @@ internal record Query {
         string Output
     ) : Query {}
 
+    public record SuggestHosts (
+        string Query,
+        HostSuggestionEntry[] AvailableHosts,
+        string[] RecentIps,
+        string LocalhostLabel,
+        string PastIpsLabel
+    ) : Query {}
+
+    public record UpdateRecentHosts (
+        string[] Hosts,
+        string[] Current,
+        uint Limit
+    ) : Query {}
+
 
 
 }
@@ -6429,6 +6473,20 @@ class FfiConverterTypeQuery : FfiConverterRustBuffer<Query>{
                     FfiConverterBoolean.INSTANCE.Read(stream),
                     FfiConverterString.INSTANCE.Read(stream)
                 );
+            case 33:
+                return new Query.SuggestHosts(
+                    FfiConverterString.INSTANCE.Read(stream),
+                    FfiConverterSequenceTypeHostSuggestionEntry.INSTANCE.Read(stream),
+                    FfiConverterSequenceString.INSTANCE.Read(stream),
+                    FfiConverterString.INSTANCE.Read(stream),
+                    FfiConverterString.INSTANCE.Read(stream)
+                );
+            case 34:
+                return new Query.UpdateRecentHosts(
+                    FfiConverterSequenceString.INSTANCE.Read(stream),
+                    FfiConverterSequenceString.INSTANCE.Read(stream),
+                    FfiConverterUInt32.INSTANCE.Read(stream)
+                );
             default:
                 throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeQuery.Read()", value));
         }
@@ -6535,6 +6593,18 @@ class FfiConverterTypeQuery : FfiConverterRustBuffer<Query>{
                 return 4
                     + FfiConverterBoolean.INSTANCE.AllocationSize(variant_value.ProcessSucceeded)
                     + FfiConverterString.INSTANCE.AllocationSize(variant_value.Output);
+            case Query.SuggestHosts variant_value:
+                return 4
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.Query)
+                    + FfiConverterSequenceTypeHostSuggestionEntry.INSTANCE.AllocationSize(variant_value.AvailableHosts)
+                    + FfiConverterSequenceString.INSTANCE.AllocationSize(variant_value.RecentIps)
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.LocalhostLabel)
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.PastIpsLabel);
+            case Query.UpdateRecentHosts variant_value:
+                return 4
+                    + FfiConverterSequenceString.INSTANCE.AllocationSize(variant_value.Hosts)
+                    + FfiConverterSequenceString.INSTANCE.AllocationSize(variant_value.Current)
+                    + FfiConverterUInt32.INSTANCE.AllocationSize(variant_value.Limit);
             default:
                 throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeQuery.AllocationSize()", value));
         }
@@ -6673,6 +6743,20 @@ class FfiConverterTypeQuery : FfiConverterRustBuffer<Query>{
                 FfiConverterBoolean.INSTANCE.Write(variant_value.ProcessSucceeded, stream);
                 FfiConverterString.INSTANCE.Write(variant_value.Output, stream);
                 break;
+            case Query.SuggestHosts variant_value:
+                stream.WriteInt(33);
+                FfiConverterString.INSTANCE.Write(variant_value.Query, stream);
+                FfiConverterSequenceTypeHostSuggestionEntry.INSTANCE.Write(variant_value.AvailableHosts, stream);
+                FfiConverterSequenceString.INSTANCE.Write(variant_value.RecentIps, stream);
+                FfiConverterString.INSTANCE.Write(variant_value.LocalhostLabel, stream);
+                FfiConverterString.INSTANCE.Write(variant_value.PastIpsLabel, stream);
+                break;
+            case Query.UpdateRecentHosts variant_value:
+                stream.WriteInt(34);
+                FfiConverterSequenceString.INSTANCE.Write(variant_value.Hosts, stream);
+                FfiConverterSequenceString.INSTANCE.Write(variant_value.Current, stream);
+                FfiConverterUInt32.INSTANCE.Write(variant_value.Limit, stream);
+                break;
             default:
                 throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeQuery.Write()", value));
         }
@@ -6799,6 +6883,14 @@ internal record QueryResponse {
         bool Accepted
     ) : QueryResponse {}
 
+    public record HostSuggestions (
+        HostSuggestionEntry[] Suggestions
+    ) : QueryResponse {}
+
+    public record RecentHosts (
+        string[] Hosts
+    ) : QueryResponse {}
+
 
 
 }
@@ -6921,6 +7013,14 @@ class FfiConverterTypeQueryResponse : FfiConverterRustBuffer<QueryResponse>{
                 return new QueryResponse.DryRun(
                     FfiConverterBoolean.INSTANCE.Read(stream)
                 );
+            case 29:
+                return new QueryResponse.HostSuggestions(
+                    FfiConverterSequenceTypeHostSuggestionEntry.INSTANCE.Read(stream)
+                );
+            case 30:
+                return new QueryResponse.RecentHosts(
+                    FfiConverterSequenceString.INSTANCE.Read(stream)
+                );
             default:
                 throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeQueryResponse.Read()", value));
         }
@@ -7012,6 +7112,12 @@ class FfiConverterTypeQueryResponse : FfiConverterRustBuffer<QueryResponse>{
             case QueryResponse.DryRun variant_value:
                 return 4
                     + FfiConverterBoolean.INSTANCE.AllocationSize(variant_value.Accepted);
+            case QueryResponse.HostSuggestions variant_value:
+                return 4
+                    + FfiConverterSequenceTypeHostSuggestionEntry.INSTANCE.AllocationSize(variant_value.Suggestions);
+            case QueryResponse.RecentHosts variant_value:
+                return 4
+                    + FfiConverterSequenceString.INSTANCE.AllocationSize(variant_value.Hosts);
             default:
                 throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeQueryResponse.AllocationSize()", value));
         }
@@ -7130,6 +7236,14 @@ class FfiConverterTypeQueryResponse : FfiConverterRustBuffer<QueryResponse>{
             case QueryResponse.DryRun variant_value:
                 stream.WriteInt(28);
                 FfiConverterBoolean.INSTANCE.Write(variant_value.Accepted, stream);
+                break;
+            case QueryResponse.HostSuggestions variant_value:
+                stream.WriteInt(29);
+                FfiConverterSequenceTypeHostSuggestionEntry.INSTANCE.Write(variant_value.Suggestions, stream);
+                break;
+            case QueryResponse.RecentHosts variant_value:
+                stream.WriteInt(30);
+                FfiConverterSequenceString.INSTANCE.Write(variant_value.Hosts, stream);
                 break;
             default:
                 throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeQueryResponse.Write()", value));
@@ -9763,6 +9877,52 @@ class FfiConverterSequenceTypeHistoryEntry: FfiConverterRustBuffer<HistoryEntry[
 
         stream.WriteInt(value.Length);
         var writerFn = FfiConverterTypeHistoryEntry.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
+class FfiConverterSequenceTypeHostSuggestionEntry: FfiConverterRustBuffer<HostSuggestionEntry[]> {
+    public static FfiConverterSequenceTypeHostSuggestionEntry INSTANCE = new FfiConverterSequenceTypeHostSuggestionEntry();
+
+    public override HostSuggestionEntry[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new HostSuggestionEntry[length];
+        var readFn = FfiConverterTypeHostSuggestionEntry.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(HostSuggestionEntry[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypeHostSuggestionEntry.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(HostSuggestionEntry[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypeHostSuggestionEntry.INSTANCE.Write;
         value.ForEach(item => writerFn(item, stream));
     }
 }

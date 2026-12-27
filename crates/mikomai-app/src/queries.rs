@@ -179,6 +179,18 @@ pub enum Query {
         process_succeeded: bool,
         output: String,
     },
+    SuggestHosts {
+        query: String,
+        available_hosts: Vec<mikomai_core::ui_policy::HostSuggestionEntry>,
+        recent_ips: Vec<String>,
+        localhost_label: String,
+        past_ips_label: String,
+    },
+    UpdateRecentHosts {
+        hosts: Vec<String>,
+        current: Vec<String>,
+        limit: u32,
+    },
 }
 pub enum QueryResponse {
     Watches {
@@ -264,6 +276,12 @@ pub enum QueryResponse {
     },
     DryRun {
         accepted: bool,
+    },
+    HostSuggestions {
+        suggestions: Vec<mikomai_core::ui_policy::HostSuggestionEntry>,
+    },
+    RecentHosts {
+        hosts: Vec<String>,
     },
 }
 pub(crate) fn evaluate(query: Query) -> Result<QueryResponse, AppError> {
@@ -416,6 +434,28 @@ pub(crate) fn evaluate(query: Query) -> Result<QueryResponse, AppError> {
         } => R::DryRun {
             accepted: policy::accepts_dry_run(process_succeeded, &output),
         },
+        Q::SuggestHosts {
+            query,
+            available_hosts,
+            recent_ips,
+            localhost_label,
+            past_ips_label,
+        } => R::HostSuggestions {
+            suggestions: mikomai_core::ui_policy::suggest_hosts(
+                &query,
+                &available_hosts,
+                &recent_ips,
+                &localhost_label,
+                &past_ips_label,
+            ),
+        },
+        Q::UpdateRecentHosts {
+            hosts,
+            current,
+            limit,
+        } => R::RecentHosts {
+            hosts: mikomai_core::ui_policy::update_recent_hosts(&hosts, &current, limit as usize),
+        },
     })
 }
 pub(crate) fn resolve_host(host: &str, connections: &[DeviceAddressRecord]) -> HostResolution {
@@ -447,6 +487,7 @@ pub(crate) fn resolve_host(host: &str, connections: &[DeviceAddressRecord]) -> H
 }
 
 pub use mikomai_core::host_network::{HostNetworkObservation, HostNetworkRequest, RouteScope};
+pub use mikomai_core::ui_policy::HostSuggestionEntry;
 
 #[cfg(test)]
 mod host_network_tests {

@@ -2062,6 +2062,60 @@ public func FfiConverterTypeHostNetworkObservation_lower(_ value: HostNetworkObs
 }
 
 
+public struct HostSuggestionEntry: Equatable, Hashable {
+    public var hostname: String
+    public var ip: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(hostname: String, ip: String) {
+        self.hostname = hostname
+        self.ip = ip
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension HostSuggestionEntry: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeHostSuggestionEntry: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> HostSuggestionEntry {
+        return
+            try HostSuggestionEntry(
+                hostname: FfiConverterString.read(from: &buf),
+                ip: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: HostSuggestionEntry, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.hostname, into: &buf)
+        FfiConverterString.write(value.ip, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHostSuggestionEntry_lift(_ buf: RustBuffer) throws -> HostSuggestionEntry {
+    return try FfiConverterTypeHostSuggestionEntry.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHostSuggestionEntry_lower(_ value: HostSuggestionEntry) -> RustBuffer {
+    return FfiConverterTypeHostSuggestionEntry.lower(value)
+}
+
+
 public struct ModelConfiguration: Equatable, Hashable {
     public var backend: RuntimeLlmBackend
     public var modelPath: String?
@@ -6330,6 +6384,10 @@ public enum Query: Equatable, Hashable {
     )
     case dryRun(processSucceeded: Bool, output: String
     )
+    case suggestHosts(query: String, availableHosts: [HostSuggestionEntry], recentIps: [String], localhostLabel: String, pastIpsLabel: String
+    )
+    case updateRecentHosts(hosts: [String], current: [String], limit: UInt32
+    )
 
 
 
@@ -6436,6 +6494,12 @@ public struct FfiConverterTypeQuery: FfiConverterRustBuffer {
         )
 
         case 32: return .dryRun(processSucceeded: try FfiConverterBool.read(from: &buf), output: try FfiConverterString.read(from: &buf)
+        )
+
+        case 33: return .suggestHosts(query: try FfiConverterString.read(from: &buf), availableHosts: try FfiConverterSequenceTypeHostSuggestionEntry.read(from: &buf), recentIps: try FfiConverterSequenceString.read(from: &buf), localhostLabel: try FfiConverterString.read(from: &buf), pastIpsLabel: try FfiConverterString.read(from: &buf)
+        )
+
+        case 34: return .updateRecentHosts(hosts: try FfiConverterSequenceString.read(from: &buf), current: try FfiConverterSequenceString.read(from: &buf), limit: try FfiConverterUInt32.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -6608,6 +6672,22 @@ public struct FfiConverterTypeQuery: FfiConverterRustBuffer {
             FfiConverterBool.write(processSucceeded, into: &buf)
             FfiConverterString.write(output, into: &buf)
 
+
+        case let .suggestHosts(query,availableHosts,recentIps,localhostLabel,pastIpsLabel):
+            writeInt(&buf, Int32(33))
+            FfiConverterString.write(query, into: &buf)
+            FfiConverterSequenceTypeHostSuggestionEntry.write(availableHosts, into: &buf)
+            FfiConverterSequenceString.write(recentIps, into: &buf)
+            FfiConverterString.write(localhostLabel, into: &buf)
+            FfiConverterString.write(pastIpsLabel, into: &buf)
+
+
+        case let .updateRecentHosts(hosts,current,limit):
+            writeInt(&buf, Int32(34))
+            FfiConverterSequenceString.write(hosts, into: &buf)
+            FfiConverterSequenceString.write(current, into: &buf)
+            FfiConverterUInt32.write(limit, into: &buf)
+
         }
     }
 }
@@ -6687,6 +6767,10 @@ public enum QueryResponse: Equatable, Hashable {
     case diagnosticHost(resolution: HostResolution
     )
     case dryRun(accepted: Bool
+    )
+    case hostSuggestions(suggestions: [HostSuggestionEntry]
+    )
+    case recentHosts(hosts: [String]
     )
 
 
@@ -6791,6 +6875,12 @@ public struct FfiConverterTypeQueryResponse: FfiConverterRustBuffer {
         )
 
         case 28: return .dryRun(accepted: try FfiConverterBool.read(from: &buf)
+        )
+
+        case 29: return .hostSuggestions(suggestions: try FfiConverterSequenceTypeHostSuggestionEntry.read(from: &buf)
+        )
+
+        case 30: return .recentHosts(hosts: try FfiConverterSequenceString.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -6939,6 +7029,16 @@ public struct FfiConverterTypeQueryResponse: FfiConverterRustBuffer {
         case let .dryRun(accepted):
             writeInt(&buf, Int32(28))
             FfiConverterBool.write(accepted, into: &buf)
+
+
+        case let .hostSuggestions(suggestions):
+            writeInt(&buf, Int32(29))
+            FfiConverterSequenceTypeHostSuggestionEntry.write(suggestions, into: &buf)
+
+
+        case let .recentHosts(hosts):
+            writeInt(&buf, Int32(30))
+            FfiConverterSequenceString.write(hosts, into: &buf)
 
         }
     }
@@ -9718,6 +9818,31 @@ fileprivate struct FfiConverterSequenceTypeHistoryEntry: FfiConverterRustBuffer 
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeHistoryEntry.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeHostSuggestionEntry: FfiConverterRustBuffer {
+    typealias SwiftType = [HostSuggestionEntry]
+
+    public static func write(_ value: [HostSuggestionEntry], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeHostSuggestionEntry.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [HostSuggestionEntry] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [HostSuggestionEntry]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeHostSuggestionEntry.read(from: &buf))
         }
         return seq
     }

@@ -25,9 +25,11 @@
   - [x] `mikomai-core/src/snmp.rs` にトランスポート注入可能な `snmp_get_with` / `execute_pdu_with_transport` を導入
   - [x] `planner.rs` と `agent/planner.rs` の責務コメントを整理
   - [x] `ratchet_check.py --check-deps` で `mikomai-rag-ingest` ライブラリの純粋依存を確認（残: `mikomai-app` の具象依存 3 件を段階的に分離）
-- [x] **P4. UI ロジックの Rust 移行（共通ポリシー集約完了）**
+- [x] **P4. UI ロジックの Rust 移行（`HostSuggestionPolicy` 切替完了）**
   - [x] `mikomai-core/src/ui_policy.rs` に `suggest_hosts` / `update_recent_hosts` / `select_history_indices` / `MINIMUM_SELECTION_ROW_HEIGHT_PT` を追加
-  - [ ] Swift (`HostSuggestionPolicy`) / C# (`ChatHistoryPolicy`, `DeviceCompletionPolicy`) の呼び出しを UniFFI 経由へ切替（次回 binding 再生成と合わせて実施）
+  - [x] UniFFI `Query::SuggestHosts` / `Query::UpdateRecentHosts` を公開し、Swift / C# バインディングを再生成
+  - [x] Swift `HostSuggestionPolicy` を Rust `NativeQueries.request` 経由へ切替（`swift_core_lines`: 2499 → 2492）
+  - [ ] C# (`ChatHistoryPolicy`, `DeviceCompletionPolicy`) の Rust 切替（継続）
 - [x] **P5. 配布・ABI・後始末**
   - [x] `mikomai-adapters` の不要な本番依存 `mikomai-llm-llamacpp` を `[dev-dependencies]` へ移動（`vulkan` feature は `mikomai-app` から直接委譲）
   - [x] 旧バイナリの追跡残存なしを確認（`workers/device-worker` 構成確認済み）
