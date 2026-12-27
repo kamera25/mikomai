@@ -6,7 +6,7 @@ use crate::audit::{persist_agent_audit, resume_saved_agent_task};
 use crate::chat::{chat_with_paths, prepare_typed_attachments_for, ChatListener};
 use crate::chat_input::ChatRequest;
 use crate::native_transport::{execute_fast_route, NativeReadOnlyTransport};
-use crate::runtime_support::{expand_tilde, portable_graph, portable_runtime};
+use crate::runtime_support::{expand_tilde, portable_embedder, portable_graph, portable_runtime};
 use crate::service::shared_service;
 use crate::{attachment_upload, debug_trace, llm_runtime};
 use mikomai_adapters::headless::JsonTaskRepository;
@@ -305,7 +305,7 @@ pub(crate) fn run_agent_chat(
             let graph = portable_graph()?;
             let rag = mikomai_adapters::portable_rag::PortableRag::new(
                 graph.clone(),
-                Arc::new(mikomai_adapters::e5_embedder::FastEmbedE5::new()),
+                portable_embedder(),
             );
             let executor = AgentExecutor {
                 registry,

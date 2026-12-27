@@ -259,6 +259,8 @@ fn dispatch<'a>(
                     .await?,
             ),
             "rag_document_chunks" => encode(graph.rag_document_chunks(text("path")).await?),
+            "rag_document_hash" => encode(graph.rag_document_hash(text("path")).await?),
+            "rag_document_hashes" => encode(graph.rag_document_hashes().await?),
             "ingest" => encode(graph.ingest(decode(&args["input"])?).await?),
             "state_snapshot" => encode(
                 graph

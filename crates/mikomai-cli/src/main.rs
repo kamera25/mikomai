@@ -796,6 +796,7 @@ fn chat(
                     },
                 })?;
                 let mut seq = 0;
+                let mut check_snapshot = true;
                 let emit_event =
                     |trace: &mut debug_trace::Trace<_>, event: &mikomai_app::api::TaskEvent| {
                         use mikomai_app::api::TaskEventPayload as P;
@@ -810,38 +811,63 @@ fn chat(
                             _ => trace.emit(event.kind.as_str(), event.payload.trace_value()),
                         }
                     };
+                let is_transient_kind = |kind: mikomai_app::api::TaskEventKind| {
+                    matches!(
+                        kind,
+                        mikomai_app::api::TaskEventKind::Stream
+                            | mikomai_app::api::TaskEventKind::Debug
+                            | mikomai_app::api::TaskEventKind::AgentEvent
+                    )
+                };
                 loop {
                     while let Ok(event) = rx.try_recv() {
                         if event.task_id == id && event.seq > seq {
+                            if !is_transient_kind(event.kind) {
+                                check_snapshot = true;
+                            }
                             emit_event(&mut trace, &event);
                             seq = event.seq;
                         }
                     }
-                    let snapshot = engine.query(&id)?;
-                    for event in snapshot.events.iter() {
-                        if event.seq > seq {
-                            emit_event(&mut trace, event);
-                            seq = event.seq;
+                    if check_snapshot {
+                        check_snapshot = false;
+                        let snapshot = engine.query(&id)?;
+                        for event in snapshot.events.iter() {
+                            if event.seq > seq {
+                                emit_event(&mut trace, event);
+                                seq = event.seq;
+                            }
+                        }
+                        if snapshot.state.is_terminal()
+                            || matches!(
+                                snapshot.state,
+                                TaskState::AwaitingUser | TaskState::AwaitingApproval
+                            )
+                        {
+                            if matches!(
+                                snapshot.state,
+                                TaskState::Failed | TaskState::Cancelled | TaskState::Unknown
+                            ) {
+                                return Err(snapshot.result);
+                            }
+                            break snapshot.result;
                         }
                     }
-                    if snapshot.state.is_terminal()
-                        || matches!(
-                            snapshot.state,
-                            TaskState::AwaitingUser | TaskState::AwaitingApproval
-                        )
-                    {
-                        if matches!(
-                            snapshot.state,
-                            TaskState::Failed | TaskState::Cancelled | TaskState::Unknown
-                        ) {
-                            return Err(snapshot.result);
+                    match rx.recv_timeout(std::time::Duration::from_millis(250)) {
+                        Ok(event) => {
+                            if event.task_id == id && event.seq > seq {
+                                if !is_transient_kind(event.kind) {
+                                    check_snapshot = true;
+                                }
+                                emit_event(&mut trace, &event);
+                                seq = event.seq;
+                            }
                         }
-                        break snapshot.result;
-                    }
-                    if let Ok(event) = rx.recv_timeout(std::time::Duration::from_millis(250)) {
-                        if event.task_id == id && event.seq > seq {
-                            emit_event(&mut trace, &event);
-                            seq = event.seq;
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                            check_snapshot = true;
+                        }
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                            check_snapshot = true;
                         }
                     }
                 }

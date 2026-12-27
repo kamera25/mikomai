@@ -93,6 +93,13 @@ pub(super) fn portable_graph() -> Result<mikomai_adapters::portable_graph::Porta
     shared_service().graph()
 }
 
+pub(super) fn portable_embedder() -> std::sync::Arc<mikomai_adapters::e5_embedder::FastEmbedE5> {
+    shared_service()
+        .e5_embedder
+        .get_or_init(|| std::sync::Arc::new(mikomai_adapters::e5_embedder::FastEmbedE5::new()))
+        .clone()
+}
+
 pub(super) fn resolve_portable_graph_path() -> Result<PathBuf, String> {
     if let Some(path) = std::env::var_os("MIKOMAI_GRAPH_DB_PATH") {
         return Ok(PathBuf::from(path));

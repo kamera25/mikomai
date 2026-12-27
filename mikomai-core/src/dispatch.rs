@@ -1,5 +1,57 @@
 //! Deterministic selection of the least-powerful execution model.
 //! This policy is shared by desktop runtimes; it has no GUI or device I/O.
+use regex::Regex;
+use std::sync::OnceLock;
+
+macro_rules! cached_regex {
+    ($fn_name:ident, $pattern:expr) => {
+        fn $fn_name() -> &'static Regex {
+            static RE: OnceLock<Regex> = OnceLock::new();
+            RE.get_or_init(|| Regex::new($pattern).expect("valid dispatch regex"))
+        }
+    };
+}
+
+cached_regex!(
+    fast_route_legacy_regex,
+    r"(?ix)^(?:(?:traceroute|trace(?:\s+route)?|トレースルート)\s+[a-z0-9][a-z0-9.:%-]*|(?:ping|ピング|ピン)\s+[a-z0-9][a-z0-9.:%-]*(?:\s+(?:count|回数|回|size|サイズ)\s*\d+)*(?:\s+df)?|(?:tnc\s+|test-netconnection\s+-computername\s+)[a-z0-9][a-z0-9.:%-]*\s+-port\s+\d+)$"
+);
+cached_regex!(
+    port_check_regex,
+    r"(?ix)^([a-z0-9:][a-z0-9.:-]{0,254})\s*(?:の\s*|\s+)((?:(?:tcp|udp)\s*)?(?:ポート|port)\s*[a-z0-9_-]+|(?:[a-z0-9_-]+\s*/\s*(?:tcp|udp)|(?:tcp|udp)\s*/\s*[a-z0-9_-]+)|[a-z][a-z0-9_-]*)\s*(?:(?:(?:が|は)\s*(?:空いている|開いている|開放されている|接続できる|通る)\s*か|(?:の|への)?\s*(?:疎通|接続|開放)(?:確認)?)?\s*(?:(?:を\s*)?(?:チェック(?:して)?|確認(?:して)?|調べて|テスト(?:して)?|check|test))|(?:って|は|が)?\s*(?:空いて(?:います|ます|いる)?|開いて(?:います|ます|いる)?|開放されて(?:います|いる)?|接続でき(?:ます|る)?|通る)\s*(?:か|でしょうか))[？?。！!]*$"
+);
+cached_regex!(
+    port_label_regex,
+    r"(?i)^(?:(tcp|udp)\s*)?(?:ポート|port)\s*([a-z0-9_-]+)$"
+);
+cached_regex!(
+    local_route_regex,
+    r"(?ix)^(?:localhost|127\.0\.0\.1|::1|local|ローカル|自機|このpc|このコンピュータ|この端末)\s*(?:の\s*|\s+)(?:(?:ipv4\s*)?(?:デフォルトルート|デフォルトゲートウェイ|default\s+(?:route|gateway))|ルーティング(?:テーブル)?|経路(?:表|テーブル)?|routing\s+table|routes?)\s*(?:(?:を\s*)?(?:確認(?:して)?|取得(?:して)?|表示(?:して)?|見せて|教えて|調べて)|は\s*(?:どこ|何|なに)(?:ですか)?|一覧|show|list)?[？?。！!]*$"
+);
+cached_regex!(
+    local_next_hop_regex,
+    r"(?ix)^(?:localhost|127\.0\.0\.1|::1|local|ローカル|自機|このpc|このコンピュータ|この端末)\s*(?:の\s*|\s+)([0-9a-f:.]+)\s*(?:への?\s*|の\s*|\s+)(?:ネクストホップ|次ホップ|next\s*hop|経路|ルート|route)\s*(?:(?:は\s*)?(?:どこ|何|なに)(?:ですか)?|(?:を\s*)?(?:教えて|確認して|調べて|表示して))?[？?。！!]*$"
+);
+cached_regex!(
+    mac_address_regex,
+    r"(?i)(?:[0-9a-f]{1,2}[:-]){5}[0-9a-f]{1,2}|(?:[0-9a-f]{4}\.){2}[0-9a-f]{4}"
+);
+cached_regex!(tnc_host_regex, r"(?i)(?:-computername\s+|tnc\s+)([a-z0-9_.:-]+)");
+cached_regex!(tnc_port_regex, r"(?i)-port\s+(\d+)");
+cached_regex!(
+    traceroute_host_regex,
+    r"(?i)(?:traceroute|trace\s+route|trace|トレースルート)\s*(?::|=|：)?\s*([a-z0-9_.:-]+)"
+);
+cached_regex!(
+    ping_host_regex,
+    r"(?i)(?:ping|ピング|ピン)\s*(?::|=|：)?\s*([a-z0-9_.:-]+)|([a-z0-9_.:-]+)\s*(?:に|へ|で|を)?\s*(?:ping|ピング|ピン)"
+);
+cached_regex!(
+    ping_count_regex,
+    r"(?i)(?:count|回数|回)\s*(\d+)|(\d+)\s*回(?:実行)?"
+);
+cached_regex!(ping_size_regex, r"(?i)(?:size|サイズ)\s*(\d+)");
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DispatchMode {
     Worker,
@@ -32,10 +84,7 @@ pub fn fast_route(message: &str) -> Option<LegacyShortcut> {
     if command.contains('%') {
         return None;
     }
-    let pattern = regex::Regex::new(
-        r"(?ix)^(?:(?:traceroute|trace(?:\s+route)?|トレースルート)\s+[a-z0-9][a-z0-9.:%-]*|(?:ping|ピング|ピン)\s+[a-z0-9][a-z0-9.:%-]*(?:\s+(?:count|回数|回|size|サイズ)\s*\d+)*(?:\s+df)?|(?:tnc\s+|test-netconnection\s+-computername\s+)[a-z0-9][a-z0-9.:%-]*\s+-port\s+\d+)$",
-    ).ok()?;
-    if !pattern.is_match(command) {
+    if !fast_route_legacy_regex().is_match(command) {
         return None;
     }
     let mut shortcut = legacy_shortcut(command)?;
@@ -211,15 +260,10 @@ fn explicit_probe_shortcut(message: &str) -> Option<LegacyShortcut> {
 
 /// A single explicit TCP check. Anchoring keeps compound investigations in Agent.
 pub fn port_check_shortcut(message: &str) -> Option<LegacyShortcut> {
-    let pattern = regex::Regex::new(
-        r"(?ix)^([a-z0-9:][a-z0-9.:-]{0,254})\s*(?:の\s*|\s+)((?:(?:tcp|udp)\s*)?(?:ポート|port)\s*[a-z0-9_-]+|(?:[a-z0-9_-]+\s*/\s*(?:tcp|udp)|(?:tcp|udp)\s*/\s*[a-z0-9_-]+)|[a-z][a-z0-9_-]*)\s*(?:(?:(?:が|は)\s*(?:空いている|開いている|開放されている|接続できる|通る)\s*か|(?:の|への)?\s*(?:疎通|接続|開放)(?:確認)?)?\s*(?:(?:を\s*)?(?:チェック(?:して)?|確認(?:して)?|調べて|テスト(?:して)?|check|test))|(?:って|は|が)?\s*(?:空いて(?:います|ます|いる)?|開いて(?:います|ます|いる)?|開放されて(?:います|いる)?|接続でき(?:ます|る)?|通る)\s*(?:か|でしょうか))[？?。！!]*$"
-    ).ok()?;
-    let captures = pattern.captures(message.trim())?;
+    let captures = port_check_regex().captures(message.trim())?;
     let host = captures.get(1)?.as_str();
     let spec = captures.get(2)?.as_str();
-    let label =
-        regex::Regex::new(r"(?i)^(?:(tcp|udp)\s*)?(?:ポート|port)\s*([a-z0-9_-]+)$").ok()?;
-    let resolved = if let Some(parts) = label.captures(spec) {
+    let resolved = if let Some(parts) = port_label_regex().captures(spec) {
         crate::service_ports::resolve(&parts[2], parts.get(1).map(|p| p.as_str())).ok()?
     } else {
         crate::service_ports::resolve(spec, None).ok()?
@@ -239,10 +283,7 @@ pub fn port_check_shortcut(message: &str) -> Option<LegacyShortcut> {
 /// Match only a complete, read-only request for this computer's routes.
 /// `scope` is shared by desktop and CLI; absent scope retains the legacy default.
 pub fn local_route_shortcut(message: &str) -> Option<LegacyShortcut> {
-    let pattern = regex::Regex::new(
-        r"(?ix)^(?:localhost|127\.0\.0\.1|::1|local|ローカル|自機|このpc|このコンピュータ|この端末)\s*(?:の\s*|\s+)(?:(?:ipv4\s*)?(?:デフォルトルート|デフォルトゲートウェイ|default\s+(?:route|gateway))|ルーティング(?:テーブル)?|経路(?:表|テーブル)?|routing\s+table|routes?)\s*(?:(?:を\s*)?(?:確認(?:して)?|取得(?:して)?|表示(?:して)?|見せて|教えて|調べて)|は\s*(?:どこ|何|なに)(?:ですか)?|一覧|show|list)?[？?。！!]*$",
-    ).ok()?;
-    if !pattern.is_match(message.trim()) {
+    if !local_route_regex().is_match(message.trim()) {
         return None;
     }
     let lower = message.to_ascii_lowercase();
@@ -262,10 +303,7 @@ pub fn local_route_shortcut(message: &str) -> Option<LegacyShortcut> {
 /// Resolve an explicit local next-hop question through the kernel routing table.
 /// Accept IP literals only, so arbitrary text can never become command arguments.
 pub fn local_next_hop_shortcut(message: &str) -> Option<LegacyShortcut> {
-    let pattern = regex::Regex::new(
-        r"(?ix)^(?:localhost|127\.0\.0\.1|::1|local|ローカル|自機|このpc|このコンピュータ|この端末)\s*(?:の\s*|\s+)([0-9a-f:.]+)\s*(?:への?\s*|の\s*|\s+)(?:ネクストホップ|次ホップ|next\s*hop|経路|ルート|route)\s*(?:(?:は\s*)?(?:どこ|何|なに)(?:ですか)?|(?:を\s*)?(?:教えて|確認して|調べて|表示して))?[？?。！!]*$",
-    ).ok()?;
-    let captures = pattern.captures(message.trim())?;
+    let captures = local_next_hop_regex().captures(message.trim())?;
     let destination = captures.get(1)?.as_str().parse::<std::net::IpAddr>().ok()?;
     Some(LegacyShortcut {
         tool: Some("self_network_route".into()),
@@ -296,11 +334,7 @@ pub fn is_configuration_change_request(message: &str) -> bool {
 /// Extracts the first bounded MAC address and returns its canonical lowercase
 /// colon form. Kept in core so runtimes can share old deterministic lookups.
 pub fn mac_address_in_goal(goal: &str) -> Option<String> {
-    let pattern = regex::Regex::new(
-        r"(?i)(?:[0-9a-f]{1,2}[:-]){5}[0-9a-f]{1,2}|(?:[0-9a-f]{4}\.){2}[0-9a-f]{4}",
-    )
-    .ok()?;
-    let address = pattern.find_iter(goal).find_map(|found| {
+    let address = mac_address_regex().find_iter(goal).find_map(|found| {
         let before = goal[..found.start()].chars().last();
         let after = goal[found.end()..].chars().next();
         if before.is_some_and(|ch| ch.is_ascii_hexdigit() || matches!(ch, ':' | '-' | '.'))
@@ -414,13 +448,11 @@ pub fn legacy_shortcut(goal: &str) -> Option<LegacyShortcut> {
         ));
     }
     if lower.contains("test-netconnection") || lower.contains("tnc ") {
-        let host = regex::Regex::new(r"(?i)(?:-computername\s+|tnc\s+)([a-z0-9_.:-]+)")
-            .ok()?
+        let host = tnc_host_regex()
             .captures(normalized)?
             .get(1)?
             .as_str();
-        let port = regex::Regex::new(r"(?i)-port\s+(\d+)")
-            .ok()?
+        let port = tnc_port_regex()
             .captures(normalized)
             .and_then(|c| c.get(1))
             .and_then(|m| m.as_str().parse::<u16>().ok());
@@ -432,13 +464,10 @@ pub fn legacy_shortcut(goal: &str) -> Option<LegacyShortcut> {
     }
     if lower.contains("traceroute") || lower.contains("trace") || lower.contains("トレースルート")
     {
-        let host = regex::Regex::new(
-            r"(?i)(?:traceroute|trace\s+route|trace|トレースルート)\s*(?::|=|：)?\s*([a-z0-9_.:-]+)",
-        )
-        .ok()?
-        .captures(normalized)?
-        .get(1)?
-        .as_str();
+        let host = traceroute_host_regex()
+            .captures(normalized)?
+            .get(1)?
+            .as_str();
         return Some(shortcut(
             "self_network_traceroute",
             None,
@@ -458,16 +487,13 @@ pub fn legacy_shortcut(goal: &str) -> Option<LegacyShortcut> {
         .iter()
         .any(|term| lower.contains(term))
     {
-        let regex = regex::Regex::new(r"(?i)(?:ping|ピング|ピン)\s*(?::|=|：)?\s*([a-z0-9_.:-]+)|([a-z0-9_.:-]+)\s*(?:に|へ|で|を)?\s*(?:ping|ピング|ピン)").ok()?;
-        let captures = regex.captures(normalized)?;
+        let captures = ping_host_regex().captures(normalized)?;
         let host = captures.get(1).or_else(|| captures.get(2))?.as_str();
-        let count = regex::Regex::new(r"(?i)(?:count|回数|回)\s*(\d+)|(\d+)\s*回(?:実行)?")
-            .ok()?
+        let count = ping_count_regex()
             .captures(normalized)
             .and_then(|c| c.get(1).or_else(|| c.get(2)))
             .and_then(|m| m.as_str().parse::<u32>().ok());
-        let size = regex::Regex::new(r"(?i)(?:size|サイズ)\s*(\d+)")
-            .ok()?
+        let size = ping_size_regex()
             .captures(normalized)
             .and_then(|c| c.get(1))
             .and_then(|m| m.as_str().parse::<u32>().ok());

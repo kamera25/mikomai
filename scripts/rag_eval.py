@@ -18,10 +18,14 @@ def resolve_cli_command(cli_override=None):
     env_cli = os.environ.get("MIKOMAI_CLI")
     if env_cli:
         return [env_cli]
-    debug_bin = ROOT / "target" / "debug" / ("mikomai-cli.exe" if os.name == "nt" else "mikomai-cli")
+    exe = "mikomai-cli.exe" if os.name == "nt" else "mikomai-cli"
+    release_bin = ROOT / "target" / "release" / exe
+    debug_bin = ROOT / "target" / "debug" / exe
+    if release_bin.is_file() and (not debug_bin.is_file() or release_bin.stat().st_mtime >= debug_bin.stat().st_mtime):
+        return [str(release_bin)]
     if debug_bin.is_file():
         return [str(debug_bin)]
-    return ["cargo", "run", "--quiet", "--workspace", "--bin", "mikomai-cli", "--"]
+    return ["cargo", "run", "--release", "--quiet", "--workspace", "--bin", "mikomai-cli", "--"]
 
 
 def _build_env(knowledge_dir=None):

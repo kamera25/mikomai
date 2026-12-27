@@ -242,6 +242,45 @@ impl Engine {
         let payload = TaskEventPayload::from_legacy(kind, payload)?;
         self.event_payload(id, kind, payload)
     }
+    fn compact_snapshot_for_persistence(snapshot: &Snapshot) -> Snapshot {
+        let stream_count = snapshot
+            .events
+            .iter()
+            .filter(|e| e.kind == TaskEventKind::Stream)
+            .count();
+        if stream_count <= 4 {
+            return snapshot.clone();
+        }
+        let mut compacted = snapshot.clone();
+        let mut merged: Vec<TaskEvent> = Vec::with_capacity(compacted.events.len().min(64));
+        for event in compacted.events {
+            if let (
+                Some(last),
+                TaskEvent {
+                    kind: TaskEventKind::Stream,
+                    seq,
+                    payload: TaskEventPayload::Stream { text, done },
+                    ..
+                },
+            ) = (merged.last_mut(), &event)
+            {
+                if let TaskEventPayload::Stream {
+                    text: prev_text,
+                    done: prev_done,
+                } = &mut last.payload
+                {
+                    prev_text.push_str(text);
+                    *prev_done = *done;
+                    last.seq = *seq;
+                    continue;
+                }
+            }
+            merged.push(event);
+        }
+        compacted.events = merged;
+        compacted
+    }
+
     pub(super) fn event_payload(
         &self,
         id: &str,
@@ -251,14 +290,12 @@ impl Engine {
         if !payload.validates_kind(kind) {
             return Err("event kind/body mismatch".into());
         }
-        let event = {
+        let is_transient = matches!(kind, TaskEventKind::Stream | TaskEventKind::Debug);
+        let (event, persist_snapshot) = {
             let mut tasks = self.tasks.lock().map_err(|_| "task state unavailable")?;
             let task = tasks.get_mut(id).ok_or("task not found")?;
-            let mut snapshot = task.snapshot.clone();
+            let snapshot = &mut task.snapshot;
             snapshot.seq += 1;
-            if !payload.validates_kind(kind) {
-                return Err("event kind/body mismatch".into());
-            }
             if let TaskEventPayload::Response { status, text } = &payload {
                 snapshot.state = if *status == 0 {
                     TaskState::Completed
@@ -295,17 +332,30 @@ impl Engine {
                 payload,
             };
             snapshot.events.push(event.clone());
+            // Stream and Debug deltas happen hundreds of times per turn; keeping them in memory
+            // and persisting on lifecycle/terminal transitions avoids O(N^2) SurrealDB writes.
+            let persist_snapshot = if is_transient {
+                None
+            } else {
+                Some(Self::compact_snapshot_for_persistence(snapshot))
+            };
+            (event, persist_snapshot)
+        };
+        if let Some(snapshot) = persist_snapshot {
+            let serialized = serde_json::to_value(&snapshot).map_err(|e| e.to_string())?;
+            let snapshot_seq = snapshot.seq;
             self.service.update_internal("tasks", |value| {
                 if value.get("scheduled").is_none() {
                     value["scheduled"] = json!({});
                 }
-                value["scheduled"][id] =
-                    serde_json::to_value(&snapshot).map_err(|e| e.to_string())?;
+                let existing_seq = value["scheduled"][id]["seq"].as_u64().unwrap_or(0);
+                if existing_seq > snapshot_seq {
+                    return Ok(());
+                }
+                value["scheduled"][id] = serialized.clone();
                 Ok(())
             })?;
-            task.snapshot = snapshot;
-            event
-        };
+        }
         // Release all storage/state locks before callbacks; listeners may query/reenter.
         let listeners = self
             .listeners

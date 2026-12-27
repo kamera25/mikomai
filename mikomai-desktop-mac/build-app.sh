@@ -29,18 +29,31 @@ if [ ! -d "$SDK" ]; then
 fi
 
 mkdir -p "$DIST" "$SCRATCH" "$CLANG_CACHE" "$SWIFTPM_CACHE"
-sh "$ROOT/scripts/build-device-worker.sh"
-cargo build -p mikomai-rag-ingest --bin mikomai-rag-ingest --manifest-path "$ROOT/Cargo.toml"
-cargo build -p mikomai-bindings --manifest-path "$ROOT/Cargo.toml"
+BUILD_PROFILE="${MIKOMAI_BUILD_PROFILE:-release}"
+if [ "$BUILD_PROFILE" = "debug" ]; then
+    CARGO_PROFILE_FLAG=""
+    SWIFT_CONFIG="debug"
+    TARGET_SUBDIR="debug"
+else
+    CARGO_PROFILE_FLAG="--release"
+    SWIFT_CONFIG="release"
+    TARGET_SUBDIR="release"
+fi
+MIKOMAI_WORKER_DIST_DIR="$ROOT/target/$TARGET_SUBDIR" sh "$ROOT/scripts/build-device-worker.sh"
+# shellcheck disable=SC2086
+cargo build $CARGO_PROFILE_FLAG -p mikomai-rag-ingest --bin mikomai-rag-ingest --manifest-path "$ROOT/Cargo.toml"
+# shellcheck disable=SC2086
+cargo build $CARGO_PROFILE_FLAG -p mikomai-bindings --manifest-path "$ROOT/Cargo.toml"
 build_swift() {
     # SwiftPM's Xcode backend can record the deployment target as the SDK
     # version. AppKit uses the linked SDK to enable the modern window controls.
     SDK_VERSION="$(xcrun --sdk "$SDK" --show-sdk-version)"
     DEPLOYMENT_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$APP/Info.plist")"
+    MIKOMAI_RUST_PROFILE="$TARGET_SUBDIR" \
     SDKROOT="$SDK" \
     CLANG_MODULE_CACHE_PATH="$CLANG_CACHE" \
     SWIFTPM_MODULECACHE_OVERRIDE="$SWIFTPM_CACHE" \
-    swift build --disable-sandbox --disable-experimental-prebuilts --sdk "$SDK" --package-path "$APP" --scratch-path "$SCRATCH" \
+    swift build -c "$SWIFT_CONFIG" --disable-sandbox --disable-experimental-prebuilts --sdk "$SDK" --package-path "$APP" --scratch-path "$SCRATCH" \
         -Xlinker -platform_version -Xlinker macos \
         -Xlinker "$DEPLOYMENT_VERSION" -Xlinker "$SDK_VERSION"
 }
@@ -53,7 +66,7 @@ if ! build_swift; then
     SDK="$SDK_FALLBACK"
     build_swift
 fi
-PRODUCTS="$(SDKROOT="$SDK" CLANG_MODULE_CACHE_PATH="$CLANG_CACHE" SWIFTPM_MODULECACHE_OVERRIDE="$SWIFTPM_CACHE" swift build --disable-sandbox --disable-experimental-prebuilts --sdk "$SDK" --package-path "$APP" --scratch-path "$SCRATCH" --show-bin-path)"
+PRODUCTS="$(MIKOMAI_RUST_PROFILE="$TARGET_SUBDIR" SDKROOT="$SDK" CLANG_MODULE_CACHE_PATH="$CLANG_CACHE" SWIFTPM_MODULECACHE_OVERRIDE="$SWIFTPM_CACHE" swift build -c "$SWIFT_CONFIG" --disable-sandbox --disable-experimental-prebuilts --sdk "$SDK" --package-path "$APP" --scratch-path "$SCRATCH" --show-bin-path)"
 
 STAGING="$(mktemp -d "$DIST/.Mikomai.XXXXXX")"
 STAGED_APP="$STAGING/Mikomai.app"
@@ -63,15 +76,16 @@ cp "$APP/Info.plist" "$CONTENTS/Info.plist"
 cp "$APP/Sources/MikomaiDesktopMac/Resources/AppIcon.icns" "$CONTENTS/Resources/AppIcon.icns"
 cp -R "$PRODUCTS/Mikomai_Mikomai.bundle" "$CONTENTS/Resources/"
 cp "$PRODUCTS/Mikomai" "$CONTENTS/MacOS/Mikomai"
-cp "$ROOT/target/debug/deps/libmikomai_bindings.dylib" "$CONTENTS/Frameworks/libmikomai_bindings.dylib"
+cp "$ROOT/target/$TARGET_SUBDIR/deps/libmikomai_bindings.dylib" "$CONTENTS/Frameworks/libmikomai_bindings.dylib"
 cp -R "$ROOT/nw-docs" "$CONTENTS/Resources/nw-docs"
-cp "$ROOT/target/debug/mikomai-rag-ingest" "$CONTENTS/Resources/mikomai-rag-ingest"
+cp "$ROOT/target/$TARGET_SUBDIR/mikomai-rag-ingest" "$CONTENTS/Resources/mikomai-rag-ingest"
 chmod 755 "$CONTENTS/Resources/mikomai-rag-ingest"
-cp "$ROOT/target/debug/mikomai-device-worker-macos-arm64" "$CONTENTS/Resources/mikomai-device-worker-macos-arm64"
+cp "$ROOT/target/$TARGET_SUBDIR/mikomai-device-worker-macos-arm64" "$CONTENTS/Resources/mikomai-device-worker-macos-arm64"
 chmod 755 "$CONTENTS/Resources/mikomai-device-worker-macos-arm64"
 touch "$CONTENTS/Resources/.mikomai-development-bundle"
 install_name_tool -id @rpath/libmikomai_bindings.dylib "$CONTENTS/Frameworks/libmikomai_bindings.dylib"
-install_name_tool -change "$ROOT/target/debug/deps/libmikomai_bindings.dylib" @rpath/libmikomai_bindings.dylib "$CONTENTS/MacOS/Mikomai"
+install_name_tool -change "$ROOT/target/$TARGET_SUBDIR/deps/libmikomai_bindings.dylib" @rpath/libmikomai_bindings.dylib "$CONTENTS/MacOS/Mikomai"
+install_name_tool -change "$ROOT/target/$TARGET_SUBDIR/libmikomai_bindings.dylib" @rpath/libmikomai_bindings.dylib "$CONTENTS/MacOS/Mikomai"
 # macOS 27 hides the ARP cache from apps without the Network Topology
 # Observation capability. It requires an authorised signing identity; adding
 # the restricted entitlement to an ad-hoc signature prevents the app launching.

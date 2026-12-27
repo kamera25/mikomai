@@ -1,6 +1,25 @@
 //! Selected-document policy: observations answer direct probes; manuals remain
 //! available for configuration, explanation, and troubleshooting requests.
+use regex::Regex;
 use std::collections::HashSet;
+use std::sync::OnceLock;
+
+fn technical_term_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)(?-u:\b)(?:show|telnet|lldp|stp|vrrp|ipsec|pppoe|qos|tcp|udp|ip|ipv[46]|ping|traceroute|vlan|lan|wan|ospf|bgp|rip|vrf|vpn|nat|acl|arp|dns|dhcp|ssh|snmp|http|https|ftp|tftp|mtu|mac|ethernet|interface|routing|route|network|router|switch|firewall|config(?:uration)?|manual|documentation|yamaha|cisco|juniper|arista|fortinet|fortigate|fitelnet|furukawa|f220|fx201|fx310|rtx\d+|nvr\d+|s[wr]x\d+)(?-u:\b)|(?:[0-9]{1,3}\.){3}[0-9]{1,3}",
+        )
+        .expect("valid reference technical term regex")
+    })
+}
+
+fn reference_header_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?m)^=== 選択資料: .+ ===\r?$").expect("valid reference header regex")
+    })
+}
 
 pub fn needs_selected_references(goal: &str) -> bool {
     if crate::dispatch::fast_route(goal).is_some()
@@ -50,16 +69,15 @@ pub fn needs_selected_references(goal: &str) -> bool {
     {
         return true;
     }
-    regex::Regex::new(
-        r"(?i)(?-u:\b)(?:show|telnet|lldp|stp|vrrp|ipsec|pppoe|qos|tcp|udp|ip|ipv[46]|ping|traceroute|vlan|lan|wan|ospf|bgp|rip|vrf|vpn|nat|acl|arp|dns|dhcp|ssh|snmp|http|https|ftp|tftp|mtu|mac|ethernet|interface|routing|route|network|router|switch|firewall|config(?:uration)?|manual|documentation|yamaha|cisco|juniper|arista|fortinet|fortigate|fitelnet|furukawa|f220|fx201|fx310|rtx\d+|nvr\d+|s[wr]x\d+)(?-u:\b)|(?:[0-9]{1,3}\.){3}[0-9]{1,3}"
-    ).is_ok_and(|pattern| pattern.is_match(&lower))
+    technical_term_regex().is_match(&lower)
 }
 
 /// Copies of the same document under different paths contribute one body.
 /// Preserve its source label and every command; do not summarize or truncate.
 pub fn deduplicate_selected_references(material: &str) -> String {
-    let pattern = regex::Regex::new(r"(?m)^=== 選択資料: .+ ===\r?$").unwrap();
-    let headers = pattern.find_iter(material).collect::<Vec<_>>();
+    let headers = reference_header_regex()
+        .find_iter(material)
+        .collect::<Vec<_>>();
     if headers.is_empty() {
         return material.to_string();
     }

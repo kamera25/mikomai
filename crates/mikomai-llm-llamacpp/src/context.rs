@@ -35,9 +35,15 @@ pub(super) fn reusable_prefix(previous: &[LlamaToken], next: &[LlamaToken]) -> u
         .min(next.len().saturating_sub(1))
 }
 
+pub(super) const MAX_PREFILL_BATCH: u32 = 2048;
+
+pub(super) fn effective_batch_size(n_ctx: u32) -> u32 {
+    n_ctx.clamp(512, MAX_PREFILL_BATCH)
+}
+
 pub(super) fn make_context_params(
     n_ctx: u32,
-    is_vision: bool,
+    _is_vision: bool,
     flash_attn: bool,
     gpu_offload: bool,
     context_type: LlamaContextType,
@@ -45,10 +51,16 @@ pub(super) fn make_context_params(
     // mtmd temporarily switches image decode to non-causal attention. In that
     // mode llama.cpp requires n_ubatch to hold the entire evaluation batch;
     // using a 512-token batch with n_ubatch=256 aborts the process.
+    let n_batch = effective_batch_size(n_ctx);
+    let n_ubatch = 512.min(n_batch);
+    let n_threads = super::policy::optimal_cpu_threads();
     LlamaContextParams::default()
         .with_n_ctx(std::num::NonZeroU32::new(n_ctx))
-        .with_n_batch(512)
-        .with_n_ubatch(if is_vision { 512 } else { 256 })
+        .with_n_batch(n_batch)
+        .with_n_ubatch(n_ubatch)
+        .with_n_threads(n_threads)
+        .with_n_threads_batch(n_threads)
+        .with_no_perf(true)
         .with_flash_attention_policy(if flash_attn { 1 } else { 0 })
         .with_offload_kqv(gpu_offload)
         .with_op_offload(gpu_offload)
@@ -174,17 +186,37 @@ pub(super) fn build_sampler(
     temperature: f32,
     repetition_penalty: f32,
 ) -> Result<LlamaSampler, String> {
-    let mut samplers = Vec::new();
+    let mut samplers = Vec::with_capacity(6);
     if let Some(grammar) = grammar {
         samplers.push(
             LlamaSampler::grammar(model, grammar, "root")
                 .map_err(|e| format!("Invalid canonicalization grammar: {e}"))?,
         );
+    } else if (repetition_penalty - 1.0).abs() > 1e-6 {
+        // Pre-filter the 262K vocabulary before penalties so llama_sampler_penalties_apply
+        // only checks top candidates instead of hashing all 262K tokens per step.
+        samplers.push(LlamaSampler::top_k(if temperature <= 1e-6 { 256 } else { 64 }));
+    } else if temperature > 1e-6 {
+        samplers.push(LlamaSampler::top_k(64));
     }
-    samplers.extend([
-        LlamaSampler::penalties(model.n_vocab(), 64, repetition_penalty, 0.0, 0.0),
-        LlamaSampler::temp(temperature),
-        LlamaSampler::dist(42),
-    ]);
-    Ok(LlamaSampler::chain_simple(samplers))
+    if (repetition_penalty - 1.0).abs() > 1e-6 {
+        samplers.push(LlamaSampler::penalties(
+            model.n_vocab(),
+            64,
+            repetition_penalty,
+            0.0,
+            0.0,
+        ));
+    }
+    if temperature <= 1e-6 {
+        // Direct argmax avoids scanning/exponentiating all 262K Gemma logits in temp + dist.
+        samplers.push(LlamaSampler::greedy());
+    } else {
+        samplers.extend([
+            LlamaSampler::min_p(0.05, 1),
+            LlamaSampler::temp(temperature),
+            LlamaSampler::dist(42),
+        ]);
+    }
+    Ok(LlamaSampler::chain(samplers, true))
 }

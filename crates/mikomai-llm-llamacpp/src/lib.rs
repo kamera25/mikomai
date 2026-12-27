@@ -12,7 +12,7 @@ mod tests;
 
 #[cfg(test)]
 use context::reusable_prefix;
-pub(crate) use inference::{infer_loaded, score_choice_loaded, InferOptions};
+pub(crate) use inference::{infer_loaded, score_choice_loaded, CachedMtmd, InferOptions};
 pub(crate) use policy::{compiled_gpu_backend_label, gpu_layers, resolve_mtp_draft_path};
 #[cfg(test)]
 use policy::{flash_attn_policy, FlashAttnPolicy};

@@ -2,6 +2,6 @@
   "name": "mikomai-workspace",
   "private": true,
   "scripts": {
-    "cli": "cargo run -p mikomai-cli --"
+    "cli": "cargo run --release -p mikomai-cli --"
   }
 }

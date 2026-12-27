@@ -4,11 +4,13 @@
 
 use crate::chat_input::{ChatAttachment, ChatRequest};
 use crate::debug_trace;
-use crate::runtime_support::{expand_tilde, portable_app_data_dir, portable_graph, portable_runtime, rag_ingested_paths};
+use crate::runtime_support::{
+    expand_tilde, portable_app_data_dir, portable_embedder, portable_graph, portable_runtime,
+    rag_ingested_paths,
+};
 use mikomai_rag_ingest::pipeline::ingest_bytes_to_dir;
 use mikomai_rag_ingest::types::{IngestMode, SourceFormat};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 pub(crate) struct ChatIngestOutcome {
     pub(crate) summary_markdown: String,
@@ -108,10 +110,7 @@ pub(crate) fn ingest_attached_documents(
     let mut db_warning = None;
     let index_attempt = (|| -> Result<usize, String> {
         let graph = portable_graph()?;
-        let rag = mikomai_adapters::portable_rag::PortableRag::new(
-            graph,
-            Arc::new(mikomai_adapters::e5_embedder::FastEmbedE5::new()),
-        );
+        let rag = mikomai_adapters::portable_rag::PortableRag::new(graph, portable_embedder());
         let written: Vec<PathBuf> = summaries
             .iter()
             .flat_map(|s| s.written_files.iter().map(PathBuf::from))

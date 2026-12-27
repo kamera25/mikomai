@@ -1,6 +1,8 @@
 //! Knowledge chat, assistant streaming and attachment preparation.
 use crate::chat_input::ChatRequest;
-use crate::runtime_support::{expand_tilde, portable_graph, portable_runtime, rag_ingested_paths};
+use crate::runtime_support::{
+    expand_tilde, portable_embedder, portable_graph, portable_runtime, rag_ingested_paths,
+};
 use crate::{debug_trace, llm_runtime};
 use mikomai_adapters::headless::{EchoToolExecutor, JsonTaskRepository, StdoutReporter};
 use mikomai_adapters::knowledge::{KnowledgePlanner, KnowledgeStore};
@@ -143,14 +145,9 @@ pub(super) fn chat_with_paths(
             documents.display()
         ));
     }
-    let store = KnowledgeStore::at(knowledge_root.clone());
-    store.ingest(documents.clone())?;
 
     let graph = portable_graph()?;
-    let rag = mikomai_adapters::portable_rag::PortableRag::new(
-        graph,
-        Arc::new(mikomai_adapters::e5_embedder::FastEmbedE5::new()),
-    );
+    let rag = mikomai_adapters::portable_rag::PortableRag::new(graph, portable_embedder());
     let retrieval = portable_runtime()?.block_on(async {
         for source in [&documents, &knowledge_root] {
             if !source.is_dir() {
@@ -204,6 +201,8 @@ pub(super) fn chat_with_paths(
 
     // Keep a local lexical fallback when the optional E5 model cannot be
     // downloaded or when no vector candidates meet the legacy evidence bar.
+    let store = KnowledgeStore::at(knowledge_root);
+    store.ingest(documents)?;
     let manager = TaskManager::new(JsonTaskRepository::default());
     let planner = KnowledgePlanner::new(&store);
     let executor = EchoToolExecutor;

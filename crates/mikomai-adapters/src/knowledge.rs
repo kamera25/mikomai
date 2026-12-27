@@ -33,8 +33,11 @@ impl KnowledgeStore {
             };
             let key = format!("doc-{:016x}", stable_hash(&doc.source));
             let path = self.root.join(format!("{key}.json"));
-            fs::write(path, serde_json::to_vec(&doc).map_err(|e| e.to_string())?)
-                .map_err(|e| e.to_string())?;
+            let encoded = serde_json::to_vec(&doc).map_err(|e| e.to_string())?;
+            if fs::read(&path).is_ok_and(|existing| existing == encoded) {
+                continue;
+            }
+            fs::write(path, encoded).map_err(|e| e.to_string())?;
         }
         Ok(files.len())
     }

@@ -20,6 +20,7 @@ public sealed partial class ChatViewModel : ObservableObject
     private string? _activeRequestId;
     private string? _streamingMessageId;
     private string? _streamingSessionId;
+    private int _streamUpdatesSinceSessionSync;
 
     public ObservableCollection<ChatMessageItem> Messages { get; } = new();
     public ObservableCollection<AttachmentItem> PendingAttachments { get; } = new();
@@ -501,11 +502,18 @@ public sealed partial class ChatViewModel : ObservableObject
             && _activeRequestId != null
             && ResponseLifecycle.AcceptsChunk(_activeRequestId))
         {
+            _streamUpdatesSinceSessionSync++;
+            var syncSession = _streamUpdatesSinceSessionSync >= 16;
+            if (syncSession)
+            {
+                _streamUpdatesSinceSessionSync = 0;
+            }
             ReplaceTargetMessage(
                 _streamingSessionId,
                 _streamingMessageId,
                 m => m with { Text = m.Text == "決定的な再実行を実行中..." ? ev.StreamText : m.Text + ev.StreamText },
-                sessionStore);
+                sessionStore,
+                syncSession);
         }
 
         if (ev.ResponseText != null && ev.TaskId == _activeChatTaskId)
@@ -572,6 +580,7 @@ public sealed partial class ChatViewModel : ObservableObject
         _activeChatTaskId = null;
         _streamingMessageId = null;
         _streamingSessionId = null;
+        _streamUpdatesSinceSessionSync = 0;
         IsSending = false;
         IsCancelling = false;
         IsWaitingDeviceLock = false;
@@ -598,7 +607,8 @@ public sealed partial class ChatViewModel : ObservableObject
         string sessionId,
         string messageId,
         Func<ChatMessageItem, ChatMessageItem> transform,
-        SessionViewModel sessionStore)
+        SessionViewModel sessionStore,
+        bool syncSessionStore = true)
     {
         if (sessionStore.ActiveSessionId == sessionId)
         {
@@ -607,7 +617,10 @@ public sealed partial class ChatViewModel : ObservableObject
                 if (Messages[i].Id == messageId)
                 {
                     Messages[i] = transform(Messages[i]);
-                    sessionStore.UpdateSessionMessages(sessionId, Messages.ToArray());
+                    if (syncSessionStore)
+                    {
+                        sessionStore.UpdateSessionMessages(sessionId, Messages.ToArray());
+                    }
                     return;
                 }
             }

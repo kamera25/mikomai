@@ -1,5 +1,6 @@
 use super::context::{
-    build_sampler, create_mtp_context, emit_token, reusable_prefix, CachedContext,
+    build_sampler, create_mtp_context, effective_batch_size, emit_token, reusable_prefix,
+    CachedContext,
 };
 use super::{InferenceState, InferenceStats, LoadedModel, LoadedMtpModel};
 use llama_cpp_2::llama_batch::LlamaBatch;
@@ -105,10 +106,11 @@ pub(super) fn infer_with_mtp<'a, F: FnMut(&str, bool)>(
         mtp_used: true,
         ..Default::default()
     };
-    let mut batch = LlamaBatch::new(512, 1);
-    for (chunk_index, chunk) in tokens[reused..].chunks(256).enumerate() {
+    let batch_size = effective_batch_size(n_ctx) as usize;
+    let mut batch = LlamaBatch::new(batch_size, 1);
+    for (chunk_index, chunk) in tokens[reused..].chunks(batch_size).enumerate() {
         batch.clear();
-        let base = reused + chunk_index * 256;
+        let base = reused + chunk_index * batch_size;
         for (offset, token) in chunk.iter().copied().enumerate() {
             let absolute = base + offset;
             batch
@@ -182,10 +184,9 @@ pub(super) fn infer_with_mtp<'a, F: FnMut(&str, bool)>(
         let draft_cap = (actual_max_new - generated)
             .saturating_sub(1)
             .min(MTP_N_MAX);
+        kv_tokens.push(cur_token);
         let mut drafts = if draft_cap > 0 {
-            let mut prompt_for_draft = kv_tokens.clone();
-            prompt_for_draft.push(cur_token);
-            spec.draft(pos0, cur_token, &prompt_for_draft)
+            spec.draft(pos0, cur_token, &kv_tokens)
                 .map_err(|e| MtpAttemptError::Retryable {
                     reason: format!("MTP draft failed: {e}"),
                     emitted_any,
@@ -224,9 +225,6 @@ pub(super) fn infer_with_mtp<'a, F: FnMut(&str, bool)>(
                 reason: format!("MTP verify process failed: {e}"),
                 emitted_any,
             })?;
-        if cache_enabled {
-            kv_tokens.push(cur_token);
-        }
 
         let mut n_accepted = 0usize;
         let mut next_token = None;
@@ -236,9 +234,7 @@ pub(super) fn infer_with_mtp<'a, F: FnMut(&str, bool)>(
             if sampled == draft_tok {
                 n_accepted += 1;
                 stats.mtp_accepted_tokens += 1;
-                if cache_enabled {
-                    kv_tokens.push(draft_tok);
-                }
+                kv_tokens.push(draft_tok);
                 generated += 1;
                 if vocab.is_eog(draft_tok) || Some(draft_tok) == end {
                     stopped = true;

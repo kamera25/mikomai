@@ -397,6 +397,73 @@ final class DesktopModel: ObservableObject {
         try NativeDispatch.mode(prompt, deviceNames: connections.flatMap { [$0.name, $0.host] }, service: service)
     }
 
+    private final class TaskEventStreamWaiter: @unchecked Sendable {
+        private let condition = NSCondition()
+        private var queued: [TaskEvent] = []
+
+        func push(_ event: TaskEvent) {
+            condition.lock()
+            queued.append(event)
+            condition.signal()
+            condition.unlock()
+        }
+
+        func drainOrWait(timeout: TimeInterval) -> (events: [TaskEvent], timedOut: Bool) {
+            condition.lock()
+            defer { condition.unlock() }
+            if queued.isEmpty {
+                let signalled = condition.wait(until: Date().addingTimeInterval(timeout))
+                if queued.isEmpty {
+                    return ([], !signalled)
+                }
+            }
+            let drained = queued
+            queued.removeAll(keepingCapacity: true)
+            return (drained, false)
+        }
+    }
+
+    private final class StreamEventHub: NSObject, EventListener, @unchecked Sendable {
+        private static let registryLock = NSLock()
+        private static let hubs = NSMapTable<AnyObject, StreamEventHub>.weakToStrongObjects()
+
+        static func shared(for service: any MikomaiServiceProtocol) -> StreamEventHub {
+            let key: AnyObject = service
+            registryLock.lock()
+            if let existing = hubs.object(forKey: key) {
+                registryLock.unlock()
+                return existing
+            }
+            let hub = StreamEventHub()
+            hubs.setObject(hub, forKey: key)
+            registryLock.unlock()
+            service.subscribe(listener: hub)
+            return hub
+        }
+
+        private let lock = NSLock()
+        private var waiters: [String: TaskEventStreamWaiter] = [:]
+
+        func register(_ waiter: TaskEventStreamWaiter, for taskId: String) {
+            lock.lock()
+            waiters[taskId] = waiter
+            lock.unlock()
+        }
+
+        func unregister(taskId: String) {
+            lock.lock()
+            waiters.removeValue(forKey: taskId)
+            lock.unlock()
+        }
+
+        func onEvent(event: TaskEvent) {
+            lock.lock()
+            let waiter = waiters[event.taskId]
+            lock.unlock()
+            waiter?.push(event)
+        }
+    }
+
     nonisolated static func askRustStreaming(
         _ prompt: String,
         history: [HistoryEntry],
@@ -415,37 +482,103 @@ final class DesktopModel: ObservableObject {
         onChunk: @escaping (String, Bool) -> Void
     ) -> String {
         do {
+            let hub = StreamEventHub.shared(for: service)
             let devices = connections.map { RegisteredDevice(id: $0.id.uuidString, hostname: $0.name, ip: $0.host, deviceType: $0.deviceType) }
             let request = ChatRequest(version: 1, message: prompt, history: history, documentsDir: documents, knowledgeDir: knowledge, attachments: attachments, devices: devices, agent: true)
+            let waiter = TaskEventStreamWaiter()
             let taskID = try service.submit(command: .chat(request: request))
+            hub.register(waiter, for: taskID)
+            defer { hub.unregister(taskId: taskID) }
             onTaskID(taskID)
             var seq: UInt64 = 0
             var previousState: TaskState? = nil
+            var needsSnapshot = true
+            var bufferedChunk = ""
+            var lastChunkFlushTime = ContinuousClock.now
+            let chunkFlushInterval = Duration.milliseconds(33)
+
+            func flushBufferedChunk(done: Bool = false) {
+                if bufferedChunk.isEmpty {
+                    if done { onChunk("", true) }
+                    return
+                }
+                let text = bufferedChunk
+                bufferedChunk = ""
+                lastChunkFlushTime = .now
+                onChunk(text, done)
+            }
+
+            func isTransientKind(_ kind: TaskEventKind) -> Bool {
+                switch kind {
+                case .stream, .debug, .agentEvent:
+                    return true
+                default:
+                    return false
+                }
+            }
+
+            func processEvent(_ event: TaskEvent) {
+                guard event.seq > seq else { return }
+                seq = event.seq
+                if !isTransientKind(event.kind) {
+                    needsSnapshot = true
+                }
+                switch event.payload {
+                case let .stream(text, done):
+                    bufferedChunk += text
+                    if done || ContinuousClock.now - lastChunkFlushTime >= chunkFlushInterval {
+                        flushBufferedChunk(done: done)
+                    }
+                case let .progress(progress):
+                    flushBufferedChunk()
+                    onProgress(progress)
+                case let .diagnostic(record):
+                    onDebug(record.displayJSON)
+                    if let result = record.toolResult {
+                        flushBufferedChunk()
+                        onToolResult(AgentToolResult(tool: result.tool, output: result.output, succeeded: result.succeeded))
+                    }
+                case let .approval(request):
+                    flushBufferedChunk()
+                    onOperationPlan(request)
+                case let .taskProposal(proposal):
+                    flushBufferedChunk()
+                    onTaskProposal(proposal)
+                default:
+                    break
+                }
+            }
+
             while true {
-                let snapshot = try service.taskSnapshot(taskId: taskID)
-                if previousState != snapshot.state { previousState = snapshot.state; onTaskState(snapshot.state.wireValue) }
-                for event in snapshot.events where event.seq > seq {
-                    seq = event.seq
-                    switch event.payload {
-                    case let .stream(text, done): onChunk(text, done)
-                    case let .progress(progress): onProgress(progress)
-                    case let .diagnostic(record):
-                        onDebug(record.displayJSON)
-                        if let result = record.toolResult {
-                            onToolResult(AgentToolResult(tool: result.tool, output: result.output, succeeded: result.succeeded))
-                        }
-                    case let .approval(request): onOperationPlan(request)
-                    case let .taskProposal(proposal): onTaskProposal(proposal)
-                    default: break
+                if needsSnapshot {
+                    needsSnapshot = false
+                    let snapshot = try service.taskSnapshot(taskId: taskID)
+                    if previousState != snapshot.state {
+                        previousState = snapshot.state
+                        onTaskState(snapshot.state.wireValue)
+                    }
+                    for event in snapshot.events where event.seq > seq {
+                        processEvent(event)
+                    }
+                    let lockDecision = snapshot.state == .awaitingUser && snapshot.events.last(where: { $0.kind == .awaitingUser }).map {
+                        if case .lockWait = $0.payload { return true }; return false
+                    } == true
+                    if !lockDecision && [.completed, .awaitingUser, .awaitingApproval, .failed, .cancelled, .unknown].contains(snapshot.state) {
+                        flushBufferedChunk()
+                        return [.failed, .unknown].contains(snapshot.state) ? "エラー: \(snapshot.result)" : snapshot.result
                     }
                 }
-                let lockDecision = snapshot.state == .awaitingUser && snapshot.events.last(where: { $0.kind == .awaitingUser }).map {
-                    if case .lockWait = $0.payload { return true }; return false
-                } == true
-                if !lockDecision && [.completed, .awaitingUser, .awaitingApproval, .failed, .cancelled, .unknown].contains(snapshot.state) {
-                    return [.failed, .unknown].contains(snapshot.state) ? "エラー: \(snapshot.result)" : snapshot.result
+                let waitDuration: TimeInterval = bufferedChunk.isEmpty ? 0.1 : 0.033
+                let (pushedEvents, _) = waiter.drainOrWait(timeout: waitDuration)
+                for event in pushedEvents {
+                    processEvent(event)
                 }
-                Thread.sleep(forTimeInterval: 0.01)
+                if !bufferedChunk.isEmpty && ContinuousClock.now - lastChunkFlushTime >= chunkFlushInterval {
+                    flushBufferedChunk()
+                }
+                if pushedEvents.isEmpty {
+                    needsSnapshot = true
+                }
             }
         } catch { return "エラー: \(error.localizedDescription)" }
     }

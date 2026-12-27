@@ -20,6 +20,8 @@ pub struct MikomaiService {
     pub(crate) rag_ingested_paths: OnceLock<std::sync::Arc<Mutex<HashSet<PathBuf>>>>,
     pub(crate) portable_graph:
         OnceLock<Mutex<Option<mikomai_adapters::portable_graph::PortableGraph>>>,
+    pub(crate) e5_embedder:
+        OnceLock<std::sync::Arc<mikomai_adapters::e5_embedder::FastEmbedE5>>,
     pub(crate) device_workers:
         OnceLock<Result<std::sync::Arc<mikomai_adapters::device_worker::WorkerPool>, String>>,
     pub(crate) device_locks: OnceLock<std::sync::Arc<crate::scheduling::DeviceLockManager>>,
@@ -167,6 +169,9 @@ impl MikomaiService {
                 None => future.await,
             }
         };
+        if tokio::runtime::Handle::try_current().is_err() && current_thread_has_8mib_stack() {
+            return Ok(runtime.block_on(future));
+        }
         let run_scoped = || {
             std::thread::scope(|scope| {
                 std::thread::Builder::new()
@@ -230,12 +235,29 @@ impl MikomaiService {
             .get_or_init(|| {
                 tokio::runtime::Builder::new_multi_thread()
                     .thread_name("mikomai-app-worker")
+                    .thread_stack_size(8 * 1024 * 1024)
                     .enable_all()
                     .build()
                     .map_err(|error| format!("could not initialize application runtime: {error}"))
             })
             .as_ref()
             .map_err(Clone::clone)
+    }
+}
+
+fn current_thread_has_8mib_stack() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" {
+            fn pthread_self() -> *mut std::ffi::c_void;
+            fn pthread_get_stacksize_np(thread: *mut std::ffi::c_void) -> usize;
+        }
+        // SAFETY: querying the calling pthread's configured stack size is read-only and thread-local.
+        unsafe { pthread_get_stacksize_np(pthread_self()) >= 8 * 1024 * 1024 }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
     }
 }
 

@@ -1,5 +1,6 @@
 use super::{types::*, PortableGraph};
 use serde_json::json;
+use std::collections::HashMap;
 
 pub(super) fn stable_rag_id(value: &str) -> String {
     let hash = value.bytes().fold(0xcbf29ce484222325_u64, |hash, byte| {
@@ -35,22 +36,21 @@ impl PortableGraph {
                 ));
             }
         }
-        self.db
-            .query("DELETE rag_chunk WHERE path = $path;")
-            .bind(("path", path.to_owned()))
-            .await
-            .map_err(|e| format!("Failed to replace existing chunks for {path}: {e}"))?;
+        let mut items = Vec::with_capacity(chunks.len());
         for chunk in chunks {
             let mut record = serde_json::to_value(chunk).map_err(|e| e.to_string())?;
             record["schema_version"] = serde_json::json!(1);
             let id = stable_rag_id(&format!("{}:{}", chunk.path, chunk.chunk_index));
-            self.db
-                .query("UPSERT type::record('rag_chunk', $id) CONTENT $record;")
-                .bind(("id", id))
-                .bind(("record", record))
-                .await
-                .map_err(|e| format!("Failed to ingest {path}: {e}"))?;
+            items.push(json!({ "id": id, "record": record }));
         }
+        self.db
+            .query("BEGIN TRANSACTION; DELETE rag_chunk WHERE path = $path; FOR $item IN $items { UPSERT type::record('rag_chunk', $item.id) CONTENT $item.record; }; COMMIT TRANSACTION;")
+            .bind(("path", path.to_owned()))
+            .bind(("items", items))
+            .await
+            .map_err(|e| format!("Failed to ingest {path}: {e}"))?
+            .check()
+            .map_err(|e| format!("Failed to ingest {path}: {e}"))?;
         Ok(())
     }
 
@@ -147,8 +147,9 @@ impl PortableGraph {
     pub async fn rag_document_hash(&self, path: &str) -> Result<Option<String>, String> {
         #[cfg(unix)]
         if let Some(socket) = &self.remote {
-            let _ = socket;
-            return Ok(None);
+            return socket
+                .call("rag_document_hash", json!({"path":path}))
+                .await;
         }
 
         let mut response = self
@@ -159,5 +160,31 @@ impl PortableGraph {
             .map_err(|e| format!("Failed to check RAG hash for {path}: {e}"))?;
         let values: Vec<Option<String>> = response.take(0).unwrap_or_default();
         Ok(values.into_iter().flatten().find(|s| !s.is_empty()))
+    }
+
+    /// Return a map of `path -> content_hash` for all previously ingested RAG documents.
+    pub async fn rag_document_hashes(&self) -> Result<HashMap<String, String>, String> {
+        #[cfg(unix)]
+        if let Some(socket) = &self.remote {
+            return socket.call("rag_document_hashes", json!({})).await;
+        }
+
+        let mut response = self
+            .db
+            .query("SELECT path, content_hash FROM rag_chunk WHERE chunk_index = 0 AND content_hash != NONE AND content_hash != '';")
+            .await
+            .map_err(|e| format!("Failed to load RAG hashes: {e}"))?;
+        let rows: Vec<serde_json::Value> = response.take(0).unwrap_or_default();
+        let mut hashes = HashMap::with_capacity(rows.len());
+        for row in rows {
+            if let (Some(path), Some(hash)) =
+                (row["path"].as_str(), row["content_hash"].as_str())
+            {
+                if !hash.is_empty() {
+                    hashes.insert(path.to_owned(), hash.to_owned());
+                }
+            }
+        }
+        Ok(hashes)
     }
 }

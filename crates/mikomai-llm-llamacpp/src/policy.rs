@@ -93,3 +93,54 @@ pub(super) fn compiled_gpu_backend_label() -> &'static str {
         "cpu"
     }
 }
+
+/// Choose an optimal CPU thread count for ggml scheduling/fallback ops.
+/// On Apple Silicon, restricting ggml threads to Performance cores avoids
+/// barrier straggler stalls on Efficiency cores while Metal runs on GPU.
+pub(super) fn optimal_cpu_threads() -> i32 {
+    if let Ok(explicit) = std::env::var("MIKOMAI_N_THREADS") {
+        if let Ok(n) = explicit.trim().parse::<i32>() {
+            if (1..=256).contains(&n) {
+                return n;
+            }
+        }
+    }
+    static DETECTED: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
+    *DETECTED.get_or_init(|| {
+        #[cfg(target_os = "macos")]
+        {
+            if let Some(p_cores) = macos_perf_cores() {
+                return p_cores.clamp(1, 32);
+            }
+        }
+        std::thread::available_parallelism()
+            .map(|n| (n.get() as i32).clamp(1, 8))
+            .unwrap_or(4)
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn macos_perf_cores() -> Option<i32> {
+    extern "C" {
+        fn sysctlbyname(
+            name: *const std::ffi::c_char,
+            oldp: *mut std::ffi::c_void,
+            oldlenp: *mut usize,
+            newp: *const std::ffi::c_void,
+            newlen: usize,
+        ) -> std::ffi::c_int;
+    }
+    let mut count: i32 = 0;
+    let mut size = std::mem::size_of::<i32>();
+    // SAFETY: reading a fixed-size i32 sysctl with its exact buffer size.
+    let rc = unsafe {
+        sysctlbyname(
+            c"hw.perflevel0.physicalcpu".as_ptr(),
+            (&raw mut count).cast::<std::ffi::c_void>(),
+            &raw mut size,
+            std::ptr::null(),
+            0,
+        )
+    };
+    (rc == 0 && count > 0).then_some(count)
+}

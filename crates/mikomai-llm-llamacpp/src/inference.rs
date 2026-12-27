@@ -1,11 +1,14 @@
 use super::context::{
-    build_sampler, create_standard_context, emit_token, reusable_prefix, CachedContext,
+    build_sampler, create_standard_context, effective_batch_size, emit_token, reusable_prefix,
+    CachedContext,
 };
 use super::mtp::{infer_with_mtp, MtpAttemptError, MtpInferConfig};
-use super::policy::{flash_attn_policy, FlashAttnPolicy};
+use super::policy::{flash_attn_policy, optimal_cpu_threads, FlashAttnPolicy};
 use super::ports::format_vision_chat;
 use super::{logging, InferenceState, InferenceStats, LoadedModel, LoadedMtpModel};
 use llama_cpp_2::llama_batch::LlamaBatch;
+use llama_cpp_2::mtmd::MtmdContext;
+use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
 pub(super) fn score_choice_loaded<'a>(
@@ -94,13 +97,14 @@ pub(super) fn score_choice_loaded<'a>(
         reused = 0;
     }
     cached_tokens.clear();
-    let mut batch = LlamaBatch::new(512, 1);
-    for (chunk_index, chunk) in tokens[reused..].chunks(256).enumerate() {
+    let batch_size = effective_batch_size(n_ctx) as usize;
+    let mut batch = LlamaBatch::new(batch_size, 1);
+    for (chunk_index, chunk) in tokens[reused..].chunks(batch_size).enumerate() {
         if state.cancelled.load(Ordering::Relaxed) {
             return Err("Nev decision cancelled".into());
         }
         batch.clear();
-        let base = reused + chunk_index * 256;
+        let base = reused + chunk_index * batch_size;
         for (offset, token) in chunk.iter().copied().enumerate() {
             let absolute = base + offset;
             batch
@@ -125,6 +129,12 @@ pub(super) fn score_choice_loaded<'a>(
     Ok(out)
 }
 
+pub(super) struct CachedMtmd {
+    pub(super) path: PathBuf,
+    pub(super) gpu_layers: u32,
+    pub(super) ctx: MtmdContext,
+}
+
 pub(super) struct InferOptions<'a> {
     pub(super) prompt: &'a str,
     pub(super) vision: Option<&'a mikomai_core::vision::VisionRequest>,
@@ -136,6 +146,7 @@ pub(super) fn infer_loaded<'a, F: FnMut(&str, bool)>(
     loaded: &'a LoadedModel,
     mtp: Option<&'a LoadedMtpModel>,
     cached: &mut Option<CachedContext<'a>>,
+    cached_mtmd: &mut Option<CachedMtmd>,
     options: InferOptions<'_>,
     mut on_token: F,
 ) -> Result<String, String> {
@@ -307,11 +318,10 @@ pub(super) fn infer_loaded<'a, F: FnMut(&str, bool)>(
         flash_attn: standard_fa,
         ..Default::default()
     };
-    let mut batch = LlamaBatch::new(512, 1);
+    let batch_size = effective_batch_size(n_ctx) as usize;
+    let mut batch = LlamaBatch::new(batch_size, 1);
     let mut pos = if let Some(request) = vision {
-        use llama_cpp_2::mtmd::{
-            mtmd_default_marker, MtmdBitmap, MtmdContext, MtmdContextParams, MtmdInputText,
-        };
+        use llama_cpp_2::mtmd::{mtmd_default_marker, MtmdBitmap, MtmdContextParams, MtmdInputText};
         request.validate()?;
         let projector = state
             .vision
@@ -319,13 +329,27 @@ pub(super) fn infer_loaded<'a, F: FnMut(&str, bool)>(
             .map_err(|_| "Vision設定を読み込めません".to_string())?
             .clone()
             .ok_or("Visionを有効にし、対応するmmprojファイルを設定してください")?;
-        let params = MtmdContextParams {
-            use_gpu: loaded.gpu_layers > 0,
-            print_timings: false,
-            ..Default::default()
-        };
-        let mut mtmd = MtmdContext::init_from_file(&projector.to_string_lossy(), model, &params)
-            .map_err(|e| format!("Vision projector load failed: {e}"))?;
+        let mtmd_reusable = matches!(
+            cached_mtmd.as_ref(),
+            Some(entry) if entry.path == projector && entry.gpu_layers == loaded.gpu_layers
+        );
+        if !mtmd_reusable {
+            *cached_mtmd = None;
+            let params = MtmdContextParams {
+                use_gpu: loaded.gpu_layers > 0,
+                print_timings: false,
+                n_threads: optimal_cpu_threads(),
+                ..Default::default()
+            };
+            let ctx = MtmdContext::init_from_file(&projector.to_string_lossy(), model, &params)
+                .map_err(|e| format!("Vision projector load failed: {e}"))?;
+            *cached_mtmd = Some(CachedMtmd {
+                path: projector,
+                gpu_layers: loaded.gpu_layers,
+                ctx,
+            });
+        }
+        let mtmd = &mut cached_mtmd.as_mut().expect("mtmd initialized").ctx;
         if !mtmd.support_vision() {
             return Err("このモデルとmmprojの組み合わせは画像入力に対応していません".into());
         }
@@ -333,7 +357,7 @@ pub(super) fn infer_loaded<'a, F: FnMut(&str, bool)>(
             .images
             .iter()
             .map(|image| {
-                MtmdBitmap::from_buffer(&mtmd, &image.data, false)
+                MtmdBitmap::from_buffer(mtmd, &image.data, false)
                     .map_err(|e| format!("画像 {} を読み込めません: {e}", image.name))
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -376,12 +400,12 @@ pub(super) fn infer_loaded<'a, F: FnMut(&str, bool)>(
             return Err("Vision context has no image batch capacity".into());
         }
         chunks
-            .eval_chunks(&mut mtmd, ctx, 0, 0, image_batch as i32, true)
+            .eval_chunks(mtmd, ctx, 0, 0, image_batch as i32, true)
             .map_err(|e| format!("Vision evaluation failed: {e}"))?
     } else {
-        for (chunk_index, chunk) in tokens[reused..].chunks(256).enumerate() {
+        for (chunk_index, chunk) in tokens[reused..].chunks(batch_size).enumerate() {
             batch.clear();
-            let base = reused + chunk_index * 256;
+            let base = reused + chunk_index * batch_size;
             for (offset, token) in chunk.iter().copied().enumerate() {
                 let absolute = base + offset;
                 batch

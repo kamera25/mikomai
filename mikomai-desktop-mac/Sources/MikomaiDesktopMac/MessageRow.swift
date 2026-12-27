@@ -54,7 +54,11 @@ struct MessageRow: View {
                     if !conversationText.isEmpty {
                         MarkdownMessage(blocks: markdownBlocks, onSelectConfig: onSelectConfig)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .keyboardReadable("AIの発言", text: readableConversation(from: markdownBlocks), preservesChildren: true)
+                            .keyboardReadable(
+                                "AIの発言",
+                                text: isRunning ? conversationText : readableConversation(from: markdownBlocks),
+                                preservesChildren: true
+                            )
                     }
                     if message.hasProbeResults {
                         VStack(alignment: .leading, spacing: 6) {

@@ -69,20 +69,39 @@ impl PortableRag {
         let mut files = Vec::new();
         collect_markdown_files(path, &mut files)?;
         files.sort();
-        let mut count = 0;
+        if files.is_empty() {
+            return Ok(0);
+        }
+        let existing_hashes = self
+            .graph
+            .rag_document_hashes()
+            .await
+            .unwrap_or_default();
+
+        struct PendingDoc {
+            source_path: String,
+            content_hash: String,
+            brand: String,
+            title: String,
+            summary: String,
+            os_version: String,
+            category: String,
+            command_type: String,
+            target_model: String,
+            chunks: Vec<String>,
+        }
+
+        let mut pending_docs = Vec::new();
+        let mut flat_inputs: Vec<(usize, usize, String)> = Vec::new();
+
         for file in files {
             let raw = fs::read_to_string(&file)
                 .map_err(|e| format!("Failed to read {}: {e}", file.display()))?;
             let source_path = file.to_string_lossy().to_string();
             let content_hash = content_sha256(&raw);
-            if self
-                .graph
-                .rag_document_hash(&source_path)
-                .await
-                .ok()
-                .flatten()
-                .as_deref()
-                == Some(content_hash.as_str())
+            if existing_hashes
+                .get(&source_path)
+                .is_some_and(|existing| existing == &content_hash)
             {
                 continue;
             }
@@ -91,25 +110,6 @@ impl PortableRag {
             let title = document_title(&document, &file);
             let summary = summarize_text(&document);
             let chunks = split_chunks(&document, 1400, 180)?;
-            let inputs: Vec<_> = chunks
-                .iter()
-                .map(|chunk| format!("passage: {chunk}"))
-                .collect();
-            let embeddings = if inputs.is_empty() {
-                Vec::new()
-            } else {
-                const EMBED_BATCH_SIZE: usize = 8;
-                let mut all_embeddings = Vec::with_capacity(inputs.len());
-                for batch in inputs.chunks(EMBED_BATCH_SIZE) {
-                    let batch_vecs = self
-                        .embedder
-                        .embed(batch)
-                        .map_err(|e| format!("Embedding {} failed: {e}", file.display()))?;
-                    all_embeddings.extend(batch_vecs);
-                }
-                all_embeddings
-            };
-            validate_embedding_batch(&inputs, &embeddings, &file.display().to_string())?;
             let is_openconfig_index = metadata
                 .get("doc_type")
                 .is_some_and(|v| v.trim().eq_ignore_ascii_case("openconfig_index"));
@@ -121,27 +121,76 @@ impl PortableRag {
                     .map(|value| normalize_brand(value).unwrap_or_else(|| value.trim().to_owned()))
                     .unwrap_or_default()
             };
-            let records: Vec<_> = chunks
+            let doc_idx = pending_docs.len();
+            for (chunk_idx, chunk) in chunks.iter().enumerate() {
+                flat_inputs.push((doc_idx, chunk_idx, format!("passage: {chunk}")));
+            }
+            pending_docs.push(PendingDoc {
+                source_path,
+                content_hash,
+                brand,
+                title,
+                summary,
+                os_version: metadata.get("os_version").cloned().unwrap_or_default(),
+                category: metadata.get("category").cloned().unwrap_or_default(),
+                command_type: metadata.get("command_type").cloned().unwrap_or_default(),
+                target_model: metadata.get("target_model").cloned().unwrap_or_default(),
+                chunks,
+            });
+        }
+
+        if pending_docs.is_empty() {
+            return Ok(0);
+        }
+
+        let mut doc_embeddings: Vec<Vec<Vec<f32>>> = pending_docs
+            .iter()
+            .map(|doc| vec![Vec::new(); doc.chunks.len()])
+            .collect();
+
+        if !flat_inputs.is_empty() {
+            // Sort by byte length so similarly-sized chunks share a batch, avoiding
+            // padding short OpenConfig index chunks out to 512 tokens.
+            flat_inputs.sort_by_key(|(_, _, text)| text.len());
+            const EMBED_BATCH_SIZE: usize = 24;
+            for batch in flat_inputs.chunks(EMBED_BATCH_SIZE) {
+                let batch_texts: Vec<String> =
+                    batch.iter().map(|(_, _, text)| text.clone()).collect();
+                let batch_vecs = self
+                    .embedder
+                    .embed(&batch_texts)
+                    .map_err(|e| format!("Embedding failed: {e}"))?;
+                validate_embedding_batch(&batch_texts, &batch_vecs, "ingest_batch")?;
+                for ((doc_idx, chunk_idx, _), vec) in batch.iter().zip(batch_vecs) {
+                    doc_embeddings[*doc_idx][*chunk_idx] = vec;
+                }
+            }
+        }
+
+        let mut count = 0;
+        for (doc, embeddings) in pending_docs.into_iter().zip(doc_embeddings) {
+            let records: Vec<_> = doc
+                .chunks
                 .into_iter()
                 .zip(embeddings)
                 .enumerate()
                 .map(|(chunk_index, (text, embedding))| RagChunkRecord {
-                    path: source_path.clone(),
+                    path: doc.source_path.clone(),
                     text,
-                    brand: brand.clone(),
-                    title: title.clone(),
-                    summary: summary.clone(),
-                    os_version: metadata.get("os_version").cloned().unwrap_or_default(),
-                    category: metadata.get("category").cloned().unwrap_or_default(),
-                    command_type: metadata.get("command_type").cloned().unwrap_or_default(),
-                    target_model: metadata.get("target_model").cloned().unwrap_or_default(),
+                    brand: doc.brand.clone(),
+                    title: doc.title.clone(),
+                    summary: doc.summary.clone(),
+                    os_version: doc.os_version.clone(),
+                    category: doc.category.clone(),
+                    command_type: doc.command_type.clone(),
+                    target_model: doc.target_model.clone(),
                     chunk_index,
-                    content_hash: content_hash.clone(),
+                    content_hash: doc.content_hash.clone(),
                     embedding,
                 })
                 .collect();
             self.graph
-                .replace_rag_document(&source_path, &records)
+                .replace_rag_document(&doc.source_path, &records)
                 .await?;
             count += records.len();
         }
@@ -172,50 +221,54 @@ impl PortableRag {
         let mut embeddings = self.embedder.embed(&inputs)?;
         validate_embedding_batch(&inputs, &embeddings, "query")?;
         let embedding = embeddings.pop().expect("batch length validated");
-        let mut candidates = self
-            .graph
-            .search_rag_vectors(&embedding, brand.as_deref())
-            .await?;
-        if brand.is_some() {
-            // Also include vendor-neutral OpenConfig index nodes so the 2-stage
-            // OpenConfig -> vendor IR tree traversal works for vendor-scoped queries.
-            let index_vectors = self
-                .graph
-                .search_rag_vectors(&embedding, Some("openconfig"))
-                .await
-                .unwrap_or_default();
-            let mut seen_idx: HashSet<_> = candidates
-                .iter()
-                .map(|candidate| (candidate.path.clone(), candidate.chunk_index))
-                .collect();
-            candidates.extend(index_vectors.into_iter().filter(|candidate| {
-                seen_idx.insert((candidate.path.clone(), candidate.chunk_index))
-            }));
-        }
         let terms = lexical_terms(query).join(" ");
-        if !terms.is_empty() {
-            let mut lexical = self
-                .graph
-                .search_rag_lexical(&terms, brand.as_deref())
-                .await?;
-            if brand.is_some() {
-                if let Ok(index_lex) = self
-                    .graph
-                    .search_rag_lexical(&terms, Some("openconfig"))
-                    .await
-                {
-                    lexical.extend(index_lex);
+
+        let (vec_res, idx_vec_res, lex_res, idx_lex_res) = tokio::join!(
+            self.graph.search_rag_vectors(&embedding, brand.as_deref()),
+            async {
+                if brand.is_some() {
+                    self.graph
+                        .search_rag_vectors(&embedding, Some("openconfig"))
+                        .await
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                }
+            },
+            async {
+                if !terms.is_empty() {
+                    self.graph
+                        .search_rag_lexical(&terms, brand.as_deref())
+                        .await
+                } else {
+                    Ok(Vec::new())
+                }
+            },
+            async {
+                if brand.is_some() && !terms.is_empty() {
+                    self.graph
+                        .search_rag_lexical(&terms, Some("openconfig"))
+                        .await
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
                 }
             }
-            let mut seen: HashSet<_> = candidates
-                .iter()
-                .map(|candidate| (candidate.path.clone(), candidate.chunk_index))
-                .collect();
-            candidates.extend(
-                lexical.into_iter().filter(|candidate| {
-                    seen.insert((candidate.path.clone(), candidate.chunk_index))
-                }),
-            );
+        );
+
+        let mut candidates = vec_res?;
+        let mut seen: HashSet<_> = candidates
+            .iter()
+            .map(|candidate| (candidate.path.clone(), candidate.chunk_index))
+            .collect();
+        for extra in idx_vec_res
+            .into_iter()
+            .chain(lex_res?)
+            .chain(idx_lex_res)
+        {
+            if seen.insert((extra.path.clone(), extra.chunk_index)) {
+                candidates.push(extra);
+            }
         }
         Ok(format_search_results(candidates, query))
     }

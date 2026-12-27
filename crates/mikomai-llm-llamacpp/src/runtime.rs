@@ -396,6 +396,7 @@ fn run(rx: Receiver<Request>, state: Arc<InferenceState>) {
                 let mut answer = None;
                 let mut constrained = None;
                 let mut decision = None;
+                let mut cached_mtmd: Option<CachedMtmd> = None;
                 let mut next = Some(request);
                 loop {
                     let Some(request) = next.take().or_else(|| rx.recv().ok()) else {
@@ -462,6 +463,7 @@ fn run(rx: Receiver<Request>, state: Arc<InferenceState>) {
                                 model,
                                 mtp_for_request,
                                 cache,
+                                &mut cached_mtmd,
                                 InferOptions {
                                     prompt: &prompt,
                                     vision: vision.as_ref(),
@@ -479,6 +481,7 @@ fn run(rx: Receiver<Request>, state: Arc<InferenceState>) {
                         }
                     }
                 }
+                drop(cached_mtmd);
                 // Borrowed contexts drop here, before model replacement.
             }
         }

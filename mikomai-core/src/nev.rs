@@ -287,7 +287,27 @@ pub fn should_evaluate_probe_intent(message: &str) -> bool {
         return false;
     }
     let lower = trimmed.to_lowercase();
-    if is_configuration_change_request(&lower) || is_explanatory_request(&lower) {
+    if is_configuration_change_request(&lower)
+        || is_explanatory_request(&lower)
+        || [
+            "設定方法",
+            "設定手順",
+            "確認方法",
+            "やり方",
+            "手順書",
+            "マニュアル",
+            "ドキュメント",
+            "資料",
+            "構文",
+            "比較",
+            "違い",
+            "なぜ",
+            "理由",
+            "原因",
+        ]
+        .iter()
+        .any(|term| lower.contains(term))
+    {
         return false;
     }
     if local_next_hop_shortcut(trimmed).is_some()
@@ -296,7 +316,7 @@ pub fn should_evaluate_probe_intent(message: &str) -> bool {
     {
         return false;
     }
-    true
+    !extract_host_candidates(trimmed).is_empty()
 }
 
 pub fn probe_action_question(message: &str) -> ChoiceQuestion {
@@ -361,7 +381,9 @@ ws ::= [ \t\n\r]*
 /// Used to ground AFM's DynamicGenerationSchema (which requires string enums)
 /// and to validate extracted hosts against actual source text.
 pub fn extract_host_candidates(message: &str) -> Vec<String> {
-    let re = regex::Regex::new(r"[A-Za-z0-9][A-Za-z0-9.:-]{0,253}").unwrap();
+    static HOST_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = HOST_RE
+        .get_or_init(|| regex::Regex::new(r"[A-Za-z0-9][A-Za-z0-9.:-]{0,253}").unwrap());
     let mut out = Vec::new();
     for m in re.find_iter(message) {
         let token = m.as_str().trim_end_matches(['.', ':', '-']);

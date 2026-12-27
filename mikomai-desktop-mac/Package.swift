@@ -3,8 +3,9 @@ import PackageDescription
 import Foundation
 
 let packageRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+let rustBuildProfile = ProcessInfo.processInfo.environment["MIKOMAI_RUST_PROFILE"] ?? "debug"
 let rustLibraryDirectory = packageRoot
-    .appendingPathComponent("../target/debug")
+    .appendingPathComponent("../target/\(rustBuildProfile)")
     .standardizedFileURL
     .path
 
