@@ -89,45 +89,52 @@ impl Vendor {
 
     pub fn infer_from_text(text: &str) -> Self {
         let lower = text.to_ascii_lowercase();
-        let fitelnet_hits = [
-            "fitelnet",
-            "furukawa",
-            "f220",
-            "fx201",
-            "fx310",
-            "gigaethernet",
-            "channel-group",
-        ]
-        .iter()
-        .filter(|kw| lower.contains(*kw))
-        .count();
-        let yamaha_hits = [
-            "yamaha",
-            "rtx",
-            "nvr",
-            "lan1",
-            "ip route default gateway",
-            "ip lan1 address",
-            "show config",
-            "show status lan",
-        ]
-        .iter()
-        .filter(|kw| lower.contains(*kw))
-        .count();
-        let cisco_hits = [
-            "cisco",
-            "ios-xe",
-            "ios xe",
-            "catalyst",
-            "switchport",
-            "show running-config",
-            "show ip interface brief",
-            "configure terminal",
-            "no shutdown",
-        ]
-        .iter()
-        .filter(|kw| lower.contains(*kw))
-        .count();
+        let head: String = lower.chars().take(4000).collect();
+
+        let score_vendor = |strong: &[&str], weak: &[&str]| -> usize {
+            let mut score = 0usize;
+            for kw in strong {
+                if head.contains(kw) {
+                    score += 10;
+                }
+                if lower.contains(kw) {
+                    score += 4;
+                }
+            }
+            for kw in weak {
+                if lower.contains(kw) {
+                    score += 1;
+                }
+            }
+            score
+        };
+
+        let fitelnet_hits = score_vendor(
+            &["fitelnet", "furukawa", "f220", "f221", "fx201", "fx310"],
+            &["gigaethernet", "channel-group"],
+        );
+        let yamaha_hits = score_vendor(
+            &["yamaha", "ヤマハルーター", "rtx1210", "rtx1220", "rtx1300", "rtx830", "rtx840", "rtx3510", "vrx", "nvr510"],
+            &[
+                "rtx",
+                "lan1",
+                "ip route default gateway",
+                "ip lan1 address",
+                "nat descriptor",
+                "show config",
+                "show status lan",
+            ],
+        );
+        let cisco_hits = score_vendor(
+            &["cisco", "ios-xe", "ios xe", "catalyst"],
+            &[
+                "switchport",
+                "show running-config",
+                "show ip interface brief",
+                "configure terminal",
+                "no shutdown",
+            ],
+        );
         if fitelnet_hits > cisco_hits && fitelnet_hits > yamaha_hits && fitelnet_hits > 0 {
             Self::FurukawaFitelnet
         } else if yamaha_hits > cisco_hits && yamaha_hits > fitelnet_hits && yamaha_hits > 0 {
@@ -395,6 +402,14 @@ pub trait IrEnricher: Send + Sync {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExtractedSection {
+    pub title: String,
+    pub start_page: usize,
+    pub end_page: usize,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExtractedDocument {
     pub format: SourceFormat,
     pub source_name: String,
@@ -402,6 +417,8 @@ pub struct ExtractedDocument {
     pub title: String,
     pub pages: usize,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sections: Vec<ExtractedSection>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -411,6 +428,8 @@ pub struct IngestSummary {
     pub mode: IngestMode,
     pub vendor: String,
     pub domain: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub domains: Vec<String>,
     pub openconfig_paths: Vec<String>,
     pub command_count: usize,
     pub constraint_count: usize,

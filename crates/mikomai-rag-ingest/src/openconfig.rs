@@ -62,6 +62,30 @@ pub fn classify_text(text: &str, title: &str) -> DomainClassification {
     let lower_title = title.to_ascii_lowercase();
     let lower_body = text.to_ascii_lowercase();
 
+    // Direct title-level hints for Japanese and English command-reference chapters.
+    if let Some(hint_id) = title_domain_hint(&lower_title) {
+        if let Some(domain) = find_domain(hint_id) {
+            let mut paths = vec![domain.root_path.clone()];
+            if let Some(subpath) = refine_openconfig_path(&domain.id, &lower_title, &lower_body) {
+                if !paths.contains(&subpath) {
+                    paths.insert(0, subpath);
+                }
+            }
+            let modules = domain
+                .modules
+                .iter()
+                .take(5)
+                .map(|m| m.yang_file.clone())
+                .collect();
+            return DomainClassification {
+                domain: domain.id.clone(),
+                openconfig_paths: paths,
+                yang_modules: modules,
+                score: 100,
+            };
+        }
+    }
+
     let mut scored: Vec<(&OpenConfigDomainEntry, usize)> = OPENCONFIG_CATALOG
         .domains
         .iter()
@@ -71,13 +95,13 @@ pub fn classify_text(text: &str, title: &str) -> DomainClassification {
             for kw in &domain.keywords {
                 let k = kw.to_ascii_lowercase();
                 if lower_title.contains(&k) {
-                    score += 5;
+                    score += 8;
                 }
                 let occurrences = lower_body.matches(&k).count().min(4);
                 score += occurrences * if k.len() >= 5 { 2 } else { 1 };
             }
             if lower_title.contains(&domain.id.to_ascii_lowercase()) {
-                score += 6;
+                score += 10;
             }
             (domain, score)
         })
@@ -125,6 +149,86 @@ pub fn classify_text(text: &str, title: &str) -> DomainClassification {
         yang_modules: modules,
         score: best.1,
     }
+}
+
+fn title_domain_hint(lower_title: &str) -> Option<&'static str> {
+    let rules: &[(&[&str], &str)] = &[
+        (&["ospf", "ospfv3"], "ospf"),
+        (&["bgp"], "bgp"),
+        (&["bfd"], "bfd"),
+        (&["vlan", "switchport"], "vlan"),
+        (&["nat", "napt", "masquerade", "map-e"], "nat"),
+        (&["アクセスリスト", "access-list", "フィルタ", "filter", "acl"], "acl"),
+        (&["route-map", "routing-policy"], "policy"),
+        (&["ポリシールーティング", "policy-based", "pbr"], "policy-forwarding"),
+        (&["vrf", "bridge", "ブリッジ"], "network-instance"),
+        (&["ipsec", "l2tp", "pptp", "vpn", "デジタル証明書", "radius", "セキュリティー"], "security"),
+        (&["dhcp"], "relay-agent"),
+        (&["qos", "cos", "優先制御", "帯域制御"], "qos"),
+        (&["マルチキャスト", "multicast", "igmp", "pim"], "multicast"),
+        (&["sflow", "netflow", "サンプリング", "パケットキャプチャ"], "sampling"),
+        (&["sla", "回線品質", "twamp", "通信確認", "診断", "icmp", "ping", "traceroute", "生存通知"], "probes"),
+        (&["lldp", "cdp"], "lldp"),
+        (&["lacp", "link aggregation", "etherchannel"], "lacp"),
+        (&["spanning-tree", "stp", "rstp"], "stp"),
+        (&["static", "rip", "ルーティング", "routing"], "local-routing"),
+        (
+            &[
+                "インタフェース",
+                "インターフェース",
+                "interface",
+                "pppoe",
+                "ppp",
+                "トンネリング",
+                "tunnel",
+                "etherip",
+                "ipinip",
+                "ipip",
+                "vrrp",
+                "フレキシブル",
+                "lan/wan",
+                "ipv4",
+                "ipv6",
+                "ip の設定",
+                "isdn",
+                "pri ",
+                "lte",
+                "モデム",
+                "モバイル",
+            ],
+            "interfaces",
+        ),
+        (&["アラーム", "ハードウェア", "usb", "外部メモリ", "状態の表示", "platform", "統計"], "platform"),
+        (
+            &[
+                "snmp",
+                "syslog",
+                "ロギング",
+                "logging",
+                "dns",
+                "ntp",
+                "sntp",
+                "装置",
+                "機器の設定",
+                "cliの操作",
+                "操作",
+                "設定の表示",
+                "スケジュール",
+                "http",
+                "webサーバ",
+                "rest api",
+                "コンテナ",
+                "イベントアクション",
+            ],
+            "system",
+        ),
+    ];
+    for (patterns, domain) in rules {
+        if patterns.iter().any(|p| lower_title.contains(p)) {
+            return Some(domain);
+        }
+    }
+    None
 }
 
 fn refine_openconfig_path(domain: &str, title: &str, body: &str) -> Option<String> {

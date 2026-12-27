@@ -3,13 +3,190 @@
 
 use crate::openconfig;
 use crate::types::{
-    ConstraintKind, ExtractedDocument, IngestMode, IrCommand, IrConstraint, IrDocType, IrDocument,
-    IrFrontmatter, IrParameter, ValidationSeverity, Vendor, IR_SCHEMA_VERSION,
+    ConstraintKind, ExtractedDocument, ExtractedSection, IngestMode, IrCommand, IrConstraint,
+    IrDocType, IrDocument, IrFrontmatter, IrParameter, ValidationSeverity, Vendor,
+    IR_SCHEMA_VERSION,
 };
 use regex::Regex;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::Path;
+
+/// Convert an extracted document into one or more OpenConfig-domain `IrDocument`s.
+/// When the document carries multi-chapter `sections` (e.g. a PDF command reference
+/// with outline bookmarks) and no explicit `domain_override` is given, chapters are
+/// grouped by their classified OpenConfig domain so each domain gets a focused IR file.
+pub fn build_ir_documents(
+    extracted: &ExtractedDocument,
+    vendor_override: Option<Vendor>,
+    domain_override: Option<&str>,
+    mode: IngestMode,
+) -> Vec<IrDocument> {
+    if domain_override.is_some_and(|d| !d.trim().is_empty()) || extracted.sections.len() < 3 {
+        return vec![build_ir_document(
+            extracted,
+            vendor_override,
+            domain_override,
+            mode,
+        )];
+    }
+
+    let vendor = vendor_override.unwrap_or_else(|| Vendor::infer_from_text(&extracted.text));
+    let os_version = infer_os_version(&extracted.text, vendor);
+    let target_model = infer_target_model(&extracted.text, vendor);
+    let slug = slugify(&extracted.source_name);
+
+    let mut grouped: BTreeMap<String, Vec<&ExtractedSection>> = BTreeMap::new();
+    for sec in &extracted.sections {
+        if is_non_command_chapter(&sec.title) || sec.text.trim().is_empty() {
+            continue;
+        }
+        let sample: String = sec.text.chars().take(6000).collect();
+        let cls = openconfig::classify_text(&sample, &sec.title);
+        grouped.entry(cls.domain).or_default().push(sec);
+    }
+
+    if grouped.is_empty() {
+        return vec![build_ir_document(
+            extracted,
+            vendor_override,
+            domain_override,
+            mode,
+        )];
+    }
+
+    let mut docs = Vec::with_capacity(grouped.len());
+    for (domain, secs) in grouped {
+        let combined_body = secs
+            .iter()
+            .map(|s| format!("### {} (p.{}-{})\n{}", s.title, s.start_page, s.end_page, s.text))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let chapter_summary = secs
+            .iter()
+            .map(|s| format!("{} (p.{}-{})", s.title, s.start_page, s.end_page))
+            .collect::<Vec<_>>()
+            .join(", ");
+
+        let entry = openconfig::find_domain(&domain);
+        let openconfig_paths = match entry {
+            Some(e) => vec![e.root_path.clone()],
+            None => vec![format!("/{domain}")],
+        };
+        let yang_modules = match entry {
+            Some(e) => e
+                .modules
+                .iter()
+                .take(5)
+                .map(|m| m.yang_file.clone())
+                .collect(),
+            None => Vec::new(),
+        };
+
+        let commands = extract_commands(&combined_body, vendor, mode);
+        let parameters = extract_parameters(&combined_body, &commands);
+        let constraints = extract_constraints(&combined_body, &domain, vendor);
+        let domain_title = format!(
+            "{} {} ({})",
+            vendor.display_name(),
+            entry.map(|e| e.title.as_str()).unwrap_or(&domain),
+            slug.replace(['_', '-'], " ")
+        );
+        let mut concepts = build_concepts(&domain_title, &domain, &commands, &constraints, mode);
+        if mode == IngestMode::Local {
+            concepts.push(format!("収録章: {}", truncate_chars(&chapter_summary, 140)));
+        }
+        let keywords = collect_keywords(&domain_title, &domain, vendor, &commands);
+
+        let doc_id = format!("{}-{}-{}", domain, vendor.as_brand(), slug);
+        let parent_index = format!("openconfig/{domain}/INDEX.md");
+        let relative_path = format!(
+            "openconfig/{domain}/vendor/{}_{}.md",
+            vendor.as_brand(),
+            slug
+        );
+        let detailed_body = if mode == IngestMode::Local {
+            combined_body
+        } else {
+            String::new()
+        };
+        let category = infer_category(&domain).to_owned();
+
+        docs.push(IrDocument {
+            frontmatter: IrFrontmatter {
+                schema: IR_SCHEMA_VERSION.to_owned(),
+                doc_type: IrDocType::VendorIr,
+                id: doc_id,
+                brand: vendor.as_brand().to_owned(),
+                os_version: os_version.clone(),
+                target_model: target_model.clone(),
+                domain,
+                category,
+                command_type: if commands.is_empty() {
+                    "reference".to_owned()
+                } else {
+                    "configure".to_owned()
+                },
+                openconfig_paths,
+                yang_modules,
+                parent_index: Some(parent_index),
+                children: BTreeMap::new(),
+                ingest_mode: mode,
+                copyright_safe: mode.copyright_safe(),
+                source_sha256: extracted.source_sha256.clone(),
+                keywords,
+                parameters,
+                constraints,
+            },
+            title: domain_title,
+            concepts,
+            commands,
+            detailed_body,
+            relative_path,
+        });
+    }
+
+    docs
+}
+
+fn is_non_command_chapter(title: &str) -> bool {
+    let trimmed = title.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    [
+        "目次",
+        "はじめに",
+        "序文",
+        "索引",
+        "本書の構成",
+        "コマンドリファレンスの見方",
+        "付録",
+        "table of contents",
+        "preface",
+        "index",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
+}
+
+fn truncate_chars(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        s.to_owned()
+    } else {
+        let mut out: String = s.chars().take(max.saturating_sub(3)).collect();
+        out.push_str("...");
+        out
+    }
+}
+
+fn infer_category(domain: &str) -> &'static str {
+    match domain {
+        "interfaces" | "vlan" | "local-routing" | "ospf" | "bgp" | "nat" | "acl" | "qos"
+        | "system" | "lacp" | "stp" | "relay-agent" | "security" | "bfd" | "policy"
+        | "policy-forwarding" | "network-instance" | "multicast" => "configuration",
+        "lldp" | "platform" | "telemetry" | "probes" | "oam" | "sampling" => "operational",
+        _ => "reference",
+    }
+}
 
 /// Convert an extracted document into a structured `IrDocument`.
 pub fn build_ir_document(
@@ -358,77 +535,106 @@ fn extract_commands(text: &str, vendor: Vendor, mode: IngestMode) -> Vec<IrComma
     // Also detect inline CLI command lines when no code fences exist (common in PDFs).
     if commands.is_empty() {
         let re_cli = Regex::new(
-            r"(?i)^(?:[a-z0-9._-]+(?:\([^)]+\))?[#>]\s*)?(?:interface|switchport|vlan(?:-id)?|channel-group|ip\s+(?:address|route|nat|helper-address|lan\d+|wan\d+)|ipv6\s+|no\s+shutdown|shutdown|hostname|router\s+(?:ospf|bgp)|show\s+|access-list|permit|deny|ntp\s+|snmp|spanning-tree|logging|syslog|copy\s+running-config|save|write\s+memory|description|mtu|encapsulation|tunnel\s+|bfd\s+|lldp\s+|crypto\s+|ipsec\s+)",
+            r"(?i)^(?:[a-z0-9._-]+(?:\([^)]+\))?[#>]\s*)?(?:no\s+)?(?:interface|switchport|vlan(?:-id)?|channel-group|ip\s+(?:address|route|nat|helper-address|access-list|filter|lan\d+|wan\d+|pp\d+|tunnel\d+|keepalive|stealth|forward|proxy-arp|vrf)|ipv6\s+(?:address|route|filter|lan\d+|pp\d+|tunnel\d+|ospf|prefix|nd|dhcp)|shutdown|hostname|router\s+(?:ospf|bgp|rip)|ospf\s+|bgp\s+|bfd\s+|nat\s+descriptor|tunnel\s+|ipsec\s+|crypto\s+|dhcp\s+|dns\s+|show\s+|access-list|route-map|prefix-list|policy-map|class-map|vrf\s+|vrrp\s+|bridge\s+|pp\s+(?:select|auth|bind|always-on)|ethernet\s+filter|queue\s+|qos\s+|permit\s+|deny\s+|ntp\s+|sntp\s+|snmp|spanning-tree|logging\s+|syslog\s+|schedule\s+|administrator\s+|copy\s+running-config|save|write\s+memory|description\s+|mtu\s+|encapsulation\s+|lldp\s+|ping\s+|traceroute\s+)",
         )
         .unwrap();
+        let re_prompt = Regex::new(r"^[A-Za-z0-9._-]+(?:\([^)]+\))?[#>]\s*").unwrap();
+        let mut seen_templates: HashSet<String> = HashSet::new();
         let mut current = Vec::new();
-        for line in text.lines() {
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                if !current.is_empty() {
-                    let block = current.join("\n");
-                    current.clear();
-                    let template = if mode == IngestMode::Repo {
-                        anonymize_command_literals(&block)
-                    } else {
-                        block
-                    };
-                    let name = command_label(&template, "", commands.len() + 1);
-                    commands.push(IrCommand {
-                        name,
-                        mode: infer_cli_mode(&template, vendor),
-                        template,
-                        concept: None,
-                        parameters: Vec::new(),
-                    });
-                }
-                continue;
+        let mut push_block = |buf: &mut Vec<String>, cmds: &mut Vec<IrCommand>| {
+            if buf.is_empty() {
+                return;
             }
-            if re_cli.is_match(trimmed) && trimmed.chars().count() <= 140 {
-                // Strip leading prompt marker like `Router(config)#`
-                let re_prompt = Regex::new(r"^[A-Za-z0-9._-]+(?:\([^)]+\))?[#>]\s*").unwrap();
-                let cleaned = re_prompt.replace(trimmed, "").trim().to_owned();
-                if !cleaned.is_empty() {
-                    current.push(cleaned);
-                }
-            } else if !current.is_empty() {
-                let block = current.join("\n");
-                current.clear();
-                let template = if mode == IngestMode::Repo {
-                    anonymize_command_literals(&block)
-                } else {
-                    block
-                };
-                let name = command_label(&template, "", commands.len() + 1);
-                commands.push(IrCommand {
-                    name,
-                    mode: infer_cli_mode(&template, vendor),
-                    template,
-                    concept: None,
-                    parameters: Vec::new(),
-                });
-            }
-        }
-        if !current.is_empty() {
-            let block = current.join("\n");
+            let block = buf.join("\n");
+            buf.clear();
             let template = if mode == IngestMode::Repo {
                 anonymize_command_literals(&block)
             } else {
                 block
             };
-            let name = command_label(&template, "", commands.len() + 1);
-            commands.push(IrCommand {
+            let dedup_key = template
+                .lines()
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            if dedup_key.is_empty() || !seen_templates.insert(dedup_key) {
+                return;
+            }
+            let name = command_label(&template, "", cmds.len() + 1);
+            cmds.push(IrCommand {
                 name,
                 mode: infer_cli_mode(&template, vendor),
                 template,
                 concept: None,
                 parameters: Vec::new(),
             });
+        };
+
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                push_block(&mut current, &mut commands);
+                continue;
+            }
+            if re_cli.is_match(trimmed)
+                && trimmed.chars().count() <= 140
+                && looks_like_cli_command_line(trimmed)
+            {
+                let cleaned = re_prompt.replace(trimmed, "").trim().to_owned();
+                if !cleaned.is_empty() {
+                    current.push(cleaned);
+                }
+            } else {
+                push_block(&mut current, &mut commands);
+            }
+            if commands.len() >= 80 {
+                break;
+            }
         }
+        push_block(&mut current, &mut commands);
     }
 
-    commands.truncate(40);
+    commands.truncate(80);
     commands
+}
+
+/// Filter out Japanese prose sentences that happen to start with a keyword like
+/// `NTP パケットを送信する...` or `IPv6 アドレス形式` while still allowing
+/// Japanese parameter placeholders inside `<...>` or `[...]`.
+fn looks_like_cli_command_line(line: &str) -> bool {
+    if line.contains('。')
+        || line.contains('、')
+        || line.ends_with("ます")
+        || line.ends_with("です")
+        || line.ends_with("ください")
+    {
+        return false;
+    }
+    // Strip angle-bracket / square-bracket placeholders before checking Japanese prose ratio.
+    let mut outside = String::with_capacity(line.len());
+    let mut angle_depth = 0usize;
+    let mut square_depth = 0usize;
+    for ch in line.chars() {
+        match ch {
+            '<' => angle_depth += 1,
+            '>' => angle_depth = angle_depth.saturating_sub(1),
+            '[' => square_depth += 1,
+            ']' => square_depth = square_depth.saturating_sub(1),
+            _ if angle_depth == 0 && square_depth == 0 => outside.push(ch),
+            _ => {}
+        }
+    }
+    let jp_outside = outside
+        .chars()
+        .filter(|c| matches!(c, '\u{3040}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}'))
+        .count();
+    let ascii_outside = outside
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .count();
+    // Reject if there are significant Japanese characters outside placeholders.
+    jp_outside == 0 && ascii_outside >= 3
 }
 
 fn looks_like_network_command(block: &str, _vendor: Vendor) -> bool {
@@ -594,6 +800,9 @@ pub fn extract_constraints(text: &str, domain: &str, vendor: Vendor) -> Vec<IrCo
     let mut counter = 0usize;
 
     let re_backtick = Regex::new(r"`([^`]{2,80})`").unwrap();
+    let re_ascii_cmd =
+        Regex::new(r"\b([a-z][a-z0-9_-]{2,}(?:\s+[a-z][a-z0-9_-]{1,}){0,2})\b").unwrap();
+    let mut seen_when: HashSet<String> = HashSet::new();
     let conflict_markers = [
         "併用できません",
         "併用不可",
@@ -633,10 +842,25 @@ pub fn extract_constraints(text: &str, domain: &str, vendor: Vendor) -> Vec<IrCo
             continue;
         }
         let lower = trimmed.to_ascii_lowercase();
-        let tokens: Vec<String> = re_backtick
+        let mut tokens: Vec<String> = re_backtick
             .captures_iter(trimmed)
             .map(|c| c[1].trim().to_owned())
             .collect();
+        if tokens.is_empty() {
+            tokens = re_ascii_cmd
+                .captures_iter(trimmed)
+                .map(|c| c[1].trim().to_owned())
+                .filter(|t| is_command_like_constraint_token(t))
+                .take(2)
+                .collect();
+        }
+        if tokens.is_empty() {
+            continue;
+        }
+        let dedup_key = format!("{}::{}", tokens[0], tokens.get(1).map(String::as_str).unwrap_or(""));
+        if !seen_when.insert(dedup_key) {
+            continue;
+        }
 
         if conflict_markers.iter().any(|m| lower.contains(m)) && !tokens.is_empty() {
             counter += 1;
@@ -691,6 +915,28 @@ pub fn extract_constraints(text: &str, domain: &str, vendor: Vendor) -> Vec<IrCo
     }
 
     constraints
+}
+
+fn is_command_like_constraint_token(token: &str) -> bool {
+    let lower = token.to_ascii_lowercase();
+    if lower.len() < 3
+        || matches!(
+            lower.as_str(),
+            "the" | "and" | "for" | "with" | "not" | "from" | "this" | "that" | "when" | "note"
+                | "default" | "true" | "false" | "none" | "null" | "error" | "warning"
+        )
+    {
+        return false;
+    }
+    [
+        "ip", "ipv6", "interface", "switchport", "vlan", "nat", "ospf", "bgp", "bfd", "tunnel",
+        "ipsec", "ike", "crypto", "dhcp", "dns", "ntp", "sntp", "snmp", "syslog", "logging",
+        "vrf", "vrrp", "qos", "queue", "route", "filter", "access-list", "channel-group",
+        "bridge", "pppoe", "l2tp", "pptp", "radius", "ssh", "http", "https", "lldp", "lacp",
+        "stp", "sflow", "twamp", "sla", "rip", "multicast", "igmp", "pim", "policy",
+    ]
+    .iter()
+    .any(|kw| lower == *kw || lower.starts_with(&format!("{kw} ")) || lower.starts_with(&format!("{kw}-")))
 }
 
 fn build_concepts(
@@ -773,7 +1019,13 @@ fn infer_target_model(text: &str, vendor: Vendor) -> String {
     match vendor {
         Vendor::FurukawaFitelnet => {
             let mut models = Vec::new();
-            for (pat, label) in [("f220", "F220"), ("fx201", "FX201"), ("fx310", "FX310"), ("f200", "F200")] {
+            for (pat, label) in [
+                ("f220", "F220"),
+                ("f221", "F221"),
+                ("fx201", "FX201"),
+                ("fx310", "FX310"),
+                ("f200", "F200"),
+            ] {
                 if lower.contains(pat) {
                     models.push(label);
                 }
@@ -786,7 +1038,15 @@ fn infer_target_model(text: &str, vendor: Vendor) -> String {
         }
         Vendor::Yamaha => {
             let mut models = Vec::new();
-            for (pat, label) in [("rtx1300", "RTX1300"), ("rtx1220", "RTX1220"), ("rtx1210", "RTX1210"), ("rtx830", "RTX830")] {
+            for (pat, label) in [
+                ("rtx3510", "RTX3510"),
+                ("rtx1300", "RTX1300"),
+                ("rtx1220", "RTX1220"),
+                ("rtx1210", "RTX1210"),
+                ("rtx840", "RTX840"),
+                ("rtx830", "RTX830"),
+                ("vrx", "vRX"),
+            ] {
                 if lower.contains(pat) {
                     models.push(label);
                 }

@@ -258,3 +258,94 @@ fn lint_detects_copyright_prose_and_verbatim_overlap() {
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn cjk_spacing_normalization_cleans_japanese_but_preserves_cli_commands() {
+    use mikomai_rag_ingest::extract::normalize_cjk_spacing;
+
+    let noisy = "イ ン タ フ ェース名 を指定 し ます。 ip route default gateway 192.168.1.1";
+    let cleaned = normalize_cjk_spacing(noisy);
+    assert!(cleaned.contains("インタフェース名"), "got: {cleaned}");
+    assert!(cleaned.contains("指定します。"), "got: {cleaned}");
+    assert!(
+        cleaned.contains("ip route default gateway 192.168.1.1"),
+        "CLI syntax damaged: {cleaned}"
+    );
+}
+
+#[test]
+fn multi_chapter_document_splits_by_openconfig_domain_and_filters_prose_commands() {
+    use mikomai_rag_ingest::pipeline::ingest_extracted_to_dir;
+    use mikomai_rag_ingest::types::{ExtractedDocument, ExtractedSection};
+
+    let extracted = ExtractedDocument {
+        format: SourceFormat::Pdf,
+        source_name: "sample_cmdref.pdf".into(),
+        source_sha256: "deadbeef".into(),
+        title: "FITELnet F220 Command Reference".into(),
+        pages: 100,
+        text: "FITELnet F220 Command Reference".into(),
+        sections: vec![
+            ExtractedSection {
+                title: "目次".into(),
+                start_page: 1,
+                end_page: 5,
+                text: "目次 OSPF BGP NAT".into(),
+            },
+            ExtractedSection {
+                title: "第6章 OSPFの設定".into(),
+                start_page: 6,
+                end_page: 40,
+                text: "OSPF パケットを送信する設定を行います。\nrouter ospf 1\nospf area 0\nospf と rip は併用できません。".into(),
+            },
+            ExtractedSection {
+                title: "第7章 BGPの設定".into(),
+                start_page: 41,
+                end_page: 80,
+                text: "BGP 経路制御を行います。\nrouter bgp 65001\nneighbor 192.0.2.1 remote-as 65002".into(),
+            },
+            ExtractedSection {
+                title: "第12章 NATの設定".into(),
+                start_page: 81,
+                end_page: 98,
+                text: "ip nat inside source list 1 interface GigaEthernet0/0 overload".into(),
+            },
+            ExtractedSection {
+                title: "索引".into(),
+                start_page: 99,
+                end_page: 100,
+                text: "索引".into(),
+            },
+        ],
+    };
+
+    let out_dir = temp_root("mikomai-ir-multi");
+    let summary = ingest_extracted_to_dir(
+        &extracted,
+        &out_dir,
+        Some(Vendor::FurukawaFitelnet),
+        None,
+        IngestMode::Repo,
+        None,
+    )
+    .unwrap();
+
+    assert!(summary.domains.contains(&"ospf".to_owned()), "domains: {:?}", summary.domains);
+    assert!(summary.domains.contains(&"bgp".to_owned()), "domains: {:?}", summary.domains);
+    assert!(summary.domains.contains(&"nat".to_owned()), "domains: {:?}", summary.domains);
+    assert!(summary.constraint_count >= 1, "expected constraint without backticks");
+
+    let ospf_md =
+        std::fs::read_to_string(out_dir.join("openconfig/ospf/vendor/furukawa_fitelnet_sample_cmdref.md"))
+            .unwrap();
+    assert!(ospf_md.contains("router ospf 1"), "ospf_md:\n{ospf_md}");
+    assert!(
+        !ospf_md.contains("OSPF パケットを送信する設定を行います"),
+        "Japanese prose leaked into command template:\n{ospf_md}"
+    );
+
+    let lint = lint_directory(&out_dir.join("openconfig"), true, &[]).unwrap();
+    assert!(lint.ok, "lint failed: {:?}", lint.issues);
+
+    let _ = std::fs::remove_dir_all(out_dir);
+}

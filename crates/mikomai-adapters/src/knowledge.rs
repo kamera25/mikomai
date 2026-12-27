@@ -39,14 +39,16 @@ impl KnowledgeStore {
         Ok(files.len())
     }
     fn search_sync(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>, String> {
-        let terms = query_terms(query);
-        if terms.is_empty() || limit == 0 {
+        if limit == 0 || !self.root.exists() {
             return Ok(Vec::new());
         }
-        let mut hits: Vec<(usize, SearchHit)> = Vec::new();
-        if !self.root.exists() {
+        let (vendor_filter, cleaned_query) = extract_vendor_context(query);
+        let terms = query_terms(&cleaned_query);
+        if terms.is_empty() {
             return Ok(Vec::new());
         }
+
+        let mut docs: Vec<(KnowledgeDocument, String, String, Option<String>, bool)> = Vec::new();
         for entry in fs::read_dir(&self.root).map_err(|e| e.to_string())? {
             let path = entry.map_err(|e| e.to_string())?.path();
             if path.extension().and_then(|e| e.to_str()) != Some("json") {
@@ -56,24 +58,100 @@ impl KnowledgeStore {
             let Ok(doc) = serde_json::from_slice::<KnowledgeDocument>(&bytes) else {
                 continue;
             };
-            let haystack = format!("{}\n{}", doc.title, doc.content).to_lowercase();
-            let matched = terms
-                .iter()
-                .filter(|term| haystack.contains(term.as_str()))
-                .count();
-            if matched > 0 {
-                hits.push((
-                    matched,
-                    SearchHit {
-                        title: doc.title,
-                        content: doc.content,
-                        score: Some(matched as f32 / terms.len() as f32),
-                        source: Some(doc.source),
-                    },
-                ));
+            let (doc_brand, is_index) = infer_doc_brand(&doc);
+            if let Some(ref target_brand) = vendor_filter {
+                if let Some(ref actual_brand) = doc_brand {
+                    if actual_brand != target_brand && actual_brand != "generic" && !is_index {
+                        continue;
+                    }
+                }
             }
+            let title_and_path = format!("{}\n{}", doc.title, doc.source).to_lowercase();
+            let body_lower = doc.content.to_lowercase();
+            docs.push((doc, title_and_path, body_lower, doc_brand, is_index));
         }
-        hits.sort_by(|left, right| right.0.cmp(&left.0));
+
+        if docs.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let total_docs = docs.len() as f32;
+        let term_weights: Vec<(String, f32)> = terms
+            .iter()
+            .map(|term| {
+                let df = docs
+                    .iter()
+                    .filter(|(_, tp, body, _, _)| tp.contains(term.as_str()) || body.contains(term.as_str()))
+                    .count() as f32;
+                let idf = ((total_docs + 1.0) / (df + 1.0)).ln() + 1.0;
+                let stop_factor = if is_generic_query_word(term) { 0.25 } else { 1.0 };
+                (term.clone(), idf * stop_factor)
+            })
+            .collect();
+
+        let max_possible: f32 = term_weights.iter().map(|(_, w)| *w).sum();
+        if max_possible <= 0.0 {
+            return Ok(Vec::new());
+        }
+
+        let mut hits: Vec<(f32, SearchHit)> = Vec::new();
+        for (doc, title_and_path, body_lower, doc_brand, is_index) in docs {
+            let mut matched_weight = 0.0f32;
+            let mut title_bonus = 0.0f32;
+            let mut specific_hits = 0usize;
+            let mut total_hits = 0usize;
+
+            for (term, weight) in &term_weights {
+                let in_title = title_and_path.contains(term.as_str());
+                let in_body = body_lower.contains(term.as_str());
+                if in_title || in_body {
+                    total_hits += 1;
+                    if !is_generic_query_word(term) {
+                        specific_hits += 1;
+                    }
+                    matched_weight += *weight;
+                    if in_title {
+                        title_bonus += *weight * 0.35;
+                    }
+                }
+            }
+
+            if total_hits == 0 {
+                continue;
+            }
+            // If the query has specific terms and NONE of them matched (only generic words like "設定" matched),
+            // suppress false positives strongly.
+            let query_has_specific = terms.iter().any(|t| !is_generic_query_word(t));
+            if query_has_specific && specific_hits == 0 {
+                continue;
+            }
+
+            let base_score = (matched_weight + title_bonus) / (max_possible * 1.35);
+            let vendor_mult = match (&vendor_filter, &doc_brand) {
+                (Some(target), Some(actual)) if target == actual => 1.25,
+                (Some(_), _) if is_index => 0.90,
+                (Some(_), None) => 0.72,
+                _ => 1.0,
+            };
+            let final_score = (base_score * vendor_mult).clamp(0.0, 1.0);
+
+            hits.push((
+                final_score,
+                SearchHit {
+                    title: doc.title,
+                    content: doc.content,
+                    score: Some(final_score),
+                    source: Some(doc.source),
+                },
+            ));
+        }
+
+        hits.sort_by(|left, right| {
+            right
+                .0
+                .total_cmp(&left.0)
+                .then_with(|| left.1.source.cmp(&right.1.source))
+        });
         Ok(hits.into_iter().take(limit).map(|(_, hit)| hit).collect())
     }
 }
@@ -162,18 +240,118 @@ fn stable_hash(value: &str) -> u64 {
     })
 }
 
+fn extract_vendor_context(query: &str) -> (Option<String>, String) {
+    let mut cleaned = query.to_owned();
+    let mut vendor = None;
+    if let Some(start) = cleaned.find("[Context:") {
+        if let Some(rel_end) = cleaned[start..].find(']') {
+            let end = start + rel_end;
+            let raw_ctx = cleaned[start + 9..end].trim();
+            vendor = normalize_knowledge_brand(raw_ctx);
+            cleaned.replace_range(start..=end, " ");
+        }
+    }
+    (vendor, cleaned)
+}
+
+fn normalize_knowledge_brand(raw: &str) -> Option<String> {
+    let lower = raw
+        .trim()
+        .to_ascii_lowercase()
+        .replace([' ', '-', '/'], "_");
+    match lower.as_str() {
+        "cisco" | "cisco_ios" | "cisco_xe" | "ios" | "ios_xe" | "catalyst" => {
+            Some("cisco_ios".to_owned())
+        }
+        "yamaha" | "yamaha_rtx" | "rtx" => Some("yamaha".to_owned()),
+        "fitelnet" | "furukawa" | "furukawa_fitelnet" | "f220" | "f221" | "fx201" | "fx310" => {
+            Some("furukawa_fitelnet".to_owned())
+        }
+        "generic" | "openconfig" => Some("generic".to_owned()),
+        _ => None,
+    }
+}
+
+fn infer_doc_brand(doc: &KnowledgeDocument) -> (Option<String>, bool) {
+    let mut is_index = false;
+    if let Some(rest) = doc.content.strip_prefix("---\n") {
+        if let Some(end) = rest.find("\n---\n") {
+            let fm = &rest[..end];
+            for line in fm.lines() {
+                if let Some((k, v)) = line.split_once(':') {
+                    let key = k.trim();
+                    let val = v.trim();
+                    if key == "doc_type" && val.eq_ignore_ascii_case("openconfig_index") {
+                        is_index = true;
+                    }
+                    if key == "brand" && !val.is_empty() {
+                        if let Some(b) = normalize_knowledge_brand(val) {
+                            return (Some(b), is_index);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let norm_src = doc.source.replace('\\', "/").to_ascii_lowercase();
+    if norm_src.ends_with("/index.md") {
+        is_index = true;
+    }
+    if norm_src.contains("/cisco/") || norm_src.contains("cisco_ios") {
+        (Some("cisco_ios".to_owned()), is_index)
+    } else if norm_src.contains("/yamaha/") || norm_src.contains("/yamaha") {
+        (Some("yamaha".to_owned()), is_index)
+    } else if norm_src.contains("/fitelnet/") || norm_src.contains("furukawa_fitelnet") {
+        (Some("furukawa_fitelnet".to_owned()), is_index)
+    } else {
+        (None, is_index)
+    }
+}
+
+fn is_generic_query_word(term: &str) -> bool {
+    matches!(
+        term,
+        "設定"
+            | "確認"
+            | "方法"
+            | "コマンド"
+            | "運用"
+            | "運用コマンド"
+            | "機能"
+            | "関連"
+            | "状態"
+            | "教えて"
+            | "存在しない製品"
+            | "独自"
+            | "context"
+            | "show"
+            | "config"
+            | "configure"
+    )
+}
+
 fn query_terms(query: &str) -> Vec<String> {
     let mut terms = Vec::new();
     let mut current = String::new();
     let mut current_is_ascii = false;
-    for character in query.chars() {
-        if character.is_ascii_alphanumeric() {
-            if !current.is_empty() && !current_is_ascii {
-                if current.chars().count() >= 2 {
-                    terms.push(std::mem::take(&mut current));
-                } else {
-                    current.clear();
+    let flush = |current: &mut String, terms: &mut Vec<String>| {
+        let trimmed = current.trim_matches(|c| c == '-' || c == '_');
+        if trimmed.chars().count() >= 2 {
+            terms.push(trimmed.to_owned());
+            if trimmed.contains('-') || trimmed.contains('_') {
+                for part in trimmed.split(['-', '_']) {
+                    if part.chars().count() >= 2 {
+                        terms.push(part.to_owned());
+                    }
                 }
+            }
+        }
+        current.clear();
+    };
+    for character in query.chars() {
+        if character.is_ascii_alphanumeric() || (current_is_ascii && (character == '-' || character == '_')) {
+            if !current.is_empty() && !current_is_ascii {
+                flush(&mut current, &mut terms);
             }
             current_is_ascii = true;
             current.push(character.to_ascii_lowercase());
@@ -181,21 +359,16 @@ fn query_terms(query: &str) -> Vec<String> {
             || ('\u{4e00}'..='\u{9fff}').contains(&character)
         {
             if !current.is_empty() && current_is_ascii {
-                terms.push(std::mem::take(&mut current));
+                flush(&mut current, &mut terms);
             }
             current_is_ascii = false;
             current.push(character);
-        } else if current.chars().count() >= 2 {
-            terms.push(std::mem::take(&mut current));
-            current_is_ascii = false;
         } else {
-            current.clear();
+            flush(&mut current, &mut terms);
             current_is_ascii = false;
         }
     }
-    if current.chars().count() >= 2 {
-        terms.push(current);
-    }
+    flush(&mut current, &mut terms);
     terms.sort();
     terms.dedup();
     terms

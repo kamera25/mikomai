@@ -98,9 +98,16 @@ impl PortableRag {
             let embeddings = if inputs.is_empty() {
                 Vec::new()
             } else {
-                self.embedder
-                    .embed(&inputs)
-                    .map_err(|e| format!("Embedding {} failed: {e}", file.display()))?
+                const EMBED_BATCH_SIZE: usize = 8;
+                let mut all_embeddings = Vec::with_capacity(inputs.len());
+                for batch in inputs.chunks(EMBED_BATCH_SIZE) {
+                    let batch_vecs = self
+                        .embedder
+                        .embed(batch)
+                        .map_err(|e| format!("Embedding {} failed: {e}", file.display()))?;
+                    all_embeddings.extend(batch_vecs);
+                }
+                all_embeddings
             };
             validate_embedding_batch(&inputs, &embeddings, &file.display().to_string())?;
             let is_openconfig_index = metadata

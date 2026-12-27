@@ -2,7 +2,7 @@
 //! -> write vendor IR Markdown -> create/update OpenConfig domain INDEX.md links.
 
 use crate::extract::{extract_bytes, extract_file};
-use crate::ir::{build_ir_document, parse_ir_markdown, render_ir_markdown};
+use crate::ir::{build_ir_documents, parse_ir_markdown, render_ir_markdown};
 use crate::openconfig;
 use crate::types::{
     IngestMode, IngestSummary, IrDocType, IrDocument, IrEnricher, IrFrontmatter, SourceFormat,
@@ -46,52 +46,85 @@ pub fn ingest_extracted_to_dir(
     mode: IngestMode,
     enricher: Option<&dyn IrEnricher>,
 ) -> Result<IngestSummary, String> {
-    let mut doc = build_ir_document(extracted, vendor_override, domain_override, mode);
+    let mut docs = build_ir_documents(extracted, vendor_override, domain_override, mode);
     if let Some(enricher) = enricher {
         // Stage-2 LLM enrichment is best-effort; Stage-1 deterministic output stays valid.
         let excerpt: String = extracted.text.chars().take(4000).collect();
-        let _ = enricher.enrich(&mut doc, &excerpt);
+        for doc in &mut docs {
+            let _ = enricher.enrich(doc, &excerpt);
+        }
     }
 
-    let doc_path = out_root.join(&doc.relative_path);
-    if let Some(parent) = doc_path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
-    }
-    let markdown = render_ir_markdown(&doc)?;
-    fs::write(&doc_path, &markdown)
-        .map_err(|e| format!("Failed to write {}: {e}", doc_path.display()))?;
+    let mut written_files = Vec::new();
+    let mut domains = Vec::new();
+    let mut openconfig_paths = Vec::new();
+    let mut total_commands = 0usize;
+    let mut total_constraints = 0usize;
+    let mut first_index = None;
+    let mut vendor = String::new();
 
-    // Compute link relative to `openconfig/<domain>/INDEX.md`.
-    let rel_from_domain = doc
-        .relative_path
-        .strip_prefix(&format!("openconfig/{}/", doc.frontmatter.domain))
-        .unwrap_or(&doc.relative_path)
-        .to_owned();
-    let index_path = update_domain_index(
-        out_root,
-        &doc.frontmatter.domain,
-        &doc.frontmatter.brand,
-        &rel_from_domain,
-        mode,
-    )?;
+    for doc in &docs {
+        if vendor.is_empty() {
+            vendor = doc.frontmatter.brand.clone();
+        }
+        let doc_path = out_root.join(&doc.relative_path);
+        if let Some(parent) = doc_path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
+        }
+        let markdown = render_ir_markdown(doc)?;
+        fs::write(&doc_path, &markdown)
+            .map_err(|e| format!("Failed to write {}: {e}", doc_path.display()))?;
 
-    let mut written_files = vec![doc_path.to_string_lossy().into_owned()];
-    if let Some(idx) = &index_path {
-        written_files.push(idx.clone());
+        // Compute link relative to `openconfig/<domain>/INDEX.md`.
+        let rel_from_domain = doc
+            .relative_path
+            .strip_prefix(&format!("openconfig/{}/", doc.frontmatter.domain))
+            .unwrap_or(&doc.relative_path)
+            .to_owned();
+        let index_path = update_domain_index(
+            out_root,
+            &doc.frontmatter.domain,
+            &doc.frontmatter.brand,
+            &rel_from_domain,
+            mode,
+        )?;
+
+        written_files.push(doc_path.to_string_lossy().into_owned());
+        if let Some(idx) = &index_path {
+            if !written_files.contains(idx) {
+                written_files.push(idx.clone());
+            }
+            if first_index.is_none() {
+                first_index = Some(idx.clone());
+            }
+        }
+        if !domains.contains(&doc.frontmatter.domain) {
+            domains.push(doc.frontmatter.domain.clone());
+        }
+        for p in &doc.frontmatter.openconfig_paths {
+            if !openconfig_paths.contains(p) {
+                openconfig_paths.push(p.clone());
+            }
+        }
+        total_commands += doc.commands.len();
+        total_constraints += doc.frontmatter.constraints.len();
     }
+
+    let primary_domain = domains.first().cloned().unwrap_or_else(|| "system".to_owned());
 
     Ok(IngestSummary {
         source_name: extracted.source_name.clone(),
         format: extracted.format,
         mode,
-        vendor: doc.frontmatter.brand.clone(),
-        domain: doc.frontmatter.domain.clone(),
-        openconfig_paths: doc.frontmatter.openconfig_paths.clone(),
-        command_count: doc.commands.len(),
-        constraint_count: doc.frontmatter.constraints.len(),
+        vendor,
+        domain: primary_domain,
+        domains,
+        openconfig_paths,
+        command_count: total_commands,
+        constraint_count: total_constraints,
         written_files,
-        index_updated: index_path,
+        index_updated: first_index,
     })
 }
 

@@ -2,7 +2,7 @@
 //! Pure Rust implementation using `flate2` for PDF FlateDecode streams; zero
 //! external binary dependencies (`pdftotext`, etc. are not required).
 
-use crate::types::{ExtractedDocument, SourceFormat};
+use crate::types::{ExtractedDocument, ExtractedSection, SourceFormat};
 use flate2::read::ZlibDecoder;
 use regex::Regex;
 use sha2::{Digest, Sha256};
@@ -24,6 +24,9 @@ pub fn extract_file(path: &Path) -> Result<ExtractedDocument, String> {
         .and_then(|n| n.to_str())
         .unwrap_or("document")
         .to_owned();
+    if format == SourceFormat::Pdf {
+        return extract_pdf_document(&name, &bytes, Some(path));
+    }
     extract_bytes(&name, &bytes, format)
 }
 
@@ -32,9 +35,12 @@ pub fn extract_bytes(
     bytes: &[u8],
     format: SourceFormat,
 ) -> Result<ExtractedDocument, String> {
+    if format == SourceFormat::Pdf {
+        return extract_pdf_document(source_name, bytes, None);
+    }
     let source_sha256 = sha256_hex(bytes);
     let (pages, text) = match format {
-        SourceFormat::Pdf => extract_pdf_bytes(bytes)?,
+        SourceFormat::Pdf => unreachable!(),
         SourceFormat::Html => (1, extract_html_bytes(bytes)?),
         SourceFormat::Markdown | SourceFormat::PlainText => {
             let decoded = String::from_utf8(bytes.to_vec())
@@ -50,6 +56,42 @@ pub fn extract_bytes(
         title,
         pages,
         text,
+        sections: Vec::new(),
+    })
+}
+
+fn extract_pdf_document(
+    source_name: &str,
+    bytes: &[u8],
+    file_path: Option<&Path>,
+) -> Result<ExtractedDocument, String> {
+    if !bytes.starts_with(b"%PDF-") && !bytes.windows(5).take(1024).any(|w| w == b"%PDF-") {
+        return Err("Invalid PDF header (%PDF- not found)".to_owned());
+    }
+    let source_sha256 = sha256_hex(bytes);
+
+    #[cfg(target_os = "macos")]
+    {
+        if bytes.len() >= 4096 {
+            if let Ok(doc) = extract_pdf_via_pdfkit(source_name, &source_sha256, bytes, file_path) {
+                if !doc.text.trim().is_empty() {
+                    return Ok(doc);
+                }
+            }
+        }
+    }
+
+    let _ = file_path;
+    let (pages, text) = extract_pdf_bytes(bytes)?;
+    let title = infer_title(&text, source_name);
+    Ok(ExtractedDocument {
+        format: SourceFormat::Pdf,
+        source_name: source_name.to_owned(),
+        source_sha256,
+        title,
+        pages,
+        text,
+        sections: Vec::new(),
     })
 }
 
@@ -870,8 +912,213 @@ fn read_pdf_array(stream: &[u8], i: &mut usize) -> Vec<PdfToken> {
 
 fn normalize_pdf_text(text: &str) -> String {
     text.lines()
-        .map(|l| l.trim())
+        .map(|l| normalize_cjk_spacing(l.trim()))
         .filter(|l| !l.is_empty())
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Remove PDF kerning-induced single spaces between Japanese (CJK) characters
+/// while preserving ASCII command syntax spaces (e.g. `ip route default gateway`).
+pub fn normalize_cjk_spacing(input: &str) -> String {
+    let chars: Vec<char> = input.chars().collect();
+    if chars.len() < 3 {
+        return input.to_owned();
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0usize;
+    while i < chars.len() {
+        let ch = chars[i];
+        if ch == ' ' && i > 0 && i + 1 < chars.len() {
+            let prev = chars[i - 1];
+            let next = chars[i + 1];
+            let prev_cjk = is_cjk_or_jp_punct(prev);
+            let next_cjk = is_cjk_or_jp_punct(next);
+            if prev_cjk && next_cjk {
+                i += 1;
+                continue;
+            }
+        }
+        out.push(ch);
+        i += 1;
+    }
+    out
+}
+
+fn is_cjk_or_jp_punct(c: char) -> bool {
+    matches!(
+        c,
+        '\u{3000}'..='\u{303f}' // CJK symbols and punctuation
+            | '\u{3040}'..='\u{309f}' // Hiragana
+            | '\u{30a0}'..='\u{30ff}' // Katakana
+            | '\u{3400}'..='\u{4dbf}' // CJK Extension A
+            | '\u{4e00}'..='\u{9fff}' // CJK Unified Ideographs
+            | '\u{ff01}'..='\u{ff60}' // Fullwidth forms
+            | '\u{ff65}'..='\u{ff9f}' // Halfwidth Katakana
+    )
+}
+
+#[cfg(target_os = "macos")]
+#[derive(serde::Deserialize)]
+struct PdfKitPayload {
+    pages: usize,
+    title: String,
+    text: String,
+    sections: Vec<ExtractedSection>,
+}
+
+#[cfg(target_os = "macos")]
+fn extract_pdf_via_pdfkit(
+    source_name: &str,
+    source_sha256: &str,
+    bytes: &[u8],
+    existing_path: Option<&Path>,
+) -> Result<ExtractedDocument, String> {
+    use std::process::Command;
+
+    let temp_pdf = if existing_path.is_none() {
+        let p = std::env::temp_dir().join(format!(
+            "mikomai-pdfkit-{}-{}.pdf",
+            std::process::id(),
+            &source_sha256[..source_sha256.len().min(12)]
+        ));
+        std::fs::write(&p, bytes).map_err(|e| e.to_string())?;
+        Some(p)
+    } else {
+        None
+    };
+    let target_pdf = existing_path
+        .map(Path::to_path_buf)
+        .or_else(|| temp_pdf.clone())
+        .ok_or_else(|| "missing PDF path".to_owned())?;
+
+    let out_json = std::env::temp_dir().join(format!(
+        "mikomai-pdfkit-out-{}-{}.json",
+        std::process::id(),
+        &source_sha256[..source_sha256.len().min(12)]
+    ));
+
+    let swift_script = r#"
+import Foundation
+import PDFKit
+
+struct SectionOut: Codable {
+    let title: String
+    let start_page: Int
+    let end_page: Int
+    let text: String
+}
+struct DocOut: Codable {
+    let pages: Int
+    let title: String
+    let text: String
+    let sections: [SectionOut]
+}
+
+let args = CommandLine.arguments
+guard args.count >= 3 else { exit(2) }
+let pdfUrl = URL(fileURLWithPath: args[1])
+let outUrl = URL(fileURLWithPath: args[2])
+
+guard let doc = PDFDocument(url: pdfUrl), !doc.isLocked else { exit(3) }
+let pageCount = doc.pageCount
+var pageTexts: [String] = []
+pageTexts.reserveCapacity(pageCount)
+for i in 0..<pageCount {
+    pageTexts.append(doc.page(at: i)?.string ?? "")
+}
+
+var rawChapters: [(String, Int)] = []
+if let root = doc.outlineRoot {
+    for i in 0..<root.numberOfChildren {
+        if let child = root.child(at: i),
+           let page = child.destination?.page {
+            let idx = doc.index(for: page)
+            let label = (child.label ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !label.isEmpty && idx >= 0 && idx < pageCount {
+                rawChapters.append((label, idx))
+            }
+        }
+    }
+}
+
+var sections: [SectionOut] = []
+if rawChapters.count >= 3 {
+    for i in 0..<rawChapters.count {
+        let (title, startIdx) = rawChapters[i]
+        let nextStart = (i + 1 < rawChapters.count) ? rawChapters[i + 1].1 : pageCount
+        let endIdx = max(startIdx, min(pageCount - 1, nextStart > startIdx ? nextStart - 1 : startIdx))
+        let body = pageTexts[startIdx...endIdx].joined(separator: "\n")
+        sections.append(SectionOut(
+            title: title,
+            start_page: startIdx + 1,
+            end_page: endIdx + 1,
+            text: body
+        ))
+    }
+}
+
+let attrTitle = (doc.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String ?? "")
+    .trimmingCharacters(in: .whitespacesAndNewlines)
+let payload = DocOut(
+    pages: max(1, pageCount),
+    title: attrTitle,
+    text: pageTexts.joined(separator: "\n\n"),
+    sections: sections
+)
+let data = try JSONEncoder().encode(payload)
+try data.write(to: outUrl)
+"#;
+
+    let status = Command::new("swift")
+        .arg("-e")
+        .arg(swift_script)
+        .arg(&target_pdf)
+        .arg(&out_json)
+        .output()
+        .map_err(|e| format!("Failed to launch swift PDFKit extractor: {e}"))?;
+
+    if let Some(tmp) = temp_pdf {
+        let _ = std::fs::remove_file(tmp);
+    }
+
+    if !status.status.success() {
+        let _ = std::fs::remove_file(&out_json);
+        return Err(format!(
+            "PDFKit extractor exited with {}: {}",
+            status.status,
+            String::from_utf8_lossy(&status.stderr)
+        ));
+    }
+
+    let raw_json = std::fs::read_to_string(&out_json).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(&out_json);
+
+    let parsed: PdfKitPayload = serde_json::from_str(&raw_json).map_err(|e| e.to_string())?;
+    let normalized_text = normalize_pdf_text(&parsed.text);
+    let normalized_sections: Vec<ExtractedSection> = parsed
+        .sections
+        .into_iter()
+        .map(|s| ExtractedSection {
+            title: normalize_cjk_spacing(s.title.trim()),
+            start_page: s.start_page,
+            end_page: s.end_page,
+            text: normalize_pdf_text(&s.text),
+        })
+        .collect();
+    let title = if !parsed.title.is_empty() {
+        normalize_cjk_spacing(&parsed.title)
+    } else {
+        infer_title(&normalized_text, source_name)
+    };
+
+    Ok(ExtractedDocument {
+        format: SourceFormat::Pdf,
+        source_name: source_name.to_owned(),
+        source_sha256: source_sha256.to_owned(),
+        title,
+        pages: parsed.pages.max(1),
+        text: normalized_text,
+        sections: normalized_sections,
+    })
 }
