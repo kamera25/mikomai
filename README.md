@@ -16,20 +16,20 @@
 Mikomaiは、ネットワーク機器の操作をより直感的に、かつ安全に行うための Network Intent Kernel (LLMハーネス) です。
 
 ## 主な特徴
-ネットワークエンジニアが日々のルーティンワークを、より直感的に、かつ安全に行えるようにすることを支援することを目指しています。
+ネットワークエンジニアのルーチンワークを、より直感的に、かつ安全に行えるようにすることを支援することを目指しています。
 
-- エージェントによる自律的なネットワーク調査や操作
-- ping/traceroute/telnet/ssh/シリアル接続などのコマンドを自動で実行し、収集した情報を整理する
-- 複雑なネットワーク構成図を自動的に生成・表示する
-- 不要なテレメトリや学習規約は一切実装無し。AIを活用できます。
+- エージェントによる自律的なネットワーク調査や操作を提供。
+- ping/traceroute/telnet/ssh/シリアル接続などのコマンドを自動で実行し、収集した情報を整理します。
+- 複雑なネットワーク構成図を自動的に生成・表示できます。
+- 不要なテレメトリや学習規約は一切ありません。安心してAIを活用できます。
 
-これらをフロンティアモデル/SOTAのLLMではなく、**軽量なローカルLLM(Google Gemma 4 E4B や Apple Foundation Models など)を活用し、高速、かつ安心に作業できる**ことを目指して、開発しています。
+フロンティアモデル/SOTAのLLMでお茶の子さいさいではありますが。Mikomaiは、**軽量なローカルLLM(Google Gemma 4 E4B や Apple Foundation Models など)を活用し、高速、かつ安心に作業できる**ことを目指して、開発しています。
 
 ---
 
 ## システムアーキテクチャ
 
-UI 以外のロジックはすべて Rust で共有し、UniFFI 経由でネイティブ UI（macOS: SwiftUI / Windows: WinUI 3）および CLI から利用します。詳細な設計正本は [`doc/architecture.md`](doc/architecture.md)、再構築チェックリストは [`doc/rebuild-progress.md`](doc/rebuild-progress.md) を参照してください。
+UI 以外のロジックはすべて Rust で共有し、UniFFI 経由でネイティブ UI（macOS: SwiftUI / Windows: WinUI 3）および CLI から利用します。詳細な設計は [`doc/architecture.md`](doc/architecture.md)、再構築チェックリストは [`doc/rebuild-progress.md`](doc/rebuild-progress.md) を参照してください。
 
 ```mermaid
 flowchart TD
@@ -131,7 +131,7 @@ flowchart TD
 | [`crates/mikomai-topology/`](crates/mikomai-topology/) | 純 Rust ネットワーク構成図パーサ・レイアウト・SVG レンダラー | - |
 | [`crates/mikomai-rag-ingest/`](crates/mikomai-rag-ingest/) | ドキュメント抽出・チャンク・OpenConfig IR（lib は純粋、bin は optional `store` feature） | - |
 | [`crates/`](crates/) | アプリケーション（`mikomai-app`）、アダプター（`mikomai-adapters`）、UniFFI、CLI、LLM 実装 | [詳細](crates/README.md) |
-| [`doc/architecture.md`](doc/architecture.md) | 唯一の設計正本（レイヤー・公開 API・排他制御・品質ゲート） | [詳細](doc/architecture.md) |
+| [`doc/architecture.md`](doc/architecture.md) | 唯一の設計（レイヤー・公開 API・排他制御・品質ゲート） | [詳細](doc/architecture.md) |
 | [`doc/rebuild-progress.md`](doc/rebuild-progress.md) | 再構築の進捗チェックリスト（旧記録は [`doc/archive/`](doc/archive/)） | [詳細](doc/rebuild-progress.md) |
 | [`mikomai-desktop-mac/`](mikomai-desktop-mac/) | macOS 向け SwiftUI デスクトップアプリケーション | [詳細](mikomai-desktop-mac/README.md) |
 | [`mikomai-desktop-win/`](mikomai-desktop-win/) | Windows 向け WinUI 3 デスクトップアプリケーション | [詳細](mikomai-desktop-win/README.md) |
