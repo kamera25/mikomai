@@ -26,8 +26,12 @@ parent_index: openconfig/INDEX.md
 children:
   cisco_ios:
   - vendor/cisco_ios.md
+  furukawa_fitelnet:
+  - vendor/furukawa_fitelnet_cmd_refe_config.md
+  - vendor/furukawa_fitelnet_cmd_refe_ope.md
   yamaha:
   - vendor/yamaha.md
+  - vendor/yamaha_cmdref.md
 ingest_mode: repo
 copyright_safe: true
 keywords:
@@ -46,33 +50,25 @@ keywords:
 [OpenConfig: /network-instances/network-instance/protocols/protocol/ospfv2]
 [ParentIndex: openconfig/INDEX.md]
 [TreeLink: brand=cisco_ios path=vendor/cisco_ios.md]
+[TreeLink: brand=furukawa_fitelnet path=vendor/furukawa_fitelnet_cmd_refe_config.md]
+[TreeLink: brand=furukawa_fitelnet path=vendor/furukawa_fitelnet_cmd_refe_ope.md]
 [TreeLink: brand=yamaha path=vendor/yamaha.md]
+[TreeLink: brand=yamaha path=vendor/yamaha_cmdref.md]
 
 # OpenConfig Index: OSPFv2 / OSPFv3 (ospf)
 
 ## 共通概念
 - 領域概要: OSPFルーティング・エリア・ネイバー・LSDB
 - ルートYANGパス: `/network-instances/network-instance/protocols/protocol/ospfv2`
-- 網羅YANGモジュール数: 14
-
-## 対象 OpenConfig YANG モジュール
-- `ospf/openconfig-ospf-area-interface.yang`
-- `ospf/openconfig-ospf-area.yang`
-- `ospf/openconfig-ospf-common.yang`
-- `ospf/openconfig-ospf-global.yang`
-- `ospf/openconfig-ospf-policy.yang`
-- `ospf/openconfig-ospf-types.yang`
-- `ospf/openconfig-ospf.yang`
-- `ospf/openconfig-ospfv2-area-interface.yang`
-- `ospf/openconfig-ospfv2-area.yang`
-- `ospf/openconfig-ospfv2-common.yang`
-- `ospf/openconfig-ospfv2-global.yang`
-- `ospf/openconfig-ospfv2-lsdb.yang`
-- `ospf/openconfig-ospfv2.yang`
-- `ospf/openconfig-ospfv3-area-interface.yang`
+- 関連YANGモジュール数: 14
 
 ## ベンダー別IRリンク
 - **cisco_ios**:
   - `vendor/cisco_ios.md`
+- **furukawa_fitelnet**:
+  - `vendor/furukawa_fitelnet_cmd_refe_config.md`
+  - `vendor/furukawa_fitelnet_cmd_refe_ope.md`
 - **yamaha**:
   - `vendor/yamaha.md`
+  - `vendor/yamaha_cmdref.md`
+

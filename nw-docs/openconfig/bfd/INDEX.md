@@ -10,7 +10,10 @@ openconfig_paths:
 yang_modules:
 - bfd/openconfig-bfd.yang
 parent_index: openconfig/INDEX.md
-children: {}
+children:
+  furukawa_fitelnet:
+  - vendor/furukawa_fitelnet_cmd_refe_config.md
+  - vendor/furukawa_fitelnet_cmd_refe_ope.md
 ingest_mode: repo
 copyright_safe: true
 keywords:
@@ -23,13 +26,18 @@ keywords:
 [Schema: mikomai-ir-v1 | DocType: openconfig_index | Brand: vendor_neutral | Domain: bfd | Mode: repo]
 [OpenConfig: /network-instances/network-instance/protocols/protocol/bfd]
 [ParentIndex: openconfig/INDEX.md]
+[TreeLink: brand=furukawa_fitelnet path=vendor/furukawa_fitelnet_cmd_refe_config.md]
+[TreeLink: brand=furukawa_fitelnet path=vendor/furukawa_fitelnet_cmd_refe_ope.md]
 
 # OpenConfig Index: Bidirectional Forwarding Detection (BFD) (bfd)
 
 ## 共通概念
 - 領域概要: BFD高速障害検知
 - ルートYANGパス: `/network-instances/network-instance/protocols/protocol/bfd`
-- 網羅YANGモジュール数: 1
+- 関連YANGモジュール数: 1
 
-## 対象 OpenConfig YANG モジュール
-- `bfd/openconfig-bfd.yang`
+## ベンダー別IRリンク
+- **furukawa_fitelnet**:
+  - `vendor/furukawa_fitelnet_cmd_refe_config.md`
+  - `vendor/furukawa_fitelnet_cmd_refe_ope.md`
+

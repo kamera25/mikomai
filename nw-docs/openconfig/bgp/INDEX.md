@@ -22,8 +22,12 @@ parent_index: openconfig/INDEX.md
 children:
   cisco_ios:
   - vendor/cisco_ios.md
+  furukawa_fitelnet:
+  - vendor/furukawa_fitelnet_cmd_refe_config.md
+  - vendor/furukawa_fitelnet_cmd_refe_ope.md
   yamaha:
   - vendor/yamaha.md
+  - vendor/yamaha_cmdref.md
 ingest_mode: repo
 copyright_safe: true
 keywords:
@@ -42,29 +46,25 @@ keywords:
 [OpenConfig: /network-instances/network-instance/protocols/protocol/bgp]
 [ParentIndex: openconfig/INDEX.md]
 [TreeLink: brand=cisco_ios path=vendor/cisco_ios.md]
+[TreeLink: brand=furukawa_fitelnet path=vendor/furukawa_fitelnet_cmd_refe_config.md]
+[TreeLink: brand=furukawa_fitelnet path=vendor/furukawa_fitelnet_cmd_refe_ope.md]
 [TreeLink: brand=yamaha path=vendor/yamaha.md]
+[TreeLink: brand=yamaha path=vendor/yamaha_cmdref.md]
 
 # OpenConfig Index: Border Gateway Protocol (BGP) (bgp)
 
 ## 共通概念
 - 領域概要: BGP経路制御・ネイバー・ピアグループ
 - ルートYANGパス: `/network-instances/network-instance/protocols/protocol/bgp`
-- 網羅YANGモジュール数: 10
-
-## 対象 OpenConfig YANG モジュール
-- `bgp/openconfig-bgp-common-multiprotocol.yang`
-- `bgp/openconfig-bgp-common-structure.yang`
-- `bgp/openconfig-bgp-common.yang`
-- `bgp/openconfig-bgp-errors.yang`
-- `bgp/openconfig-bgp-global.yang`
-- `bgp/openconfig-bgp-neighbor.yang`
-- `bgp/openconfig-bgp-peer-group.yang`
-- `bgp/openconfig-bgp-policy.yang`
-- `bgp/openconfig-bgp-types.yang`
-- `bgp/openconfig-bgp.yang`
+- 関連YANGモジュール数: 10
 
 ## ベンダー別IRリンク
 - **cisco_ios**:
   - `vendor/cisco_ios.md`
+- **furukawa_fitelnet**:
+  - `vendor/furukawa_fitelnet_cmd_refe_config.md`
+  - `vendor/furukawa_fitelnet_cmd_refe_ope.md`
 - **yamaha**:
   - `vendor/yamaha.md`
+  - `vendor/yamaha_cmdref.md`
+

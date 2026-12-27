@@ -25,8 +25,11 @@ children:
   - vendor/cisco_ios.md
   furukawa_fitelnet:
   - vendor/furukawa_fitelnet.md
+  - vendor/furukawa_fitelnet_cmd_refe_config.md
+  - vendor/furukawa_fitelnet_cmd_refe_ope.md
   yamaha:
   - vendor/yamaha.md
+  - vendor/yamaha_cmdref.md
 ingest_mode: repo
 copyright_safe: true
 keywords:
@@ -65,32 +68,26 @@ keywords:
 [ParentIndex: openconfig/INDEX.md]
 [TreeLink: brand=cisco_ios path=vendor/cisco_ios.md]
 [TreeLink: brand=furukawa_fitelnet path=vendor/furukawa_fitelnet.md]
+[TreeLink: brand=furukawa_fitelnet path=vendor/furukawa_fitelnet_cmd_refe_config.md]
+[TreeLink: brand=furukawa_fitelnet path=vendor/furukawa_fitelnet_cmd_refe_ope.md]
 [TreeLink: brand=yamaha path=vendor/yamaha.md]
+[TreeLink: brand=yamaha path=vendor/yamaha_cmdref.md]
 
 # OpenConfig Index: Interfaces & IP Addressing (interfaces)
 
 ## 共通概念
 - 領域概要: 物理/論理インターフェース・IPv4/IPv6・L2/LAG/トンネル
 - ルートYANGパス: `/interfaces/interface`
-- 網羅YANGモジュール数: 11
-
-## 対象 OpenConfig YANG モジュール
-- `interfaces/openconfig-if-8021x.yang`
-- `interfaces/openconfig-if-aggregate.yang`
-- `interfaces/openconfig-if-ethernet-ext.yang`
-- `interfaces/openconfig-if-ethernet.yang`
-- `interfaces/openconfig-if-ip-ext.yang`
-- `interfaces/openconfig-if-ip.yang`
-- `interfaces/openconfig-if-poe.yang`
-- `interfaces/openconfig-if-rates.yang`
-- `interfaces/openconfig-if-sdn-ext.yang`
-- `interfaces/openconfig-if-tunnel.yang`
-- `interfaces/openconfig-interfaces.yang`
+- 関連YANGモジュール数: 11
 
 ## ベンダー別IRリンク
 - **cisco_ios**:
   - `vendor/cisco_ios.md`
 - **furukawa_fitelnet**:
   - `vendor/furukawa_fitelnet.md`
+  - `vendor/furukawa_fitelnet_cmd_refe_config.md`
+  - `vendor/furukawa_fitelnet_cmd_refe_ope.md`
 - **yamaha**:
   - `vendor/yamaha.md`
+  - `vendor/yamaha_cmdref.md`
+

@@ -18,6 +18,7 @@ children:
   - vendor/furukawa_fitelnet.md
   yamaha:
   - vendor/yamaha.md
+  - vendor/yamaha_cmdref.md
 ingest_mode: repo
 copyright_safe: true
 keywords:
@@ -44,17 +45,14 @@ keywords:
 [TreeLink: brand=cisco_ios path=vendor/cisco_ios.md]
 [TreeLink: brand=furukawa_fitelnet path=vendor/furukawa_fitelnet.md]
 [TreeLink: brand=yamaha path=vendor/yamaha.md]
+[TreeLink: brand=yamaha path=vendor/yamaha_cmdref.md]
 
 # OpenConfig Index: VLAN Switching (Access / Trunk) (vlan)
 
 ## 共通概念
 - 領域概要: VLAN作成・Access/Trunkポート・ネイティブVLAN・タグ制御
 - ルートYANGパス: `/network-instances/network-instance/vlans/vlan`
-- 網羅YANGモジュール数: 2
-
-## 対象 OpenConfig YANG モジュール
-- `vlan/openconfig-vlan-types.yang`
-- `vlan/openconfig-vlan.yang`
+- 関連YANGモジュール数: 2
 
 ## ベンダー別IRリンク
 - **cisco_ios**:
@@ -63,3 +61,5 @@ keywords:
   - `vendor/furukawa_fitelnet.md`
 - **yamaha**:
   - `vendor/yamaha.md`
+  - `vendor/yamaha_cmdref.md`
+

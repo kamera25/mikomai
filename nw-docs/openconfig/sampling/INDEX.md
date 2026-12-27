@@ -11,7 +11,10 @@ yang_modules:
 - sampling/openconfig-sampling-sflow.yang
 - sampling/openconfig-sampling.yang
 parent_index: openconfig/INDEX.md
-children: {}
+children:
+  furukawa_fitelnet:
+  - vendor/furukawa_fitelnet_cmd_refe_config.md
+  - vendor/furukawa_fitelnet_cmd_refe_ope.md
 ingest_mode: repo
 copyright_safe: true
 keywords:
@@ -24,14 +27,18 @@ keywords:
 [Schema: mikomai-ir-v1 | DocType: openconfig_index | Brand: vendor_neutral | Domain: sampling | Mode: repo]
 [OpenConfig: /sampling]
 [ParentIndex: openconfig/INDEX.md]
+[TreeLink: brand=furukawa_fitelnet path=vendor/furukawa_fitelnet_cmd_refe_config.md]
+[TreeLink: brand=furukawa_fitelnet path=vendor/furukawa_fitelnet_cmd_refe_ope.md]
 
 # OpenConfig Index: Traffic Sampling (sFlow) (sampling)
 
 ## 共通概念
 - 領域概要: トラフィックサンプリング・sFlow
 - ルートYANGパス: `/sampling`
-- 網羅YANGモジュール数: 2
+- 関連YANGモジュール数: 2
 
-## 対象 OpenConfig YANG モジュール
-- `sampling/openconfig-sampling-sflow.yang`
-- `sampling/openconfig-sampling.yang`
+## ベンダー別IRリンク
+- **furukawa_fitelnet**:
+  - `vendor/furukawa_fitelnet_cmd_refe_config.md`
+  - `vendor/furukawa_fitelnet_cmd_refe_ope.md`
+

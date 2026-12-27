@@ -16,6 +16,8 @@ children:
   - vendor/cisco_ios.md
   furukawa_fitelnet:
   - vendor/furukawa_fitelnet.md
+  - vendor/furukawa_fitelnet_cmd_refe_config.md
+  - vendor/furukawa_fitelnet_cmd_refe_ope.md
   yamaha:
   - vendor/yamaha.md
 ingest_mode: repo
@@ -40,6 +42,8 @@ keywords:
 [ParentIndex: openconfig/INDEX.md]
 [TreeLink: brand=cisco_ios path=vendor/cisco_ios.md]
 [TreeLink: brand=furukawa_fitelnet path=vendor/furukawa_fitelnet.md]
+[TreeLink: brand=furukawa_fitelnet path=vendor/furukawa_fitelnet_cmd_refe_config.md]
+[TreeLink: brand=furukawa_fitelnet path=vendor/furukawa_fitelnet_cmd_refe_ope.md]
 [TreeLink: brand=yamaha path=vendor/yamaha.md]
 
 # OpenConfig Index: Local & Static Routing (local-routing)
@@ -47,16 +51,15 @@ keywords:
 ## 共通概念
 - 領域概要: スタティックルート・ローカル経路・アグリゲート経路
 - ルートYANGパス: `/network-instances/network-instance/protocols/protocol/static-routes`
-- 網羅YANGモジュール数: 2
-
-## 対象 OpenConfig YANG モジュール
-- `local-routing/openconfig-local-routing-network-instance.yang`
-- `local-routing/openconfig-local-routing.yang`
+- 関連YANGモジュール数: 2
 
 ## ベンダー別IRリンク
 - **cisco_ios**:
   - `vendor/cisco_ios.md`
 - **furukawa_fitelnet**:
   - `vendor/furukawa_fitelnet.md`
+  - `vendor/furukawa_fitelnet_cmd_refe_config.md`
+  - `vendor/furukawa_fitelnet_cmd_refe_ope.md`
 - **yamaha**:
   - `vendor/yamaha.md`
+

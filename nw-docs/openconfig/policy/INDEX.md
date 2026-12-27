@@ -11,7 +11,10 @@ yang_modules:
 - policy/openconfig-policy-types.yang
 - policy/openconfig-routing-policy.yang
 parent_index: openconfig/INDEX.md
-children: {}
+children:
+  furukawa_fitelnet:
+  - vendor/furukawa_fitelnet_cmd_refe_config.md
+  - vendor/furukawa_fitelnet_cmd_refe_ope.md
 ingest_mode: repo
 copyright_safe: true
 keywords:
@@ -28,14 +31,18 @@ keywords:
 [Schema: mikomai-ir-v1 | DocType: openconfig_index | Brand: vendor_neutral | Domain: policy | Mode: repo]
 [OpenConfig: /routing-policy]
 [ParentIndex: openconfig/INDEX.md]
+[TreeLink: brand=furukawa_fitelnet path=vendor/furukawa_fitelnet_cmd_refe_config.md]
+[TreeLink: brand=furukawa_fitelnet path=vendor/furukawa_fitelnet_cmd_refe_ope.md]
 
 # OpenConfig Index: Routing Policy (policy)
 
 ## 共通概念
 - 領域概要: 経路ポリシー・route-map・prefix-list
 - ルートYANGパス: `/routing-policy`
-- 網羅YANGモジュール数: 2
+- 関連YANGモジュール数: 2
 
-## 対象 OpenConfig YANG モジュール
-- `policy/openconfig-policy-types.yang`
-- `policy/openconfig-routing-policy.yang`
+## ベンダー別IRリンク
+- **furukawa_fitelnet**:
+  - `vendor/furukawa_fitelnet_cmd_refe_config.md`
+  - `vendor/furukawa_fitelnet_cmd_refe_ope.md`
+
