@@ -32,7 +32,6 @@ keywords:
 - refe
 - ope
 - show
-- ospf
 ---
 
 [Schema: mikomai-ir-v1 | DocType: vendor_ir | Brand: furukawa_fitelnet | Domain: policy | Mode: repo]
@@ -43,38 +42,12 @@ keywords:
 
 ## 共通概念
 - OpenConfig領域: Routing Policy (/routing-policy)
-- 抽出コマンドテンプレート数: 5, 制約ルール数: 0
+- 抽出コマンドテンプレート数: 1, 制約ルール数: 0
 
 ## コマンドテンプレート
 ### command_1
 - mode: `exec`
 ```config
 show route-map [bgp | ospf [all | < プロセス番号 >] | ospf6 | rip] [<route-map名 >]
-```
-
-### ospf [all | < プロセス番
-- mode: `config`
-```config
-ospf [all | < プロセス番
-```
-
-### route-map SET_METRIC, permit, sequence 10
-- mode: `config`
-```config
-route-map SET_METRIC, permit, sequence 10
-```
-
-### OSPF Route-map:
-- mode: `config`
-```config
-OSPF Route-map:
-route-map SET_METRIC, permit, sequence 10
-```
-
-### BGP Route-map:
-- mode: `config`
-```config
-BGP Route-map:
-route-map SET_METRIC, permit, sequence 10
 ```
 

@@ -532,7 +532,14 @@ fn extract_commands(text: &str, vendor: Vendor, mode: IngestMode) -> Vec<IrComma
         }
     }
 
-    // Also detect inline CLI command lines when no code fences exist (common in PDFs).
+    // Next, extract structured command syntax blocks following explicit manual
+    // syntax markers such as `【入力形式】` (FITELnet) or `[書式]` (Yamaha).
+    if commands.is_empty() {
+        commands = extract_formatted_manual_commands(text, vendor, mode);
+    }
+
+    // Fallback: detect inline CLI command lines when neither fences nor manual
+    // syntax markers exist.
     if commands.is_empty() {
         let re_cli = Regex::new(
             r"(?i)^(?:[a-z0-9._-]+(?:\([^)]+\))?[#>]\s*)?(?:no\s+)?(?:interface|switchport|vlan(?:-id)?|channel-group|ip\s+(?:address|route|nat|helper-address|access-list|filter|lan\d+|wan\d+|pp\d+|tunnel\d+|keepalive|stealth|forward|proxy-arp|vrf)|ipv6\s+(?:address|route|filter|lan\d+|pp\d+|tunnel\d+|ospf|prefix|nd|dhcp)|shutdown|hostname|router\s+(?:ospf|bgp|rip)|ospf\s+|bgp\s+|bfd\s+|nat\s+descriptor|tunnel\s+|ipsec\s+|crypto\s+|dhcp\s+|dns\s+|show\s+|access-list|route-map|prefix-list|policy-map|class-map|vrf\s+|vrrp\s+|bridge\s+|pp\s+(?:select|auth|bind|always-on)|ethernet\s+filter|queue\s+|qos\s+|permit\s+|deny\s+|ntp\s+|sntp\s+|snmp|spanning-tree|logging\s+|syslog\s+|schedule\s+|administrator\s+|copy\s+running-config|save|write\s+memory|description\s+|mtu\s+|encapsulation\s+|lldp\s+|ping\s+|traceroute\s+)",
@@ -596,6 +603,83 @@ fn extract_commands(text: &str, vendor: Vendor, mode: IngestMode) -> Vec<IrComma
     }
 
     commands.truncate(80);
+    commands
+}
+
+/// Extract command syntax definitions immediately following manual markers like
+/// `【入力形式】` (FITELnet) or `[書式]` (Yamaha).
+fn extract_formatted_manual_commands(
+    text: &str,
+    vendor: Vendor,
+    mode: IngestMode,
+) -> Vec<IrCommand> {
+    let mut commands = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let lines: Vec<&str> = text.lines().collect();
+    let mut i = 0usize;
+
+    while i < lines.len() {
+        let trimmed = lines[i].trim();
+        let is_syntax_marker = trimmed == "【入力形式】"
+            || trimmed == "[書式]"
+            || trimmed.starts_with("【入力形式】")
+            || trimmed.starts_with("[書式]");
+        if !is_syntax_marker {
+            i += 1;
+            continue;
+        }
+
+        // Capture up to 6 command syntax lines until the next section marker or prose.
+        let mut block_lines: Vec<String> = Vec::new();
+        let mut j = i + 1;
+        while j < lines.len() && block_lines.len() < 6 {
+            let candidate = lines[j].trim();
+            if candidate.is_empty()
+                || candidate.starts_with('【')
+                || candidate.starts_with('[')
+                || candidate.starts_with("###")
+                || candidate.starts_with("第")
+            {
+                break;
+            }
+            if candidate.chars().count() <= 160 && looks_like_cli_command_line(candidate) {
+                block_lines.push(candidate.to_owned());
+                j += 1;
+            } else {
+                break;
+            }
+        }
+
+        if !block_lines.is_empty() {
+            let raw_block = block_lines.join("\n");
+            let template = if mode == IngestMode::Repo {
+                anonymize_command_literals(&raw_block)
+            } else {
+                raw_block
+            };
+            let dedup_key = template
+                .lines()
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            if !dedup_key.is_empty() && seen.insert(dedup_key) {
+                let name = command_label(&template, "", commands.len() + 1);
+                commands.push(IrCommand {
+                    name,
+                    mode: infer_cli_mode(&template, vendor),
+                    template,
+                    concept: None,
+                    parameters: Vec::new(),
+                });
+                if commands.len() >= 80 {
+                    break;
+                }
+            }
+        }
+        i = j.max(i + 1);
+    }
+
     commands
 }
 

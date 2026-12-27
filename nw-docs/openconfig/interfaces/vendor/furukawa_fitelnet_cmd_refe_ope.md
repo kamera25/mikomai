@@ -35,17 +35,10 @@ keywords:
 - cmd
 - refe
 - ope
-- show
-- ip
+- clear
+- offline
+- online
 parameters:
-- name: ip_address
-  type: ipv4
-  required: true
-  pattern: ^(?:\d{1,3}\.){3}\d{1,3}$
-- name: subnet_mask
-  type: ipv4_mask
-  required: true
-  pattern: ^(?:\d{1,3}\.){3}\d{1,3}$
 - name: vlan_id
   type: int
   required: false
@@ -64,105 +57,52 @@ parameters:
 - 抽出コマンドテンプレート数: 80, 制約ルール数: 0
 
 ## パラメータ制約
-- `ip_address`: type=ipv4, required, pattern=`^(?:\d{1,3}\.){3}\d{1,3}$`
-- `subnet_mask`: type=ipv4_mask, required, pattern=`^(?:\d{1,3}\.){3}\d{1,3}$`
 - `vlan_id`: type=int, range=1..4094
 
 ## コマンドテンプレート
+### clear interface < インタフェース名 > [< インタフェース番号>]
+- mode: `config-if`
+```config
+clear interface < インタフェース名 > [< インタフェース番号>]
+```
+
+### clear ip fragments statistics
+- mode: `config`
+```config
+clear ip fragments statistics
+```
+
+### offline < インタフェース名> {< インタフェース番号> | all}
+- mode: `config`
+```config
+offline < インタフェース名> {< インタフェース番号> | all}
+exec shutdown < インタフェース名> {< インタフェース番号 > | all} [moff]
+```
+
+### online < インタフェース名> {< インタフェース番号> | all}
+- mode: `config`
+```config
+online < インタフェース名> {< インタフェース番号> | all}
+exec no-shutdown < インタフェース名 > {< インタフェース番号> | all} [moff]
+```
+
 ### show interface description
 - mode: `exec`
 ```config
 show interface description
 ```
 
-### Interface Status Protocol Description
-- mode: `config-if`
-```config
-Interface Status Protocol Description
-```
-
-### command_3
+### command_6
 - mode: `exec`
 ```config
 show interface gigaethernet [<インタフェース番号>[.<サブインタフェースインデックス番号>]] [extended-statistics]
 ```
 
-### command_4
-- mode: `config`
-```config
-IP address is {{ip_address}}/24 (Port-channel 111)
-```
-
-### VLAN is 111
-- mode: `config`
-```config
-VLAN is 111
-```
-
-### command_6
-- mode: `config`
-```config
-Encapsulation ARPA, Duplex half, speed 10Mb/s, media metal
-```
-
-### SNMP link-status trap: Enabled
-- mode: `config`
-```config
-SNMP link-status trap: Enabled
-```
-
-### command_8
-- mode: `config`
-```config
-IP address is {{ip_address}}/24 (Port-channel 301)
-```
-
-### VLAN is 301
-- mode: `config`
-```config
-VLAN is 301
-```
-
-### command_10
-- mode: `config`
-```config
-Encapsulation ARPA, Duplex full, speed 100Mb/s, media metal
-```
-
-### command_11
+### command_7
 - mode: `exec`
 ```config
 show interface port-channel [< インタフェース番号>] [detail]
-```
-
-### IP address is {{ip_address}}/24
-- mode: `config`
-```config
-IP address is {{ip_address}}/24
-```
-
-### MTU is 1500 bytes
-- mode: `config`
-```config
-MTU is 1500 bytes
-```
-
-### command_14
-- mode: `config`
-```config
-Encapsulation ARPA, loopback not set, not point-to-point link
-```
-
-### SNMP link-status trap:Enabled
-- mode: `config`
-```config
-SNMP link-status trap:Enabled
-```
-
-### MTU is 1500 bytes, MPLS MTU is 1500 bytes
-- mode: `config`
-```config
-MTU is 1500 bytes, MPLS MTU is 1500 bytes
+157
 ```
 
 ### show interface port-channel survey
@@ -171,24 +111,10 @@ MTU is 1500 bytes, MPLS MTU is 1500 bytes
 show interface port-channel survey
 ```
 
-### Interface Status Survey Since Description
-- mode: `config-if`
-```config
-Interface Status Survey Since Description
-```
-
 ### show interface loopback [< インタフェース番号 >]
 - mode: `exec`
 ```config
 show interface loopback [< インタフェース番号 >]
-```
-
-### IP address is {{ip_address}}/32
-- mode: `config`
-```config
-IP address is {{ip_address}}/32
-MTU is 33168 bytes
-Encapsulation UNKNOWN
 ```
 
 ### show interface null [0]
@@ -197,128 +123,36 @@ Encapsulation UNKNOWN
 show interface null [0]
 ```
 
-### MTU is 65535 bytes
-- mode: `config`
-```config
-MTU is 65535 bytes
-Encapsulation ARPA, Duplex unknown, speed unknown
-```
-
 ### show interface tunnel [< インタフェース番号>] [detail]
 - mode: `exec`
 ```config
 show interface tunnel [< インタフェース番号>] [detail]
 ```
 
-### Tunnel 1 is up, line protocol is up
-- mode: `config`
-```config
-Tunnel 1 is up, line protocol is up
-```
-
-### Encapsulation ESP, point-to-point link
-- mode: `config`
-```config
-Encapsulation ESP, point-to-point link
-```
-
-### Encapsulation IPinIP
-- mode: `config`
-```config
-Encapsulation IPinIP
-```
-
-### Encapsulation EtherIP, point-to-point link
-- mode: `config`
-```config
-Encapsulation EtherIP, point-to-point link
-```
-
-### tunnel source address xxx.xxx.xxx.xxx
-- mode: `config`
-```config
-tunnel source address xxx.xxx.xxx.xxx
-tunnel destination address xxx.xxx.xxx.xxx
-```
-
-### Tunnel 101 is up, line protocol is up
-- mode: `config`
-```config
-Tunnel 101 is up, line protocol is up
-```
-
-### Encapsulation PPP/L2TPv2, point-to-point link
-- mode: `config`
-```config
-Encapsulation PPP/L2TPv2, point-to-point link
-```
-
-### Tunnel 1 is up, line protocol is down
-- mode: `config`
-```config
-Tunnel 1 is up, line protocol is down
-```
-
-### Encapsulation PPP, point-to-point link
-- mode: `config`
-```config
-Encapsulation PPP, point-to-point link
-```
-
-### tunnel destination address
-- mode: `config`
-```config
-tunnel destination address
-```
-
 ### show interface tunnel survey
 - mode: `exec`
 ```config
 show interface tunnel survey
+169
 ```
 
-### command_35
+### command_13
 - mode: `exec`
 ```config
 show interface lte-module [< インタフェース番号>] [verbose]
 ```
 
-### Encapsulation ARPA
-- mode: `config`
+### statistics]
+- mode: `config-if`
 ```config
-Encapsulation ARPA
-```
-
-### command_37
-- mode: `exec`
-```config
+statistics]
 show interface trunk-channel [< インタフェース番号 >[.< サブインタフェースインデックス番号 >]] [extended-
-```
-
-### IP address is {{ip_address}}/24 (Port-channel 1)
-- mode: `config`
-```config
-IP address is {{ip_address}}/24 (Port-channel 1)
-```
-
-### VLAN is 100
-- mode: `config`
-```config
-VLAN is 100
-VLAN-Tag terminate
-Encapsulation ARPA, Duplex full, speed 1000Mb/s
 ```
 
 ### show interface usb-ethernet [< インタフェース番号>]
 - mode: `exec`
 ```config
 show interface usb-ethernet [< インタフェース番号>]
-```
-
-### command_41
-- mode: `config`
-```config
-IP address is {{ip_address}}/24 (Port-channel 101)
 ```
 
 ### show ip fragments statistics
@@ -333,35 +167,23 @@ show ip fragments statistics
 show vlan-id-any status
 ```
 
-### Interface Valid vlan-id
-- mode: `config-if`
-```config
-Interface Valid vlan-id
-```
-
 ### show tag-map [summary | tunnel < インタフェース番号> ]
 - mode: `exec`
 ```config
 show tag-map [summary | tunnel < インタフェース番号> ]
 ```
 
-### tunnel < インタフェー
+### pppoe connect tunnel < インタフェース番号> [moff]
 - mode: `config`
 ```config
-tunnel < インタフェー
+pppoe connect tunnel < インタフェース番号> [moff]
 ```
 
-### Interface entries
-- mode: `config-if`
-```config
-Interface entries
-Tunnel 1 2
-```
-
-### Tunnel 11111111 1
+### pppoe disconnect tunnel < インタフェース番号> [moff]
 - mode: `config`
 ```config
-Tunnel 11111111 1
+pppoe disconnect tunnel < インタフェース番号> [moff]
+183
 ```
 
 ### show pppoe session [tunnel < インタフェース番号>]
@@ -370,52 +192,90 @@ Tunnel 11111111 1
 show pppoe session [tunnel < インタフェース番号>]
 ```
 
-### Interface Tunnel 1
-- mode: `config-if`
-```config
-Interface Tunnel 1
-```
-
 ### show pppoe session summary
 - mode: `exec`
 ```config
 show pppoe session summary
 ```
 
-### command_52
+### command_23
+- mode: `config`
+```config
+clear ip arp-cache [vrf [<VRF名 >]] [<IPv4 アドレス >]
+```
+
+### command_24
+- mode: `config`
+```config
+clear ip dhcp client lease < インタフェース名 > < インタフェース番号> [moff]
+```
+
+### command_25
+- mode: `config`
+```config
+clear ip dhcp {client | server | relay} statistics [< インタフェース名> [< インタフェース番号>]]
+346
+```
+
+### command_26
+- mode: `config`
+```config
+clear ip dhcp server decline < インタフェース名 > < インタフェース番号> [moff]
+```
+
+### command_27
 - mode: `config`
 ```config
 dhcp server [< インタフェース名> [< インタフェース番号>]] {enable|disable} [moff]
 ```
 
-### command_53
+### command_28
 - mode: `config`
 ```config
 dhcp relay [< インタフェース名> [< インタフェース番号 >]] {enable|disable} [moff]
 ```
 
-### command_54
-- mode: `exec`
+### command_29
+- mode: `config`
 ```config
+clear ip prefix-list [< プロトコル名>] [< プレフィックスリスト名 > [< プレフィックス >]]
+```
+
+### command_30
+- mode: `config`
+```config
+clear ip route [vrf <VRF名 >] {* | <IPv4 アドレス > [< ネットマスク >]}
+```
+
+### clear ip traffic
+- mode: `config`
+```config
+clear ip traffic
+```
+
+### command_32
+- mode: `config`
+```config
+renew ip dhcp client lease < インタフェース名 > < インタフェース番号> [moff]
+```
+
+### cache | static]
+- mode: `config`
+```config
+cache | static]
 show ip arp [vrf <VRF名>] [< インタフェース名> < インタフェース番号 >] [<IPv4 アドレス > | <MACアドレス > |
 ```
 
-### command_55
+### command_34
 - mode: `exec`
 ```config
 show ip community-list [{< コミュニティリスト番号 > | < コミュニティリスト名 >}]
 ```
 
-### command_56
+### command_35
 - mode: `exec`
 ```config
 show ip extcommunity-list [{<拡張コミュニティリスト番号>|< 拡張コミュニティリスト名 >}]
-```
-
-### permit RT:xxxxx:xxxxx
-- mode: `config`
-```config
-permit RT:xxxxx:xxxxx
 ```
 
 ### show ip icmp status [vrf <VRF名 > | all]
@@ -430,28 +290,18 @@ show ip icmp status [vrf <VRF名 > | all]
 show ip interface brief
 ```
 
-### command_60
-- mode: `config-if`
-```config
-Interface IP-Address Port-Channel Status Protocol
-```
-
-### command_61
+### command_38
 - mode: `exec`
 ```config
 show ip interface gigaethernet [< インタフェース番号 >[.< サブインタフェースインデックス番号>]]
-```
-
-### command_62
-- mode: `config`
-```config
-IP address is xxx.xxx.xxx.xxx, subnet mask is xxx.xxx.xxx.xxx
+361
 ```
 
 ### show ip interface port-channel [< インタフェース番号>]
 - mode: `exec`
 ```config
 show ip interface port-channel [< インタフェース番号>]
+362
 ```
 
 ### show ip interface loopback [< インタフェース番号>]
@@ -460,41 +310,31 @@ show ip interface port-channel [< インタフェース番号>]
 show ip interface loopback [< インタフェース番号>]
 ```
 
-### command_65
-- mode: `config`
-```config
-IP address is xxx.xxx.xxx.xxx, subnet mask is {{subnet_mask}}
-MTU is 33168 bytes
-```
-
 ### show ip interface null [0]
 - mode: `exec`
 ```config
 show ip interface null [0]
 ```
 
-### command_67
-- mode: `config`
-```config
-IP address is unassigned, subnet mask is unassigned
-```
-
 ### show ip interface tunnel [< インタフェース番号 >]
 - mode: `exec`
 ```config
 show ip interface tunnel [< インタフェース番号 >]
+365
 ```
 
 ### show ip interface lte-module [< インタフェース番号>]
 - mode: `exec`
 ```config
 show ip interface lte-module [< インタフェース番号>]
+366
 ```
 
-### command_70
+### command_44
 - mode: `exec`
 ```config
 show ip interface trunk-channel [< インタフェース番号 >[.< サブインタフェースインデックス番号>]]
+367
 ```
 
 ### show ip local pool [< アドレスプール名>]
@@ -503,57 +343,215 @@ show ip interface trunk-channel [< インタフェース番号 >[.< サブイン
 show ip local pool [< アドレスプール名>]
 ```
 
-### command_72
+### command_46
 - mode: `exec`
 ```config
 show ip prefix-list [< プロトコル名 >] [< プレフィックスリスト名> [< プレフィックス > [first-match | longer] | seq <
 ```
 
-### OSPF Prefix-List
-- mode: `config`
-```config
-OSPF Prefix-List
-```
-
-### BGP Prefix-List
-- mode: `config`
-```config
-BGP Prefix-List
-```
-
-### command_75
+### command_47
 - mode: `exec`
 ```config
 show ip prefix-list [< プロトコル名>] detail [< プレフィックスリスト名>]
 ```
 
-### command_76
-- mode: `config`
-```config
-Prefix-list with the last deletion/insertion: prefix-list-A
-```
-
-### Prefix-list with the last deletion/insertion
-- mode: `config`
-```config
-Prefix-list with the last deletion/insertion
-```
-
-### command_78
+### command_48
 - mode: `exec`
 ```config
 show ip prefix-list [< プロトコル名 >] summary [< プレフィックスリスト名>]
 ```
 
-### command_79
+### command_49
 - mode: `exec`
 ```config
 show ip protocols [rip | ospf [all | < プロセス番号 >] | bgp]
 ```
 
-### ospf [all | < プロセス番号
+### command_50
+- mode: `exec`
+```config
+show ip route [vrf {<VRF名> | *}] [{< 宛先アドレス > | < プロトコル名> | summary | statistics | tag < タグ値 >}]
+```
+
+### show ip traffic
+- mode: `exec`
+```config
+show ip traffic
+```
+
+### command_52
+- mode: `exec`
+```config
+show ip dhcp {client | server | relay} statistics [< インタフェース名> [< インタフェース番号 >]]
+```
+
+### command_53
+- mode: `exec`
+```config
+show ip dhcp client lease[< インタフェース名>[< インタフェース番号 >]]
+392
+```
+
+### command_54
+- mode: `exec`
+```config
+show ip dhcp server lease [< インタフェース名> [< インタフェース番号>]]
+```
+
+### show nsm dhcp gw data
+- mode: `exec`
+```config
+show nsm dhcp gw data
+```
+
+### command_56
 - mode: `config`
 ```config
-ospf [all | < プロセス番号
+clear ipv6 dhcp client binding < インタフェース名> < インタフェース番号 > [moff]
+```
+
+### command_57
+- mode: `config`
+```config
+clear ipv6 dhcp {client | relay | server} statistics [{< インタフェース名 > [< インタフェース番号>] | all}]
+```
+
+### command_58
+- mode: `config`
+```config
+clear ipv6 dhcp server binding < インタフェース名 > < インタフェース番号> [moff]
+```
+
+### command_59
+- mode: `config`
+```config
+clear ipv6 neighbors [vrf [<VRF名>]] [<IPv6 アドレス >]
+```
+
+### command_60
+- mode: `config`
+```config
+clear ipv6 prefix-list [< プロトコル名 >] [< プレフィックスリスト名 > [< プレフィックス >]]
+```
+
+### command_61
+- mode: `config`
+```config
+clear ipv6 route [vrf <VRF名>]{* | <IPv6 アドレス >/< プレフィックス長 >}
+```
+
+### clear ipv6 traffic
+- mode: `config`
+```config
+clear ipv6 traffic
+```
+
+### command_63
+- mode: `config`
+```config
+renew ipv6 dhcp client binding < インタフェース名> < インタフェース番号 > [moff]
+```
+
+### command_64
+- mode: `exec`
+```config
+show ipv6 dhcp client binding[< インタフェース名>[< インタフェース番号>]]
+```
+
+### command_65
+- mode: `exec`
+```config
+show ipv6 dhcp {client | server | relay} statistics [{< インタフェース名> [< インタフェース番号> ] | all}]
+406
+```
+
+### command_66
+- mode: `exec`
+```config
+show ipv6 dhcp server binding [< インタフェース名 >[< インタフェース番号>]]
+```
+
+### show ipv6 icmp status [vrf <VRF名> | all]
+- mode: `exec`
+```config
+show ipv6 icmp status [vrf <VRF名> | all]
+```
+
+### show ipv6 interface brief [all]
+- mode: `exec`
+```config
+show ipv6 interface brief [all]
+```
+
+### command_69
+- mode: `exec`
+```config
+show ipv6 interface gigaethernet [< インタフェース番号>[.< サブインタフェースインデックス番号 >]]
+```
+
+### show ipv6 interface port-channel [< インタフェース番号>]
+- mode: `exec`
+```config
+show ipv6 interface port-channel [< インタフェース番号>]
+```
+
+### show ipv6 interface loopback [< インタフェース番号 >]
+- mode: `exec`
+```config
+show ipv6 interface loopback [< インタフェース番号 >]
+```
+
+### show ipv6 interface tunnel [< インタフェース番号>]
+- mode: `exec`
+```config
+show ipv6 interface tunnel [< インタフェース番号>]
+```
+
+### show ipv6 interface lte-module [< インタフェース番号>]
+- mode: `exec`
+```config
+show ipv6 interface lte-module [< インタフェース番号>]
+```
+
+### command_74
+- mode: `exec`
+```config
+show ipv6 interface trunk-channel [< インタフェース番号>[.< サブインタフェースインデックス番号>]]
+```
+
+### show ipv6 local pool [< アドレスプール名>]
+- mode: `exec`
+```config
+show ipv6 local pool [< アドレスプール名>]
+```
+
+### command_76
+- mode: `exec`
+```config
+show ipv6 neighbors [vrf <VRF名 >] [< インタフェース名 > < インタフェース番号> | <IPv6アドレス>]
+```
+
+### command_77
+- mode: `exec`
+```config
+show ipv6 prefix-list [ プロトコル名] detail [< プレフィックスリスト名>]
+```
+
+### command_78
+- mode: `exec`
+```config
+show ipv6 prefix-list [ プロトコル名] summary [< プレフィックスリスト名>]
+```
+
+### command_79
+- mode: `exec`
+```config
+show ipv6 route [vrf {<VRF名 > | *}] [{<宛先アドレス > | < プロトコル名> || summary | statistics | tag < タグ値>}]
+```
+
+### command_80
+- mode: `exec`
+```config
+show ipv6 routers [interface < インタフェース名> < インタフェース番号 >]
 ```
 

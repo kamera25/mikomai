@@ -88,14 +88,7 @@ ipsec ike pre-shared-key gateway_id text text
 no ipsec ike pre-shared-key gateway_id [...]
 ```
 
-### ipsec ike pre-shared-key 1 text himitsu
-- mode: `admin_config`
-```config
-ipsec ike pre-shared-key 1 text himitsu
-ipsec ike pre-shared-key 8 0xCDEEEDC0CDEDCD
-```
-
-### command_7
+### command_6
 - mode: `admin_config`
 ```config
 ipsec ike pki file gateway_id certificate=cert_id [crl=crl_id]
@@ -128,19 +121,6 @@ no ipsec ike eap send certreq gateway_id [switch]
 ```config
 ipsec auto refresh [gateway_id] switch
 no ipsec auto refresh [gateway_id]
-```
-
-### ipsec auto refresh on
-- mode: `admin_config`
-```config
-ipsec auto refresh on
-ipsec auto refresh 1 off
-```
-
-### ipsec auto refresh 1 on
-- mode: `admin_config`
-```config
-ipsec auto refresh 1 on
 ```
 
 ### ipsec ike negotiate-strictly gateway_id switch
@@ -209,7 +189,7 @@ ipsec ike local id gateway_id ip_address[/mask]
 no ipsec ike local id gateway_id [ip_address[/mask]]
 ```
 
-### command_23
+### command_20
 - mode: `admin_config`
 ```config
 ipsec ike keepalive use gateway_id switch [down=disconnect] [send-only-new-sa=send]
@@ -217,28 +197,11 @@ ipsec ike keepalive use gateway_id switch heartbeat [interval count [upwait]] [d
 ipsec ike keepalive use gateway_id switch icmp-echo ip_address [length=length] [interval count [upwait]]
 ```
 
-### command_24
-- mode: `admin_config`
-```config
-ipsec ike keepalive use gateway_id switch dpd [interval count [upwait]]
-ipsec ike keepalive use gateway_id switch rfc4306 [interval count [upwait]]
-no ipsec ike keepalive use gateway_id [switch ....]
-```
-
 ### ipsec ike keepalive log gateway_id log
 - mode: `admin_config`
 ```config
 ipsec ike keepalive log gateway_id log
 no ipsec ike keepalive log gateway_id [log]
-```
-
-### ipsec ike encryption gateway_id algorithm
-- mode: `admin_config`
-```config
-ipsec ike encryption gateway_id algorithm
-ipsec ike encryption gateway_id aead_algorithm
-no ipsec ike encryption gateway_id [algorithm]
-no ipsec ike encryption gateway_id [aead_algorithm]
 ```
 
 ### ipsec ike queue length length
@@ -282,12 +245,6 @@ no ipsec ike payload type gateway_id [type1 ...]
 ipsec ike backward-compatibility gateway_id type
 ```
 
-### command_33
-- mode: `admin_config`
-```config
-no ipsec ike backward-compatibility gateway_id [type]
-```
-
 ### ipsec ike send info gateway_id info
 - mode: `admin_config`
 ```config
@@ -309,14 +266,42 @@ ipsec ike xauth myname gateway_id name password
 no ipsec ike xauth myname gateway_id
 ```
 
-### command_37
+### auth user userid username password
+- mode: `admin_config`
+```config
+auth user userid username password
+no auth user userid [username ...]
+```
+
+### command_32
+- mode: `admin_config`
+```config
+auth user attribute userid attribute=value [attribute=value ...]
+no auth user attribute userid [attribute=value ...]
+```
+
+### auth user group groupid userid [userid ...]
+- mode: `admin_config`
+```config
+auth user group groupid userid [userid ...]
+no auth user group groupid
+```
+
+### command_34
+- mode: `admin_config`
+```config
+auth user group attribute groupid attribute=value [attribute=value ...]
+no auth user group attribute groupid [attribute=value ...]
+```
+
+### command_35
 - mode: `admin_config`
 ```config
 ipsec ike xauth request gateway_id auth [group_id]
 no ipsec ike xauth request gateway_id [auth ...]
 ```
 
-### command_38
+### command_36
 - mode: `admin_config`
 ```config
 ipsec ike mode-cfg address pool pool_id ip_address[/mask]
@@ -324,7 +309,7 @@ ipsec ike mode-cfg address pool pool_id ip_address-ip_address[/mask]
 no ipsec ike mode-cfg address pool pool_id [ip_address ...]
 ```
 
-### command_39
+### command_37
 - mode: `admin_config`
 ```config
 ipsec ike mode-cfg method gateway_id method [option]
@@ -394,22 +379,18 @@ ipsec ike negotiation receive gateway_id switch
 no ipsec ike negotiation receive gateway_id [switch]
 ```
 
-### command_49
+### command_47
 - mode: `admin_config`
 ```config
 ipsec ike duration sa gateway_id second [kbytes] [rekey rekey] [forced-reduction=del_time]
 no ipsec ike duration sa gateway_id [second [kbytes] [rekey rekey] [forced-reduction=del_time]]
 ```
 
-### command_50
+### command_48
 - mode: `admin_config`
 ```config
 ipsec sa policy policy_id gateway_id ah [ah_algorithm] [local-id=local-id] [remote-id=remote-id] [anti-replay-
-```
-
-### command_51
-- mode: `admin_config`
-```config
+check=check]
 ipsec sa policy policy_id gateway_id esp [esp_algorithm] [ah_algorithm] [anti-replay-check=check]
 ipsec sa policy policy_id gateway_id esp aead_algorithm [anti-replay-check=check]
 no ipsec sa policy policy_id [gateway_id]
@@ -428,20 +409,13 @@ ipsec ike restrict-dangling-sa gateway_id action
 no ipsec ike restrict-dangling-sa gateway_id [action]
 ```
 
-### command_54
-- mode: `admin_config`
-```config
-ipsec ike nat-traversal gateway switch [keepalive=interval] [force=force_switch] [type=type]
-no ipsec ike nat-traversal gateway [switch ...]
-```
-
 ### ipsec sa delete id
 - mode: `admin_config`
 ```config
 ipsec sa delete id
 ```
 
-### command_56
+### command_52
 - mode: `admin_config`
 ```config
 ipsec tunnel fastpath-fragment-function follow df-bit switch
@@ -486,25 +460,7 @@ tunnel template tunnel_num [tunnel_num ...]
 no tunnel template
 ```
 
-### tunnel select 1
-- mode: `admin_config`
-```config
-tunnel select 1
-tunnel template 8 10-20
-tunnel select 2
-tunnel template 100 200-300 400
-```
-
-### ipsec ike pre-shared-key 2 text himitsu2
-- mode: `admin_config`
-```config
-ipsec ike pre-shared-key 2 text himitsu2
-ipsec ike remote address 2 any
-ipsec ike remote name 2 pc2
-tunnel enable 2
-```
-
-### command_64
+### command_58
 - mode: `admin_config`
 ```config
 ipsec transport id policy_id [proto [src_port_list [dst_port_list]]]
@@ -518,11 +474,102 @@ ipsec transport template id1 id2 [id2 ...]
 no ipsec transport template id1 [id2 ...]
 ```
 
-### ipsec transport 1 1 udp 1701 *
+### command_60
 - mode: `admin_config`
 ```config
-ipsec transport 1 1 udp 1701 *
-ipsec transport template 1 10 20-30
+pki certificate file cert_id file type [password]
+no pki certificate file cert_id [file ...]
+```
+
+### pki crl file crl_id file
+- mode: `admin_config`
+```config
+pki crl file crl_id file
+no pki crl file crl_id [file]
+```
+
+### l2tp service service [version [version]]
+- mode: `admin_config`
+```config
+l2tp service service [version [version]]
+no l2tp service [service [version [version]]]
+```
+
+### l2tp tunnel auth switch [password]
+- mode: `admin_config`
+```config
+l2tp tunnel auth switch [password]
+no l2tp tunnel auth [switch ...]
+```
+
+### l2tp tunnel disconnect time time
+- mode: `admin_config`
+```config
+l2tp tunnel disconnect time time
+no l2tp tunnel disconnect time [time]
+```
+
+### l2tp keepalive use switch [intarval [count]]
+- mode: `admin_config`
+```config
+l2tp keepalive use switch [intarval [count]]
+no l2tp keepalive use [switch ...]
+```
+
+### l2tp keepalive log log
+- mode: `admin_config`
+```config
+l2tp keepalive log log
+no l2tp keepalive log [log]
+```
+
+### l2tp syslog syslog
+- mode: `admin_config`
+```config
+l2tp syslog syslog
+no l2tp syslog [syslog]
+```
+
+### l2tp always-on sw
+- mode: `admin_config`
+```config
+l2tp always-on sw
+no l2tp always-on [sw]
+```
+
+### l2tp hostname hostname
+- mode: `admin_config`
+```config
+l2tp hostname hostname
+no l2tp hostname [name]
+```
+
+### l2tp local router-id ipv4_address
+- mode: `admin_config`
+```config
+l2tp local router-id ipv4_address
+no l2tp local router-id [ipv4_address]
+```
+
+### l2tp remote router-id ipv4_address
+- mode: `admin_config`
+```config
+l2tp remote router-id ipv4_address
+no l2tp remote router-id [ipv4_address]
+```
+
+### l2tp remote end-id end-id
+- mode: `admin_config`
+```config
+l2tp remote end-id end-id
+no l2tp remote end-id [end-id]
+```
+
+### pptp service service
+- mode: `admin_config`
+```config
+pptp service service
+no pptp service [service]
 ```
 
 ### pp bind interface [interface ...]
@@ -530,6 +577,34 @@ ipsec transport template 1 10 20-30
 ```config
 pp bind interface [interface ...]
 no pp bind [interface]
+```
+
+### pptp service type type
+- mode: `admin_config`
+```config
+pptp service type type
+no pptp service type [type]
+```
+
+### pptp hostname name
+- mode: `admin_config`
+```config
+pptp hostname name
+no pptp hostname [name]
+```
+
+### pptp vendorname name
+- mode: `admin_config`
+```config
+pptp vendorname name
+no pptp vendorname [name]
+```
+
+### pptp window size size
+- mode: `admin_config`
+```config
+pptp window size size
+no pptp window size [size]
 ```
 
 ### pp auth request auth [arrive-only]
@@ -544,83 +619,5 @@ no pp auth request [auth]
 ```config
 pp auth accept auth [auth]
 no pp auth accept [auth auth]
-```
-
-### show status cloud vpn [id]
-- mode: `exec`
-```config
-show status cloud vpn [id]
-```
-
-### dns security use sw
-- mode: `admin_config`
-```config
-dns security use sw
-no dns security use [sw]
-```
-
-### dns security threat-policy set level
-- mode: `admin_config`
-```config
-dns security threat-policy set level
-dns security threat-policy set list
-no dns security threat-policy set [level]
-no dns security threat-policy set [list]
-```
-
-### command_73
-- mode: `admin_config`
-```config
-dns security threat-policy custom id action threat
-no dns security threat-policy custom id [action threat]
-```
-
-### dns security category-policy set level
-- mode: `admin_config`
-```config
-dns security category-policy set level
-dns security category-policy set list
-no dns security category-policy set [level]
-```
-
-### no dns security category-policy set [list]
-- mode: `admin_config`
-```config
-no dns security category-policy set [list]
-```
-
-### command_76
-- mode: `admin_config`
-```config
-dns security category-policy custom id action category
-no dns security category-policy custom id [action category]
-```
-
-### dns security exception-policy set list
-- mode: `admin_config`
-```config
-dns security exception-policy set list
-no dns security exception-policy set [list]
-```
-
-### dns security exception-policy id action address
-- mode: `admin_config`
-```config
-dns security exception-policy id action address
-no dns security exception-policy id [action address]
-```
-
-### dns security split-policy set list
-- mode: `admin_config`
-```config
-dns security split-policy set list
-no dns security split-policy set [list]
-```
-
-### dns security split-policy id domain server
-- mode: `admin_config`
-```config
-dns security split-policy id domain server
-no dns security split-policy id [domain server]
 ```
 

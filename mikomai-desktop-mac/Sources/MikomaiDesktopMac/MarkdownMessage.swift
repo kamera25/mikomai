@@ -25,10 +25,16 @@ struct MarkdownMessage: View {
                 case let .heading(level, content):
                     inline(content)
                         .font(.system(size: level == 3 ? 23 : level == 4 ? 20 : 17, weight: .semibold))
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, level <= 2 ? 5 : 2)
                         .accessibilityAddTraits(.isHeader)
                 case let .paragraph(content):
-                    inline(content).font(.system(size: 15)).lineSpacing(3)
+                    inline(content)
+                        .font(.system(size: 15))
+                        .lineSpacing(3)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
                 case let .code(language, content):
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
@@ -44,17 +50,29 @@ struct MarkdownMessage: View {
                                 .accessibleButtonStyle(.plain).font(.system(size: 12))
                                 .disabled(content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
-                        Text(content).font(.system(size: 14, design: .monospaced)).textSelection(.enabled)
+                        Text(content)
+                            .font(.system(size: 14, design: .monospaced))
+                            .textSelection(.enabled)
+                            .multilineTextAlignment(.leading)
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(10).background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
                 case let .bullet(content):
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text("•").foregroundStyle(.secondary)
-                        inline(content).font(.system(size: 15)).lineSpacing(3)
+                        inline(content)
+                            .font(.system(size: 15))
+                            .lineSpacing(3)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
                     }.padding(.leading, 4)
                 case let .quote(content):
-                    inline(content).font(.system(size: 15)).foregroundStyle(.secondary)
+                    inline(content)
+                        .font(.system(size: 15))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, 10).overlay(alignment: .leading) { Rectangle().fill(Color.accentColor.opacity(0.45)).frame(width: 2) }
                 case let .image(title, source):
                     if let image = ChatDiagramImage(source: source) {

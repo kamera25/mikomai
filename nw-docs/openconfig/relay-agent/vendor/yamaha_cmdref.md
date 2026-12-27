@@ -38,7 +38,7 @@ keywords:
 
 ## 共通概念
 - OpenConfig領域: DHCP Relay Agent (/relay-agent)
-- 抽出コマンドテンプレート数: 19, 制約ルール数: 0
+- 抽出コマンドテンプレート数: 21, 制約ルール数: 0
 
 ## コマンドテンプレート
 ### dhcp service type
@@ -68,6 +68,7 @@ no dhcp duplicate check
 ```config
 dhcp scope scope_num ip_address-ip_address/netmask [except ex_ip ...] [gateway gw_ip] [expire time] [maxexpire time]
 no dhcp scope scope_num [ip_address-ip_address/netmask [except ex_ip...] [gateway gw_ip] [expire time] [maxexpire
+time]]
 ```
 
 ### dhcp scope bind scope_num ip_address [type] id
@@ -99,13 +100,6 @@ dhcp convert lease to bind scope_n [except] [idx [...]]
 ```config
 dhcp scope option scope_num option=value [option=value...]
 no dhcp scope option scope_num [...]
-```
-
-### hostname wins_server router 3
-- mode: `admin_config`
-```config
-hostname wins_server router 3
-dns 6
 ```
 
 ### dhcp manual lease ip_address [type] id
@@ -150,6 +144,13 @@ dhcp relay threshold time
 no dhcp relay threshold [time]
 ```
 
+### command_15
+- mode: `admin_config`
+```config
+ip interface dhcp service type [host1 [host2 [host3 [host4]]]]
+no ip interface dhcp service
+```
+
 ### dhcp client hostname interface primary host
 - mode: `admin_config`
 ```config
@@ -159,11 +160,23 @@ dhcp client hostname pp peer_num host
 dhcp client hostname pool pool_num host
 no dhcp client hostname interface primary [host]
 no dhcp client hostname interface secondary [host]
-no dhcp client hostname pp peer_num [host]
-no dhcp client hostname pool pool_num [host]
 ```
 
-### command_17
+### ip interface dhcp lease time time
+- mode: `admin_config`
+```config
+ip interface dhcp lease time time
+no ip interface dhcp lease time [time]
+```
+
+### ip interface dhcp retry retry interval
+- mode: `admin_config`
+```config
+ip interface dhcp retry retry interval
+no ip interface dhcp retry [retry interval]
+```
+
+### command_19
 - mode: `admin_config`
 ```config
 dhcp client client-identifier interface primary [type type] id
@@ -172,11 +185,9 @@ dhcp client client-identifier pp peer_num [type type] id
 dhcp client client-identifier pool pool_num [type type] id
 no dhcp client client-identifier interface primary
 no dhcp client client-identifier interface secondary
-no dhcp client client-identifier pp peer_num
-no dhcp client client-identifier pool pool_num
 ```
 
-### command_18
+### command_20
 - mode: `admin_config`
 ```config
 dhcp client option interface primary option=value
@@ -185,8 +196,6 @@ dhcp client option pp peer_num option=value
 dhcp client option pool pool_num option=value
 no dhcp client option interface primary [option=value]
 no dhcp client option interface secondary [option=value]
-no dhcp client option pp peer_num [option=value]
-no dhcp client option pool pool_num [option=value]
 ```
 
 ### dhcp client release linkdown switch [time]

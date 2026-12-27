@@ -29,8 +29,8 @@ keywords:
 - cmd
 - refe
 - ope
+- clear
 - show
-- interface
 ---
 
 [Schema: mikomai-ir-v1 | DocType: vendor_ir | Brand: furukawa_fitelnet | Domain: sampling | Mode: repo]
@@ -41,37 +41,50 @@ keywords:
 
 ## 共通概念
 - OpenConfig領域: Traffic Sampling (sFlow) (/sampling)
-- 抽出コマンドテンプレート数: 8, 制約ルール数: 0
+- 抽出コマンドテンプレート数: 13, 制約ルール数: 0
 
 ## コマンドテンプレート
+### clear sflow statistics
+- mode: `config`
+```config
+clear sflow statistics
+```
+
+### clear sflow traffic
+- mode: `config`
+```config
+clear sflow traffic
+```
+
+### clear sflow app traffic
+- mode: `config`
+```config
+clear sflow app traffic
+```
+
 ### show sflow statistics
 - mode: `exec`
 ```config
 show sflow statistics
 ```
 
-### command_2
+### command_5
 - mode: `exec`
 ```config
 show sflow traffic {input|output} interface < インタフェース > ip last <時間> [all]
 ```
 
-### Interface lan Input
-- mode: `config-if`
-```config
-Interface lan Input
-```
-
-### Interface lan Output
-- mode: `config-if`
-```config
-Interface lan Output
-```
-
-### command_5
+### command_6
 - mode: `exec`
 ```config
 show sflow app traffic {input|output} interface < インタフェース > [all]
+```
+
+### packet capture < パケットレングス > < パケット数>
+- mode: `config`
+```config
+packet capture < パケットレングス > < パケット数>
+no packet capture [moff]
 ```
 
 ### show packet capture configuration
@@ -80,15 +93,33 @@ show sflow app traffic {input|output} interface < インタフェース > [all]
 show packet capture configuration
 ```
 
+### packet capture start
+- mode: `config`
+```config
+packet capture start
+```
+
+### packet capture stop
+- mode: `config`
+```config
+packet capture stop
+```
+
 ### show packet capture [core] [verbose]
 - mode: `exec`
 ```config
 show packet capture [core] [verbose]
 ```
 
-### save ok?[y/N]:yes
+### clear packt capture [moff]
 - mode: `config`
 ```config
-save ok?[y/N]:yes
+clear packt capture [moff]
+```
+
+### command_13
+- mode: `config`
+```config
+packet capture save < ファイル名> [core <coreID>] [moff]
 ```
 

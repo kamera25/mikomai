@@ -36,6 +36,9 @@ keywords:
 - refe
 - ope
 - show
+- configure
+- disable
+- enable
 parameters:
 - name: vlan_id
   type: int
@@ -64,6 +67,42 @@ parameters:
 show privilege
 ```
 
+### configure terminal
+- mode: `config`
+```config
+configure terminal
+```
+
+### disable [< ユーザレベル >]
+- mode: `config`
+```config
+disable [< ユーザレベル >]
+```
+
+### enable [< ユーザレベル >]
+- mode: `config`
+```config
+enable [< ユーザレベル >]
+```
+
+### exit
+- mode: `config`
+```config
+exit
+```
+
+### end
+- mode: `config`
+```config
+end
+```
+
+### help
+- mode: `config`
+```config
+help
+```
+
 ### show command-log [last-messages] [reverse]
 - mode: `exec`
 ```config
@@ -74,6 +113,19 @@ show command-log [last-messages] [reverse]
 - mode: `exec`
 ```config
 show alias
+```
+
+### clear sntp statistics
+- mode: `config`
+```config
+clear sntp statistics
+```
+
+### command_11
+- mode: `config`
+```config
+date <hh:mm:ss> {<day> <month> | <month> <day>} <year>
+calendar set <hh:mm:ss> {<day> <month> | <month> <day>} <year>
 ```
 
 ### show date
@@ -87,14 +139,6 @@ show calendar
 - mode: `exec`
 ```config
 show ntp
-```
-
-### ntp server xxx.xxx.xxx.xxx
-- mode: `config`
-```config
-ntp server xxx.xxx.xxx.xxx
-ntp vrf vrf-A server yyy.yyy.yyy.yyy
-ntp source loopback 1
 ```
 
 ### show ntp status
@@ -115,13 +159,58 @@ show sntp statistics
 show uptime
 ```
 
+### password enable [level < ユーザレベル >] < パスワード >
+- mode: `config`
+```config
+password enable [level < ユーザレベル >] < パスワード >
+no password enable level < ユーザレベル >
+```
+
+### password login < パスワード > [sha512]
+- mode: `config`
+```config
+password login < パスワード > [sha512]
+```
+
+### tty-echo on
+- mode: `config`
+```config
+tty-echo on
+no tty-echo
+```
+
 ### show tty-echo
 - mode: `exec`
 ```config
 show tty-echo
 ```
 
-### command_11
+### prompt timestamp {msec | sec}
+- mode: `config`
+```config
+prompt timestamp {msec | sec}
+no prompt timestamp
+```
+
+### command_22
+- mode: `config`
+```config
+telnet <TELNET サーバ > [/ipv4 | /ipv6 | /vrf <VRF名 >] [-s <送信元アドレス >] [-p <宛先ポート番号 >]
+```
+
+### command_23
+- mode: `config`
+```config
+clear known-hosts-pubkey < ホスト > [< 固有鍵種類>] [moff]
+```
+
+### clear crypto key authorized-keys < キー ID> [moff]
+- mode: `config`
+```config
+clear crypto key authorized-keys < キー ID> [moff]
+```
+
+### command_25
 - mode: `config`
 ```config
 crypto key authorized-keys < キーID> [< 公開鍵ファイルパス > [moff]]
@@ -139,7 +228,31 @@ crypto key generate <固有鍵種類> [moff]
 crypto key zeroize <固有鍵種類 > [moff]
 ```
 
-### command_14
+### disconnect ssh <SSH コネクション ID> [moff]
+- mode: `config`
+```config
+disconnect ssh <SSH コネクション ID> [moff]
+```
+
+### command_29
+- mode: `config`
+```config
+scp < コピー元ファイル名 > < コピー先ファイル名> [-s < 送信元アドレス >] [{/ipv4 | /ipv6}] [port < ポート番号>]
+```
+
+### command_30
+- mode: `config`
+```config
+sftp <SFTP サーバ > [-s < 送信元アドレス >] [{/ipv4 | /ipv6}] [port < ポート番号 >]
+```
+
+### command_31
+- mode: `config`
+```config
+ssh [-l < ユーザ名>] [-c < 暗号化アルゴリズム >] [-p < 宛先ポート番号>] <SSH サーバ >[-v2] [-s < 送信元アドレス
+```
+
+### command_32
 - mode: `exec`
 ```config
 show crypto key {mypubkey | fingerprint} [<固有鍵種類>]
@@ -175,7 +288,37 @@ show ssh
 show ssh statistics
 ```
 
-### command_20
+### command_38
+- mode: `config`
+```config
+ftp <FTP サーバ > [-s < 送信元アドレス >] [/ipv4 | /ipv6 | /vrf <VRF 名 >]
+```
+
+### command_39
+- mode: `config`
+```config
+clear ip name-server resolver-cache [domain < ドメイン名 >] [moff]
+```
+
+### clear ip name-server server statistics
+- mode: `config`
+```config
+clear ip name-server server statistics
+```
+
+### command_41
+- mode: `config`
+```config
+renew ip name-server resolver-cache [domain < ドメイン名 >] [moff]
+```
+
+### clear dns server statistics
+- mode: `config`
+```config
+clear dns server statistics
+```
+
+### command_43
 - mode: `exec`
 ```config
 show ip name-server resolver-cache [domain < ドメイン名>]
@@ -223,16 +366,65 @@ show tacacs+
 show users
 ```
 
-### command_28
+### background-refresh [moff]
+- mode: `config`
+```config
+background-refresh [moff]
+```
+
+### clear background-refresh
+- mode: `config`
+```config
+clear background-refresh
+```
+
+### clear candidate-config
+- mode: `config`
+```config
+clear candidate-config
+clear working.cfg [moff]
+```
+
+### command_54
+- mode: `config`
+```config
+commit [{< ファイル名 > | ftp://< ユーザ名 >[:< パスワード >]@<FTP サーバ >/< ファイル名 >[#<送信元アドレス >]
+```
+
+### command_55
+- mode: `config`
+```config
+discard [{< ファイル名> | ftp://< ユーザ名 >[:< パスワード >]@<FTP サーバ >/< ファイル名 >[#<送信元アドレス >]
+```
+
+### command_56
+- mode: `config`
+```config
+load [{< ファイル名 > | ftp://< ユーザ名 >[:< パスワード >]@<FTP サーバ >/< ファイル名 >[#< 送信元アドレス>]
+```
+
+### rollback <保存番号 > [moff]
+- mode: `config`
+```config
+rollback <保存番号 > [moff]
+```
+
+### rollback-config clear
+- mode: `config`
+```config
+rollback-config clear
+```
+
+### rollback-config start
+- mode: `config`
+```config
+rollback-config start
+```
+
+### command_60
 - mode: `config`
 ```config
 save [{moff | < ファイル名> [moff] | ftp://< ユーザ名>[:< パスワード >]@<FTP サーバ >/< ファイル名>[#< 送信元ア
-```
-
-### save ok?[y/N]:yes
-- mode: `config`
-```config
-save ok?[y/N]:yes
 ```
 
 ### show background-refresh
@@ -247,6 +439,12 @@ show background-refresh
 show boot
 ```
 
+### boot configuration < ファイル名> [moff]
+- mode: `config`
+```config
+boot configuration < ファイル名> [moff]
+```
+
 ### show candidate-config [no-password | < モード名 >]
 - mode: `exec`
 ```config
@@ -254,37 +452,10 @@ show candidate-config [no-password | < モード名 >]
 show working.cfg [no-password | < モード名>]
 ```
 
-### snmp-server community public
-- mode: `config`
-```config
-snmp-server community public
-snmp-server enable traps
-```
-
-### logging level informational
-- mode: `config`
-```config
-logging level informational
-logging host xxx.xxx.xxx.xxx
-ntp server xxx.xxx.xxx.xxx
-```
-
-### hostname FITELnet
-- mode: `config`
-```config
-hostname FITELnet
-```
-
 ### show file configuration <設定情報ファイル名>
 - mode: `exec`
 ```config
 show file configuration <設定情報ファイル名>
-```
-
-### hostname host01
-- mode: `config`
-```config
-hostname host01
 ```
 
 ### show currentcfg [no-password | < モード名 >]
@@ -307,248 +478,78 @@ show boot.cfg
 show timestamp working.cfg
 ```
 
+### wait-refresh
+- mode: `config`
+```config
+wait-refresh
+```
+
+### import equipment-info < ファイル名 > [moff]
+- mode: `config`
+```config
+import equipment-info < ファイル名 > [moff]
+```
+
+### export equipment-info < ファイル名> [moff]
+- mode: `config`
+```config
+export equipment-info < ファイル名> [moff]
+```
+
+### verify working.cfg
+- mode: `config`
+```config
+verify working.cfg
+```
+
+### mount usb <USB ポート番号>
+- mode: `config`
+```config
+mount usb <USB ポート番号>
+```
+
 ### show mount
 - mode: `exec`
 ```config
 show mount
 ```
 
-### show file firmware [difference] < ファイル名>
-- mode: `exec`
-```config
-show file firmware [difference] < ファイル名>
-```
-
-### show version
-- mode: `exec`
-```config
-show version
-```
-
-### show reset-update
-- mode: `exec`
-```config
-show reset-update
-```
-
-### show buffer [detail]
-- mode: `exec`
-```config
-show buffer [detail]
-```
-
-### show network-stack buffer
-- mode: `exec`
-```config
-show network-stack buffer
-```
-
-### show processes cpu [sorted[5sec|1min|5min]]
-- mode: `exec`
-```config
-show processes cpu [sorted[5sec|1min|5min]]
-```
-
-### command_48
-- mode: `exec`
-```config
-show processes memory [sorted [mem | real | virt | peak]]
-```
-
-### show hosts
-- mode: `exec`
-```config
-show hosts
-```
-
-### command_50
-- mode: `exec`
-```config
-show environment [{equipment|port-module|everything }]
-```
-
-### show nsm {nhid | rtexpid} summary
-- mode: `exec`
-```config
-show nsm {nhid | rtexpid} summary
-```
-
-### command_52
-- mode: `exec`
-```config
-show tech-support [{qos | no-route | install | mainte | mainte-ipv6 | no-detail}] [{< ファイル名 > | ftp://< ユーザ名>[:< パ
-```
-
-### command_53
-- mode: `exec`
-```config
-show report-all [{qos | no-route | install | mainte | mainte-ipv6 | no-detail}] [{< ファイル名 > | ftp://< ユーザ名 >[:< パス
-```
-
-### show led
-- mode: `exec`
-```config
-show led
-```
-
-### show factory-default status
-- mode: `exec`
-```config
-show factory-default status
-```
-
-### show fan status
-- mode: `exec`
-```config
-show fan status
-```
-
-### show boot-back
-- mode: `exec`
-```config
-show boot-back
-```
-
-### show transceiver properties
-- mode: `exec`
-```config
-show transceiver properties
-```
-
-### show dp configuration
-- mode: `exec`
-```config
-show dp configuration
-```
-
-### show pre-config status
-- mode: `exec`
-```config
-show pre-config status
-```
-
-### show operation command configuration
-- mode: `exec`
-```config
-show operation command configuration
-```
-
-### command_62
-- mode: `exec`
-```config
-show ngn [{agent [< エントリ番号 >] | call [{agent < エントリ番号 > | remote {< 電話番号 > | sip-profile [< プロファイル
-```
-
-### command_63
-- mode: `exec`
-```config
-show ngn account [{agent [< エントリ番号>] | remote [{< 電話番号> | sip-profile < プロファイル名>}]}]
-```
-
-### show ngn radius [<認証グループ名 >]
-- mode: `exec`
-```config
-show ngn radius [<認証グループ名 >]
-```
-
-### command_65
-- mode: `exec`
-```config
-show ngn statistics [{global | agent < エントリ番号 >}]
-```
-
-### command_66
-- mode: `exec`
-```config
-show traffic-manager network dataconnect [< セッション番号>]
-```
-
-### queue express limit 10 (10 packets)
+### umount usb <USB ポート番号> [force]
 - mode: `config`
 ```config
-queue express limit 10 (10 packets)
-queue besteffort limit base 1 (61 packets)
+umount usb <USB ポート番号> [force]
 ```
 
-### queue normal 0 limit base 1 (49 packets)
+### clear line <端末名 > [force] [moff]
 - mode: `config`
 ```config
-queue normal 0 limit base 1 (49 packets)
-queue normal 1 limit base 2 (97 packets)
-queue express limit 32 (32 packets)
-queue besteffort limit 10 (10 packets)
+clear line <端末名 > [force] [moff]
 ```
 
-### queue normal 0 rate weight 10
+### command_77
 - mode: `config`
 ```config
-queue normal 0 rate weight 10
-queue normal 1 rate weight 20
+reset [<設定ファイル名>] [rollback-config [ タイマー値 ] ] [event < アクションタグ名 >] [moff]
+reset { factory-default | clear | other-side [ update < ファームウェアファイル> [force] ] [ event < アクションタグ名>
 ```
 
-### command_70
-- mode: `exec`
-```config
-show traffic-manager network dataconnect statistics [< セッション番号>]
-```
-
-### show snmp
-- mode: `exec`
-```config
-show snmp
-```
-
-### SNMP Logging: disabled
+### boot-set other-side
 - mode: `config`
 ```config
-SNMP Logging: disabled
+boot-set other-side
+no boot-set other-side
+100
 ```
 
-### show snmp smux [{peer | tree}]
-- mode: `exec`
-```config
-show snmp smux [{peer | tree}]
-```
-
-### show snmp system
-- mode: `exec`
-```config
-show snmp system
-```
-
-### show snmp engine-id
-- mode: `exec`
-```config
-show snmp engine-id
-```
-
-### show snmp group
-- mode: `exec`
-```config
-show snmp group
-```
-
-### show snmp user
-- mode: `exec`
-```config
-show snmp user
-```
-
-### show snmp view
-- mode: `exec`
-```config
-show snmp view
-```
-
-### logging buffer last-
+### extract-firmware < ファイル名 > [force] [moff]
 - mode: `config`
 ```config
-logging buffer last-
+extract-firmware < ファイル名 > [force] [moff]
 ```
 
-### logging syslog last-
+### update [passive] [moff]
 - mode: `config`
 ```config
-logging syslog last-
+update [passive] [moff]
 ```
 

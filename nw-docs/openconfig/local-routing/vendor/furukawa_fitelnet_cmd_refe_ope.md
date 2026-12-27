@@ -34,8 +34,8 @@ keywords:
 - cmd
 - refe
 - ope
+- clear
 - show
-- interface
 ---
 
 [Schema: mikomai-ir-v1 | DocType: vendor_ir | Brand: furukawa_fitelnet | Domain: local-routing | Mode: repo]
@@ -46,9 +46,15 @@ keywords:
 
 ## 共通概念
 - OpenConfig領域: Local & Static Routing (/network-instances/network-instance/protocols/protocol/static-routes)
-- 抽出コマンドテンプレート数: 5, 制約ルール数: 0
+- 抽出コマンドテンプレート数: 4, 制約ルール数: 0
 
 ## コマンドテンプレート
+### command_1
+- mode: `config`
+```config
+clear ip rip route {<IPv4 アドレス > < ネットマスク > | <IPv4 アドレス >/< プレフィックス長>}
+```
+
 ### show ip rip [route]
 - mode: `exec`
 ```config
@@ -61,21 +67,9 @@ show ip rip [route]
 show ip rip protocol
 ```
 
-### Interface Send Recv Key-chain
-- mode: `config-if`
-```config
-Interface Send Recv Key-chain
-```
-
 ### show monitor bgp peer
 - mode: `exec`
 ```config
 show monitor bgp peer
-```
-
-### VRF Peer address Peer status Notify to
-- mode: `config`
-```config
-VRF Peer address Peer status Notify to
 ```
 

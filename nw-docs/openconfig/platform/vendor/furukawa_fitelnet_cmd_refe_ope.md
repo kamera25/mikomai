@@ -35,8 +35,8 @@ keywords:
 - cmd
 - refe
 - ope
+- usb
 - show
-- dns
 ---
 
 [Schema: mikomai-ir-v1 | DocType: vendor_ir | Brand: furukawa_fitelnet | Domain: platform | Mode: repo]
@@ -47,20 +47,43 @@ keywords:
 
 ## 共通概念
 - OpenConfig領域: Platform Hardware & Inventory (/components/component)
-- 抽出コマンドテンプレート数: 4, 制約ルール数: 0
+- 抽出コマンドテンプレート数: 8, 制約ルール数: 0
 
 ## コマンドテンプレート
+### usb reset <USB ポート番号> [wait < 電源供給停止時間>]
+- mode: `config`
+```config
+usb reset <USB ポート番号> [wait < 電源供給停止時間>]
+```
+
+### usb detach <USB ポート番号 >
+- mode: `config`
+```config
+usb detach <USB ポート番号 >
+```
+
+### usb attach <USB ポート番号>
+- mode: `config`
+```config
+usb attach <USB ポート番号>
+```
+
 ### show usb-ethernet information
 - mode: `exec`
 ```config
 show usb-ethernet information
 ```
 
-### DNS server address :
+### clear tempsensor
 - mode: `config`
 ```config
-DNS server address :
-DNS server IPv6 address :
+clear tempsensor
+```
+
+### set current-alarm id <ID> acked [moff]
+- mode: `config`
+```config
+set current-alarm id <ID> acked [moff]
 ```
 
 ### show current-alarm
@@ -69,7 +92,7 @@ DNS server IPv6 address :
 show current-alarm
 ```
 
-### command_4
+### command_8
 - mode: `exec`
 ```config
 show eventlog [reverse | after <hh:mm> <month> <day> <year> | before <hh.mm> <month> <day> <year>]

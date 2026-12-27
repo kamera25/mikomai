@@ -349,3 +349,101 @@ fn multi_chapter_document_splits_by_openconfig_domain_and_filters_prose_commands
 
     let _ = std::fs::remove_dir_all(out_dir);
 }
+
+#[test]
+fn extracts_formatted_manual_syntax_blocks_for_fitelnet_and_yamaha() {
+    use mikomai_rag_ingest::pipeline::ingest_extracted_to_dir;
+    use mikomai_rag_ingest::types::ExtractedDocument;
+
+    let fitelnet_text = "\
+25.2.1 class-map
+【機能】
+class-map設定モードへの移行
+【入力形式】
+class-map <class-map名>
+no class-map <class-map名>
+【動作モード】
+基本設定モード
+
+25.2.7 match ip dscp
+【入力形式】
+match ip dscp {<DSCP値>|<DSCP名>}
+no match ip dscp {<DSCP値>|<DSCP名>}
+
+25.3.1 policy-map
+【入力形式】
+policy-map <policy-map名>
+no policy-map <policy-map名>
+
+3.12.1 service-policy
+【入力形式】
+service-policy {input | output} <policy-map名>
+no service-policy {input | output} [<policy-map名>]
+";
+
+    let yamaha_text = "\
+[書式]
+queue class filter num class1[/class2] [cos=cos] ip src_addr [dest_addr]
+[説明]
+クラス分けフィルタを定義します。
+";
+
+    let out_dir = temp_root("mikomai-ir-manual-syntax");
+    let fitelnet_doc = ExtractedDocument {
+        format: SourceFormat::Pdf,
+        source_name: "fitelnet_qos_sample.pdf".into(),
+        source_sha256: "1111".into(),
+        title: "FITELnet QoS".into(),
+        pages: 2,
+        text: fitelnet_text.into(),
+        sections: Vec::new(),
+    };
+    let yamaha_doc = ExtractedDocument {
+        format: SourceFormat::Pdf,
+        source_name: "yamaha_qos_sample.pdf".into(),
+        source_sha256: "2222".into(),
+        title: "Yamaha QoS".into(),
+        pages: 1,
+        text: yamaha_text.into(),
+        sections: Vec::new(),
+    };
+
+    let f_sum = ingest_extracted_to_dir(
+        &fitelnet_doc,
+        &out_dir,
+        Some(Vendor::FurukawaFitelnet),
+        Some("qos"),
+        IngestMode::Repo,
+        None,
+    )
+    .unwrap();
+    let y_sum = ingest_extracted_to_dir(
+        &yamaha_doc,
+        &out_dir,
+        Some(Vendor::Yamaha),
+        Some("qos"),
+        IngestMode::Repo,
+        None,
+    )
+    .unwrap();
+
+    let f_md = std::fs::read_to_string(&f_sum.written_files[0]).unwrap();
+    for expected in [
+        "class-map <class-map名>",
+        "match ip dscp {<DSCP値>|<DSCP名>}",
+        "policy-map <policy-map名>",
+        "service-policy {input | output} <policy-map名>",
+    ] {
+        assert!(f_md.contains(expected), "missing `{expected}` in:\n{f_md}");
+    }
+    assert!(!f_md.contains("class-map設定モードへの移行"), "prose leaked:\n{f_md}");
+
+    let y_md = std::fs::read_to_string(&y_sum.written_files[0]).unwrap();
+    assert!(
+        y_md.contains("queue class filter num class1[/class2] [cos=cos] ip src_addr [dest_addr]"),
+        "missing Yamaha syntax in:\n{y_md}"
+    );
+    assert!(!y_md.contains("クラス分けフィルタを定義します"), "prose leaked:\n{y_md}");
+
+    let _ = std::fs::remove_dir_all(out_dir);
+}

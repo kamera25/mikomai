@@ -33,6 +33,7 @@ keywords:
 - operations
 - cmdref
 - show
+- help
 parameters:
 - name: vlan_id
   type: int
@@ -61,24 +62,17 @@ parameters:
 show [...] | grep [-i] [-v] [-w] pattern
 ```
 
-### show config | grep ip | grep lan
-- mode: `exec`
-```config
-show config | grep ip | grep lan
-show config | grep ip | less
-```
-
-### show [...] | less
-- mode: `exec`
-```config
-show [...] | less
-```
-
 ### show [...] > name
 - mode: `exec`
 ```config
 show [...] > name
 show [...] >> name
+```
+
+### help
+- mode: `admin_config`
+```config
+help
 ```
 
 ### show command
@@ -87,16 +81,25 @@ show [...] >> name
 show command
 ```
 
-### administrator password
-- mode: `admin_config`
-```config
-administrator password
-```
-
 ### administrator password encrypted
 - mode: `admin_config`
 ```config
 administrator password encrypted
+```
+
+### login user user [password]
+- mode: `admin_config`
+```config
+login user user [password]
+login user user encrypted password
+no login user user [password]
+```
+
+### login radius use use
+- mode: `admin_config`
+```config
+login radius use use
+no login radius use
 ```
 
 ### administrator radius auth use
@@ -104,6 +107,128 @@ administrator password encrypted
 ```config
 administrator radius auth use
 no administrator radius auth [use]
+```
+
+### ex-license password password
+- mode: `admin_config`
+```config
+ex-license password password
+no ex-license password [password]
+```
+
+### register ex-license password
+- mode: `admin_config`
+```config
+register ex-license password
+```
+
+### unregister ex-license password
+- mode: `admin_config`
+```config
+unregister ex-license password
+```
+
+### import ex-license key [key]
+- mode: `admin_config`
+```config
+import ex-license key [key]
+```
+
+### clear ex-license
+- mode: `admin_config`
+```config
+clear ex-license
+```
+
+### vrx user user_id password
+- mode: `admin_config`
+```config
+vrx user user_id password
+no vrx user [user_id password]
+```
+
+### vrx license file directory path
+- mode: `admin_config`
+```config
+vrx license file directory path
+no vrx license file directory [path]
+```
+
+### vrx license update schedule time1 time2
+- mode: `admin_config`
+```config
+vrx license update schedule time1 time2
+no vrx license update schedule [time1 time2]
+```
+
+### import vrx license file
+- mode: `admin_config`
+```config
+import vrx license file
+```
+
+### export vrx license file
+- mode: `admin_config`
+```config
+export vrx license file
+```
+
+### clear vrx license [history]
+- mode: `admin_config`
+```config
+clear vrx license [history]
+```
+
+### command_20
+- mode: `admin_config`
+```config
+user attribute [user] attribute=value [attribute=value...]
+no user attribute [user...]
+```
+
+### disconnect user user [/connection[no]]
+- mode: `admin_config`
+```config
+disconnect user user [/connection[no]]
+disconnect user [user]/connection[no]
+```
+
+### security class level forget [telnet [ssh]]
+- mode: `admin_config`
+```config
+security class level forget [telnet [ssh]]
+no security class [level forget [telnet [ssh]]]
+```
+
+### timezone timezone
+- mode: `admin_config`
+```config
+timezone timezone
+no timezone [timezone]
+```
+
+### date date
+- mode: `admin_config`
+```config
+date date
+```
+
+### time time
+- mode: `admin_config`
+```config
+time time
+```
+
+### rdate host [syslog]
+- mode: `admin_config`
+```config
+rdate host [syslog]
+```
+
+### ntpdate ntp_server [syslog]
+- mode: `admin_config`
+```config
+ntpdate ntp_server [syslog]
 ```
 
 ### ntp local address ip_address
@@ -118,6 +243,41 @@ no ntp local address
 ```config
 ntp backward-compatibility comp
 no ntp backward-compatibility [comp]
+```
+
+### console prompt prompt
+- mode: `admin_config`
+```config
+console prompt prompt
+no console prompt [prompt]
+```
+
+### console character code
+- mode: `admin_config`
+```config
+console character code
+no console character [code]
+```
+
+### console columns col
+- mode: `admin_config`
+```config
+console columns col
+no console columns [col]
+```
+
+### console lines lines
+- mode: `admin_config`
+```config
+console lines lines
+no console lines [lines]
+```
+
+### console info info
+- mode: `admin_config`
+```config
+console info info
+no console info [info]
 ```
 
 ### syslog host host
@@ -169,14 +329,14 @@ syslog debug debug
 no syslog debug [debug]
 ```
 
-### command_18
+### command_42
 - mode: `admin_config`
 ```config
 syslog file [crypto password] [name=name] [limit=size] [backup=num] [interval=interval] [line=line]
 no syslog file [[crypto password] [name=name] [limit=size] [backup=num] [interval=interval] [line=line]]
 ```
 
-### command_19
+### command_43
 - mode: `admin_config`
 ```config
 syslog mount-server filename name [crypto password] [limit=size] [backup=num]
@@ -204,6 +364,162 @@ syslog execute command switch
 no syslog execute command [switch]
 ```
 
+### packetdump interface count
+- mode: `admin_config`
+```config
+packetdump interface count
+packetdump pp peer_num count
+```
+
+### telnetd service service
+- mode: `admin_config`
+```config
+telnetd service service
+no telnetd service
+```
+
+### telnetd listen port
+- mode: `admin_config`
+```config
+telnetd listen port
+no telnetd listen
+```
+
+### telnetd host ip_range [ip_range...]
+- mode: `admin_config`
+```config
+telnetd host ip_range [ip_range...]
+telnetd host any
+telnetd host none
+telnetd host lan
+no telnetd host
+```
+
+### telnetd session num
+- mode: `admin_config`
+```config
+telnetd session num
+no telnetd session
+```
+
+### line masterclock interface [interface]
+- mode: `admin_config`
+```config
+line masterclock interface [interface]
+no line masterclock
+```
+
+### system cpu threshold off
+- mode: `admin_config`
+```config
+system cpu threshold off
+system cpu threshold cpu1 cpu2 [duration=duration]
+no system cpu threshold [cpu1 [cpu2 [duration=duration]]]
+```
+
+### system memory threshold off
+- mode: `admin_config`
+```config
+system memory threshold off
+system memory threshold memory1 memory2 [duration=duration]
+no system memory threshold [memory1 [memory2 [duration=duration]]]
+```
+
+### system temperature threshold t1 t2
+- mode: `admin_config`
+```config
+system temperature threshold t1 t2
+no system temperature threshold [t1 [t2]]
+```
+
+### system power-saving use sw
+- mode: `admin_config`
+```config
+system power-saving use sw
+no system power-saving use [sw]
+```
+
+### system power-saving rx-idle-sleep interface sw
+- mode: `admin_config`
+```config
+system power-saving rx-idle-sleep interface sw
+no system power-saving rx-idle-sleep interface [sw]
+```
+
+### ip routing process process
+- mode: `admin_config`
+```config
+ip routing process process
+no ip routing process
+```
+
+### lan shutdown interface [port...]
+- mode: `admin_config`
+```config
+lan shutdown interface [port...]
+no lan shutdown interface [port...]
+```
+
+### lan linkup send-wait-time interface time
+- mode: `admin_config`
+```config
+lan linkup send-wait-time interface time
+no lan linkup send-wait-time interface [time]
+```
+
+### command_61
+- mode: `admin_config`
+```config
+lan port-mirroring interface mirror direction port ... [direction port ...]
+lan port-mirroring mirror direction port ... [direction port ...]
+no lan port-mirroring interface
+no lan port-mirroring
+```
+
+### command_62
+- mode: `admin_config`
+```config
+lan type interface_with_swhub speed [port] [speed [port]...] [option=value...]
+lan type interface_with_swhub option=value [option=value...]
+lan type interface_without_swhub speed [option=value...]
+lan type interface_without_swhub option=value [option=value...]
+lan type interface mtu=mtu
+no lan type interface [...]
+```
+
+### command_63
+- mode: `admin_config`
+```config
+lan link-aggregation static link_id interface:port interface:port [interface:port ...]
+no lan link-aggregation static link_id [interface:port ...]
+```
+
+### lan receive-buffer-size size
+- mode: `admin_config`
+```config
+lan receive-buffer-size size
+no lan receive-buffer-size [size]
+```
+
+### login timer time
+- mode: `admin_config`
+```config
+login timer time
+no login timer [time]
+```
+
+### tftp host ip_range [ip_range...]
+- mode: `admin_config`
+```config
+tftp host ip_range [ip_range...]
+```
+
+### ip interface wol relay relay
+- mode: `admin_config`
+```config
+ip interface wol relay relay
+```
+
 ### description id description
 - mode: `admin_config`
 ```config
@@ -213,402 +529,91 @@ description interface description
 no description interface [description]
 ```
 
-### ntp 123
+### no tcp log [...]
 - mode: `admin_config`
 ```config
-ntp 123
+no tcp log [...]
 ```
 
-### snmp 161
+### http revision-up permit permit
 - mode: `admin_config`
 ```config
-snmp 161
-syslog 514
+http revision-up permit permit
+no http revision-up permit [permit]
 ```
 
-### command_26
-- mode: `exec`
-```config
-show sshd host key [type=fingerprint [hash_algorithm]]
-```
-
-### command_27
-- mode: `exec`
-```config
-show sshd authorized-keys [user] [type=fingerprint [hash_algorithm]]
-show sshd authorized-keys * [type=fingerprint [hash_algorithm]]
-```
-
-### show ip route
-- mode: `exec`
-```config
-show ip route
-show ip connection
-```
-
-### snmp host host [ro_community [rw_community]]
+### http revision-up url url
 - mode: `admin_config`
 ```config
-snmp host host [ro_community [rw_community]]
-no snmp host [host]
+http revision-up url url
+no http revision-up url [url]
 ```
 
-### snmp community read-only name
+### http revision-up proxy proxy_server [port]
 - mode: `admin_config`
 ```config
-snmp community read-only name
-no snmp community read-only
+http revision-up proxy proxy_server [port]
+no http revision-up proxy [proxy_server [port]]
 ```
 
-### snmp community read-write name
+### http revision-up timeout time
 - mode: `admin_config`
 ```config
-snmp community read-write name
-no snmp community read-write
+http revision-up timeout time
+no http revision-up timeout [time]
 ```
 
-### snmp trap host host [community]
+### http revision-down permit permit
 - mode: `admin_config`
 ```config
-snmp trap host host [community]
-no snmp trap host host
+http revision-down permit permit
+no http revision-down permit [permit]
 ```
 
-### snmp trap community name
+### operation http revision-up permit permit
 - mode: `admin_config`
 ```config
-snmp trap community name
-no snmp trap community
+operation http revision-up permit permit
+no operation http revision-up permit [permit]
 ```
 
-### snmpv2c host host [ro_community [rw_community]]
+### http revision-up schedule period time1 time2
 - mode: `admin_config`
 ```config
-snmpv2c host host [ro_community [rw_community]]
-no snmpv2c host [host]
+http revision-up schedule period time1 time2
+http revision-up schedule startup
+no http revision-up schedule [period time1 time2]
+no http revision-up schedule startup
 ```
 
-### snmpv2c community read-only name
+### sshd service service
 - mode: `admin_config`
 ```config
-snmpv2c community read-only name
-no snmpv2c community read-only
+sshd service service
+no sshd service [service]
 ```
 
-### snmpv2c community read-write name
+### sshd listen port
 - mode: `admin_config`
 ```config
-snmpv2c community read-write name
-no snmpv2c community read-write
+sshd listen port
+no sshd listen [port]
 ```
 
-### snmpv2c trap host host [type [community]]
+### sshd host ip_range [ip_range...]
 - mode: `admin_config`
 ```config
-snmpv2c trap host host [type [community]]
-no snmpv2c trap host host
+sshd host ip_range [ip_range...]
+sshd host any
+sshd host none
+sshd host lan
+no sshd host
 ```
 
-### snmpv2c trap community name
+### sshd session num
 - mode: `admin_config`
 ```config
-snmpv2c trap community name
-no snmpv2c trap community
-```
-
-### snmpv3 engine id engine_id
-- mode: `admin_config`
-```config
-snmpv3 engine id engine_id
-no snmpv3 engine id
-```
-
-### snmpv3 context name name
-- mode: `admin_config`
-```config
-snmpv3 context name name
-```
-
-### no snmpv3 context name
-- mode: `admin_config`
-```config
-no snmpv3 context name
-```
-
-### command_42
-- mode: `admin_config`
-```config
-snmpv3 usm user user_id name [group group_id] [auth auth_pass [priv priv_pass]]
-no snmpv3 usm user user_id
-```
-
-### snmpv3 host host user user_id ...
-- mode: `admin_config`
-```config
-snmpv3 host host user user_id ...
-snmpv3 host none
-no snmpv3 host [host]
-```
-
-### snmpv3 vacm view view_id type oid [type oid ...]
-- mode: `admin_config`
-```config
-snmpv3 vacm view view_id type oid [type oid ...]
-no snmpv3 vacm view view_id
-```
-
-### command_45
-- mode: `admin_config`
-```config
-snmpv3 vacm access group_id read read_view write write_view
-no snmpv3 vacm access group_id
-```
-
-### snmpv3 trap host host [type] user user_id
-- mode: `admin_config`
-```config
-snmpv3 trap host host [type] user user_id
-no snmpv3 trap host host
-```
-
-### snmp local address ip_address
-- mode: `admin_config`
-```config
-snmp local address ip_address
-no snmp local address
-```
-
-### snmp syscontact name
-- mode: `admin_config`
-```config
-snmp syscontact name
-no snmp syscontact
-```
-
-### snmp syslocation name
-- mode: `admin_config`
-```config
-snmp syslocation name
-no snmp syslocation
-```
-
-### snmp sysname name
-- mode: `admin_config`
-```config
-snmp sysname name
-no snmp sysname
-```
-
-### snmp trap enable snmp trap [trap...]
-- mode: `admin_config`
-```config
-snmp trap enable snmp trap [trap...]
-snmp trap enable snmp all
-```
-
-### no snmp trap enable snmp
-- mode: `admin_config`
-```config
-no snmp trap enable snmp
-```
-
-### snmp trap enable snmp all
-- mode: `admin_config`
-```config
-snmp trap enable snmp all
-```
-
-### snmp trap cpu threshold switch
-- mode: `admin_config`
-```config
-snmp trap cpu threshold switch
-no snmp trap cpu threshold
-```
-
-### snmp trap memory threshold switch
-- mode: `admin_config`
-```config
-snmp trap memory threshold switch
-no snmp trap memory threshold
-```
-
-### snmp trap delay-timer [wait]
-- mode: `admin_config`
-```config
-snmp trap delay-timer [wait]
-snmp trap delay-timer off
-no snmp trap delay-timer [wait]
-```
-
-### snmp trap send linkdown interface switch
-- mode: `admin_config`
-```config
-snmp trap send linkdown interface switch
-snmp trap send linkdown pp peer_num switch
-snmp trap send linkdown tunnel tunnel_num switch
-no snmp trap send linkdown interface
-no snmp trap send linkdown pp peer_num
-no snmp trap send linkdown tunnel tunnel_num
-```
-
-### snmp yrifppdisplayatmib2 switch
-- mode: `admin_config`
-```config
-snmp yrifppdisplayatmib2 switch
-no snmp yrifppdisplayatmib2
-```
-
-### snmp yriftunneldisplayatmib2 switch
-- mode: `admin_config`
-```config
-snmp yriftunneldisplayatmib2 switch
-no snmp yriftunneldisplayatmib2
-```
-
-### snmp yrifswitchdisplayatmib2 switch
-- mode: `admin_config`
-```config
-snmp yrifswitchdisplayatmib2 switch
-no snmp yrifswitchdisplayatmib2
-```
-
-### snmp display ipcp force switch
-- mode: `admin_config`
-```config
-snmp display ipcp force switch
-no snmp display ipcp force
-```
-
-### command_62
-- mode: `admin_config`
-```config
-snmp trap link-updown separate-l2switch-port interface switch
-no snmp trap link-updown separate-l2switch-port interface
-```
-
-### snmp trap mobile signal-strength switch [level]
-- mode: `admin_config`
-```config
-snmp trap mobile signal-strength switch [level]
-no snmp trap mobile signal-strength [switch [level]]
-```
-
-### snmp ifindex switch static index index switch
-- mode: `admin_config`
-```config
-snmp ifindex switch static index index switch
-no snmp ifindex switch static index index [switch]
-```
-
-### snmp yrswindex switch static index index switch
-- mode: `admin_config`
-```config
-snmp yrswindex switch static index index switch
-no snmp yrswindex switch static index index [switch]
-```
-
-### snmp trap enable switch switch trap [trap...]
-- mode: `admin_config`
-```config
-snmp trap enable switch switch trap [trap...]
-snmp trap enable switch switch all
-snmp trap enable switch switch none
-no snmp trap enable switch switch
-```
-
-### snmp trap enable switch default all
-- mode: `admin_config`
-```config
-snmp trap enable switch default all
-```
-
-### snmp trap enable switch common trap [trap...]
-- mode: `admin_config`
-```config
-snmp trap enable switch common trap [trap...]
-snmp trap enable switch common all
-snmp trap enable switch common none
-no snmp trap enable switch common
-```
-
-### snmp trap enable switch common all
-- mode: `admin_config`
-```config
-snmp trap enable switch common all
-```
-
-### dns service service
-- mode: `admin_config`
-```config
-dns service service
-no dns service [service]
-```
-
-### command_71
-- mode: `admin_config`
-```config
-dns server ip_address [edns=sw] [nat46=tunnel_num] [ip_address [edns=sw] [nat46=tunnel_num]...]
-no dns server [ip_address [edns=sw] [nat46=tunnel_num]...]
-```
-
-### dns domain domain_name
-- mode: `admin_config`
-```config
-dns domain domain_name
-no dns domain [domain_name]
-```
-
-### dns server pp peer_num [edns=sw]
-- mode: `admin_config`
-```config
-dns server pp peer_num [edns=sw]
-no dns server pp [peer_num [edns=sw]]
-```
-
-### dns server pp 2
-- mode: `admin_config`
-```config
-dns server pp 2
-```
-
-### command_75
-- mode: `admin_config`
-```config
-dns server dhcp interface [edns=sw] [nat46=tunnel_num]
-no dns server dhcp
-```
-
-### dns notice order protocol server [server]
-- mode: `admin_config`
-```config
-dns notice order protocol server [server]
-no dns notice order protocol [server [server]]
-```
-
-### dns private address spoof spoof
-- mode: `admin_config`
-```config
-dns private address spoof spoof
-no dns private address spoof [spoof]
-```
-
-### dns service aaaa filter switch
-- mode: `admin_config`
-```config
-dns service aaaa filter switch
-no dns service aaaa filter [switch]
-```
-
-### dns syslog resolv resolv
-- mode: `admin_config`
-```config
-dns syslog resolv resolv
-no dns syslog resolv [resolv]
-```
-
-### command_80
-- mode: `admin_config`
-```config
-dns server select id server [edns=sw] [nat46=tunnel_num] [server2 [edns=sw] [nat46=tunnel_num]] [type] query [original-
+sshd session num
+no sshd session [num]
 ```
 

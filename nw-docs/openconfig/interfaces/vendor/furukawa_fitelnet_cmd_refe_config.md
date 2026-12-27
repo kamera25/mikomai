@@ -36,14 +36,6 @@ keywords:
 - refe
 - config
 parameters:
-- name: ip_address
-  type: ipv4
-  required: true
-  pattern: ^(?:\d{1,3}\.){3}\d{1,3}$
-- name: subnet_mask
-  type: ipv4_mask
-  required: true
-  pattern: ^(?:\d{1,3}\.){3}\d{1,3}$
 - name: vlan_id
   type: int
   required: false
@@ -62,8 +54,6 @@ parameters:
 - 抽出コマンドテンプレート数: 80, 制約ルール数: 0
 
 ## パラメータ制約
-- `ip_address`: type=ipv4, required, pattern=`^(?:\d{1,3}\.){3}\d{1,3}$`
-- `subnet_mask`: type=ipv4_mask, required, pattern=`^(?:\d{1,3}\.){3}\d{1,3}$`
 - `vlan_id`: type=int, range=1..4094
 
 ## コマンドテンプレート
@@ -116,56 +106,41 @@ interface usb-ethernet < インタフェース番号 >
 no interface usb-ethernet < インタフェース番号>
 ```
 
-### interface < インタフェース名> < インタフェース番号 >
+### mac-address-table aging-time < エージアウト時間>
+- mode: `config`
+```config
+mac-address-table aging-time < エージアウト時間>
+no mac-address-table aging-time [< エージアウト時間 >]
+```
+
+### mac-address-table lan aging-time < エージアウト時間>
+- mode: `config`
+```config
+mac-address-table lan aging-time < エージアウト時間>
+no mac-address-table lan aging-time [< エージアウト時間>]
+```
+
+### command_10
+- mode: `config`
+```config
+mac-address-table total-max-entry < 最大学習エントリ数 > [threshold < 警告エントリ数 >]
+no mac-address-table total-max-entry [< 最大学習エントリ数 > [threshold [< 警告エントリ数 >]]]
+134
+```
+
+### command_11
 - mode: `config-if`
 ```config
+mac-address-table static <MAC アドレス > [c-vlan < カスタマ VLAN-ID>] bridge-group < ブリッジグループ番号 >
 interface < インタフェース名> < インタフェース番号 >
+no mac-address-table static <MAC アドレス > [c-vlan < カスタマ VLAN-ID>] bridge-group < ブリッジグループ番号>
 ```
 
-### interface GigaEthernet 1/1
-- mode: `config-if`
-```config
-interface GigaEthernet 1/1
-vlan-id 1 bridge-group 1
-channel-group 1
-```
-
-### interface GigaEthernet 1/2
-- mode: `config-if`
-```config
-interface GigaEthernet 1/2
-vlan-id 1 bridge-group 2
-channel-group 2
-```
-
-### vlan-id 1
+### bridge-group < ブリッジグループ番号> [client | server]
 - mode: `config`
 ```config
-vlan-id 1
-```
-
-### channel-group 1
-- mode: `config`
-```config
-channel-group 1
-```
-
-### interface GigaEthernet 2/1 vlan-id 1
-- mode: `config-if`
-```config
-interface GigaEthernet 2/1 vlan-id 1
-```
-
-### channel-group 2
-- mode: `config`
-```config
-channel-group 2
-```
-
-### channel-group 1 exit
-- mode: `config`
-```config
-channel-group 1 exit
+bridge-group < ブリッジグループ番号> [client | server]
+no bridge-group [< ブリッジグループ番号 > [client | server]]
 ```
 
 ### channel-group <port-channel インタフェース番号 >
@@ -175,16 +150,81 @@ channel-group <port-channel インタフェース番号 >
 no channel-group [<port-channel インタフェース番号 >]
 ```
 
+### trunk-group <trunk-channel インタフェース番号>
+- mode: `config`
+```config
+trunk-group <trunk-channel インタフェース番号>
+no trunk-group [<trunk-channel インタフェース番号>]
+```
+
 ### description <説明 >
 - mode: `config`
 ```config
 description <説明 >
+no description
+```
+
+### ip fragment-cache disable
+- mode: `config`
+```config
+ip fragment-cache disable
+no ip fragment-cache disable
+```
+
+### flowcontrol <送信設定 > <受信設定>
+- mode: `config`
+```config
+flowcontrol <送信設定 > <受信設定>
+no flowcontrol
+```
+
+### load-interval <測定間隔>
+- mode: `config`
+```config
+load-interval <測定間隔>
+no load-interval
+```
+
+### mac-address <MAC アドレス >
+- mode: `config`
+```config
+mac-address <MAC アドレス >
+no mac-address [<MAC アドレス >]
 ```
 
 ### mtu <MTU長>
 - mode: `config`
 ```config
 mtu <MTU長>
+no mtu
+```
+
+### mss <MSS値 >
+- mode: `config`
+```config
+mss <MSS値 >
+no mss [<MSS値 >]
+```
+
+### service-policy {input | output} <policy-map名>
+- mode: `config`
+```config
+service-policy {input | output} <policy-map名>
+no service-policy {input | output} [<policy-map名>]
+```
+
+### set mss <MSS値 >
+- mode: `config`
+```config
+set mss <MSS値 >
+no set mss [<MSS値>]
+```
+
+### link-state always-up
+- mode: `config`
+```config
+link-state always-up
+no link-state always-up
 ```
 
 ### shutdown
@@ -194,16 +234,39 @@ shutdown
 no shutdown
 ```
 
-### command_20
+### ethernet linkdown-delay-time < ガードタイム >
+- mode: `config`
+```config
+ethernet linkdown-delay-time < ガードタイム >
+no ethernet linkdown-delay-time [< ガードタイム >]
+```
+
+### ethernet linkup-delay-time < ガードタイム >
+- mode: `config`
+```config
+ethernet linkup-delay-time < ガードタイム >
+no ethernet linkup-delay-time [< ガードタイム >]
+155
+```
+
+### speed-duplex {auto | < インタフェース速度 > <duplex>}
+- mode: `config`
+```config
+speed-duplex {auto | < インタフェース速度 > <duplex>}
+no speed-duplex [auto |< インタフェース速度 > <duplex>]
+```
+
+### mdi <MDI設定>
+- mode: `config`
+```config
+mdi <MDI設定>
+no mdi [<MDI設定 >]
+```
+
+### command_30
 - mode: `config`
 ```config
 tunnel mode {ipsec [map <VPN セレクタ名 >] [match address <IPSEC セレクタ名>] | ipinip tunnel-profile <IPinIP プロ
-```
-
-### command_21
-- mode: `config`
-```config
-no tunnel mode [ipsec [map <VPN セレクタ名 > [match address <IPSEC セレクタ名 >]] | ipinip tunnel-profile <IPinIP プ
 ```
 
 ### vlan-id {<VLAN-ID値 > | any}
@@ -213,18 +276,11 @@ vlan-id {<VLAN-ID値 > | any}
 no vlan-id [<VLAN-ID値 > | any]
 ```
 
-### interface GigaEthernet 2/1
-- mode: `config-if`
+### tagging {transparent|terminate}
+- mode: `config`
 ```config
-interface GigaEthernet 2/1
-vlan-id 1 bridge-group 2
-```
-
-### interface GigaEthernet １/2
-- mode: `config-if`
-```config
-interface GigaEthernet １/2
-vlan-id 2
+tagging {transparent|terminate}
+no tagging [transparent|terminate]
 ```
 
 ### vlan-id any <vlan-id-range> [<vlan-id-range> ..]
@@ -234,7 +290,21 @@ vlan-id any <vlan-id-range> [<vlan-id-range> ..]
 no vlan-id any [<vlan-id-range> ..]
 ```
 
-### command_26
+### media <auto | fiber | metal>
+- mode: `config`
+```config
+media <auto | fiber | metal>
+no media [<auto | fiber | metal>]
+```
+
+### command_35
+- mode: `config`
+```config
+ip redirect dp-forward {enable | disable | discard}
+no ip redirect dp-forward [enable | disable | discard]
+```
+
+### command_36
 - mode: `config`
 ```config
 switchport passthrough < インタフェース名> < インタフェース番号 >[.< サブインタフェースインデックス番号>]
@@ -248,66 +318,216 @@ switchport transparent
 no switchport transparent
 ```
 
-### command_28
+### tag-map < マップ名 >
+- mode: `config`
+```config
+tag-map < マップ名 >
+no tag-map < マップ名>
+```
+
+### command_39
+- mode: `config`
+```config
+mapping <tunnel inner vlan-id> ctag <ctag-vlan-id>
+no mapping <tunnel inner vlan-id> [ctag <ctag-vlan-id>]
+```
+
+### src-ip <IPv4 アドレス > src-mac <MAC アドレス >
+- mode: `config`
+```config
+src-ip <IPv4 アドレス > src-mac <MAC アドレス >
+no src-ip <IPv4 アドレス > [src-mac <MAC アドレス >]
+```
+
+### command_41
+- mode: `config`
+```config
+account < ユーザ ID> < パスワード > [{secret | private} [encrypted]]
+no account [< ユーザ ID> < パスワード > [{secret | private} encrypted]]
+```
+
+### authentication accept <認証プロトコル >
+- mode: `config`
+```config
+authentication accept <認証プロトコル >
+no authentication accept [<認証プロトコル >]
+```
+
+### ncp <NCP>
+- mode: `config`
+```config
+ncp <NCP>
+no ncp [<NCP>]
+```
+
+### pppoe enable
+- mode: `config`
+```config
+pppoe enable
+no pppoe enable
+```
+
+### pppoe interface gigaethernet < インタフェース番号 >
+- mode: `config-if`
+```config
+pppoe interface gigaethernet < インタフェース番号 >
+no pppoe interface gigaethernet [< インタフェース番号>]
+175
+```
+
+### pppoe profile <PPPoE プロファイル名>
+- mode: `config`
+```config
+pppoe profile <PPPoE プロファイル名>
+no pppoe profile <PPPoE プロファイル名 >
+```
+
+### server-name < サーバ名>
+- mode: `config`
+```config
+server-name < サーバ名>
+no server-name [< サーバ名>]
+```
+
+### service-name < サービス名>
+- mode: `config`
+```config
+service-name < サービス名>
+no service-name [< サービス名>]
+```
+
+### set mtu <MTU長 >
+- mode: `config`
+```config
+set mtu <MTU長 >
+no set mtu [<MTU長 >]
+```
+
+### command_50
+- mode: `config`
+```config
+arp <IPv4 アドレス > <MAC アドレス > < インタフェース名> < インタフェース番号 >
+no arp <IPv4 アドレス > [<MAC アドレス > < インタフェース名> < インタフェース番号 >]
+```
+
+### ip arp packet-hold <装置最大数> <1 エントリ最大数>
+- mode: `config`
+```config
+ip arp packet-hold <装置最大数> <1 エントリ最大数>
+no ip arp packet-hold [<装置最大数> <1 エントリ最大数 >]
+428
+```
+
+### ip arp polling disable
+- mode: `config`
+```config
+ip arp polling disable
+no ip arp polling disable
+```
+
+### ip arp pre-solution disable
+- mode: `config`
+```config
+ip arp pre-solution disable
+no ip arp pre-solution disable
+```
+
+### ip arp max-request <ARP リクエスト最大送信回数>
+- mode: `config`
+```config
+ip arp max-request <ARP リクエスト最大送信回数>
+no ip arp max-request [<ARP リクエスト最大送信回数>]
+```
+
+### ip arp max-neighbors <最大学習ARP数>
+- mode: `config`
+```config
+ip arp max-neighbors <最大学習ARP数>
+no ip arp max-neighbors [<最大学習 ARP数 >]
+```
+
+### ip arp retry-interval <ARP 再送間隔 >
+- mode: `config`
+```config
+ip arp retry-interval <ARP 再送間隔 >
+no ip arp retry-interval [<ARP 再送間隔>]
+```
+
+### ip arp timeout <ARP timeout時間>
+- mode: `config`
+```config
+ip arp timeout <ARP timeout時間>
+no ip arp timeout [<ARP timeout時間 >]
+```
+
+### ip arp suppress-time <ARP送信抑制時間>
+- mode: `config`
+```config
+ip arp suppress-time <ARP送信抑制時間>
+no ip arp suppress-time [<ARP送信抑制時間>]
+```
+
+### ip domain-name < ドメイン名>
+- mode: `config`
+```config
+ip domain-name < ドメイン名>
+no ip domain-name < ドメイン名>
+```
+
+### ip host < ホスト名 > <IPv4 アドレス >
+- mode: `config`
+```config
+ip host < ホスト名 > <IPv4 アドレス >
+no ip host < ホスト名>
+```
+
+### ip icmp disable-sending-errors [<ICMP タイプ >]
+- mode: `config`
+```config
+ip icmp disable-sending-errors [<ICMP タイプ >]
+no ip icmp disable-sending-errors [<ICMP タイプ >]
+```
+
+### command_62
+- mode: `config-if`
+```config
+ip icmp [vrf <VRF名>] source {interface < インタフェース名> < インタフェース番号 > | address <送信元アドレス >}
+no ip icmp [vrf <VRF名>] source [interface < インタフェース名> < インタフェース番号> | address <送信元アドレス >]
+436
+```
+
+### command_63
+- mode: `config`
+```config
+ip local pool < アドレスプール名 > <割り当て開始アドレス > < 割り当て最終アドレス >
+no ip local pool < アドレスプール名> < 割り当て開始アドレス > <割り当て最終アドレス >
+```
+
+### command_64
+- mode: `config`
+```config
+ip prefix-list < プレフィックスリスト名> seq < シーケンス番号> {permit | deny} {< プレフィックス > [ge <1-32>] [le
+<1-32>] | any}
+no ip prefix-list < プレフィックスリスト名> [seq < シーケンス番号 > {permit | deny} {< プレフィックス > [ge <1-32>]
+```
+
+### ip prefix-list < プレフィックスリスト名 > description <名称>
+- mode: `config`
+```config
+ip prefix-list < プレフィックスリスト名 > description <名称>
+no ip prefix-list < プレフィックスリスト名> description [< 名称>]
+```
+
+### command_66
 - mode: `config`
 ```config
 ip route < ネットワークアドレス > < ネットマスク > <Next-hop> [event-track < トラック名 >] [<ディスタンス値>]
 ```
 
-### command_29
-- mode: `config`
-```config
-no ip route < ネットワークアドレス > < ネットマスク > <Next-hop> [event-track < トラック名>] [<ディスタンス値
-```
-
-### command_30
-- mode: `config`
-```config
-ip route <ネットワークアドレス > <ネットマスク > < インタフェース名> < インタフェース番号> [event-track <
-```
-
-### command_31
-- mode: `config`
-```config
-no ip route < ネットワークアドレス > < ネットマスク > < インタフェース名 > < インタフェース番号 > [event-track
-```
-
-### command_32
-- mode: `config`
-```config
-ip route < ネットワークアドレス > < ネットマスク > dhcp <DHCP クライアントインタフェース名> <DHCP クライ
-```
-
-### command_33
-- mode: `config`
-```config
-no ip route < ネットワークアドレス > < ネットマスク > dhcp <DHCP クライアントインタフェース名 > <DHCP クラ
-```
-
-### command_34
+### command_67
 - mode: `config`
 ```config
 ip address { [ <IPv4 アドレス > < ネットマスク > | autoconfig-map-46pp <IPinIP プロファイル名 > ] | secondary <IPv4
-```
-
-### command_35
-- mode: `config`
-```config
-no ip address { [ <IPv4 アドレス > < ネットマスク > | autoconfig-map-46pp <IPinIP プロファイル名> ] | secondary <IPv4
-```
-
-### interface Port-channel 1
-- mode: `config-if`
-```config
-interface Port-channel 1
-ip address {{ip_address}} {{subnet_mask}} exit
-```
-
-### interface Port-channel 2
-- mode: `config-if`
-```config
-interface Port-channel 2
-ip address {{ip_address}} {{subnet_mask}} exit
 ```
 
 ### ip proxy-arp
@@ -317,281 +537,88 @@ ip proxy-arp
 no ip proxy-arp
 ```
 
-### command_39
+### command_69
+- mode: `config`
+```config
+ip local-proxy-arp {enable | deny <送信元アドレス > < ワイルドカードマスク >}
+no ip local-proxy-arp {enable | deny <送信元アドレス > < ワイルドカードマスク >}
+```
+
+### ip unnumbered < インタフェース名> < インタフェース番号>
+- mode: `config`
+```config
+ip unnumbered < インタフェース名> < インタフェース番号>
+no ip unnumbered
+```
+
+### command_71
+- mode: `config`
+```config
+ip dhcp service {client | server | relay < アドレス 1> [< アドレス 2>] [< アドレス 3>] [< アドレス 4>] [source <送信元イ
+```
+
+### ip dhcp client-profile <client プロファイル名>
+- mode: `config`
+```config
+ip dhcp client-profile <client プロファイル名>
+no ip dhcp client-profile <client プロファイル名>
+```
+
+### ip dhcp server-profile <server プロファイル名>
+- mode: `config`
+```config
+ip dhcp server-profile <server プロファイル名>
+no ip dhcp server-profile <server プロファイル名>
+450
+```
+
+### ip dhcp host-database
+- mode: `config`
+```config
+ip dhcp host-database
+no ip dhcp host-database
+```
+
+### command_75
+- mode: `config`
+```config
+client-id {ascii < クライアント ID> | hex < クライアント ID>}
+no client-id [ascii < クライアント ID> | hex < クライアント ID>]
+```
+
+### retries infinity
+- mode: `config`
+```config
+retries infinity
+no retries infinity
+```
+
+### command_77
+- mode: `config`
+```config
+option-request classless-static-route {disable|enable [distance <ディスタンス値>]}
+no option-request [classless-static-route {disable|enable [distance <ディスタンス値>}]]
+453
+```
+
+### address <IPv4 アドレスの先頭アドレス > <IPv4 アドレスの最終アドレス >
+- mode: `config`
+```config
+address <IPv4 アドレスの先頭アドレス > <IPv4 アドレスの最終アドレス >
+no address [<IPv4 アドレスの先頭アドレス > <IPv4 アドレスの最終アドレス >]
+```
+
+### command_79
 - mode: `config`
 ```config
 dns < プライマリ DNS サーバアドレス > [< セカンダリ DNS サーバアドレス >]
 no dns [< プライマリ DNS サーバアドレス > [< セカンダリ DNS サーバアドレス >]]
 ```
 
-### logging lease enable
+### domain <DNS ドメイン名 >
 - mode: `config`
 ```config
-logging lease enable
-no logging lease enable
-```
-
-### command_41
-- mode: `config`
-```config
-ipv6 prefix-list < プレフィックスリスト名> seq < シーケンス番号> {permit | deny} {< プレフィックス > [ge <1-128>]
-```
-
-### command_42
-- mode: `config`
-```config
-no ipv6 prefix-list <プレフィックスリスト名> [seq <シーケンス番号> {permit | deny} {< プレフィックス > [ge <1-
-```
-
-### command_43
-- mode: `config`
-```config
-ipv6 prefix-list < プレフィックスリスト名 > description <名称>
-no ipv6 prefix-list < プレフィックスリスト名> description [< 名称 >]
-```
-
-### command_44
-- mode: `config`
-```config
-ipv6 route < ネットワークアドレス >/< プレフィックス長> <Next-hop> [event-track < トラック名>] [<ディスタン
-```
-
-### command_45
-- mode: `config`
-```config
-no ipv6 route < ネットワークアドレス >/< プレフィックス長> <Next-hop> [event-track < トラック名>] [<ディスタ
-```
-
-### command_46
-- mode: `config`
-```config
-ipv6 route <ネットワークアドレス >/<プレフィックス長> < インタフェース名> < インタフェース番号> [< リン
-```
-
-### command_47
-- mode: `config`
-```config
-no ipv6 route < ネットワークアドレス >/< プレフィックス長 > < インタフェース名> < インタフェース番号> [< リ
-```
-
-### command_48
-- mode: `config`
-```config
-ipv6 route < ネットワークアドレス >/< プレフィックス長> dhcp <DHCP クライアントインタフェース名 > <DHCP
-```
-
-### command_49
-- mode: `config`
-```config
-no ipv6 route <ネットワークアドレス>/<プレフィックス長> dhcp <DHCP クライアントインタフェース名> <DHCP
-```
-
-### command_50
-- mode: `config`
-```config
-ipv6 address {{<IPv6 アドレス >/< プレフィックス長 > [{eui-64 | anycast}] | <IPv6 アドレス > link-local} | autoconfig
-```
-
-### command_51
-- mode: `config`
-```config
-no ipv6 address {<IPv6 アドレス >[/< プレフィックス長 > [{eui-64 | anycast}]] | autoconfig [interface-id < インタフェー
-```
-
-### command_52
-- mode: `config`
-```config
-ipv6 address dhcp <DHCP クライアントインタフェース名 > <DHCP クライアントインタフェース番号 > < インタ
-```
-
-### command_53
-- mode: `config`
-```config
-no ipv6 address dhcp [<DHCP クライアントインタフェース名> <DHCP クライアントインタフェース番号> < イン
-```
-
-### command_54
-- mode: `config`
-```config
-ipv6 dhcp service { client [ auto [ request-ra-change ] ] | server | relay ｛<DHCPv6 サーバアドレス > | dest <送信先イ
-```
-
-### command_55
-- mode: `config`
-```config
-no ipv6 dhcp service [ client [ auto [ request-ra-change ] ] | server | relay ｛<DHCPv6 サーバアドレス > | dest < 送信先
-```
-
-### ipv6 dhcp client-profile <client プロファイル名 >
-- mode: `config`
-```config
-ipv6 dhcp client-profile <client プロファイル名 >
-no ipv6 dhcp client-profile <client プロファイル名>
-```
-
-### ipv6 dhcp relay-profile <relay プロファイル名>
-- mode: `config`
-```config
-ipv6 dhcp relay-profile <relay プロファイル名>
-no ipv6 dhcp relay-profile <relay プロファイル名>
-```
-
-### ipv6 dhcp server-profile <server プロファイル名 >
-- mode: `config`
-```config
-ipv6 dhcp server-profile <server プロファイル名 >
-no ipv6 dhcp server-profile <server プロファイル名>
-```
-
-### ipv6 dhcp host-database
-- mode: `config`
-```config
-ipv6 dhcp host-database
-no ipv6 dhcp host-database
-```
-
-### command_60
-- mode: `config`
-```config
-dns {<プライマリ DNSサーバアドレス > [< セカンダリ DNS サーバアドレス >] | <DHCP クライアントインタフェー
-```
-
-### command_61
-- mode: `config`
-```config
-no dns [{< プライマリ DNS サーバアドレス > [< セカンダリ DNS サーバアドレス >] | <DHCP クライアントインタ
-```
-
-### logging send-recv enable
-- mode: `config`
-```config
-logging send-recv enable
-no logging send-recv enable
-```
-
-### command_63
-- mode: `config`
-```config
-ipv6 nd dns-server <X::X> {<lifetime> | infinity | ra < インタフェース名> < インタフェース番号>}
-no ipv6 nd dns-server <X::X> [<lifetime> | infinity | ra < インタフェース名> < インタフェース番号>]
-```
-
-### command_64
-- mode: `config`
-```config
-ipv6 nd dns-search-list < サーバドメイン名> {<lifetime> | infinity}
-no ipv6 nd dns-search-list < サーバドメイン名 > [<lifetime> | infinity]
-```
-
-### ipv6 nd max-solicit <NS最大送信回数>
-- mode: `config`
-```config
-ipv6 nd max-solicit <NS最大送信回数>
-no ipv6 nd max-solicit [<NS最大送信回数>]
-```
-
-### ipv6 nd packet-hold <装置最大数> <1 エントリ最大数 >
-- mode: `config`
-```config
-ipv6 nd packet-hold <装置最大数> <1 エントリ最大数 >
-no ipv6 nd packet-hold [<装置最大数 > <1 エントリ最大数>]
-```
-
-### command_67
-- mode: `config`
-```config
-ipv6 nd logging {send-dad | send-rs | receive-ra }
-no ipv6 nd logging {send-dad | send-rs | receive-ra}
-```
-
-### ipv6 nd managed-config-flag
-- mode: `config`
-```config
-ipv6 nd managed-config-flag
-no ipv6 nd managed-config-flag
-```
-
-### ipv6 nd ns-interval <NS送信間隔>
-- mode: `config`
-```config
-ipv6 nd ns-interval <NS送信間隔>
-no ipv6 nd ns-interval [<NS送信間隔>]
-```
-
-### ipv6 nd other-config-flag
-- mode: `config`
-```config
-ipv6 nd other-config-flag
-no ipv6 nd other-config-flag
-```
-
-### command_71
-- mode: `config`
-```config
-ipv6 nd prefix-advertisement < プレフィックス > <Valid Lifetime> <Preferred Lifetime> [onlink] [autoconfig]
-no ipv6 nd prefix-advertisement < プレフィックス > [<Valid Lifetime> <Preferred Lifetime> [onlink] [autoconfig]]
-```
-
-### ipv6 nd pre-solution disable
-- mode: `config`
-```config
-ipv6 nd pre-solution disable
-no ipv6 nd pre-solution disable
-```
-
-### ipv6 nd ra-delay <RS初回送信遅延時間 >
-- mode: `config`
-```config
-ipv6 nd ra-delay <RS初回送信遅延時間 >
-no ipv6 nd ra-delay [<RS初回送信遅延時間 >]
-```
-
-### ipv6 nd ra-interval <RA送信間隔 >
-- mode: `config`
-```config
-ipv6 nd ra-interval <RA送信間隔 >
-no ipv6 nd ra-interval [<RA送信間隔 >]
-```
-
-### ipv6 nd ra-lifetime < ルータ有効時間>
-- mode: `config`
-```config
-ipv6 nd ra-lifetime < ルータ有効時間>
-no ipv6 nd ra-lifetime [< ルータ有効時間>]
-```
-
-### ipv6 nd reachable-time <Reachable Time値>
-- mode: `config`
-```config
-ipv6 nd reachable-time <Reachable Time値>
-no ipv6 nd reachable-time [<Reachable Time値>]
-```
-
-### command_77
-- mode: `config`
-```config
-ipv6 nd receive-ra [prefix-delegation < インタフェース名> < インタフェース番号>]
-no ipv6 nd receive-ra [prefix-delegation < インタフェース名> < インタフェース番号 >]
-```
-
-### ipv6 nd receive-ra overwrite
-- mode: `config`
-```config
-ipv6 nd receive-ra overwrite
-no ipv6 nd receive-ra overwrite
-```
-
-### command_79
-- mode: `config`
-```config
-ipv6 nd rs-delay <RS初回送信遅延時間 > {<RS送信間隔> | backoff [<RS 最大送信間隔>]}
-no ipv6 nd rs-delay [<RS初回送信遅延時間> {<RS 送信間隔> | backoff [<RS最大送信間隔>]}]
-```
-
-### ipv6 nd rs-times <RS送信回数 >
-- mode: `config`
-```config
-ipv6 nd rs-times <RS送信回数 >
-no ipv6 nd rs-times [<RS送信回数 >]
+domain <DNS ドメイン名 >
+no domain [<DNS ドメイン名>]
 ```
 

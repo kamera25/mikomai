@@ -36,7 +36,8 @@ keywords:
 - refe
 - config
 - ip
-- no
+- arp
+- ipv6
 parameters:
 - name: vlan_id
   type: int
@@ -53,7 +54,7 @@ parameters:
 
 ## 共通概念
 - OpenConfig領域: Network Instances (VRF / L2 / L3 / EVPN) (/network-instances/network-instance)
-- 抽出コマンドテンプレート数: 19, 制約ルール数: 0
+- 抽出コマンドテンプレート数: 17, 制約ルール数: 0
 
 ## パラメータ制約
 - `vlan_id`: type=int, range=1..4094
@@ -69,61 +70,28 @@ no ip vrf <VRF名>
 ### command_2
 - mode: `config`
 ```config
-ip route vrf <VRF 名 > < ネットワークアドレス > < ネットマスク > < インタフェース名 > < インタフェース番号 >
+arp vrf <VRF名> <IPv4 アドレス > <MAC アドレス > < インタフェース名> < インタフェース番号 >
+no arp vrf <VRF名 > <IPv4 アドレス >
+831
 ```
 
 ### command_3
 - mode: `config`
 ```config
-no ip route vrf <VRF名 > < ネットワークアドレス > < ネットマスク > < インタフェース名 > < インタフェース番号
+ip route vrf <VRF 名 > < ネットワークアドレス > < ネットマスク > < インタフェース名 > < インタフェース番号 >
 ```
 
 ### command_4
 - mode: `config`
 ```config
-ip route vrf <VRF名> < ネットワークアドレス > < ネットマスク > <Next-hop> [tag < タグ値 > | event-track < トラッ
+ipv6 neighbor vrf <VRF名> <IPv6 アドレス > < インタフェース名> < インタフェース番号 > <MAC アドレス>
+no ipv6 neighbor vrf <VRF名 > <IPv6 アドレス >
 ```
 
 ### command_5
 - mode: `config`
 ```config
-no ip route vrf <VRF名> < ネットワークアドレス > < ネットマスク > <Next-hop> [tag <tag 値 > | event-track < トラッ
-```
-
-### command_6
-- mode: `config`
-```config
-ip route vrf <VRF 名> < ネットワークアドレス > < ネットマスク > dhcp <DHCP クライアントインタフェース名>
-```
-
-### command_7
-- mode: `config`
-```config
-no ip route vrf <VRF 名 > < ネットワークアドレス > < ネットマスク > dhcp <DHCP クライアントインタフェース名
-```
-
-### command_8
-- mode: `config`
-```config
 ipv6 route vrf <VRF名> < ネットワークアドレス >/< プレフィックス長> < インタフェース名 > < インタフェー
-```
-
-### command_9
-- mode: `config`
-```config
-no ipv6 route vrf <VRF名> < ネットワークアドレス >/< プレフィックス長 > < インタフェース名 > < インタフェー
-```
-
-### command_10
-- mode: `config`
-```config
-ipv6 route vrf <VRF名 > < ネットワークアドレス >/< プレフィックス長> <Next-hop> [tag < タグ値 > | event-track <
-```
-
-### command_11
-- mode: `config`
-```config
-no ipv6 route vrf <VRF名> < ネットワークアドレス >/< プレフィックス長> <Next-hop> [tag <tag 値> | event-track
 ```
 
 ### ip vrf forwarding <VRF名>
@@ -144,6 +112,14 @@ no bgp local-as [<AS番号>]
 - mode: `config`
 ```config
 description <説明 >
+no description
+```
+
+### bridge-group < ブリッジグループ番号>
+- mode: `config`
+```config
+bridge-group < ブリッジグループ番号>
+no bridge-group < ブリッジグループ番号 >
 ```
 
 ### bridge transparent eap
@@ -179,5 +155,27 @@ no bridge transparent other
 ```config
 bridge ip adjust-mss <MSS値>
 no bridge ip adjust-mss [<MSS値 >]
+```
+
+### command_15
+- mode: `config`
+```config
+mac-address-table max-entry < 最大学習エントリ数 > [threshold < 警告エントリ数 >]
+no mac-address-table max-entry [< 最大学習エントリ数 > [threshold [< 警告エントリ数 >]]]
+863
+```
+
+### mac-address-table cvid-enable
+- mode: `config`
+```config
+mac-address-table cvid-enable
+no mac-address-table cvid-enable
+```
+
+### command_17
+- mode: `config-if`
+```config
+l2-vpn-gateway-mac {interface { gigaethernet | trunk-channel } < インタフェース番号 > | <MAC アドレス >}
+no l2-vpn-gateway-mac [{interface { gigaethernet | trunk-channel } < インタフェース番号> | <MAC アドレス >}]
 ```
 

@@ -68,6 +68,7 @@ no crypto isakmp policy <ISAKMP ポリシー名 >
 ```config
 crypto isakmp keepalive-params {[no-reconnect][max-initiate <最大DPD開始数 >]}
 no crypto isakmp keepalive-params {[no-reconnect][max-initiate <最大 DPD開始数>]}
+590
 ```
 
 ### crypto isakmp rekey continuous-channel
@@ -98,11 +99,142 @@ crypto ipsec udp-encapsulation-force
 no crypto ipsec udp-encapsulation-force
 ```
 
+### authentication <認証方式 >
+- mode: `config`
+```config
+authentication <認証方式 >
+no authentication
+```
+
+### dont-route
+- mode: `config`
+```config
+dont-route
+no dont-route
+```
+
+### encryption <暗号化アルゴリズム >
+- mode: `config`
+```config
+encryption <暗号化アルゴリズム >
+no encryption [<暗号化アルゴリズム >]
+```
+
+### command_10
+- mode: `config`
+```config
+encryption-keysize aes <鍵長の下限値> < 鍵長の上限値 > <優先する鍵長>
+no encryption-keysize[aes [<鍵長の下限値> < 鍵長の上限値 > <優先する鍵長>]]
+```
+
+### command_11
+- mode: `config`
+```config
+encryption-keysize aes-gcm <鍵長の下限値 > <鍵長の上限値> < 優先する鍵長 >
+no encryption-keysize [aes-gcm [<鍵長の下限値 > <鍵長の上限値> < 優先する鍵長 >]]
+```
+
+### group <DH グループ番号 >
+- mode: `config`
+```config
+group <DH グループ番号 >
+no group
+```
+
+### hash < ハッシュアルゴリズム >
+- mode: `config`
+```config
+hash < ハッシュアルゴリズム >
+no hash
+```
+
+### lifetime <生存時間 > [jitter < ジッタ時間>]
+- mode: `config`
+```config
+lifetime <生存時間 > [jitter < ジッタ時間>]
+no lifetime
+599
+```
+
 ### crypto keyring < キーリング名 >
 - mode: `config`
 ```config
 crypto keyring < キーリング名 >
 no crypto keyring < キーリング名>
+```
+
+### command_16
+- mode: `config`
+```config
+pre-shared-key {address <VPN ピア > | host < ホスト名 > | user < ユーザ名> | key-id {ascii | binary} < キーID 名> | tel-
+key-id <TEL キーID名> sha-256} key {<Pre-shared Key> | {ascii | binary} <Pre-shared Key> [{secret | private} [encrypted]]}
+no pre-shared-key {address <VPN ピア > | host < ホスト名> | user < ユーザ名> | key-id {ascii | binary} < キー ID名 > |
+tel-key-id <TEL キーID 名 > sha-256} [key {<Pre-shared Key> | {ascii | binary} <Pre-shared Key> [{secret | private}
+encrypted]}]
+```
+
+### initiate-mode < ネゴシエーションモード >
+- mode: `config`
+```config
+initiate-mode < ネゴシエーションモード >
+no initiate-mode
+```
+
+### set negotiation expire-time < エクスパイア時間>
+- mode: `config`
+```config
+set negotiation expire-time < エクスパイア時間>
+no set negotiation expire-time
+```
+
+### set negotiation mode responder-only
+- mode: `config`
+```config
+set negotiation mode responder-only
+no set negotiation mode responder-only
+```
+
+### command_20
+- mode: `config`
+```config
+set negotiation retry timer <再送間隔 > limit <再送回数> timer-max < 最大再送間隔> guard-time < 再送ガード時間>
+no set negotiation retry
+604
+```
+
+### set rekey continuous-channel
+- mode: `config`
+```config
+set rekey continuous-channel
+no set rekey continuous-channel
+```
+
+### set rekey dont-initiate
+- mode: `config`
+```config
+set rekey dont-initiate
+no set rekey dont-initiate
+```
+
+### set rekey dont-send-delete
+- mode: `config`
+```config
+set rekey dont-send-delete
+no set rekey dont-send-delete
+```
+
+### command_24
+- mode: `config`
+```config
+set security-association softlimit {initiate | respond} seconds <差動時間>
+no set security-association softlimit {initiate | respond} seconds <差動時間 >
+```
+
+### set udp-encapsulation-force
+- mode: `config`
+```config
+set udp-encapsulation-force
+no set udp-encapsulation-force
 ```
 
 ### crypto ipsec policy <IPSEC ポリシー名 >
@@ -112,23 +244,88 @@ crypto ipsec policy <IPSEC ポリシー名 >
 no crypto ipsec policy <IPSEC ポリシー名>
 ```
 
-### command_9
+### mode < 通信モード >
+- mode: `config`
+```config
+mode < 通信モード >
+no mode [< 通信モード >]
+610
+```
+
+### set pfs {< グループ番号 >}
+- mode: `config`
+```config
+set pfs {< グループ番号 >}
+no set pfs
+```
+
+### set security-association always-up
+- mode: `config`
+```config
+set security-association always-up
+no set security-association always-up
+```
+
+### command_30
 - mode: `config`
 ```config
 crypto ipsec security-association lifetime seconds <生存時間>
 no crypto ipsec security-association lifetime seconds
 ```
 
-### command_10
+### command_31
+- mode: `config`
+```config
+set security-association lifetime seconds <生存時間 >
+no set security-association lifetime seconds
+```
+
+### command_32
 - mode: `config`
 ```config
 crypto ipsec security-association softlimit {seqnum <差動値 > | {initiate | respond} seconds <差動時間> [jitter < ジッタ
 ```
 
-### command_11
+### command_33
 - mode: `config`
 ```config
-no crypto ipsec security-association softlimit {seqnum | {initiate | respond} seconds}
+set security-association softlimit {seqnum <差動値 > | {initiate | respond} seconds <差動時間> [jitter < ジッタ時間 >]}
+no set security-association softlimit {seqnum | {initiate | respond} seconds}
+```
+
+### command_34
+- mode: `config`
+```config
+set security-association transform-keysize aes <鍵長の下限値> < 鍵長の上限値> <優先する鍵長>
+no set security-association transform-keysize aes
+```
+
+### command_35
+- mode: `config`
+```config
+set security-association transform-keysize aes-gcm < 鍵長の下限値 > < 鍵長の上限値 > < 優先する鍵長 >
+no set security-association transform-keysize aes-gcm
+```
+
+### command_36
+- mode: `config`
+```config
+set security-association transform [<暗号化アルゴリズム > | <認証アルゴリズム >]
+no set security-association transform
+```
+
+### set esn {enable | disable}
+- mode: `config`
+```config
+set esn {enable | disable}
+no set esn
+```
+
+### command_38
+- mode: `config`
+```config
+set udp-encapsulation <UDP カプセル化方式> [keepalive interval < 送信間隔> [always-send]]
+no set udp-encapsulation [<UDP カプセル化方式 > [keepalive interval <送信間隔 > [always-send]]]
 ```
 
 ### crypto ipsec selector <IPSEC セレクタ名 >
@@ -138,11 +335,117 @@ crypto ipsec selector <IPSEC セレクタ名 >
 no crypto ipsec selector <IPSEC セレクタ名>
 ```
 
+### command_40
+- mode: `config`
+```config
+src < セレクタ番号 > {ipv4 | ipv6} {any | <src-address> <src-netmask> | <src-prefix>} [protocol{any|< プロトコル番号 >}]
+no src <セレクタ番号> [{ipv4 | ipv6} {any | <src-address> <src-netmask> | <src-prefix>}] [protocol{any|<プロトコル番号>}]
+622
+```
+
+### command_41
+- mode: `config`
+```config
+dst < セレクタ番号 > {ipv4 | ipv6} {any | <dst-address> <dst-netmask> | <dst-prefix>} [protocol{any|<< プロトコル番号>}]
+no dst < セレクタ番号 > [{ipv4 | ipv6} {any | <dst-address> <dst-netmask> | <dst-prefix>}] [protocol{any|<< プロトコル番
+```
+
 ### crypto isakmp profile <ISAKMP プロファイル名>
 - mode: `config`
 ```config
 crypto isakmp profile <ISAKMP プロファイル名>
 no crypto isakmp profile <ISAKMP プロファイル名 >
+```
+
+### fvrf <VRF名>
+- mode: `config`
+```config
+fvrf <VRF名>
+no fvrf
+```
+
+### ike-version {1 | 2}
+- mode: `config`
+```config
+ike-version {1 | 2}
+no ike-version
+```
+
+### isakmp authorization fixed-tunnel-check
+- mode: `config`
+```config
+isakmp authorization fixed-tunnel-check
+no isakmp authorization fixed-tunnel-check
+```
+
+### isakmp authorization list <許可方式名 >
+- mode: `config`
+```config
+isakmp authorization list <許可方式名 >
+no isakmp authorization list
+```
+
+### keyring < キーリング名>
+- mode: `config`
+```config
+keyring < キーリング名>
+no keyring
+```
+
+### command_48
+- mode: `config-if`
+```config
+local-address {<送信元 IP アドレス > | source-interface < インタフェース名> < インタフェース番号>}
+no local-address [{<送信元IP アドレス > | source-interface < インタフェース名 > < インタフェース番号>}]
+628
+```
+
+### command_49
+- mode: `config`
+```config
+local-key {<Pre-shared Key> | {ascii | binary} <Pre-shared Key> [{secret | private} [encrypted]] | ngn-sip tunnel-password}
+no local-key [{<Pre-shared Key> | {ascii | binary} <Pre-shared Key> [{secret | private}] [encrypted] | ngn-sip tunnel-
+password}]
+629
+```
+
+### command_50
+- mode: `config`
+```config
+match identity {address <VPN ピア > | host < ホスト名 > | user < ユーザ名 > | dn < 識別名 > | key-id {ascii | binary} < キー
+```
+
+### command_51
+- mode: `config`
+```config
+self-identity {address <本装置のアドレス > | fqdn < ホスト名> | user-fqdn < ユーザ名> | dn < 識別名> | key-id {ascii |
+binary} < キー ID名 > | tel-key-id <TEL キーID 名> sha256}
+no self-identity
+632
+```
+
+### set ipsec-policy <IPSEC ポリシー名 >
+- mode: `config`
+```config
+set ipsec-policy <IPSEC ポリシー名 >
+no set ipsec-policy
+```
+
+### set isakmp-policy <ISAKMP ポリシー名>
+- mode: `config`
+```config
+set isakmp-policy <ISAKMP ポリシー名>
+no set isakmp-policy
+634
+```
+
+### command_54
+- mode: `config`
+```config
+set peer {<VPNピアアドレス> | domain <VPNピアドメイン名> [{v4 | v6}]|sip-profile <SIPプロファイル名> | sip-radius }
+no set peer [{<VPN ピアアドレス > | domain <VPN ピアドメイン名> [{v4 | v6}]|sip-profile <SIP プロファイル名> | sip-
+radius}]
+635
 ```
 
 ### crypto map < セレクタ名 > ipsec-isakmp [dynamic]
@@ -152,453 +455,188 @@ crypto map < セレクタ名 > ipsec-isakmp [dynamic]
 no crypto map < セレクタ名> ipsec-isakmp [dynamic]
 ```
 
+### link-state sync-sa
+- mode: `config`
+```config
+link-state sync-sa
+no link-state sync-sa
+637
+```
+
+### match address <IPSEC セレクタ名>
+- mode: `config`
+```config
+match address <IPSEC セレクタ名>
+no match address
+```
+
+### set isakmp-profile <ISAKMP プロファイル名>
+- mode: `config`
+```config
+set isakmp-profile <ISAKMP プロファイル名>
+no set isakmp-profile
+```
+
 ### vrf <VRF名 >
 - mode: `config`
 ```config
 vrf <VRF名 >
+no vrf
 ```
 
-### command_16
+### aaa local group <認証グループ名 >
 - mode: `config`
 ```config
-crypto isakmp client configuration group <ISAKMP グループポリシー名 >
-no crypto isakmp client configuration group <ISAKMP グループポリシー名>
-```
-
-### command_17
-- mode: `config`
-```config
-dns < プライマリ DNS サーバアドレス > [< セカンダリ DNS サーバアドレス >]
-```
-
-### command_18
-- mode: `config`
-```config
-crypto pki startup-import store file < ファイル名> [force] [password < パスワード > [<private | secret> [encrypted]]]
-no crypto pki startup-import store file [< ファイル名 > [force] [password < パスワード > [<private | secret> [encrypted]]]]
-```
-
-### command_19
-- mode: `config`
-```config
-crypto pki startup-import pkcs12 < ファイル名> [force] label < 鍵ペア名> cert-name <自装置証明書名 > ca-name <CA
-```
-
-### command_20
-- mode: `config`
-```config
-no crypto pki startup-import pkcs12 [< ファイル名> [[force] label <鍵ペア名 > cert-name <自装置証明書名 > ca-name
-```
-
-### command_21
-- mode: `config`
-```config
-crypto pki startup-import delete other-certificate
-no crypto pki startup-import delete other-certificate
-```
-
-### command_22
-- mode: `config`
-```config
-crypto isakmp keepalive [interval <送信間隔 >] [always-send | no-send]
-no crypto isakmp keepalive
-```
-
-### command_23
-- mode: `config`
-```config
-crypto isakmp keepalive-icmp [interval <送信間隔 >] [retry <再送間隔 >] [retransmit <再送回数 >] [always-send]
-no crypto isakmp keepalive-icmp
-```
-
-### command_24
-- mode: `config`
-```config
-crypto isakmp keepalive-icmp-params max-initiate <最大 ICMP Echo パケット送信開始数 >
-no crypto isakmp keepalive-icmp-params [max-initiate <最大ICMP Echo パケット送信開始数>]
-```
-
-### crypto ipsec selector-check
-- mode: `config`
-```config
-crypto ipsec selector-check
-no crypto ipsec selector-check
-```
-
-### crypto ipsec replay-check disable
-- mode: `config`
-```config
-crypto ipsec replay-check disable
-no crypto ipsec replay-check
-```
-
-### crypto ipsec sequence-overflow disable
-- mode: `config`
-```config
-crypto ipsec sequence-overflow disable
-no crypto ipsec sequence-overflow
-```
-
-### crypto ipsec esn enable
-- mode: `config`
-```config
-crypto ipsec esn enable
-no crypto ipsec esn
-```
-
-### command_29
-- mode: `config`
-```config
-crypto ipsec udp-encapsulation <UDP カプセル化方式 > [keepalive interval <送信間隔 > [always-send]]
-no crypto ipsec udp-encapsulation [<UDP カプセル化方式> [keepalive interval < 送信間隔> [always-send]]]
-```
-
-### crypto ipsec responder udp-encapsulation spoofed
-- mode: `config`
-```config
-crypto ipsec responder udp-encapsulation spoofed
-no crypto ipsec responder udp-encapsulation spoofed
-```
-
-### command_31
-- mode: `config-if`
-```config
-crypto isakmp tunnel-route {[vrf<VRF名 >] ip address <Nexthop アドレス > | ip interface {dhcp <DHCP クライアントイ
-```
-
-### command_32
-- mode: `config-if`
-```config
-no crypto isakmp tunnel-route [{[vrf<VRF名 >] ip [address <Nexthop アドレス >] | ip [interface {dhcp <DHCP クライア
-```
-
-### command_33
-- mode: `config`
-```config
-crypto ipsec-tunnel ike limit <最大 ISAKMP-SA/IKE SA数 >
-no crypto ipsec-tunnel ike limit
-```
-
-### command_34
-- mode: `config`
-```config
-crypto ipsec-tunnel ike threshold <許容ISAKMP-SA/IKE SA 数> offset < 復旧ISAKMP-SA/IKE SA 数>
-no crypto ipsec-tunnel ike threshold
-```
-
-### command_35
-- mode: `config`
-```config
-crypto ipsec-tunnel ipsec-in limit <最大IPSEC-SA/CHILE SA 数>
-no crypto ipsec-tunnel ipsec-in limit
-```
-
-### command_36
-- mode: `config`
-```config
-crypto ipsec-tunnel ipsec-in threshold <許容IPSEC-SA/CHILD SA数 > offset <復旧IPSEC-SA/CHILD SA数 >
-no crypto ipsec-tunnel ipsec-in threshold
-```
-
-### crypto ipsec-tunnel session limit <最大 VPN ピア数>
-- mode: `config`
-```config
-crypto ipsec-tunnel session limit <最大 VPN ピア数>
-no crypto ipsec-tunnel session limit
-```
-
-### command_38
-- mode: `config`
-```config
-crypto ipsec-tunnel session threshold <許容VPN ピア数 > offset <復旧VPN ピア数>
-no crypto ipsec-tunnel session threshold
-```
-
-### description <説明 >
-- mode: `config`
-```config
-description <説明 >
-```
-
-### crypto isakmp negotiation limit <最大値 >
-- mode: `config`
-```config
-crypto isakmp negotiation limit <最大値 >
-no crypto isakmp negotiation limit
-```
-
-### command_41
-- mode: `config`
-```config
-crypto isakmp negotiation cookie-req < ネゴシエーション数>
-no crypto isakmp negotiation cookie-req
-```
-
-### command_42
-- mode: `config`
-```config
-crypto isakmp negotiation lockout failed <認証失敗回数 > duaration <認証監視期間> block < ロックアウト期間>
-no crypto isakmp negotiation lockout failed <認証失敗回数> duaration <認証監視期間 > block < ロックアウト期間 >
-```
-
-### command_43
-- mode: `config`
-```config
-crypto isakmp negotiation delete half-sa [cookie-req [<COOKIE送信期間>]]
-no crypto isakmp negotiation delete half-sa [cookie-req [<COOKIE送信期間 >]]
-```
-
-### command_44
-- mode: `config`
-```config
-crypto ip dns-params {[cache-ttl <生存時間>] [no-auto-refresh]}
-no crypto ip dns-params [[cache-ttl <生存時間>] [no-auto-refresh]]
-```
-
-### command_45
-- mode: `config`
-```config
-crypto ip dns-query auto-refresh max-initiate <最大クエリ開始数 > max-pending <最大同時クエリ数 >
-no crypto ip dns-query auto-refresh [max-initiate <最大クエリ開始数 > max-pending <最大同時クエリ数 >]
-```
-
-### command_46
-- mode: `config`
-```config
-crypto ip dns-query negotiation max-initiate <最大クエリ開始数 > max-pending <最大同時クエリ数 >
-no crypto ip dns-query negotiation [max-initiate <最大クエリ開始数> max-pending < 最大同時クエリ数>]
-```
-
-### crypto ip dns-query timeout < タイムアウト時間 >
-- mode: `config`
-```config
-crypto ip dns-query timeout < タイムアウト時間 >
-no crypto ip dns-query timeout < タイムアウト時間>
-```
-
-### crypto ip domain-name < ドメイン名>
-- mode: `config`
-```config
-crypto ip domain-name < ドメイン名>
-no crypto ip domain-name [< ドメイン名>]
-```
-
-### command_49
-- mode: `config-if`
-```config
-crypto ip name-server <DNS サーバ > [source-interface < インタフェース名> < インタフェース番号>]
-no crypto ip name-server <DNS サーバ > [source-interface < インタフェース名 > < インタフェース番号>]
-```
-
-### crypto ipsec ikev2 delay old-sa-delete <遅延時間 >
-- mode: `config`
-```config
-crypto ipsec ikev2 delay old-sa-delete <遅延時間 >
-no crypto ipsec ikev2 delay old-sa-delete [<遅延時間>]
-```
-
-### command_51
-- mode: `config`
-```config
-crypto ipsec ikev2 delay old-sa-delete-ack <遅延時間>
-no crypto ipsec ikev2 delay old-sa-delete-ack [<遅延時間>]
-```
-
-### command_52
-- mode: `config`
-```config
-crypto ipsec ikev1 delay received-sa-delete <遅延時間 >
-no crypto ipsec ikev1 delay received-sa-delete [<遅延時間 >]
-```
-
-### command_53
-- mode: `config`
-```config
-crypto isakmp negotiation always-up-params interval <監視間隔> max-initiate < 最大ネゴシエーション開始数> max-
-```
-
-### no crypto isakmp negotiation always-up-params
-- mode: `config`
-```config
-no crypto isakmp negotiation always-up-params
-```
-
-### command_55
-- mode: `config`
-```config
-crypto isakmp negotiation expire-time < エクスパイア時間>
-no crypto isakmp negotiation expire-time
-```
-
-### command_56
-- mode: `config`
-```config
-crypto isakmp negotiation first-expire-time < エクスパイア時間>
-no crypto isakmp negotiation first-expire-time < エクスパイア時間 >
-```
-
-### command_57
-- mode: `config`
-```config
-crypto isakmp negotiation error-notify {timer < エクスパイア時間>| no-send}
-no crypto isakmp negotiation error-notify {timer < エクスパイア時間>| no-send}
-```
-
-### command_58
-- mode: `config`
-```config
-crypto isakmp negotiation protected-rekey-interval < リキー間隔>
-no crypto isakmp negotiation protected-rekey-interval
-```
-
-### command_59
-- mode: `config`
-```config
-crypto isakmp negotiation retry timer <再送間隔> limit <再送回数> timer-max <最大再送間隔> guard-time <再送ガー
-```
-
-### no crypto isakmp negotiation retry
-- mode: `config`
-```config
-no crypto isakmp negotiation retry
+aaa local group <認証グループ名 >
+no aaa local group <認証グループ名>
 ```
 
 ### command_61
 - mode: `config`
 ```config
-crypto isakmp negotiation-fail-buffer < ログ収集数> [size < ログサイズ >]
-no crypto isakmp negotiation-fail-buffer
+username < ユーザ名 > password < パスワード > [{secret | private} [encrypted]]
+no username < ユーザ名> [password < パスワード > [{secret | private} encrypted]]
+641
 ```
 
-### crypto isakmp no-invalid-spi
-- mode: `config`
+### username < ユーザ名 > interface tunnel < インタフェース番号>
+- mode: `config-if`
 ```config
-crypto isakmp no-invalid-spi
-no crypto isakmp no-invalid-spi
+username < ユーザ名 > interface tunnel < インタフェース番号>
+no username < ユーザ名> [interface tunnel < インタフェース番号 >]
 ```
 
-### crypto isakmp ikev2-mtu { <mtu長> | respond ｝
+### command_63
 - mode: `config`
 ```config
-crypto isakmp ikev2-mtu { <mtu長> | respond ｝
-no crypto isakmp ikev2-mtu [ <mtu長> | respond ]
+username < ユーザ名 > isakmp keepalive [interval <送信間隔>] [always-send | no-send]
+no username < ユーザ名> [isakmp keepalive [interval < 送信間隔 >] [always-send | no-send]]
+643
 ```
 
-### crypto ipsec qm-addr-zero-any
+### command_64
 - mode: `config`
 ```config
-crypto ipsec qm-addr-zero-any
-no crypto ipsec qm-addr-zero-any
+username <ユーザ名> isakmp negotiation retry timer <再送間隔> limit <再送回数> timer-max <最大再送間隔> guard-
+time <再送ガード時間>
+no username < ユーザ名> [isakmp negotiation retry timer < 再送間隔> limit < 再送回数> timer-max < 最大再送間隔>
+guard-time <再送ガード時間 >]
+644
 ```
 
-### crypto session identification address
+### command_65
 - mode: `config`
 ```config
-crypto session identification address
-no crypto session identification address
+username < ユーザ名 > isakmp negotiation expire-time < エクスパイア時間 >
+no username < ユーザ名> [isakmp negotiation expire-time < エクスパイア時間>]
 ```
 
 ### command_66
 - mode: `config`
 ```config
-crypto isakmp negotiation protected-rekey-interval
+aaa authentication ike-client <拡張認証方式名 > <認証方式> < 認証グループ名>
+no aaa authentication ike-client <拡張認証方式名>
 ```
 
-### crypto session reject-duplicated-request
+### client authentication list <拡張認証方式名 > [skip]
 - mode: `config`
 ```config
-crypto session reject-duplicated-request
-no crypto session reject-duplicated-request
+client authentication list <拡張認証方式名 > [skip]
+no client authentication list
+647
 ```
 
-### crypto session release idle-time < セッションアイドル時間 >
+### command_68
 - mode: `config`
 ```config
-crypto session release idle-time < セッションアイドル時間 >
-no crypto session release idle-time [< セッションアイドル時間>]
+client authentication type {chap | eap-md5-to-chap | eap-md5 | eap-tls | eap-mschapv2 | peap-mschapv2}
+no client authentication type {chap | eap-md5-to-chap | eap-md5 | eap-tls | eap-mschapv2| peap-mschapv2}
+648
 ```
 
-### command_69
+### client authentication eap-only
 - mode: `config`
 ```config
-crypto session release ipsec-lost-time {<継続時間1> [first < 継続時間2>] | first < 継続時間2>}
-no crypto session release ipsec-lost-time [<継続時間1> [first < 継続時間2>] | first < 継続時間2>]
+client authentication eap-only
+no client authentication eap-only
+649
 ```
 
-### crypto session release isakmp-lost-time <継続時間>
+### client authentication eap-identity request
 - mode: `config`
 ```config
-crypto session release isakmp-lost-time <継続時間>
-no crypto session release isakmp-lost-time [<継続時間 >]
+client authentication eap-identity request
+no client authentication eap-identity request
 ```
 
-### crypto session release reset acct-stop-send
+### command_71
 - mode: `config`
 ```config
-crypto session release reset acct-stop-send
-no crypto session release reset acct-stop-send
+client authentication my-name < ユーザ ID> password < パスワード > [{secret | private} [encrypted]]
+no client authentication my-name [< ユーザ ID> password < パスワード > [{secret | private} encrypted]]
 ```
 
-### crypto session release reset delete-send
+### attribute ignore <attribute番号>
 - mode: `config`
 ```config
-crypto session release reset delete-send
-no crypto session release reset delete-send
+attribute ignore <attribute番号>
+no attribute [ignore]
+651
 ```
 
-### crypto session release reset delay <SA削除数 >
+### attribute <attribute 番号> disable
 - mode: `config`
 ```config
-crypto session release reset delay <SA削除数 >
-no crypto session release reset delay [<SA削除数>]
+attribute <attribute 番号> disable
+no attribute [<attribute 番号> disable]
 ```
 
-### command_74
+### attribute 31 include-in-access-req
 - mode: `config`
 ```config
-crypto session release session-time < セッション生存時間 >
-no crypto session release session-time
+attribute 31 include-in-access-req
+no attribute [31 include-in-access-req]
 ```
 
-### command_75
+### attribute 31 include-in-acct-req
 - mode: `config`
 ```config
-crypto isakmp log {sa [detail] | session [detail] | negotiation-fail [detail] | gsa}
-no crypto isakmp log {sa [detail] | session [detail] | negotiation-fail [detail] | gsa}
+attribute 31 include-in-acct-req
+no attribute [31 include-in-acct-req]
 ```
 
-### command_76
+### attribute 31 extend-with-prefixlen <有効プレフィックス長>
 - mode: `config`
 ```config
-crypto ipsec group-security policy < マルチポイント SA ポリシー名>
-no crypto ipsec group-security policy < マルチポイント SA ポリシー名 >
+attribute 31 extend-with-prefixlen <有効プレフィックス長>
+no attribute [31 extend-with-prefixlen [<有効プレフィックス長>]]
 ```
 
-### crypto ipsec group-security vendor-id <ベンダー ID>
+### attribute 81 include-in-access-req
 - mode: `config`
 ```config
-crypto ipsec group-security vendor-id <ベンダー ID>
-no crypto ipsec group-security vendor-id [<ベンダーID>]
+attribute 81 include-in-access-req
+no attribute [81 include-in-access-req]
 ```
 
-### command_78
+### attribute 81 include-in-acct-req
 - mode: `config`
 ```config
-crypto group-security server ha ack-msg-timeout <応答タイムアウト時間 >
-no crypto group-security server ha ack-msg-timeout [<応答タイムアウト時間>]
+attribute 81 include-in-acct-req
+no attribute [81 include-in-acct-req]
 ```
 
-### command_79
+### nas-identifier <NAS-Identifier>
 - mode: `config`
 ```config
-crypto group-security server ha init-timeout < タイムアウト時間>
-no crypto group-security server ha init-timeout [< タイムアウト時間 >]
+nas-identifier <NAS-Identifier>
+no nas-identifier [<NAS-Identifier>]
 ```
 
-### command_80
+### nas-port-type <NAS-Port-Type値>
 - mode: `config`
 ```config
-crypto group-security server ha keepalive-interval <送信間隔 >
-no crypto group-security server ha keepalive-interval [<送信間隔>]
+nas-port-type <NAS-Port-Type値>
+no nas-port-type <NAS-Port-Type値 >
 ```
 

@@ -33,7 +33,6 @@ keywords:
 - gateway
 - protocol
 - cmdref
-- ospf
 ---
 
 [Schema: mikomai-ir-v1 | DocType: vendor_ir | Brand: yamaha | Domain: bgp | Mode: repo]
@@ -44,7 +43,7 @@ keywords:
 
 ## 共通概念
 - OpenConfig領域: Border Gateway Protocol (BGP) (/network-instances/network-instance/protocols/protocol/bgp)
-- 抽出コマンドテンプレート数: 20, 制約ルール数: 0
+- 抽出コマンドテンプレート数: 16, 制約ルール数: 0
 
 ## コマンドテンプレート
 ### bgp use use
@@ -68,13 +67,6 @@ bgp aggregate filter filter_num protocol [reject] kind ip_address/mask ...
 no bgp aggregate filter filter_num [protocol [reject] kind ip_address/mask ...]
 ```
 
-### ospf OSPF
-- mode: `admin_config`
-```config
-ospf OSPF
-bgp BGP
-```
-
 ### bgp autonomous-system as
 - mode: `admin_config`
 ```config
@@ -96,13 +88,6 @@ bgp preference preference
 no bgp preference [preference]
 ```
 
-### OSPF 2000
-- mode: `admin_config`
-```config
-OSPF 2000
-BGP 500
-```
-
 ### bgp export remote_as filter filter_num ...
 - mode: `admin_config`
 ```config
@@ -112,14 +97,7 @@ no bgp export remote_as [filter filter_num ...]
 no bgp export aspath seq ["aspath_regexp" [filter filter_num ...]]
 ```
 
-### command_10
-- mode: `admin_config`
-```config
-bgp export filter filter_num [reject] kind ip_address/mask ... [parameter ]
-no bgp export filter filter_num [[reject] kind ip_address/mask ... [parameter]]
-```
-
-### command_11
+### command_8
 - mode: `admin_config`
 ```config
 bgp import remote_as protocol [from_as] filter filter_num ...
@@ -132,21 +110,14 @@ no bgp import remote_as protocol [from_as] [filter filter_num ...]
 bgp configure refresh
 ```
 
-### command_13
-- mode: `admin_config`
-```config
-bgp import filter filter_num [reject] kind ip_address/mask ... [parameter ...]
-no bgp import filter filter_num [[reject] kind ip_address/mask ... [parameter ...]]
-```
-
-### command_14
+### command_10
 - mode: `admin_config`
 ```config
 bgp neighbor neighbor_id remote_as remote_address [parameter...]
 no bgp neighbor neighbor_id [remote_as remote_address [parameter...]]
 ```
 
-### command_15
+### command_11
 - mode: `admin_config`
 ```config
 bgp neighbor pre-shared-key neighbor_id text text_key
@@ -160,7 +131,7 @@ bgp log log [log]
 no bgp log [log ...]
 ```
 
-### command_17
+### command_13
 - mode: `admin_config`
 ```config
 bgp force-to-advertise remote_as ip_address/mask [parameter ...]

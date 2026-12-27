@@ -7,7 +7,7 @@ os_version: Rev.15
 target_model: RTX3510 RTX1300 RTX1220 RTX1210 RTX840 RTX830 vRX
 domain: ate
 category: reference
-command_type: reference
+command_type: configure
 openconfig_paths:
 - /flows
 yang_modules:
@@ -28,6 +28,7 @@ keywords:
 - test
 - equipment
 - cmdref
+- dashboard
 ---
 
 [Schema: mikomai-ir-v1 | DocType: vendor_ir | Brand: yamaha | Domain: ate | Mode: repo]
@@ -38,5 +39,13 @@ keywords:
 
 ## 共通概念
 - OpenConfig領域: Automated Test Equipment (ATE) (/flows)
-- 抽出コマンドテンプレート数: 0, 制約ルール数: 0
+- 抽出コマンドテンプレート数: 1, 制約ルール数: 0
+
+## コマンドテンプレート
+### dashboard accumulate type sw
+- mode: `admin_config`
+```config
+dashboard accumulate type sw
+no dashboard accumulate type [sw]
+```
 

@@ -33,7 +33,7 @@ keywords:
 - cmd
 - refe
 - ope
-- show
+- clear
 ---
 
 [Schema: mikomai-ir-v1 | DocType: vendor_ir | Brand: furukawa_fitelnet | Domain: ospf | Mode: repo]
@@ -44,201 +44,146 @@ keywords:
 
 ## 共通概念
 - OpenConfig領域: OSPFv2 / OSPFv3 (/network-instances/network-instance/protocols/protocol/ospfv2)
-- 抽出コマンドテンプレート数: 64, 制約ルール数: 0
+- 抽出コマンドテンプレート数: 47, 制約ルール数: 0
 
 ## コマンドテンプレート
+### command_1
+- mode: `config-if`
+```config
+clear ip ospf [vrf <VRF名> | all] [< インスタンス番号 >] neighbor <OSPF ネイバー> [interface <インタフェース名>
+```
+
+### clear ip ospf process [< プロセス ID>] [moff]
+- mode: `config`
+```config
+clear ip ospf process [< プロセス ID>] [moff]
+```
+
+### command_3
+- mode: `config`
+```config
+clear ip ospf [vrf <VRF名>] redistribute {* | < インスタンス番号 >} [moff]
+191
+```
+
+### clear ip ospf statistics
+- mode: `config`
+```config
+clear ip ospf statistics
+```
+
 ### show ip ospf [[vrf <VRF名>] [< インスタンス番号>] | all]
 - mode: `exec`
 ```config
 show ip ospf [[vrf <VRF名>] [< インスタンス番号>] | all]
-```
-
-### command_2
-- mode: `config-router`
-```config
-OSPF Routing Process 10, Router ID: xxx.xxx.xxx.xxx
-```
-
-### OSPF Graceful Restart
-- mode: `config`
-```config
-OSPF Graceful Restart
+192
 ```
 
 ### show ip ospf [vrf <VRF名 > | all] bad-checksum
 - mode: `exec`
 ```config
 show ip ospf [vrf <VRF名 > | all] bad-checksum
-```
-
-### command_5
-- mode: `exec`
-```config
-show ip ospf [[vrf <VRF名>] [< インスタンス番号>] | all] border-routers
-```
-
-### OSPF process 10
-- mode: `config`
-```config
-OSPF process 10
+194
 ```
 
 ### command_7
 - mode: `exec`
 ```config
-show ip ospf [[vrf <VRF名>] [< インスタンス番号>] | all] database
+show ip ospf [[vrf <VRF名>] [< インスタンス番号>] | all] border-routers
+195
 ```
 
-### OSPF Router process 10 with ID (xxx.xxx.xxx.xxx)
-- mode: `config-router`
-```config
-OSPF Router process 10 with ID (xxx.xxx.xxx.xxx)
-```
-
-### show ip ospf database asbr-summary
+### command_8
 - mode: `exec`
 ```config
-show ip ospf database asbr-summary
+show ip ospf [[vrf <VRF名>] [< インスタンス番号>] | all] database
+196
 ```
 
-### command_10
+### command_9
 - mode: `exec`
 ```config
 show ip ospf [[vrf <VRF名>] [< インスタンス番号>] | all] database asbr-summary [<IPv4 アドレス >] [adv-router <IPv4
 ```
 
-### command_11
+### command_10
 - mode: `exec`
 ```config
 show ip ospf [[vrf <VRF名>] [< インスタンス番号>] | all] database database-summary
+199
 ```
 
-### command_12
-- mode: `config`
-```config
-OSPF Routing Process 10 with ID (xxx.xxx.xxx.xxx)
-```
-
-### show ip ospf database external
-- mode: `exec`
-```config
-show ip ospf database external
-```
-
-### command_14
+### command_11
 - mode: `exec`
 ```config
 show ip ospf [[vrf <VRF名 >] [< インスタンス番号 >] | all] database external [<IPv4 アドレス >] [adv-router <IPv4 アド
 ```
 
-### show ip ospf database max-age
-- mode: `exec`
-```config
-show ip ospf database max-age
-```
-
-### command_16
+### command_12
 - mode: `exec`
 ```config
 show ip ospf [[vrf <VRF名>] [< インスタンス番号>] | all] database max-age
 ```
 
-### command_17
+### command_13
 - mode: `exec`
 ```config
 show ip ospf [[vrf <VRF名 >] [< インスタンス番号>] | all] database network [<IPv4 アドレス >] [adv-router <IPv4 アド
 ```
 
-### show ip ospf database nssa-external
-- mode: `exec`
-```config
-show ip ospf database nssa-external
-```
-
-### command_19
+### command_14
 - mode: `exec`
 ```config
 show ip ospf [[vrf <VRF名>] [< インスタンス番号>] | all] database nssa-external [<IPv4 アドレス >] [adv-router <IPv4
 ```
 
-### command_20
+### command_15
 - mode: `exec`
 ```config
 show ip ospf [[vrf <VRF名>] [< インスタンス番号>] | all] database opaque-area [<IPv4 アドレス >] [adv-router <IPv4
 ```
 
-### command_21
+### command_16
 - mode: `exec`
 ```config
 show ip ospf [[vrf <VRF名 >] [< インスタンス番号>] | all] database opaque-as [<IPv4 アドレス >] [adv-router <IPv4 ア
 ```
 
-### show ip ospf database opaque-link
-- mode: `exec`
-```config
-show ip ospf database opaque-link
-```
-
-### command_23
+### command_17
 - mode: `exec`
 ```config
 show ip ospf [vrf <VRF名>] [< インスタンス番号>] database opaque-link [<IPv4 アドレス >] [adv-router <IPv4 アドレ
 ```
 
-### show ip ospf database router
-- mode: `exec`
-```config
-show ip ospf database router
-```
-
-### command_25
+### command_18
 - mode: `exec`
 ```config
 show ip ospf [[vrf <VRF名>] [< インスタンス番号>] | all] database router [<IPv4 アドレス >] [adv-router <IPv4 アドレ
 ```
 
-### command_26
+### command_19
 - mode: `exec`
 ```config
 show ip ospf [vrf <VRF名 >] [< インスタンス番号 >] database self-originate
 ```
 
-### command_27
+### command_20
 - mode: `exec`
 ```config
 show ip ospf [[vrf <VRF名>] [< インスタンス番号 >] | all] database summary [<IPv4 アドレス >] [adv-router <IPv4 アド
 ```
 
-### command_28
+### command_21
 - mode: `exec`
 ```config
 show ip ospf [vrf <VRF名 >] [< インスタンス番号 >] interface [< インタフェース名> < インタフェース番号>]
+213
 ```
 
-### Interface MTU is 1500
-- mode: `config-if`
-```config
-Interface MTU is 1500
-Interface OSPF MTU is 8900
-```
-
-### Interface MTU is 33184
-- mode: `config-if`
-```config
-Interface MTU is 33184
-Interface OSPF MTU is not configured
-```
-
-### command_31
+### command_22
 - mode: `exec`
 ```config
 show ip ospf [[vrf <VRF名>] [< インスタンス番号>] | all] neighbor [<OSPF ネイバー> [detail] | [detail] all | interface <
-```
-
-### OSPF process 10:
-- mode: `config`
-```config
-OSPF process 10:
 ```
 
 ### show ip ospf protocol
@@ -247,7 +192,7 @@ OSPF process 10:
 show ip ospf protocol
 ```
 
-### command_34
+### command_24
 - mode: `exec`
 ```config
 show ip ospf [[vrf <VRF名>] [< インスタンス番号>] | all] route
@@ -265,17 +210,29 @@ show ip ospf [< インスタンス番号>] te-database
 show ip ospf [< インスタンス番号>] trap
 ```
 
-### OSPF Router process 10
-- mode: `config-router`
-```config
-OSPF Router process 10
-OSPF support traps
-```
-
-### command_38
+### command_27
 - mode: `exec`
 ```config
 show ip ospf [[vrf <VRF名>] [< インスタンス番号>] | all] virtual-links
+222
+```
+
+### command_28
+- mode: `config-if`
+```config
+clear ipv6 ospf neighbor <OSPF ネイバー> [interface < インタフェース名> < インタフェース番号 >] [virtual-link]
+```
+
+### clear ipv6 ospf process
+- mode: `config`
+```config
+clear ipv6 ospf process
+```
+
+### clear ipv6 ospf statistics
+- mode: `config`
+```config
+clear ipv6 ospf statistics
 ```
 
 ### show ipv6 ospf
@@ -296,106 +253,60 @@ show ipv6 ospf database
 show ipv6 ospf database database-summary
 ```
 
-### command_42
+### command_34
 - mode: `exec`
 ```config
 show ipv6 ospf database external [adv-router <IPv4 アドレス >]
 ```
 
-### show ipv6 ospf database inter-prefix
-- mode: `exec`
-```config
-show ipv6 ospf database inter-prefix
-```
-
-### command_44
+### command_35
 - mode: `exec`
 ```config
 show ipv6 ospf database inter-prefix [adv-router <IPv4 アドレス >]
+229
 ```
 
-### show ipv6 ospf database inter-router
-- mode: `exec`
-```config
-show ipv6 ospf database inter-router
-```
-
-### command_46
+### command_36
 - mode: `exec`
 ```config
 show ipv6 ospf database inter-router [adv-router <IPv4 アドレス >]
 ```
 
-### command_47
+### command_37
 - mode: `exec`
 ```config
 show ipv6 ospf database intra-prefix [adv-router <IPv4 アドレス >]
 ```
 
-### show ipv6 ospf database link
-- mode: `exec`
-```config
-show ipv6 ospf database link
-```
-
-### command_49
+### command_38
 - mode: `exec`
 ```config
 show ipv6 ospf database link [adv-router <IPv4 アドレス >]
 ```
 
-### show ipv6 ospf database network
-- mode: `exec`
-```config
-show ipv6 ospf database network
-```
-
-### command_51
+### command_39
 - mode: `exec`
 ```config
 show ipv6 ospf database network [adv-router <IPv4 アドレス >]
 ```
 
-### show ipv6 ospf database router
-- mode: `exec`
-```config
-show ipv6 ospf database router
-```
-
-### command_53
+### command_40
 - mode: `exec`
 ```config
 show ipv6 ospf database router [adv-router <IPv4 アドレス >]
 ```
 
-### Interface ID: 1
-- mode: `config-if`
-```config
-Interface ID: 1
-```
-
-### command_55
+### command_41
 - mode: `exec`
 ```config
 show ipv6 ospf interface [< インタフェース名 > < インタフェース番号>]
 ```
 
-### command_56
-- mode: `config-if`
-```config
-Interface ID 1,Instance ID 0, Area xxx.xxx.xxx.xxx
-```
-
-### Interface Address xxxx:xx::x
-- mode: `config-if`
-```config
-Interface Address xxxx:xx::x
-```
-
-### command_58
+### command_42
 - mode: `exec`
 ```config
 show ipv6 ospf neighbor [< インタフェース名> < インタフェース番号> | <OSPF ネイバー >] [detail]
+238
 ```
 
 ### show ipv6 ospf route
@@ -426,11 +337,5 @@ show ipv6 ospf trap
 - mode: `exec`
 ```config
 show ipv6 ospf virtual-links
-```
-
-### command_64
-- mode: `config-if`
-```config
-Interface ID 2147483649 (0x80000001), Cost of using 10
 ```
 

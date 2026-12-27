@@ -34,8 +34,8 @@ keywords:
 - cmd
 - refe
 - ope
+- clear
 - show
-- class-map
 ---
 
 [Schema: mikomai-ir-v1 | DocType: vendor_ir | Brand: furukawa_fitelnet | Domain: policy-forwarding | Mode: repo]
@@ -46,19 +46,25 @@ keywords:
 
 ## 共通概念
 - OpenConfig領域: Policy-Based Forwarding (PBR) (/network-instances/network-instance/policy-forwarding)
-- 抽出コマンドテンプレート数: 9, 制約ルール数: 0
+- 抽出コマンドテンプレート数: 6, 制約ルール数: 0
 
 ## コマンドテンプレート
+### command_1
+- mode: `config-if`
+```config
+clear policy-route statistics interface [< インタフェース名 > < インタフェース番号>]
+```
+
+### command_2
+- mode: `config`
+```config
+clear policy-route local statistics [vrf [<VRF名>]]
+```
+
 ### show class-map [<class-map名>]
 - mode: `exec`
 ```config
 show class-map [<class-map名>]
-```
-
-### class-map class-A
-- mode: `config`
-```config
-class-map class-A
 ```
 
 ### show policy-route-map [<policy-route-map名 >]
@@ -67,37 +73,13 @@ class-map class-A
 show policy-route-map [<policy-route-map名 >]
 ```
 
-### class-map acl
-- mode: `config`
-```config
-class-map acl
-```
-
 ### command_5
 - mode: `exec`
 ```config
 show policy-route [statistics] interface [< インタフェース名 > < インタフェース番号>]
 ```
 
-### class-map class
-- mode: `config`
-```config
-class-map class
-```
-
-### class-map class (invalid)
-- mode: `config`
-```config
-class-map class (invalid)
-```
-
-### Interface
-- mode: `config`
-```config
-Interface
-```
-
-### command_9
+### command_6
 - mode: `exec`
 ```config
 show policy-route local [statistics] [vrf [<VRF名>]]

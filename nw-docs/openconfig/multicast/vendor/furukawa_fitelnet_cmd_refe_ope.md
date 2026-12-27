@@ -31,8 +31,8 @@ keywords:
 - cmd
 - refe
 - ope
+- igmp-proxy
 - show
-- tunnel
 ---
 
 [Schema: mikomai-ir-v1 | DocType: vendor_ir | Brand: furukawa_fitelnet | Domain: multicast | Mode: repo]
@@ -43,52 +43,36 @@ keywords:
 
 ## 共通概念
 - OpenConfig領域: Multicast (PIM / IGMP) (/network-instances/network-instance/protocols/protocol/pim)
-- 抽出コマンドテンプレート数: 8, 制約ルール数: 0
+- 抽出コマンドテンプレート数: 5, 制約ルール数: 0
 
 ## コマンドテンプレート
 ### command_1
+- mode: `config`
+```config
+igmp-proxy disable-upstream < インタフェース名> < インタフェース番号 >
+no igmp-proxy disable-upstream < インタフェース名 > < インタフェース番号>
+```
+
+### command_2
 - mode: `exec`
 ```config
 show ip mroute [all | vrf <VRF名>] [[ ソースアドレス ] < グループアドレス >]
-```
-
-### Tunnel 1
-- mode: `config`
-```config
-Tunnel 1
+635
 ```
 
 ### command_3
 - mode: `exec`
 ```config
-show ip igmp [all | vrf <VRF名 >] group [< インタフェース名 > < インタフェース番号>] [< グループアドレス >] | < グ
+show ip igmp [all | vrf <VRF名 >] interface [< インタフェース名> < インタフェース番号>]
 ```
 
 ### command_4
 - mode: `exec`
 ```config
-show ip igmp [all | vrf <VRF名 >] interface [< インタフェース名> < インタフェース番号>]
-```
-
-### Interface IGMP state limit: 0 active, no limit
-- mode: `config-if`
-```config
-Interface IGMP state limit: 0 active, no limit
-```
-
-### Tunnel 30 is up
-- mode: `config`
-```config
-Tunnel 30 is up
-```
-
-### command_7
-- mode: `exec`
-```config
 show ip igmp [all | vrf <VRF名 >] statistics [all-interface | < インタフェース名> < インタフェース番号 >]
 ```
 
-### command_8
+### command_5
 - mode: `exec`
 ```config
 show ip igmp [all | vrf <VRF名 >] group statistics [< インタフェース名 > < インタフェース番号>]

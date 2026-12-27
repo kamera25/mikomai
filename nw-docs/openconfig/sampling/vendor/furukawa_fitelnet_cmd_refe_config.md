@@ -7,7 +7,7 @@ os_version: FX-Series
 target_model: F220 F221
 domain: sampling
 category: operational
-command_type: reference
+command_type: configure
 openconfig_paths:
 - /sampling
 yang_modules:
@@ -29,6 +29,9 @@ keywords:
 - cmd
 - refe
 - config
+- sflow-agent
+- collector
+- source-interface
 ---
 
 [Schema: mikomai-ir-v1 | DocType: vendor_ir | Brand: furukawa_fitelnet | Domain: sampling | Mode: repo]
@@ -39,5 +42,66 @@ keywords:
 
 ## 共通概念
 - OpenConfig領域: Traffic Sampling (sFlow) (/sampling)
-- 抽出コマンドテンプレート数: 0, 制約ルール数: 0
+- 抽出コマンドテンプレート数: 8, 制約ルール数: 0
+
+## コマンドテンプレート
+### sflow-agent address <sFlow Agent のアドレス >
+- mode: `config`
+```config
+sflow-agent address <sFlow Agent のアドレス >
+no sflow-agent address [<sFlow Agent のアドレス >]
+```
+
+### sflow profile <sflow profile番号 >
+- mode: `config`
+```config
+sflow profile <sflow profile番号 >
+no sflow profile <sflow profile番号>
+1163
+```
+
+### command_3
+- mode: `config`
+```config
+collector address <{<collector アドレス >} [port < ポート番号 >] | local | f-rakunet [送信フローデータ数 ]>
+no collector address <{<collector アドレス >} [port < ポート番号>] | local | f-rakunet [ 送信フローデータ数]>
+```
+
+### source-interface < インタフェース >
+- mode: `config-if`
+```config
+source-interface < インタフェース >
+no source-interface [< インタフェース >]
+```
+
+### max-sampled-size < パケットサイズ >
+- mode: `config`
+```config
+max-sampled-size < パケットサイズ >
+no max-sampled-size [< パケットサイズ >]
+```
+
+### max-datagram-size <最大データ長 >
+- mode: `config`
+```config
+max-datagram-size <最大データ長 >
+no max-datagram-size [<最大データ長>]
+```
+
+### command_7
+- mode: `config-if`
+```config
+sflow interface < インタフェース > sflow-profile <sflow profile 番号 > {sampling-rate < サンプリングレート > [polling-
+interval < ポーリング間隔>] | polling-interval < ポーリング間隔>}
+no sflow interface < インタフェース > [sflow-profile <sflow profile 番号> {sampling-rate <サンプリングレート > [polling-
+interval < ポーリング間隔>] | polling-interval < ポーリング間隔>}]
+1167
+```
+
+### sflow app enable
+- mode: `config`
+```config
+sflow app enable
+no sflow app enable
+```
 

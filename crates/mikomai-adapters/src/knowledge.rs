@@ -251,6 +251,25 @@ fn extract_vendor_context(query: &str) -> (Option<String>, String) {
             cleaned.replace_range(start..=end, " ");
         }
     }
+    if vendor.is_none() {
+        let lower = cleaned.to_ascii_lowercase();
+        if ["f220", "f221", "fx201", "fx310", "fitelnet", "furukawa"]
+            .iter()
+            .any(|kw| lower.contains(kw))
+        {
+            vendor = Some("furukawa_fitelnet".to_owned());
+        } else if ["rtx", "nvr", "vrx", "yamaha", "ヤマハ"]
+            .iter()
+            .any(|kw| lower.contains(kw))
+        {
+            vendor = Some("yamaha".to_owned());
+        } else if ["cisco", "catalyst", "ios-xe", "ios xe"]
+            .iter()
+            .any(|kw| lower.contains(kw))
+        {
+            vendor = Some("cisco_ios".to_owned());
+        }
+    }
     (vendor, cleaned)
 }
 
@@ -312,8 +331,12 @@ fn is_generic_query_word(term: &str) -> bool {
     matches!(
         term,
         "設定"
+            | "設定したいです"
+            | "設定をしたいです"
             | "確認"
             | "方法"
+            | "手順"
+            | "やり方"
             | "コマンド"
             | "運用"
             | "運用コマンド"
@@ -321,12 +344,19 @@ fn is_generic_query_word(term: &str) -> bool {
             | "関連"
             | "状態"
             | "教えて"
+            | "教えてください"
+            | "どうすれば良いでしょうか"
+            | "どうすればいいでしょうか"
+            | "どうすればいいですか"
             | "存在しない製品"
             | "独自"
             | "context"
             | "show"
             | "config"
             | "configure"
+            | "したいです"
+            | "です"
+            | "ます"
     )
 }
 
@@ -416,6 +446,56 @@ mod tests {
             futures_lite::future::block_on(planner.plan(&TaskSnapshot::new("VLAN"))).unwrap();
         assert!(
             matches!(decision, PlanDecision::Complete { brief } if brief.contains("根拠 1") && brief.contains("vlan-id 10"))
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn infers_vendor_from_natural_language_model_and_ranks_qos_doc_first() {
+        let root = std::env::temp_dir().join(format!("mikomai-qos-nl-{}", uuid::Uuid::new_v4()));
+        let input = root.join("input");
+        let index = root.join("index");
+        let qos_dir = input.join("openconfig/qos/vendor");
+        let vlan_dir = input.join("openconfig/vlan/vendor");
+        std::fs::create_dir_all(&qos_dir).unwrap();
+        std::fs::create_dir_all(&vlan_dir).unwrap();
+
+        std::fs::write(
+            qos_dir.join("furukawa_fitelnet.md"),
+            "---\nbrand: furukawa_fitelnet\ndomain: qos\ntarget_model: F220 F221\n---\n# furukawa_fitelnet QoS\ninterface GigaEthernet 1/1\nservice-policy output policy-map-A\n",
+        )
+        .unwrap();
+        std::fs::write(
+            qos_dir.join("yamaha_cmdref.md"),
+            "---\nbrand: yamaha\ndomain: qos\ntarget_model: RTX1300\n---\n# Yamaha QoS\nqueue class filter\n",
+        )
+        .unwrap();
+        std::fs::write(
+            vlan_dir.join("furukawa_fitelnet.md"),
+            "---\nbrand: furukawa_fitelnet\ndomain: vlan\ntarget_model: F220\n---\n# furukawa_fitelnet VLAN\ninterface GigaEthernet 1/1\nvlan-id 10\n",
+        )
+        .unwrap();
+
+        let store = KnowledgeStore::at(&index);
+        store.ingest(&input).unwrap();
+        let hits = futures_lite::future::block_on(store.search(
+            "F220でgi 1/1にQoSの設定をしたいです。どうすれば良いでしょうか？",
+            3,
+        ))
+        .unwrap();
+        assert!(!hits.is_empty());
+        assert!(
+            hits[0]
+                .source
+                .as_deref()
+                .is_some_and(|s| s.ends_with("openconfig/qos/vendor/furukawa_fitelnet.md")),
+            "expected FITELnet QoS doc first, got: {:?}",
+            hits.iter().map(|h| &h.source).collect::<Vec<_>>()
+        );
+        assert!(
+            hits.iter()
+                .all(|h| !h.source.as_deref().unwrap_or("").contains("yamaha")),
+            "unexpected Yamaha doc in F220 results"
         );
         let _ = std::fs::remove_dir_all(root);
     }

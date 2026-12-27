@@ -35,6 +35,7 @@ keywords:
 - cmdref
 - ethernet
 - show
+- url
 parameters:
 - name: vlan_id
   type: int
@@ -51,23 +52,175 @@ parameters:
 
 ## 共通概念
 - OpenConfig領域: Access Control Lists (ACL) (/acl)
-- 抽出コマンドテンプレート数: 2, 制約ルール数: 0
+- 抽出コマンドテンプレート数: 23, 制約ルール数: 0
 
 ## パラメータ制約
 - `vlan_id`: type=int, range=1..4094
 
 ## コマンドテンプレート
-### command_1
+### ethernet interface filter dir list
 - mode: `admin_config`
 ```config
-ethernet filter num kind src_mac [dst_mac [offset byte_list]]
-ethernet filter num kind type [scope] [offset byte_list]
-no ethernet filter num [kind ...]
+ethernet interface filter dir list
+no ethernet interface filter dir [list]
 ```
 
 ### show status ethernet filter type [scope]
 - mode: `exec`
 ```config
 show status ethernet filter type [scope]
+```
+
+### url filter id kind keyword [src_addr[/mask]]
+- mode: `admin_config`
+```config
+url filter id kind keyword [src_addr[/mask]]
+no url filter id
+```
+
+### url interface filter dir list
+- mode: `admin_config`
+```config
+url interface filter dir list
+url pp filter dir list
+url tunnel filter dir list
+no url interface filter dir
+no url pp filter dir
+no url tunnel filter dir
+```
+
+### url filter port list
+- mode: `admin_config`
+```config
+url filter port list
+no url filter port
+```
+
+### url filter use switch
+- mode: `admin_config`
+```config
+url filter use switch
+no url filter use
+```
+
+### url filter reject redirect
+- mode: `admin_config`
+```config
+url filter reject redirect
+url filter reject redirect url
+url filter reject off
+no url filter reject [action]
+```
+
+### url filter log switch
+- mode: `admin_config`
+```config
+url filter log switch
+no url filter log
+```
+
+### command_9
+- mode: `admin_config`
+```config
+url filter external-database use [reputation reputation_name] [category category_name]
+no url filter external-database use
+```
+
+### url filter external-database server address port
+- mode: `admin_config`
+```config
+url filter external-database server address port
+no url filter external-database server
+```
+
+### command_11
+- mode: `admin_config`
+```config
+url filter external-database proxy server address [port]
+no url filter external-database proxy server
+```
+
+### command_12
+- mode: `admin_config`
+```config
+url filter external-database category num kind category_list [src_addr[/mask]]
+no url filter external-database category num
+```
+
+### url filter external-database access failure type
+- mode: `admin_config`
+```config
+url filter external-database access failure type
+no url filter external-database access failure
+```
+
+### command_14
+- mode: `admin_config`
+```config
+url filter external-database reject redirect [url]
+url filter external-database reject redirect url
+url filter external-database reject redirect off
+no url filter external-database reject
+```
+
+### command_15
+- mode: `admin_config`
+```config
+url filter external-database ipaddress access type
+no url filter external-database ipaddress access
+```
+
+### command_16
+- mode: `admin_config`
+```config
+url filter external-database lookup specified extension switch
+no url filter external-database lookup specified extension [switch]
+```
+
+### command_17
+- mode: `admin_config`
+```config
+url filter external-database lookup specified extension list [+|-]extension [..]
+no url filter external-database lookup specified extension list [..]
+```
+
+### url filter external-database log switch
+- mode: `admin_config`
+```config
+url filter external-database log switch
+no url filter external-database log
+```
+
+### url filter external-database register url url
+- mode: `admin_config`
+```config
+url filter external-database register url url
+no url filter external-database register url
+```
+
+### url filter external-database id name [id]
+- mode: `admin_config`
+```config
+url filter external-database id name [id]
+no url filter external-database id name
+```
+
+### command_21
+- mode: `admin_config`
+```config
+url filter external-database id activate go [database]
+```
+
+### command_22
+- mode: `admin_config`
+```config
+url filter external-database id check go [database]
+```
+
+### command_23
+- mode: `admin_config`
+```config
+url filter external-database auth retry interval [retry]
+no url filter external-database auth retry
 ```
 

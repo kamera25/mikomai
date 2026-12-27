@@ -1,0 +1,19 @@
+[
+  {"id": "f220-qos-gi-1-1", "query": "F220でgi 1/1にQoSの設定をしたいです。どうすれば良いでしょうか？", "expected_paths": ["nw-docs/openconfig/qos/vendor/furukawa_fitelnet.md", "nw-docs/openconfig/qos/vendor/furukawa_fitelnet_cmd_refe_config.md"]},
+  {"id": "f220-qos-dscp", "query": "F220でDSCP値による優先制御（class-mapとpolicy-map）を設定したい", "expected_paths": ["nw-docs/openconfig/qos/vendor/furukawa_fitelnet.md", "nw-docs/openconfig/qos/vendor/furukawa_fitelnet_cmd_refe_config.md"]},
+  {"id": "f220-qos-shaping", "query": "F220で出力ポートの帯域制御・シェーピング（traffic-manager）を設定する方法", "expected_paths": ["nw-docs/openconfig/qos/vendor/furukawa_fitelnet.md", "nw-docs/openconfig/qos/vendor/furukawa_fitelnet_cmd_refe_config.md"]},
+  {"id": "f220-ospf-area", "query": "F220でOSPFのエリア設定をしたいです。どうすれば良いでしょうか？", "expected_paths": ["nw-docs/openconfig/ospf/vendor/furukawa_fitelnet_cmd_refe_config.md", "nw-docs/openconfig/ospf/INDEX.md"]},
+  {"id": "f220-bgp-neighbor", "query": "F220でBGPのneighborとremote-asを設定する手順を教えてください", "expected_paths": ["nw-docs/openconfig/bgp/vendor/furukawa_fitelnet_cmd_refe_config.md", "nw-docs/openconfig/bgp/INDEX.md"]},
+  {"id": "f220-bfd", "query": "F220でBFD障害検知を設定したいです", "expected_paths": ["nw-docs/openconfig/bfd/vendor/furukawa_fitelnet_cmd_refe_config.md", "nw-docs/openconfig/bfd/INDEX.md"]},
+  {"id": "f220-nat", "query": "F220でNAT/NAPTアドレス変換の設定方法を教えてください", "expected_paths": ["nw-docs/openconfig/nat/vendor/furukawa_fitelnet_cmd_refe_config.md", "nw-docs/openconfig/nat/INDEX.md"]},
+  {"id": "f220-acl", "query": "F220でアクセスリストによるフィルタリングを設定したい", "expected_paths": ["nw-docs/openconfig/acl/vendor/furukawa_fitelnet_cmd_refe_config.md", "nw-docs/openconfig/acl/INDEX.md"]},
+  {"id": "f220-vrf", "query": "F220でVRFを設定するコマンドを教えてください", "expected_paths": ["nw-docs/openconfig/network-instance/vendor/furukawa_fitelnet_cmd_refe_config.md", "nw-docs/openconfig/network-instance/INDEX.md"]},
+  {"id": "f220-ipsec", "query": "F220でIPsec VPNを設定する方法を教えてください", "expected_paths": ["nw-docs/openconfig/security/vendor/furukawa_fitelnet_cmd_refe_config.md", "nw-docs/openconfig/security/INDEX.md"]},
+  {"id": "f220-ospf-show", "query": "F220でOSPFネイバーの状態を確認する運用コマンド（show）は？", "expected_paths": ["nw-docs/openconfig/ospf/vendor/furukawa_fitelnet_cmd_refe_ope.md", "nw-docs/openconfig/ospf/INDEX.md"]},
+  {"id": "rtx-qos", "query": "RTX1300でQoSの優先制御や帯域制御（queue class filter）を設定したい", "expected_paths": ["nw-docs/openconfig/qos/vendor/yamaha_cmdref.md", "nw-docs/openconfig/qos/INDEX.md"]},
+  {"id": "rtx-nat", "query": "RTX1220でNATマスカレード（nat descriptor）を設定する方法を教えてください", "expected_paths": ["nw-docs/openconfig/nat/vendor/yamaha_cmdref.md", "nw-docs/openconfig/nat/INDEX.md"]},
+  {"id": "rtx-ipsec", "query": "RTX1210でIPsecトンネルVPNを設定する手順を教えてください", "expected_paths": ["nw-docs/openconfig/security/vendor/yamaha_cmdref.md", "nw-docs/openconfig/security/INDEX.md"]},
+  {"id": "rtx-dhcp", "query": "RTX840でDHCPスコープの払い出し設定をしたいです", "expected_paths": ["nw-docs/openconfig/relay-agent/vendor/yamaha_cmdref.md", "nw-docs/openconfig/relay-agent/INDEX.md"]},
+  {"id": "rtx-ospf", "query": "RTXでOSPFを設定するコマンドを教えてください", "expected_paths": ["nw-docs/openconfig/ospf/vendor/yamaha_cmdref.md", "nw-docs/openconfig/ospf/INDEX.md"]},
+  {"id": "no-answer-qos", "query": "存在しない製品 HyperQuantumSwitch9999 で独自QoSプロトコルを設定する方法", "expect_no_answer": true}
+]

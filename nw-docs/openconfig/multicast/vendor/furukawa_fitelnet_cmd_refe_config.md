@@ -7,7 +7,7 @@ os_version: FX-Series
 target_model: F220 F221
 domain: multicast
 category: configuration
-command_type: reference
+command_type: configure
 openconfig_paths:
 - /network-instances/network-instance/protocols/protocol/pim
 yang_modules:
@@ -31,6 +31,7 @@ keywords:
 - cmd
 - refe
 - config
+- ip
 ---
 
 [Schema: mikomai-ir-v1 | DocType: vendor_ir | Brand: furukawa_fitelnet | Domain: multicast | Mode: repo]
@@ -41,5 +42,77 @@ keywords:
 
 ## 共通概念
 - OpenConfig領域: Multicast (PIM / IGMP) (/network-instances/network-instance/protocols/protocol/pim)
-- 抽出コマンドテンプレート数: 0, 制約ルール数: 0
+- 抽出コマンドテンプレート数: 10, 制約ルール数: 0
+
+## コマンドテンプレート
+### ip multicast-routing proxy
+- mode: `config`
+```config
+ip multicast-routing proxy
+no ip multicast-routing [proxy]
+```
+
+### ip igmp proxy [track < トラック番号 >]
+- mode: `config`
+```config
+ip igmp proxy [track < トラック番号 >]
+no ip igmp proxy [track < トラック番号>]
+```
+
+### command_3
+- mode: `config`
+```config
+ip igmp proxy-group < アクセスリスト番号> upstream < インタフェース名> < インタフェース番号> [seq <優先度>]
+no ip igmp proxy-group <アクセスリスト番号> [upstream <インタフェース名> <インタフェース番号> [seq <優先度>]
+```
+
+### ip igmp query-interval <送信間隔>
+- mode: `config`
+```config
+ip igmp query-interval <送信間隔>
+no ip igmp query-interval [<送信間隔 >]
+```
+
+### ip igmp querier-timeout <生存タイマ時間>
+- mode: `config`
+```config
+ip igmp querier-timeout <生存タイマ時間>
+no ip igmp querier-timeout [<生存タイマ時間 >]
+```
+
+### command_6
+- mode: `config`
+```config
+ip igmp query-max-response-time [dsec] <最大応答待ち時間>
+no ip igmp query-max-response-time [[dsec] <最大応答待ち時間 >]
+938
+```
+
+### ip igmp static-group < グループアドレス >
+- mode: `config`
+```config
+ip igmp static-group < グループアドレス >
+no ip igmp static-group < グループアドレス >
+```
+
+### ip igmp group-membership-timeout <保持時間>
+- mode: `config`
+```config
+ip igmp group-membership-timeout <保持時間>
+no ip igmp group-membership-timeout [<保持時間 >]
+```
+
+### ip igmp fast-leave
+- mode: `config`
+```config
+ip igmp fast-leave
+no ip igmp fast-leave
+```
+
+### command_10
+- mode: `config`
+```config
+ip igmp last-membership-query-interval [dsec] <待機時間 >
+no ip igmp last-membership-query-interval [[dsec] <待機時間>]
+```
 

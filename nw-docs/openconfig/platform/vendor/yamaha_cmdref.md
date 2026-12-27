@@ -32,12 +32,10 @@ keywords:
 - hardware
 - inventory
 - cmdref
-- show
+- usbhost
+- sd
+- external-memory
 parameters:
-- name: ip_address
-  type: ipv4
-  required: true
-  pattern: ^(?:\d{1,3}\.){3}\d{1,3}$
 - name: vlan_id
   type: int
   required: false
@@ -56,10 +54,158 @@ parameters:
 - 抽出コマンドテンプレート数: 80, 制約ルール数: 0
 
 ## パラメータ制約
-- `ip_address`: type=ipv4, required, pattern=`^(?:\d{1,3}\.){3}\d{1,3}$`
 - `vlan_id`: type=int, range=1..4094
 
 ## コマンドテンプレート
+### usbhost use switch
+- mode: `admin_config`
+```config
+usbhost use switch
+no usbhost use [switch]
+```
+
+### usbhost overcurrent duration duration
+- mode: `admin_config`
+```config
+usbhost overcurrent duration duration
+no usbhost overcurrent duration [duration]
+```
+
+### sd use switch
+- mode: `admin_config`
+```config
+sd use switch
+no sd use [switch]
+```
+
+### external-memory cache mode mode
+- mode: `admin_config`
+```config
+external-memory cache mode mode
+no external-memory cache mode [mode]
+```
+
+### command_5
+- mode: `admin_config`
+```config
+external-memory accelerator cache size interface size
+no external-memory accelerator cache size interface [size]
+```
+
+### command_6
+- mode: `admin_config`
+```config
+external-memory statistics filename prefix prefix [crypto password] [max-filenum=filenum] [interval=minute]
+no external-memory statistics filename prefix [prefix [crypto password] [max-filenum=filenum] [interval=minute]]
+```
+
+### command_7
+- mode: `admin_config`
+```config
+external-memory syslog filename name [crypto password] [limit=size] [backup=num] [interval=interval] [line=line]
+no external-memory syslog filename [name]
+```
+
+### operation external-memory download permit switch
+- mode: `admin_config`
+```config
+operation external-memory download permit switch
+no operation external-memory download permit [switch]
+```
+
+### external-memory boot permit switch
+- mode: `admin_config`
+```config
+external-memory boot permit switch
+no external-memory boot permit [switch]
+```
+
+### external-memory boot timeout time
+- mode: `admin_config`
+```config
+external-memory boot timeout time
+no external-memory boot timeout [time]
+```
+
+### external-memory exec filename from [to]
+- mode: `admin_config`
+```config
+external-memory exec filename from [to]
+external-memory exec filename off
+no external-memory exec filename [from] [to]
+no external-memory exec filename [off]
+```
+
+### command_12
+- mode: `admin_config`
+```config
+external-memory config filename from[,from] [to] [password]
+external-memory config filename off
+no external-memory config filename [from] [to] [password]
+no external-memory config filename [off]
+```
+
+### external-memory auto-search time time
+- mode: `admin_config`
+```config
+external-memory auto-search time time
+no external-memory auto-search time [time]
+```
+
+### execute batch
+- mode: `admin_config`
+```config
+execute batch
+```
+
+### command_15
+- mode: `admin_config`
+```config
+external-memory batch filename batchfile [logfile]
+no external-memory batch filename [batchfile [logfile]]
+```
+
+### external-memory performance-test go interface
+- mode: `admin_config`
+```config
+external-memory performance-test go interface
+```
+
+### command_17
+- mode: `admin_config`
+```config
+operation button function download function [script_file [args ...]]
+no operation button function download [function [script_file [args ...]]]
+```
+
+### operation execute batch permit permit
+- mode: `admin_config`
+```config
+operation execute batch permit permit
+no operation execute batch permit [permit]
+```
+
+### external-memory dpi signature directory path
+- mode: `admin_config`
+```config
+external-memory dpi signature directory path
+no external-memory dpi signature directory [path]
+```
+
+### command_20
+- mode: `admin_config`
+```config
+operation button function func function [script_file [args ...]]
+no operation button function func [function [script_file [args ...]]]
+```
+
+### statistics type sw
+- mode: `admin_config`
+```config
+statistics type sw
+no statistics type [sw]
+```
+
 ### show arp [interface]
 - mode: `exec`
 ```config
@@ -86,24 +232,12 @@ show ip route detail
 show ip route summary
 ```
 
-### show ip rip table
-- mode: `exec`
-```config
-show ip rip table
-```
-
 ### show ipv6 route
 - mode: `exec`
 ```config
 show ipv6 route
 show ipv6 route detail
 show ipv6 route summary
-```
-
-### show ipv6 rip table
-- mode: `exec`
-```config
-show ipv6 rip table
 ```
 
 ### show ipv6 neighbor cache [interface]
@@ -145,7 +279,7 @@ show pki crl [crl_id]
 show status vrrp [interface [vrid]]
 ```
 
-### command_14
+### command_33
 - mode: `exec`
 ```config
 show nat descriptor address [nat_descriptor] [detail]
@@ -167,25 +301,25 @@ show nat descriptor interface address pp peer_num
 show nat descriptor interface address tunnel tunnel_num
 ```
 
-### command_17
+### command_36
 - mode: `exec`
 ```config
 show nat descriptor masquerade port [nat_descriptor] summary
 ```
 
-### command_18
+### command_37
 - mode: `exec`
 ```config
 show nat descriptor masquerade session [nat_descriptor] summary
 ```
 
-### command_19
+### command_38
 - mode: `exec`
 ```config
 show nat descriptor masquerade session statistics [nat_descriptor]
 ```
 
-### command_20
+### command_39
 - mode: `exec`
 ```config
 show nat descriptor masquerade session peak [nat_descriptor]
@@ -195,12 +329,6 @@ show nat descriptor masquerade session peak [nat_descriptor]
 - mode: `exec`
 ```config
 show status l2tp [tunnel tunnel_num]
-```
-
-### show status pptp
-- mode: `exec`
-```config
-show status pptp
 ```
 
 ### show status ipip [tunnel tunnel_num]
@@ -234,12 +362,6 @@ show status dhcp [summary] [scope_n]
 show status dhcpc
 ```
 
-### show status ipv6 dhcp
-- mode: `exec`
-```config
-show status ipv6 dhcp
-```
-
 ### show status backup
 - mode: `exec`
 ```config
@@ -255,15 +377,6 @@ show ip connection pp peer_num [direction] [ip_address]
 show ip connection tunnel tunnel_num [direction] [ip_address]
 show ip connection summary
 show ip connection detail
-show ip connection detail interface [direction]
-show ip connection detail pp peer_num [direction]
-show ip connection detail tunnel tunnel_num [direction]
-```
-
-### show ip connection peak
-- mode: `exec`
-```config
-show ip connection peak
 ```
 
 ### show ipv6 connection
@@ -275,15 +388,6 @@ show ipv6 connection pp peer_num [direction] [ipv6_address]
 show ipv6 connection tunnel tunnel_num [direction] [ipv6_address]
 show ipv6 connection summary
 show ipv6 connection detail
-show ipv6 connection detail interface [direction]
-show ipv6 connection detail pp peer_num [direction]
-show ipv6 connection detail tunnel tunnel_num [direction]
-```
-
-### show ipv6 connection peak
-- mode: `exec`
-```config
-show ipv6 connection peak
 ```
 
 ### show status ip keepalive
@@ -307,12 +411,6 @@ show ip intrusion detection tunnel [tunnel_num [direction]]
 show pp connect time [peer_num]
 ```
 
-### show pppoe pass-through learning
-- mode: `exec`
-```config
-show pppoe pass-through learning
-```
-
 ### show status netvolante-dns interface
 - mode: `exec`
 ```config
@@ -320,16 +418,10 @@ show status netvolante-dns interface
 show status netvolante-dns pp [peer_num]
 ```
 
-### command_39
+### command_53
 - mode: `exec`
 ```config
 show status switching-hub macaddress [interface [port]] [mac_address]
-```
-
-### show status upnp
-- mode: `exec`
-```config
-show status upnp
 ```
 
 ### show status tunnel [tunnel_num]
@@ -356,36 +448,6 @@ show status mail service [template_id] [debug]
 - mode: `exec`
 ```config
 show status storage interface [detail]
-```
-
-### INTERFACE FILESYSTEM PREFIX
-- mode: `admin_config`
-```config
-INTERFACE FILESYSTEM PREFIX
-```
-
-### INTERFACE: {{ip_address}}:/share
-- mode: `admin_config`
-```config
-INTERFACE: {{ip_address}}:/share
-```
-
-### INTERFACE: //{{ip_address}}/example
-- mode: `admin_config`
-```config
-INTERFACE: //{{ip_address}}/example
-```
-
-### show status ipv6 mld
-- mode: `exec`
-```config
-show status ipv6 mld
-```
-
-### show ipv6 mroute fib
-- mode: `exec`
-```config
-show ipv6 mroute fib
 ```
 
 ### show status user
@@ -448,46 +510,16 @@ show url filter external-database tunnel [tunnel_num]
 show url filter external-database id [database]
 ```
 
-### show status heartbeat
-- mode: `exec`
-```config
-show status heartbeat
-```
-
 ### show status usbhost [modem]
 - mode: `exec`
 ```config
 show status usbhost [modem]
 ```
 
-### show status remote setup
-- mode: `exec`
-```config
-show status remote setup
-```
-
-### show techinfo
-- mode: `exec`
-```config
-show techinfo
-```
-
-### show techinfo | less
-- mode: `exec`
-```config
-show techinfo | less
-```
-
 ### show status sd
 - mode: `exec`
 ```config
 show status sd
-```
-
-### show status external-memory
-- mode: `exec`
-```config
-show status external-memory
 ```
 
 ### show status rtfs
@@ -500,18 +532,6 @@ show status rtfs
 - mode: `exec`
 ```config
 show status boot [num]
-```
-
-### show status boot all
-- mode: `exec`
-```config
-show status boot all
-```
-
-### show status boot list
-- mode: `exec`
-```config
-show status boot list
 ```
 
 ### show status switch control [interface]
@@ -574,14 +594,5 @@ show copyright [detail [license [version]]
 - mode: `exec`
 ```config
 show copyright common-license [license]
-```
-
-### show sfp-module info [interface]
-- mode: `exec`
-```config
-show sfp-module info [interface]
-show sfp-module info detail [interface]
-show sfp-module info [port]
-show sfp-module info detail [port]
 ```
 

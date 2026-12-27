@@ -32,6 +32,8 @@ keywords:
 - quality
 - service
 - cmdref
+- speed
+- ppp
 ---
 
 [Schema: mikomai-ir-v1 | DocType: vendor_ir | Brand: yamaha | Domain: qos | Mode: repo]
@@ -42,70 +44,24 @@ keywords:
 
 ## 共通概念
 - OpenConfig領域: Quality of Service (QoS) (/qos)
-- 抽出コマンドテンプレート数: 20, 制約ルール数: 0
+- 抽出コマンドテンプレート数: 12, 制約ルール数: 0
 
 ## コマンドテンプレート
-### command_1
+### speed interface speed
 - mode: `admin_config`
 ```config
-queue class filter num class1[/class2] [cos=cos] ip src_addr [dest_addr [protocol [src_port [dest_port]]]]
-queue class filter num class1[/class2] [cos=cos] ipv6 src_addr [dest_addr [protocol [src_port [dest_port]]]]
-queue class filter num precedence [mapping=prec:class [,prec:class...]] [cos=cos] ip src_addr [dest_addr [protocol
+speed interface speed
+speed pp speed
+no speed interface [speed]
+no speed pp [speed]
 ```
 
 ### command_2
 - mode: `admin_config`
 ```config
-queue class filter num precedence [mapping=prec:class [,prec:class...]] [cos=cos] ipv6 src_addr [dest_addr [protocol
-```
-
-### command_3
-- mode: `admin_config`
-```config
-queue class filter num dscp [cos=cos] ip src_addr [dest_addr [protocol [src_port [dest_port]]]]
-queue class filter num dscp [cos=cos] ipv6 src_addr [dest_addr [protocol [src_port [dest_port]]]]
-queue class filter num class1 ip dpi src_addr [dest_addr [application]]
-queue class filter num class1 ipv6 dpi src_addr [dest_addr [application]]
-queue class filter num precedence [mapping=prec:class [,prec:class...]] [cos=cos] ip dpi src_addr [dest_addr
-```
-
-### command_4
-- mode: `admin_config`
-```config
-queue class filter num precedence [mapping=prec:class [,prec:class...]] [cos=cos] ipv6 dpi src_addr [dest_addr
-```
-
-### command_5
-- mode: `admin_config`
-```config
-queue class filter num class1 ip dpi src_addr [dest_addr [group_num]]
-queue class filter num class1 ipv6 dpi src_addr [dest_addr [group_num]]
-queue class filter num precedence [mapping=prec:class [,prec:class...]] [cos=cos] ip dpi src_addr [dest_addr
-```
-
-### no queue class filter num [...]
-- mode: `admin_config`
-```config
-no queue class filter num [...]
-```
-
-### ntp 123
-- mode: `admin_config`
-```config
-ntp 123
-```
-
-### snmp 161
-- mode: `admin_config`
-```config
-snmp 161
-syslog 514
-```
-
-### command_9
-- mode: `admin_config`
-```config
-queue class filter 1 precedence mapping=1:8,4:3 ip *
+queue class filter num class1[/class2] [cos=cos] ip src_addr [dest_addr [protocol [src_port [dest_port]]]]
+queue class filter num class1[/class2] [cos=cos] ipv6 src_addr [dest_addr [protocol [src_port [dest_port]]]]
+queue class filter num precedence [mapping=prec:class [,prec:class...]] [cos=cos] ip src_addr [dest_addr [protocol
 ```
 
 ### queue interface type type [shaping-level=level]
@@ -117,12 +73,11 @@ no queue interface type [type]
 no queue pp type [type]
 ```
 
-### pp bind bri2.1
+### ppp mp interleave [delay] switch
 - mode: `admin_config`
 ```config
-pp bind bri2.1
-queue pp type priority
-queue class filter list 1 2 3
+ppp mp interleave [delay] switch
+no ppp mp interleave [[delay] switch]
 ```
 
 ### queue interface class filter list filter_list
@@ -136,7 +91,7 @@ no queue pp class filter list [filter_list]
 no queue tunnel class filter list [filter_list]
 ```
 
-### command_13
+### command_6
 - mode: `admin_config`
 ```config
 queue interface length len1 [len2...lenN] [drop-threshold=dthreshold-mid[,dthreshold-high]]
@@ -145,7 +100,7 @@ no queue interface length [len1...]
 no queue pp length [len1...]
 ```
 
-### command_14
+### command_7
 - mode: `admin_config`
 ```config
 queue interface length secondary [primary=primary_class] len1 [len2 ...len4]
@@ -163,7 +118,7 @@ no queue pp default class [class1]
 no queue tunnel default class [class0]
 ```
 
-### command_16
+### command_9
 - mode: `admin_config`
 ```config
 queue interface default class secondary [primary=primary_class] class
@@ -172,7 +127,7 @@ no queue interface default class secondary [primary=primary_class...]
 no queue tunnel default class secondary [primary=primary_class...]
 ```
 
-### command_17
+### command_10
 - mode: `admin_config`
 ```config
 queue interface class property class bandwidth=bandwidth
@@ -180,14 +135,7 @@ queue interface class property class type=type
 queue pp class property class bandwidth=bandwidth [parent=parent] [borrow=borrow] [maxburst=maxburst]
 ```
 
-### no queue interface class property class [...]
-- mode: `admin_config`
-```config
-no queue interface class property class [...]
-no queue pp class property class [bandwidth=bandwidth...]
-```
-
-### command_19
+### command_11
 - mode: `admin_config`
 ```config
 queue interface class control class [except ip_address ...] [option=value ...]

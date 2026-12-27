@@ -36,8 +36,7 @@ keywords:
 - refe
 - ope
 - show
-- class-map
-- policy-map
+- clear
 parameters:
 - name: vlan_id
   type: int
@@ -54,7 +53,7 @@ parameters:
 
 ## 共通概念
 - OpenConfig領域: Quality of Service (QoS) (/qos)
-- 抽出コマンドテンプレート数: 20, 制約ルール数: 0
+- 抽出コマンドテンプレート数: 19, 制約ルール数: 0
 
 ## パラメータ制約
 - `vlan_id`: type=int, range=1..4094
@@ -66,10 +65,17 @@ parameters:
 show class-map [<class-map名>]
 ```
 
-### class-map class-A
-- mode: `config`
+### command_2
+- mode: `config-if`
 ```config
-class-map class-A
+clear policy-map interface [< インタフェース名> < インタフェース番号> [{input | output} [<policy-map 名>]]]
+```
+
+### command_3
+- mode: `config-if`
+```config
+clear policy-map interface lan output [vlan-id {<VLAN-ID> | any} | <policy-map 名 >]
+605
 ```
 
 ### show policy-map [<policy-map名>]
@@ -78,34 +84,43 @@ class-map class-A
 show policy-map [<policy-map名>]
 ```
 
-### policy-map policy-A
-- mode: `config`
-```config
-policy-map policy-A
-```
-
 ### command_5
 - mode: `exec`
 ```config
 show policy-map interface [< インタフェース名 > < インタフェース番号> [{input | output} [<policy-map 名 >]]] [np]
 ```
 
-### vlan-id 100 output(GigaEthernet 1/1)
-- mode: `config`
-```config
-vlan-id 100 output(GigaEthernet 1/1)
-```
-
-### command_7
+### command_6
 - mode: `exec`
 ```config
 show policy-map interface lan output [vlan-id {<VLAN-ID> | any} | <policy-map 名 >
 ```
 
-### command_8
+### command_7
+- mode: `config`
+```config
+clear traffic-manager extended queue [< インタフェース名> < インタフェース番号 >]
+```
+
+### clear traffic-manager network to-host statistics
+- mode: `config`
+```config
+clear traffic-manager network to-host statistics
+```
+
+### bandwidth ID>]
+- mode: `config`
+```config
+bandwidth ID>]
+clear traffic-manager network port [< インタフェース名> < インタフェース番号 > | tunnel ] shared-bandwidth [<共有
+```
+
+### command_10
 - mode: `exec`
 ```config
 show traffic-manager network classifier [{< インタフェース名> < インタフェース番号> [{{input | output} [detail] | detail}]
+| to-host}]
+613
 ```
 
 ### show traffic-manager network memory
@@ -114,53 +129,29 @@ show traffic-manager network classifier [{< インタフェース名> < イン�
 show traffic-manager network memory
 ```
 
-### command_10
-- mode: `exec`
-```config
-show traffic-manager network port [< インタフェース名 > < インタフェース番号 > | tunnel ] shared-bandwidth [<共有
-```
-
-### command_11
+### bandwidth ID>] [detail]
 - mode: `config`
 ```config
-Queue weight qlimit in use send packets drop packets
-```
-
-### command_12
-- mode: `exec`
-```config
-show traffic-manager network resources[all | classifier | scheduler]
+bandwidth ID>] [detail]
+show traffic-manager network port [< インタフェース名 > < インタフェース番号 > | tunnel ] shared-bandwidth [<共有
 ```
 
 ### command_13
 - mode: `exec`
 ```config
+show traffic-manager network resources[all | classifier | scheduler]
+```
+
+### command_14
+- mode: `exec`
+```config
 show traffic-manager network to-host [protocol | reason | statistics]
 ```
 
-### IPv6 ND 5
+### clear traffic-manager extended port status
 - mode: `config`
 ```config
-IPv6 ND 5
-IPv6 OSPF 0
-```
-
-### IPv6 DHCP 0
-- mode: `config`
-```config
-IPv6 DHCP 0
-```
-
-### IPv6 route-unknown (0x20) 7
-- mode: `config`
-```config
-IPv6 route-unknown (0x20) 7
-```
-
-### IPv6 route-error (0x22) 7
-- mode: `config`
-```config
-IPv6 route-error (0x22) 7
+clear traffic-manager extended port status
 ```
 
 ### show traffic-manager extended port status
@@ -169,10 +160,16 @@ IPv6 route-error (0x22) 7
 show traffic-manager extended port status
 ```
 
-### command_19
+### command_17
 - mode: `exec`
 ```config
 show traffic-manager extended queue [< インタフェース名 > < インタフェース番号>]
+```
+
+### policy-flag < フラグ番号 > <状態>
+- mode: `config`
+```config
+policy-flag < フラグ番号 > <状態>
 ```
 
 ### show policy-flag

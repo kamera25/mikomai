@@ -31,7 +31,7 @@ keywords:
 - cmd
 - refe
 - ope
-- show
+- clear
 ---
 
 [Schema: mikomai-ir-v1 | DocType: vendor_ir | Brand: furukawa_fitelnet | Domain: nat | Mode: repo]
@@ -42,31 +42,62 @@ keywords:
 
 ## 共通概念
 - OpenConfig領域: Network Address Translation (NAT) (/nat)
-- 抽出コマンドテンプレート数: 8, 制約ルール数: 0
+- 抽出コマンドテンプレート数: 12, 制約ルール数: 0
 
 ## コマンドテンプレート
-### command_1
+### clear ip nat acl statistics
+- mode: `config`
+```config
+clear ip nat acl statistics
+```
+
+### command_2
+- mode: `config`
+```config
+clear ip nat translation [ vrf <VRF名 > | < インタフェース名 > < インタフェース番号> | all ]
+```
+
+### command_3
+- mode: `config`
+```config
+clear ip nat translation per-address statistics [vrf <VRF 名 >|all]
+```
+
+### command_4
+- mode: `config`
+```config
+clear ip nat translation statistics [vrf <VRF 名 >|all]
+439
+```
+
+### command_5
 - mode: `exec`
 ```config
 show ip nat acl [{< インタフェース名 > < インタフェース番号> | statistics}]
 ```
 
-### command_2
+### command_6
 - mode: `exec`
 ```config
 show ip nat translation [ vrf <VRF名> | < インタフェース名> < インタフェース番号 > | all ] [verbose]
 ```
 
-### command_3
+### command_7
 - mode: `exec`
 ```config
 show ip nat translation per-address statistics [vrf <VRF 名 >|all]
 ```
 
-### command_4
+### command_8
 - mode: `exec`
 ```config
 show ip nat translation statistics [vrf <VRF 名>|all]
+```
+
+### clear map-e rule-get status
+- mode: `config`
+```config
+clear map-e rule-get status
 ```
 
 ### show map-e rule-get status
@@ -75,16 +106,10 @@ show ip nat translation statistics [vrf <VRF 名>|all]
 show map-e rule-get status
 ```
 
-### command_6
+### clear 46pp status
 - mode: `config`
 ```config
-DNS status : example.com 2020/10/26 16:48:00 complete
-```
-
-### command_7
-- mode: `config`
-```config
-DNS status : example.com 2020/06/26 16:48:00 complete :
+clear 46pp status
 ```
 
 ### show 46pp status

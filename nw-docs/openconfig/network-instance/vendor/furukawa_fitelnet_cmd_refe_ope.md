@@ -36,7 +36,7 @@ keywords:
 - refe
 - ope
 - show
-- 'interfaces:'
+- clear
 parameters:
 - name: vlan_id
   type: int
@@ -53,7 +53,7 @@ parameters:
 
 ## 共通概念
 - OpenConfig領域: Network Instances (VRF / L2 / L3 / EVPN) (/network-instances/network-instance)
-- 抽出コマンドテンプレート数: 13, 制約ルール数: 0
+- 抽出コマンドテンプレート数: 12, 制約ルール数: 0
 
 ## パラメータ制約
 - `vlan_id`: type=int, range=1..4094
@@ -65,23 +65,34 @@ parameters:
 show ip vrf [brief | detail] [<VRF名>]
 ```
 
-### VRF vrf-A; VPN ID 1; default RD xxxxx:xxxxx
+### clear bridge statistics [< ブリッジグループ番号>]
 - mode: `config`
 ```config
-VRF vrf-A; VPN ID 1; default RD xxxxx:xxxxx
-BGP local AS 64496
+clear bridge statistics [< ブリッジグループ番号>]
 ```
 
-### Interfaces:
+### command_3
 - mode: `config`
 ```config
-Interfaces:
+clear mac-address-table [bridge-group-number < ブリッジグループ番号> | < インタフェース名> <インタフェース番
 ```
 
-### VRF label mode bgp-vpnv4: per-nexthop
+### command_4
 - mode: `config`
 ```config
-VRF label mode bgp-vpnv4: per-nexthop
+clear mac-address-table max-entry warning [< ブリッジグループ番号>]
+```
+
+### command_5
+- mode: `config`
+```config
+clear mac-address-table lan < インターフェース名> [{force|moff}]
+```
+
+### clear mac-address-table total-max-entry warning
+- mode: `config`
+```config
+clear mac-address-table total-max-entry warning
 ```
 
 ### show bridge [< ブリッジグループ番号>]
@@ -94,9 +105,10 @@ show bridge [< ブリッジグループ番号>]
 - mode: `exec`
 ```config
 show bridge statistics [< ブリッジグループ番号>]
+598
 ```
 
-### command_7
+### command_9
 - mode: `exec`
 ```config
 show mac-address-table [bridge-group-number < ブリッジグループ番号> | < インタフェース名> <インタフェース番
@@ -108,33 +120,16 @@ show mac-address-table [bridge-group-number < ブリッジグループ番号> | 
 show mac-address-table summary
 ```
 
-### command_9
+### command_11
 - mode: `exec`
 ```config
 show mac-address-table lan [vid <VLAN-ID>] [< インタフェース名>] [verbose]
-```
-
-### VLAN-ID Address Interface
-- mode: `config`
-```config
-VLAN-ID Address Interface
-```
-
-### VLAN-I Address Interface Status
-- mode: `config-if`
-```config
-VLAN-I Address Interface Status
+601
 ```
 
 ### show mac-address-table lan summary
 - mode: `exec`
 ```config
 show mac-address-table lan summary
-```
-
-### VLAN-ID Dynamic Static
-- mode: `config`
-```config
-VLAN-ID Dynamic Static
 ```
 

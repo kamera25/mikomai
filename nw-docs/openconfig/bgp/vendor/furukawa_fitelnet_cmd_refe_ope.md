@@ -36,12 +36,7 @@ keywords:
 - cmd
 - refe
 - ope
-- show
-parameters:
-- name: ip_address
-  type: ipv4
-  required: true
-  pattern: ^(?:\d{1,3}\.){3}\d{1,3}$
+- clear
 ---
 
 [Schema: mikomai-ir-v1 | DocType: vendor_ir | Brand: furukawa_fitelnet | Domain: bgp | Mode: repo]
@@ -52,12 +47,35 @@ parameters:
 
 ## 共通概念
 - OpenConfig領域: Border Gateway Protocol (BGP) (/network-instances/network-instance/protocols/protocol/bgp)
-- 抽出コマンドテンプレート数: 71, 制約ルール数: 0
-
-## パラメータ制約
-- `ip_address`: type=ipv4, required, pattern=`^(?:\d{1,3}\.){3}\d{1,3}$`
+- 抽出コマンドテンプレート数: 44, 制約ルール数: 0
 
 ## コマンドテンプレート
+### command_1
+- mode: `config`
+```config
+clear ip bgp < セッション > [vrf <VRF名 >] [< アドレスファミリー >] [[soft] in|out]
+clear ip bgp [vrf <VRF名>] [< アドレスファミリー>] table-map
+```
+
+### clear ip bgp treat-as-withdraw
+- mode: `config`
+```config
+clear ip bgp treat-as-withdraw
+```
+
+### clear ip bgp redistribute <対象経路> [vrf <VRF名 >]
+- mode: `config`
+```config
+clear ip bgp redistribute <対象経路> [vrf <VRF名 >]
+245
+```
+
+### clear ip bgp statistics
+- mode: `config`
+```config
+clear ip bgp statistics
+```
+
 ### show ip bgp attribute-info
 - mode: `exec`
 ```config
@@ -70,16 +88,11 @@ show ip bgp attribute-info
 show ip bgp cidr-only
 ```
 
-### command_3
-- mode: `config-router`
-```config
-BGP table version is 3, local router ID is xxx.xxx.xxx.xxx
-```
-
-### command_4
+### command_7
 - mode: `exec`
 ```config
 show ip bgp community [< コミュニティ >] [< コミュニティ >] [exact-match]
+248
 ```
 
 ### show ip bgp community-info
@@ -88,16 +101,10 @@ show ip bgp community [< コミュニティ >] [< コミュニティ >] [exact-m
 show ip bgp community-info
 ```
 
-### command_6
+### command_9
 - mode: `exec`
 ```config
 show ip bgp community-list {< コミュニティリスト番号>|<コミュニティリスト名>} [exact-match]
-```
-
-### show ip bgp ipv4 unicast community-list
-- mode: `exec`
-```config
-show ip bgp ipv4 unicast community-list
 ```
 
 ### show ip bgp dampening parameters
@@ -106,28 +113,10 @@ show ip bgp ipv4 unicast community-list
 show ip bgp dampening parameters
 ```
 
-### bgp dampening 1 750 2000 4
-- mode: `config`
-```config
-bgp dampening 1 750 2000 4
-```
-
-### No BGP process is configured
-- mode: `config`
-```config
-No BGP process is configured
-```
-
 ### show ip bgp dampened-paths
 - mode: `exec`
 ```config
 show ip bgp dampened-paths
-```
-
-### command_12
-- mode: `config-router`
-```config
-BGP table version is 0, local router ID is xxx.xxx.xxx.xxx
 ```
 
 ### show ip bgp filter-list <AS-PATH リスト名 >
@@ -142,40 +131,10 @@ show ip bgp filter-list <AS-PATH リスト名 >
 show ip bgp flap-statistics
 ```
 
-### show ip bgp ipv4 unicast
-- mode: `exec`
-```config
-show ip bgp ipv4 unicast
-```
-
-### command_16
+### command_14
 - mode: `exec`
 ```config
 show ip bgp ipv4 unicast [< ネットワークアドレス > [longer-prefixes]]
-```
-
-### command_17
-- mode: `config-router`
-```config
-BGP table version is 476992, local router ID is xxx.xxx.xxx.xxx
-```
-
-### BGP routing table entry for {{ip_address}}/24
-- mode: `config`
-```config
-BGP routing table entry for {{ip_address}}/24
-```
-
-### BGP table version is
-- mode: `config`
-```config
-BGP table version is
-```
-
-### BGP routing table entry for
-- mode: `config`
-```config
-BGP routing table entry for
 ```
 
 ### show ip bgp [< ネットワークアドレス > [longer-prefixes]]
@@ -184,24 +143,10 @@ BGP routing table entry for
 show ip bgp [< ネットワークアドレス > [longer-prefixes]]
 ```
 
-### command_22
+### command_16
 - mode: `exec`
 ```config
 show ip bgp [ipv4 unicast] neighbors [<BGP ピア >] [<対象経路 >]
-```
-
-### command_23
-- mode: `config-router`
-```config
-BGP neighbor is xxx.xxx.xxx.xxx, remote AS 64497, local AS 64496, internal link
-BGP version 4, remote router ID xxx.xxx.xxx.xxx
-BGP state = Established, up for 00:09:41
-```
-
-### BGP connection: non shared network
-- mode: `config`
-```config
-BGP connection: non shared network
 ```
 
 ### show ip bgp [ipv4 unicast] paths
@@ -214,6 +159,7 @@ show ip bgp [ipv4 unicast] paths
 - mode: `exec`
 ```config
 show ip bgp prefix-list < プレフィックス名 >
+263
 ```
 
 ### show ip bgp regexp <正規表現 >
@@ -228,46 +174,10 @@ show ip bgp regexp <正規表現 >
 show ip bgp scan [detail]
 ```
 
-### BGP scan is not support
-- mode: `config`
-```config
-BGP scan is not support
-```
-
-### BGP instance : AS is 64496,DEFAULT
-- mode: `config`
-```config
-BGP instance : AS is 64496,DEFAULT
-```
-
-### BGP connected route:
-- mode: `config`
-```config
-BGP connected route:
-```
-
-### BGP instance : AS is 64497,DEFAULT
-- mode: `config`
-```config
-BGP instance : AS is 64497,DEFAULT
-```
-
 ### show ip bgp [ipv4 unicast] summary
 - mode: `exec`
 ```config
 show ip bgp [ipv4 unicast] summary
-```
-
-### command_34
-- mode: `config-router`
-```config
-BGP router identifier xxx.xxx.xxx.xxx, local AS number 64496
-```
-
-### BGP peer-group Group listen range group members:
-- mode: `config`
-```config
-BGP peer-group Group listen range group members:
 ```
 
 ### show ip bgp treat-as-withdraw [< ネットワークアドレス > ]
@@ -276,40 +186,23 @@ BGP peer-group Group listen range group members:
 show ip bgp treat-as-withdraw [< ネットワークアドレス > ]
 ```
 
-### command_37
-- mode: `config-router`
-```config
-BGP Treat-as-withdraw table version is 2, local router ID is xxx.xxx.xxx.xxx
-```
-
-### command_38
-- mode: `config`
-```config
-BGP Treat-as-withdraw table entry for {{ip_address}}/24
-```
-
-### BGP Treat-as-withdraw table version is
-- mode: `config`
-```config
-BGP Treat-as-withdraw table version is
-```
-
-### BGP Treat-as-withdraw table entry for
-- mode: `config`
-```config
-BGP Treat-as-withdraw table entry for
-```
-
-### show ip bgp treat-as-withdraw ipv4 unicast
-- mode: `exec`
-```config
-show ip bgp treat-as-withdraw ipv4 unicast
-```
-
-### command_42
+### command_23
 - mode: `exec`
 ```config
 show ip bgp treat-as-withdraw ipv4 unicast [< ネットワークアドレス > ]
+```
+
+### clear ipv6 bgp redistribute <対象経路> [vrf <VRF 名>]
+- mode: `config`
+```config
+clear ipv6 bgp redistribute <対象経路> [vrf <VRF 名>]
+```
+
+### clear ipv6 bgp statistics
+- mode: `config`
+```config
+clear ipv6 bgp statistics
+274
 ```
 
 ### show ipv6 bgp [< ネットワークアドレス > [longer-prefixes]]
@@ -318,25 +211,13 @@ show ip bgp treat-as-withdraw ipv4 unicast [< ネットワークアドレス > ]
 show ipv6 bgp [< ネットワークアドレス > [longer-prefixes]]
 ```
 
-### command_44
-- mode: `config-router`
-```config
-BGP table version is x, local router ID is xxx.xxx.xxx.xxx
-```
-
-### BGP routing table entry for 2001:db8::/32
-- mode: `config`
-```config
-BGP routing table entry for 2001:db8::/32
-```
-
-### command_46
+### command_27
 - mode: `exec`
 ```config
 show ipv6 bgp community [{< コミュニティ >|< コミュニティ > [exact-match]}]
 ```
 
-### command_47
+### command_28
 - mode: `exec`
 ```config
 show ipv6 bgp community-list {< コミュニティリスト番号>|< コミュニティリスト名>} [exact-match]
@@ -376,6 +257,7 @@ show ipv6 bgp prefix-list < プレフィックス名 >
 - mode: `exec`
 ```config
 show ipv6 bgp regexp <正規表現>
+284
 ```
 
 ### show ipv6 bgp summary
@@ -384,109 +266,58 @@ show ipv6 bgp regexp <正規表現>
 show ipv6 bgp summary
 ```
 
-### command_55
-- mode: `config-router`
-```config
-BGP router identifier xxx.xxx.xxx.xxx, local AS number 65000
-```
-
 ### show ipv6 bgp treat-as-withdraw [< ネットワークアドレス >]
 - mode: `exec`
 ```config
 show ipv6 bgp treat-as-withdraw [< ネットワークアドレス >]
 ```
 
-### command_57
-- mode: `config`
-```config
-BGP Treat-as-withdraw table entry for 2001:db8::/32
-```
-
-### command_58
+### command_37
 - mode: `exec`
 ```config
 show ip bgp vpnv4 {all | rd <RD値 > | vrf <VRF名>} [{detail | < ネットワークアドレス > | tags}]
 ```
 
-### command_59
+### command_38
 - mode: `exec`
 ```config
 show ip bgp vpnv4 {all | rd <RD値 > | vrf <VRF名>} neighbors [<BGP ピア >] [<対象経路 >]
 ```
 
-### command_60
-- mode: `config-router`
-```config
-BGP neighbor is xxx.xxx.xxx.xxx, vrf VRF-A, remote AS 64497, local AS 64496, internal link
-BGP version 4, remote router ID xxx.xxx.xxx.xxx
-BGP state = Established, up for 00:01:18
-```
-
-### show ip bgp vpnv4 summary
-- mode: `exec`
-```config
-show ip bgp vpnv4 summary
-```
-
-### command_62
+### command_39
 - mode: `exec`
 ```config
 show ip bgp vpnv4 {all | rd <RD値 > | vrf [<VRF名 >]} summary
 ```
 
-### command_63
+### command_40
 - mode: `exec`
 ```config
 show ip bgp treat-as-withdraw vpnv4 {all | rd <RD値> | vrf <VRF名>} < ネットワークアドレス >
 ```
 
-### command_64
+### command_41
 - mode: `exec`
 ```config
 show ip bgp vpnv6 {all | rd <RD値 > | vrf <VRF名>} [{detail | < ネットワークアドレス > | tags}]
 ```
 
-### show ip bgp vpnv6 neighbors
-- mode: `exec`
-```config
-show ip bgp vpnv6 neighbors
-```
-
-### command_66
+### command_42
 - mode: `exec`
 ```config
 show ip bgp vpnv6 {all | rd <RD値 > | vrf <VRF名>} neighbors [<BGP ピア >] [<対象経路 >]
+300
 ```
 
-### command_67
-- mode: `config-router`
-```config
-BGP neighbor is xxxx:x::x, remote AS 64497, local AS 64496, internal link
-BGP version 4, remote router ID xxx.xxx.xxx.xxx
-BGP state = Established, up for 00:01:18
-```
-
-### show ip bgp vpnv6 summary
-- mode: `exec`
-```config
-show ip bgp vpnv6 summary
-```
-
-### command_69
+### command_43
 - mode: `exec`
 ```config
 show ip bgp vpnv6 {all | rd <RD値 > | vrf [<VRF名 >]} summary
 ```
 
-### command_70
+### command_44
 - mode: `exec`
 ```config
 show ip bgp treat-as-withdraw vpnv6 {all | rd <RD値> | vrf <VRF名>} < ネットワークアドレス >
-```
-
-### command_71
-- mode: `config`
-```config
-BGP Treat-as-withdraw table entry for 2001:db8::1/32
 ```
 

@@ -30,8 +30,8 @@ keywords:
 - cmd
 - refe
 - ope
+- clear
 - show
-- interface
 ---
 
 [Schema: mikomai-ir-v1 | DocType: vendor_ir | Brand: furukawa_fitelnet | Domain: bfd | Mode: repo]
@@ -42,19 +42,27 @@ keywords:
 
 ## 共通概念
 - OpenConfig領域: Bidirectional Forwarding Detection (BFD) (/network-instances/network-instance/protocols/protocol/bfd)
-- 抽出コマンドテンプレート数: 2, 制約ルール数: 0
+- 抽出コマンドテンプレート数: 3, 制約ルール数: 0
 
 ## コマンドテンプレート
 ### command_1
+- mode: `config-if`
+```config
+clear bfd session [{<BFD ネイバー> | interface port-channel < インタフェース番号>}] [vrf <VRF名>]
+```
+
+### command_2
+- mode: `config-if`
+```config
+clear bfd statistics [<BFD ネイバー>] [interface port-channel < インタフェース番号>] [vrf <VRF名 >]
+451
+```
+
+### command_3
 - mode: `exec`
 ```config
 show bfd session [{<BFD ネイバー1> [vrf <VRF 名>]|interface port-channel < インタフェース番号 >}] [detail]
 show bfd session <BFD ネイバー2> [interface port-channel < インタフェース番号 >][vrf <VRF名 >] [detail]
-```
-
-### Interface : port-channel 1
-- mode: `config-if`
-```config
-Interface : port-channel 1
+452
 ```
 

@@ -33,8 +33,8 @@ keywords:
 - cmd
 - refe
 - ope
+- clear
 - show
-- vrf
 ---
 
 [Schema: mikomai-ir-v1 | DocType: vendor_ir | Brand: furukawa_fitelnet | Domain: security | Mode: repo]
@@ -49,71 +49,59 @@ keywords:
 
 ## コマンドテンプレート
 ### command_1
-- mode: `exec`
+- mode: `config`
 ```config
-show crypto isakmp sa [{fvrf | vrf} <VRF 名 >] [{map <crypto-map 名 > | peer <VPN ピア > [port < ポート番号>] | client-
+clear crypto isakmp sa [{fvrf | vrf} <VRF名>] [map <crypto-map 名> | peer <VPN ピア > [port < ポート番号>] | client-
+address <通知アドレス > | client-identity < ユーザ名>]
 ```
 
 ### command_2
-- mode: `exec`
+- mode: `config`
 ```config
-show crypto ipsec sa [{fvrf | vrf} <VRF名>] [{map <crypto-map 名> | peer <VPN ピア> [port <ポート番号>] | client-
+clear crypto ipsec sa [{fvrf | vrf} <VRF名>] [map <crypto-map 名> | peer <VPN ピア > [port < ポート番号 >] | client-
+address <通知アドレス > | client-identity < ユーザ名>]
 ```
 
-### VRF : vrf-A
-- mode: `config-if`
+### command_3
+- mode: `config`
 ```config
-VRF : vrf-A
-Interface : tunnel 59
+clear crypto sa [{fvrf | vrf} <VRF名>] [map <crypto-map名 > | peer <VPN ピア > [port < ポート番号 >] | client-address <
 ```
 
 ### command_4
 - mode: `exec`
 ```config
-show crypto sa [{fvrf | vrf} <VRF 名>] [{map <crypto-map 名 > | peer <VPN ピア > [port< ポート番号>] | client-address
+show crypto isakmp sa [{fvrf | vrf} <VRF 名 >] [{map <crypto-map 名 > | peer <VPN ピア > [port < ポート番号>] | client-
+address <通知アドレス > | client-identity < ユーザ名> | sip-profile [< プロファイル名>]}]
+457
 ```
 
 ### command_5
 - mode: `exec`
 ```config
-show crypto session [{fvrf | vrf} <VRF 名 >] [map <crypto-map 名 > | peer <VPN ピア > [port < ポート番号 >] | client-
+show crypto ipsec sa [{fvrf | vrf} <VRF名>] [{map <crypto-map 名> | peer <VPN ピア> [port <ポート番号>] | client-
+address <通知アドレス > | client-identity < ユーザ名> | sip-profile [< プロファイル名>]}]
+459
 ```
 
-### DNS Address : xxx.xxx.xxx.xxx, xxx.xxx.xxx.xxx
-- mode: `config`
+### command_6
+- mode: `exec`
 ```config
-DNS Address : xxx.xxx.xxx.xxx, xxx.xxx.xxx.xxx
+show crypto sa [{fvrf | vrf} <VRF 名>] [{map <crypto-map 名 > | peer <VPN ピア > [port< ポート番号>] | client-address
+<通知アドレス > | client-identity < ユーザ名 > | sip-profile [< プロファイル名 >]}]
 ```
 
 ### command_7
 - mode: `exec`
 ```config
+show crypto session [{fvrf | vrf} <VRF 名 >] [map <crypto-map 名 > | peer <VPN ピア > [port < ポート番号 >] | client-
+address <通知アドレス > | client-identity < ユーザ名>]
+```
+
+### command_8
+- mode: `exec`
+```config
 show crypto map [tunnel < インタフェース番号 > | map <crypto-map名> | remote {< 電話番号> | sip-profile < プロファ
-```
-
-### IPsec tunnel 1 is up established
-- mode: `config`
-```config
-IPsec tunnel 1 is up established
-```
-
-### IPsec tunnel 17000003 is up established
-- mode: `config`
-```config
-IPsec tunnel 17000003 is up established
-```
-
-### IPsec tunnel 17000004 is up established
-- mode: `config`
-```config
-IPsec tunnel 17000004 is up established
-```
-
-### IPsec tunnel 2 is down
-- mode: `config`
-```config
-IPsec tunnel 2 is down
-IPsec tunnel 3 is down
 ```
 
 ### show crypto isakmp status
@@ -122,104 +110,57 @@ IPsec tunnel 3 is down
 show crypto isakmp status
 ```
 
-### command_13
+### command_10
 - mode: `config`
 ```config
-crypto isakmp key-display has been enabled since 00:00:00 2013/ 1/ 1 by root
+clear crypto statistics [global | policy-manager]
 ```
 
-### crypto isakmp key-display has been enabled since
+### clear crypto isakmp statistics
 - mode: `config`
 ```config
-crypto isakmp key-display has been enabled since
+clear crypto isakmp statistics
 ```
 
-### command_15
+### command_12
 - mode: `exec`
 ```config
 show crypto statistics [global | policy-manager [ike-version 1 | ike-version 2]]
 ```
 
-### command_16
+### command_13
 - mode: `exec`
 ```config
 show crypto isakmp statistics [{ikev1 | ikev2}] [detail]
 ```
 
-### IPsec SA exist : 0
+### command_14
 - mode: `config`
 ```config
-IPsec SA exist : 0
-```
-
-### Tunnel interface is shutdown : 0
-- mode: `config-if`
-```config
-Tunnel interface is shutdown : 0
-Tunnel interface is not ready : 0
-```
-
-### Crypto operation failed : 0
-- mode: `config`
-```config
-Crypto operation failed : 0
-```
-
-### No IPsec rules configured : 0
-- mode: `config`
-```config
-No IPsec rules configured : 0
-```
-
-### Encapsulation mode mismatch : 0
-- mode: `config`
-```config
-Encapsulation mode mismatch : 0
-```
-
-### tunnel if is inactive : 0
-- mode: `config`
-```config
-tunnel if is inactive : 0
-```
-
-### tunnel if is shutdown : 0
-- mode: `config`
-```config
-tunnel if is shutdown : 0
-```
-
-### IPsec rules deleted : 0
-- mode: `config`
-```config
-IPsec rules deleted : 0
-```
-
-### Tunnel interface is not ready
-- mode: `config-if`
-```config
-Tunnel interface is not ready
-```
-
-### Encapsulation mode mismatch
-- mode: `config`
-```config
-Encapsulation mode mismatch
+clear crypto radius [statistics | changeback-time | deadtime] [<認証グループ名>]
 ```
 
 ### show crypto radius [<認証グループ名 >]
 - mode: `exec`
 ```config
 show crypto radius [<認証グループ名 >]
+492
 ```
 
-### command_28
+### command_16
 - mode: `config`
 ```config
 crypto radius send accounting {on|off} {all | group <認証グループ名 >}
+494
 ```
 
-### command_29
+### clear crypto isakmp negotiation-fail-buffer
+- mode: `config`
+```config
+clear crypto isakmp negotiation-fail-buffer
+```
+
+### command_18
 - mode: `exec`
 ```config
 show crypto isakmp negotiation-fail-buffer [fvrf <VRF名>] [peer <VPN ピア >] [hex]
@@ -248,6 +189,7 @@ ipsec disconnect [< インタフェース番号>]
 - mode: `exec`
 ```config
 show crypto isakmp discard
+499
 ```
 
 ### crypto isakmp key-display
@@ -257,7 +199,7 @@ crypto isakmp key-display
 no crypto isakmp key-display
 ```
 
-### command_35
+### command_24
 - mode: `config`
 ```config
 crypto pki key generate {rsa label <鍵ペア名> [modulus < 鍵長>] | ecdsa label < 鍵ペア名 > [<公開鍵パラメータ >}
@@ -267,9 +209,10 @@ crypto pki key generate {rsa label <鍵ペア名> [modulus < 鍵長>] | ecdsa la
 - mode: `config`
 ```config
 crypto pki key zeroize [< 署名アルゴリズム >] < 鍵ペア名 >
+502
 ```
 
-### command_37
+### command_26
 - mode: `exec`
 ```config
 show crypto pki key mypubkey [< 署名アルゴリズム >] [label < 鍵ペア名 >]
@@ -281,13 +224,7 @@ show crypto pki key mypubkey [< 署名アルゴリズム >] [label < 鍵ペア�
 crypto pki enroll <鍵ペア名>
 ```
 
-### IPv6 address:
-- mode: `config`
-```config
-IPv6 address:
-```
-
-### command_40
+### command_28
 - mode: `config`
 ```config
 crypto pki add certificate <本装置証明書名> < 鍵ペア名 > [pem file < ファイル名 >]
@@ -299,7 +236,7 @@ crypto pki add certificate <本装置証明書名> < 鍵ペア名 > [pem file < 
 crypto pki crl request <本装置証明書名 >
 ```
 
-### command_42
+### command_30
 - mode: `config`
 ```config
 crypto pki delete certificate [<本装置証明書名 > | label [<鍵ペア名>]]
@@ -311,22 +248,10 @@ crypto pki delete certificate [<本装置証明書名 > | label [<鍵ペア名>]
 crypto pki delete crl
 ```
 
-### command_44
+### command_32
 - mode: `exec`
 ```config
 show crypto pki certificates [<本装置証明書名> | ca [<CA証明書名>]]
-```
-
-### DNS = xxxxx.xxxxx.xxxxx
-- mode: `config`
-```config
-DNS = xxxxx.xxxxx.xxxxx
-```
-
-### DNS = xxxxx.xxxxx.xxxxx.xxxxx
-- mode: `config`
-```config
-DNS = xxxxx.xxxxx.xxxxx.xxxxx
 ```
 
 ### show crypto pki crls
@@ -335,49 +260,82 @@ DNS = xxxxx.xxxxx.xxxxx.xxxxx
 show crypto pki crls
 ```
 
-### command_48
+### command_34
 - mode: `config`
 ```config
 crypto pki add ca certificate <CA証明書名 > <Index値> [pem file < ファイル名>]
+510
 ```
 
-### command_49
+### command_35
 - mode: `config`
 ```config
 crypto pki delete ca certificate [<CA証明書名> [<Index値 >]]
 ```
 
-### command_50
+### command_36
 - mode: `config`
 ```config
 crypto pki import {store file < ファイル名> [password <パスワード >] | pkcs12 < ファイル名 > < パスワード >[label <
 ```
 
-### command_51
+### command_37
 - mode: `config`
 ```config
 crypto pki export {store file < ファイル名> [password <パスワード >] | pkcs12 < ファイル名> < パスワード > label <
 ```
 
-### command_52
+### command_38
 - mode: `config`
 ```config
 crypto pki key import [< 署名アルゴリズム >] label < 鍵ペア名 > pem file < ファイル名 > [password < パスワード >]
 ```
 
-### command_53
+### command_39
 - mode: `config`
 ```config
 crypto pki key export [< 署名アルゴリズム >] label < 鍵ペア名 > pem file < ファイル名 > [password < パスワード >]
+514
 ```
 
-### command_54
+### command_40
+- mode: `config`
+```config
+clear crypto ip name-server [status | resolver-cache [<VPN ピアドメイン名 >]]
+```
+
+### command_41
 - mode: `exec`
 ```config
 show crypto ip name-server [status | resolver-cache [<VPN ピアドメイン名>]]
+516
 ```
 
-### command_55
+### command_42
+- mode: `config`
+```config
+clear crypto group-security server sa [policy < マルチポイント SA ポリシー名>]
+```
+
+### command_43
+- mode: `config`
+```config
+clear crypto group-security server ha connection [< リモートアドレス >]
+```
+
+### clear crypto group-security server ha statistics
+- mode: `config`
+```config
+clear crypto group-security server ha statistics
+```
+
+### clear ip route [vrf <VRF名 >] <Prefix> counter
+- mode: `config`
+```config
+clear ip route [vrf <VRF名 >] <Prefix> counter
+```
+
+### command_46
 - mode: `config`
 ```config
 crypto group-security server release-master [timeout <遷移タイムアウト時間>]
@@ -389,19 +347,13 @@ crypto group-security server release-master [timeout <遷移タイムアウト�
 crypto group-security server skip-init
 ```
 
-### command_57
+### command_48
 - mode: `exec`
 ```config
 show crypto group-security client sa [map <crypto-map名>|server < サーバアドレス >|interface tunnel < インタフェー
 ```
 
-### Interface : Tunnel 1
-- mode: `config-if`
-```config
-Interface : Tunnel 1
-```
-
-### command_59
+### command_49
 - mode: `exec`
 ```config
 show crypto group-security server sa [policy < マルチポイント SA ポリシー名 >] [summary [peer]]
@@ -419,10 +371,47 @@ show crypto group-security server ha
 show ip route [vrf <VRF名>] <Prefix> counter
 ```
 
+### clear crypto isakmp negotiation lockout
+- mode: `config`
+```config
+clear crypto isakmp negotiation lockout
+```
+
 ### show crypto isakmp negotiation lockout
 - mode: `exec`
 ```config
 show crypto isakmp negotiation lockout
+```
+
+### command_54
+- mode: `config`
+```config
+clear l2tpv2 {all|local-name < ホスト名1>|remote-name < ホスト名2>|local-tunnel-id <ID 値 >|tunnel-profile <L2TPv2 プ
+```
+
+### clear l2tpv2 statistics global {all|l2tpv2|ppp}
+- mode: `config`
+```config
+clear l2tpv2 statistics global {all|l2tpv2|ppp}
+```
+
+### command_56
+- mode: `config`
+```config
+clear l2tpv2 statistics l2tpv2-tunnel {id < トンネル ID>|all}
+```
+
+### command_57
+- mode: `config`
+```config
+clear l2tpv2 statistics session {tunnel < トンネルインタフェース番号 >|username < ユーザ名 >|all}
+```
+
+### command_58
+- mode: `config-if`
+```config
+clear ppp {all|interface tunnel < インタフェース番号 >|username < ユーザ名 >} [moff]
+536
 ```
 
 ### show l2tpv2 l2tpv2-tunnel [detail]
@@ -431,55 +420,32 @@ show crypto isakmp negotiation lockout
 show l2tpv2 l2tpv2-tunnel [detail]
 ```
 
-### command_64
-- mode: `config`
-```config
-Tunnel id 1 is up, remote id is 16493, 1 active sessions
-```
-
-### command_65
-- mode: `config`
-```config
-Tunnel state is established, time since change 00:08:47
-```
-
 ### show l2tpv2 session [detail]
 - mode: `exec`
 ```config
 show l2tpv2 session [detail]
 ```
 
-### Interface is tunnel17000001
-- mode: `config-if`
-```config
-Interface is tunnel17000001
-```
-
 ### show l2tpv2 statistics global {all|l2tpv2|ppp}
 - mode: `exec`
 ```config
 show l2tpv2 statistics global {all|l2tpv2|ppp}
+541
 ```
 
-### command_69
+### command_62
 - mode: `exec`
 ```config
 show l2tpv2 statistics l2tpv2-tunnel {id < トンネル ID>|all}
 ```
 
-### command_70
+### command_63
 - mode: `exec`
 ```config
 show l2tpv2 statistics session {tunnel < トンネルインタフェース番号>|username < ユーザ名>|all}
 ```
 
-### Tunnel IF num : 17000001
-- mode: `config`
-```config
-Tunnel IF num : 17000001
-```
-
-### command_72
+### command_64
 - mode: `exec`
 ```config
 show ppp [inner-inet [interface {tunnel < インタフェース番号>|ipsec <IPsec 番号>}| username < ユーザ名 >]] |[inner-vrf
@@ -491,7 +457,29 @@ show ppp [inner-inet [interface {tunnel < インタフェース番号>|ipsec <IP
 show ppp [inner-inet|inner-vrf <VRF名 >] detail
 ```
 
-### command_74
+### command_66
+- mode: `config`
+```config
+clear l2tpv3 control-connection [{all | fvrf <VRF名> | tunnel-profile < プロファイル名>}]
+clear l2tpv3 session [{all | fvrf <VRF名>}] [bridge-group < ブリッジグループ番号>]
+clear l2tpv3 session pseudowire <pseudowire名>
+clear l2tpv3 session < インタフェース番号>
+```
+
+### command_67
+- mode: `config`
+```config
+l2tpv3 connect {< インタフェース番号 >| pseudowire <pseudowire名>}
+```
+
+### clear l2tpv3 statistics global
+- mode: `config`
+```config
+clear l2tpv3 statistics global
+clear l2tpv3 statistics l2tpv3-tunnel [{all | fvrf <VRF名 > | tunnel-profile < プロファイル名>}]
+```
+
+### command_69
 - mode: `exec`
 ```config
 show l2tpv3 l2tpv3-tunnel [{all | fvrf <VRF名> | tunnel-profile < プロファイル名 >}][summary]
@@ -501,23 +489,12 @@ show l2tpv3 session pseudowire <Pseudowire名 > [summary]
 show l2tpv3 session < インタフェース番号 > [summary]
 ```
 
-### Hostname(local/remote): local_A/remote_A
-- mode: `config`
-```config
-Hostname(local/remote): local_A/remote_A
-```
-
-### Hostname(local/remote): local_B/remote_B
-- mode: `config`
-```config
-Hostname(local/remote): local_B/remote_B
-```
-
 ### show l2tpv3 statistics global
 - mode: `exec`
 ```config
 show l2tpv3 statistics global
 show l2tpv3 statistics l2tpv3-tunnel [{all | fvrf <VRF名> | tunnel-profile < プロファイル名>}]
+590
 ```
 
 ### show l2tpv3 pseudowire [<PSEUDOWIRE名 >]
@@ -527,15 +504,61 @@ show l2tpv3 pseudowire [<PSEUDOWIRE名 >]
 show l2tpv3 pseudowire [[fvrf <VRF名>] [bridge-group < ブリッジグループ番号>]]
 ```
 
-### mtu : 1500
+### clear tasktrace buffer
 - mode: `config`
 ```config
-mtu : 1500
+clear tasktrace buffer
 ```
 
-### command_80
+### clear tasktrace statistics
+- mode: `config`
+```config
+clear tasktrace statistics
+```
+
+### command_74
 - mode: `config`
 ```config
 crypto isakmp tasktrace filter permit {all | peer <VPN ピア > [port < ポート番号>] [fvrf <VRF 名>]} [disable {hit-count <
+```
+
+### show crypto isakmp tasktrace [detail]
+- mode: `exec`
+```config
+show crypto isakmp tasktrace [detail]
+763
+```
+
+### show tasktrace actives
+- mode: `exec`
+```config
+show tasktrace actives
+```
+
+### show tasktrace buffer
+- mode: `exec`
+```config
+show tasktrace buffer
+```
+
+### show tasktrace statistics
+- mode: `exec`
+```config
+show tasktrace statistics
+765
+```
+
+### tasktrace < タスクトレース機能グループ >
+- mode: `config`
+```config
+tasktrace < タスクトレース機能グループ >
+no tasktrace {all | < タスクトレース機能グループ >}
+```
+
+### tasktrace ipsec packet [<有効範囲>]
+- mode: `config`
+```config
+tasktrace ipsec packet [<有効範囲>]
+no tasktrace ipsec packet [<有効範囲 >]
 ```
 

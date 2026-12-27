@@ -32,16 +32,9 @@ keywords:
 - cmd
 - refe
 - ope
-- vrf
-parameters:
-- name: ip_address
-  type: ipv4
-  required: true
-  pattern: ^(?:\d{1,3}\.){3}\d{1,3}$
-- name: ip_address_2
-  type: ipv4
-  required: true
-  pattern: ^(?:\d{1,3}\.){3}\d{1,3}$
+- trace
+- trace-icmp
+- clear
 ---
 
 [Schema: mikomai-ir-v1 | DocType: vendor_ir | Brand: furukawa_fitelnet | Domain: probes | Mode: repo]
@@ -52,11 +45,7 @@ parameters:
 
 ## 共通概念
 - OpenConfig領域: Active Probes (Ping / Traceroute) (/probes)
-- 抽出コマンドテンプレート数: 25, 制約ルール数: 0
-
-## パラメータ制約
-- `ip_address`: type=ipv4, required, pattern=`^(?:\d{1,3}\.){3}\d{1,3}$`
-- `ip_address_2`: type=ipv4, required, pattern=`^(?:\d{1,3}\.){3}\d{1,3}$`
+- 抽出コマンドテンプレート数: 15, 制約ルール数: 0
 
 ## コマンドテンプレート
 ### command_1
@@ -68,43 +57,32 @@ ping [[ip|ipv6|-l] <宛先 > [source <送信元アドレス >] [repeat < 送信�
 ### command_2
 - mode: `config`
 ```config
-ping vrf <VRF名 > [<宛先> [source < 送信元アドレス >] [repeat <送信回数 >] [size <データサイズ >] [timeout < タ
+trace [ip|ipv6|vrf <VRF名>|-l] <宛先 > [ttl <TTL値>] [port < 宛先ポート番号>] [source < 送信元アドレス >] [timeout
 ```
 
-### vrf ：VRF
+### command_3
 - mode: `config`
 ```config
-vrf ：VRF
+trace-icmp {ip | ipv6 | vrf <VRF名>} <宛先> [ttl <TTL値>] [source <送信元アドレス >] [timeout < タイムアウト時間>]
 ```
 
-### vrf ： VRF
+### clear sla statistics [profile <SLA プロファイル名>]
 - mode: `config`
 ```config
-vrf ： VRF
+clear sla statistics [profile <SLA プロファイル名>]
 ```
 
-### command_5
+### clear sla dns statistics [<SLA プロトコルエントリー名 >]
 - mode: `config`
 ```config
-traceroute to {{ip_address}} ({{ip_address_2}}), 64 hops max, 40 byte packets
+clear sla dns statistics [<SLA プロトコルエントリー名 >]
+745
 ```
 
-### command_6
+### clear sla icmp statistics [<SLA プロトコルエントリー名 >]
 - mode: `config`
 ```config
-traceroute to 2001:db8::2 (2001:db8::2), 64 hops max, 40 byte packets
-```
-
-### command_7
-- mode: `config`
-```config
-traceroute to {{ip_address}} ({{ip_address_2}}), 30 hops max, 40 byte packets
-```
-
-### command_8
-- mode: `config`
-```config
-traceroute to 2001:db8::2 (2001:db8::2), 30 hops max, 40 byte packets
+clear sla icmp statistics [<SLA プロトコルエントリー名 >]
 ```
 
 ### show sla status [profile <SLA プロファイル名>]
@@ -113,22 +91,10 @@ traceroute to 2001:db8::2 (2001:db8::2), 30 hops max, 40 byte packets
 show sla status [profile <SLA プロファイル名>]
 ```
 
-### show sla status
-- mode: `exec`
-```config
-show sla status
-```
-
 ### show sla statistics [profile <SLA プロファイル名>]
 - mode: `exec`
 ```config
 show sla statistics [profile <SLA プロファイル名>]
-```
-
-### show sla statistics
-- mode: `exec`
-```config
-show sla statistics
 ```
 
 ### show sla dns status [<SLA プロトコルエントリー名>]
@@ -137,35 +103,10 @@ show sla statistics
 show sla dns status [<SLA プロトコルエントリー名>]
 ```
 
-### show sla dns status
-- mode: `exec`
-```config
-show sla dns status
-```
-
-### DNS Server Address : xxx.xxx.xxx.xxx
-- mode: `config`
-```config
-DNS Server Address : xxx.xxx.xxx.xxx
-DHCP : port-channel11
-```
-
-### DNS Server Address : xxxx:xx::x
-- mode: `config`
-```config
-DNS Server Address : xxxx:xx::x
-```
-
 ### show sla dns statistics [<SLA プロトコルエントリー名>]
 - mode: `exec`
 ```config
 show sla dns statistics [<SLA プロトコルエントリー名>]
-```
-
-### show sla dns statistics
-- mode: `exec`
-```config
-show sla dns statistics
 ```
 
 ### show sla icmp status [<SLA プロトコルエントリー名>]
@@ -174,22 +115,11 @@ show sla dns statistics
 show sla icmp status [<SLA プロトコルエントリー名>]
 ```
 
-### show sla icmp status
-- mode: `exec`
-```config
-show sla icmp status
-```
-
 ### show sla icmp statistics [<SLA プロトコルエントリー名>]
 - mode: `exec`
 ```config
 show sla icmp statistics [<SLA プロトコルエントリー名>]
-```
-
-### show sla icmp statistics
-- mode: `exec`
-```config
-show sla icmp statistics
+754
 ```
 
 ### show sla-track status [<SLA トラック名>]
@@ -198,10 +128,10 @@ show sla icmp statistics
 show sla-track status [<SLA トラック名>]
 ```
 
-### show sla-track status
-- mode: `exec`
+### clear twamp server
+- mode: `config`
 ```config
-show sla-track status
+clear twamp server
 ```
 
 ### show twamp server

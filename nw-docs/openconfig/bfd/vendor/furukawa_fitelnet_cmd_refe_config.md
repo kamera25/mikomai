@@ -30,9 +30,9 @@ keywords:
 - cmd
 - refe
 - config
+- bfd-map
 - ip
 - ipv6
-- no
 ---
 
 [Schema: mikomai-ir-v1 | DocType: vendor_ir | Brand: furukawa_fitelnet | Domain: bfd | Mode: repo]
@@ -43,33 +43,36 @@ keywords:
 
 ## 共通概念
 - OpenConfig領域: Bidirectional Forwarding Detection (BFD) (/network-instances/network-instance/protocols/protocol/bfd)
-- 抽出コマンドテンプレート数: 8, 制約ルール数: 0
+- 抽出コマンドテンプレート数: 15, 制約ルール数: 0
 
 ## コマンドテンプレート
-### command_1
+### bfd-map <bfd-map名 >
 - mode: `config`
 ```config
-ip route < ネットワークアドレス > < ネットマスク > <Next-hop> bfd-map <bfd-map 名 > [<ディスタンス値>]
-no ip route < ネットワークアドレス > < ネットマスク > <Next-hop> bfd-map <bfd-map 名 > [<ディスタンス値 >]
+bfd-map <bfd-map名 >
+no bfd-map <bfd-map名>
 ```
 
 ### command_2
 - mode: `config`
 ```config
-ipv6 route < ネットワークアドレス >/< プレフィックス長 > <Next-hop> bfd-map <bfd-map名> [< ディスタンス値>]
-no ipv6 route <ネットワークアドレス> <プレフィックス長> <Next-hop> bfd-map <bfd-map名> [<ディスタンス値>]
+ip route < ネットワークアドレス > < ネットマスク > <Next-hop> bfd-map <bfd-map 名 > [<ディスタンス値>]
+no ip route < ネットワークアドレス > < ネットマスク > <Next-hop> bfd-map <bfd-map 名 > [<ディスタンス値 >]
+577
 ```
 
 ### command_3
 - mode: `config`
 ```config
-ip route vrf <VRF名 > < ネットワークアドレス > < ネットマスク > <Next-hop> bfd-map <bfd-map 名 > [< ディスタン
+ipv6 route < ネットワークアドレス >/< プレフィックス長 > <Next-hop> bfd-map <bfd-map名> [< ディスタンス値>]
+no ipv6 route <ネットワークアドレス> <プレフィックス長> <Next-hop> bfd-map <bfd-map名> [<ディスタンス値>]
+578
 ```
 
 ### command_4
 - mode: `config`
 ```config
-no ip route vrf <VRF名 > < ネットワークアドレス > < ネットマスク > <Next-hop> bfd-map <bfd-map 名 > [<ディス
+ip route vrf <VRF名 > < ネットワークアドレス > < ネットマスク > <Next-hop> bfd-map <bfd-map 名 > [< ディスタン
 ```
 
 ### command_5
@@ -78,10 +81,62 @@ no ip route vrf <VRF名 > < ネットワークアドレス > < ネットマス�
 ipv6 route vrf <VRF名 > < ネットワークアドレス > < プレフィックス長 > <Next-hop> bfd-map <bfd-map 名 > [< ディ
 ```
 
-### command_6
+### designated-source <送信元アドレス >
 - mode: `config`
 ```config
-no ipv6 route vrf <VRF名 > < ネットワークアドレス > < プレフィックス長> <Next-hop> bfd-map <bfd-map 名 > [<
+designated-source <送信元アドレス >
+no designated-source
+581
+```
+
+### interval <送信間隔>
+- mode: `config`
+```config
+interval <送信間隔>
+no interval
+```
+
+### min_rx <最小受信間隔 >
+- mode: `config`
+```config
+min_rx <最小受信間隔 >
+no min_rx
+```
+
+### multi-hop ttl-drop-threshold <最大 TTL値 >
+- mode: `config`
+```config
+multi-hop ttl-drop-threshold <最大 TTL値 >
+no multi-hop ttl-drop-threshold
+```
+
+### multiplier <乗算値>
+- mode: `config`
+```config
+multiplier <乗算値>
+no multiplier
+584
+```
+
+### command_11
+- mode: `config`
+```config
+neighbor [{ipv4 | ipv6}] [vrf <VRF名 >] <BFD ネイバー>
+no neighbor
+```
+
+### session-mode {multi-hop | single-hop}
+- mode: `config`
+```config
+session-mode {multi-hop | single-hop}
+no session-mode
+```
+
+### ip ospf bfd {disable | bfd-map <bfd-map名>}
+- mode: `config`
+```config
+ip ospf bfd {disable | bfd-map <bfd-map名>}
+no ip ospf bfd {disable | bfd-map <bfd-map名 >}
 ```
 
 ### ipv6 ospf bfd {disable | bfd-map <bfd-map名 >}
@@ -89,6 +144,7 @@ no ipv6 route vrf <VRF名 > < ネットワークアドレス > < プレフィッ
 ```config
 ipv6 ospf bfd {disable | bfd-map <bfd-map名 >}
 no ipv6 ospf bfd {disable | bfd-map <bfd-map名>}
+587
 ```
 
 ### bfd all-interface bfd-map <bfd-map名>

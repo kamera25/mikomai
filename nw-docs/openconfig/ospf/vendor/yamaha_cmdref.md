@@ -30,19 +30,6 @@ keywords:
 - lsa
 - rtx
 - cmdref
-parameters:
-- name: ip_address
-  type: ipv4
-  required: true
-  pattern: ^(?:\d{1,3}\.){3}\d{1,3}$
-- name: ip_address_2
-  type: ipv4
-  required: true
-  pattern: ^(?:\d{1,3}\.){3}\d{1,3}$
-- name: subnet_mask
-  type: ipv4_mask
-  required: true
-  pattern: ^(?:\d{1,3}\.){3}\d{1,3}$
 ---
 
 [Schema: mikomai-ir-v1 | DocType: vendor_ir | Brand: yamaha | Domain: ospf | Mode: repo]
@@ -53,12 +40,7 @@ parameters:
 
 ## 共通概念
 - OpenConfig領域: OSPFv2 / OSPFv3 (/network-instances/network-instance/protocols/protocol/ospfv2)
-- 抽出コマンドテンプレート数: 39, 制約ルール数: 0
-
-## パラメータ制約
-- `ip_address`: type=ipv4, required, pattern=`^(?:\d{1,3}\.){3}\d{1,3}$`
-- `ip_address_2`: type=ipv4, required, pattern=`^(?:\d{1,3}\.){3}\d{1,3}$`
-- `subnet_mask`: type=ipv4_mask, required, pattern=`^(?:\d{1,3}\.){3}\d{1,3}$`
+- 抽出コマンドテンプレート数: 29, 制約ルール数: 0
 
 ## コマンドテンプレート
 ### ospf configure refresh
@@ -109,59 +91,11 @@ ospf export filter filter_num [nr] kind ip_address/mask...
 no ospf export filter filter_num [...]
 ```
 
-### ospf export from ospf filter 1 2
-- mode: `admin_config`
-```config
-ospf export from ospf filter 1 2
-ospf export filter 1 not equal {{ip_address}}/24
-ospf export filter 2 not equal {{ip_address_2}}/24
-```
-
-### ospf export from ospf filter 1
-- mode: `admin_config`
-```config
-ospf export from ospf filter 1
-ospf export filter 1 not equal {{ip_address}}/24 {{ip_address_2}}/24
-```
-
-### ospf export from ospf filter 1 2 3
-- mode: `admin_config`
-```config
-ospf export from ospf filter 1 2 3
-ospf export filter 1 reject equal {{ip_address}}/24
-ospf export filter 2 reject equal {{ip_address_2}}/24
-ospf export filter 3 include {{subnet_mask}}/0
-```
-
-### command_11
+### command_8
 - mode: `admin_config`
 ```config
 ospf import filter filter_num [nr] kind ip_address/mask... [parameter...].
 no ospf import filter filter_num [[not] kind ip_address/mask... [parameter...]]
-```
-
-### ospf import from static filter 1 2
-- mode: `admin_config`
-```config
-ospf import from static filter 1 2
-ospf import filter 1 not equal {{ip_address}}/24
-ospf import filter 2 not equal {{ip_address_2}}/24
-```
-
-### ospf import from static filter 1
-- mode: `admin_config`
-```config
-ospf import from static filter 1
-ospf import filter 1 not equal {{ip_address}}/24 {{ip_address_2}}/24
-```
-
-### ospf import from static filter 1 2 3
-- mode: `admin_config`
-```config
-ospf import from static filter 1 2 3
-ospf import filter 1 reject equal {{ip_address}}/24
-ospf import filter 2 reject equal {{ip_address_2}}/24
-ospf import filter 3 include {{subnet_mask}}/0
 ```
 
 ### ospf area area [auth=auth] [stub [cost=cost]]
@@ -190,6 +124,28 @@ no ospf area stubhost area host
 ```config
 ospf virtual-link router_id area [parameters...]
 no ospf virtual-link router_id [area [parameters...]]
+```
+
+### ip interface ospf area area [parameters...]
+- mode: `admin_config`
+```config
+ip interface ospf area area [parameters...]
+ip pp ospf area area [parameters...]
+ip tunnel ospf area area [parameters...]
+no ip interface ospf area [area [parameters...]]
+no ip pp ospf area [area [parameters...]]
+no ip tunnel ospf area [area [parameters...]]
+```
+
+### ip interface ospf neighbor ip_address [eligible]
+- mode: `admin_config`
+```config
+ip interface ospf neighbor ip_address [eligible]
+ip pp ospf neighbor ip_address [eligible]
+ip tunnel ospf neighbor ip_address [eligible]
+no ip interface ospf neighbor ip_address [eligible]
+no ip pp ospf neighbor ip_address [eligible]
+no ip tunnel ospf neighbor ip_address [eligible]
 ```
 
 ### ospf merge equal cost stub merge
@@ -240,14 +196,25 @@ ipv6 ospf area area [stub [cost=cost]]
 no ipv6 ospf area area [stub [cost=cost]]
 ```
 
-### command_26
+### command_22
 - mode: `admin_config`
 ```config
 ipv6 ospf area network area ipv6_prefix/prefix_len [restrict]
 no ipv6 ospf area network area ipv6_prefix/prefix_len [restrict]
 ```
 
-### command_27
+### ipv6 interface ospf area area [parameters ...]
+- mode: `admin_config`
+```config
+ipv6 interface ospf area area [parameters ...]
+ipv6 pp ospf area area [parameters...]
+ipv6 tunnel ospf area area [parameters...]
+no ipv6 interface ospf area [area [parameters...]]
+no ipv6 pp ospf area [area [parameters...]]
+no ipv6 tunnel ospf area [area [parameters...]]
+```
+
+### command_24
 - mode: `admin_config`
 ```config
 ipv6 ospf virtual-link router_id area [parameters ...]
@@ -268,73 +235,18 @@ ipv6 ospf export from ospf filter filter_num ...
 no ipv6 ospf export from ospf [filter filter_num...]
 ```
 
-### command_30
+### command_27
 - mode: `admin_config`
 ```config
 ipv6 ospf export filter filter_num [nr] kind ipv6_prefix/prefix_len ...
 no ipv6 ospf export filter filter_num[...]
 ```
 
-### ipv6 ospf export from ospf filter 1 2
-- mode: `admin_config`
-```config
-ipv6 ospf export from ospf filter 1 2
-ipv6 ospf export filter 1 not equal fec0:12ab:34cd:1::/64
-ipv6 ospf export filter 2 not equal fec0:12ab:34cd:2::/64
-```
-
-### ipv6 ospf export from ospf filter 1
-- mode: `admin_config`
-```config
-ipv6 ospf export from ospf filter 1
-ipv6 ospf export filter 1 not equal fec0:12ab:34cd:1::/64 fec0:12ab:34cd:2::/64
-```
-
-### ipv6 ospf export from ospf filter 1 2 3
-- mode: `admin_config`
-```config
-ipv6 ospf export from ospf filter 1 2 3
-ipv6 ospf export filter 1 reject equal fec0:12ab:34cd:1::/64
-ipv6 ospf export filter 2 reject equal fec0:12ab:34cd:2::/64
-ipv6 ospf export filter 3 include ::/0
-```
-
-### command_34
+### command_28
 - mode: `admin_config`
 ```config
 ipv6 ospf import from protocol [filter filter_num ...]
 no ipv6 ospf import from protocol [filter filter_num...]
-```
-
-### command_35
-- mode: `admin_config`
-```config
-ipv6 ospf import filter filter_num [nr] kind ipv6_prefix/prefix_len ... [parameters ...]
-no ipv6 ospf import filter filter_num [[nr] kind ipv6_prefix/prefix_len ... [parameters...]]
-```
-
-### ipv6 ospf import from static filter 1 2
-- mode: `admin_config`
-```config
-ipv6 ospf import from static filter 1 2
-ipv6 ospf import filter 1 not equal fec0:12ab:34cd:1::/64
-ipv6 ospf import filter 2 not equal fec0:12ab:34cd:2::/64
-```
-
-### ipv6 ospf import from static filter 1
-- mode: `admin_config`
-```config
-ipv6 ospf import from static filter 1
-ipv6 ospf import filter 1 not equal fec0:12ab:34cd:1::/64 fec0:12ab:34cd:2::/64
-```
-
-### ipv6 ospf import from static filter 1 2 3
-- mode: `admin_config`
-```config
-ipv6 ospf import from static filter 1 2 3
-ipv6 ospf import filter 1 reject equal fec0:12ab:34cd:1::/64
-ipv6 ospf import filter 2 reject equal fec0:12ab:34cd:2::/64
-ipv6 ospf import filter 3 include ::/0
 ```
 
 ### ipv6 ospf log log ...

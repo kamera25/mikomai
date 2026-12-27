@@ -223,7 +223,7 @@ pub(super) fn chat_with_paths(
 
 pub(super) fn infer_rag_brand(query: &str) -> Option<&'static str> {
     let normalized = query.to_ascii_lowercase();
-    if ["f220", "fx201", "fx310", "fitelnet", "furukawa"]
+    if ["f220", "f221", "fx201", "fx310", "fitelnet", "furukawa"]
         .iter()
         .any(|model| normalized.contains(model))
     {

@@ -16,6 +16,7 @@ yang_modules:
 parent_index: openconfig/INDEX.md
 children:
   furukawa_fitelnet:
+  - vendor/furukawa_fitelnet.md
   - vendor/furukawa_fitelnet_cmd_refe_config.md
   - vendor/furukawa_fitelnet_cmd_refe_ope.md
   yamaha:
@@ -40,6 +41,7 @@ keywords:
 [Schema: mikomai-ir-v1 | DocType: openconfig_index | Brand: vendor_neutral | Domain: qos | Mode: repo]
 [OpenConfig: /qos]
 [ParentIndex: openconfig/INDEX.md]
+[TreeLink: brand=furukawa_fitelnet path=vendor/furukawa_fitelnet.md]
 [TreeLink: brand=furukawa_fitelnet path=vendor/furukawa_fitelnet_cmd_refe_config.md]
 [TreeLink: brand=furukawa_fitelnet path=vendor/furukawa_fitelnet_cmd_refe_ope.md]
 [TreeLink: brand=yamaha path=vendor/yamaha_cmdref.md]
@@ -53,6 +55,7 @@ keywords:
 
 ## ベンダー別IRリンク
 - **furukawa_fitelnet**:
+  - `vendor/furukawa_fitelnet.md`
   - `vendor/furukawa_fitelnet_cmd_refe_config.md`
   - `vendor/furukawa_fitelnet_cmd_refe_ope.md`
 - **yamaha**:
