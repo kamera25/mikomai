@@ -8,7 +8,17 @@ use std::sync::{atomic::AtomicBool, Mutex, OnceLock};
 
 type SharedMap<K, V> = OnceLock<Result<std::sync::Arc<Mutex<HashMap<K, V>>>, String>>;
 
-#[derive(Default)]
+fn default_local_backend() -> std::sync::Arc<dyn mikomai_llm::LocalModelBackend> {
+    #[cfg(test)]
+    {
+        std::sync::Arc::new(mikomai_llm_llamacpp::LocalInference::default())
+    }
+    #[cfg(not(test))]
+    {
+        std::sync::Arc::new(mikomai_llm::DisabledLocalModelBackend::new())
+    }
+}
+
 pub struct MikomaiService {
     watch_control_lane: OnceLock<std::sync::Arc<tokio::sync::Semaphore>>,
     model_configuration_lane: OnceLock<std::sync::Arc<tokio::sync::Semaphore>>,
@@ -29,7 +39,7 @@ pub struct MikomaiService {
     pub(crate) inference_queue: std::sync::Arc<crate::scheduling::InferenceQueue>,
     pub(crate) watch_runtime: OnceLock<std::sync::Arc<Mutex<Option<WatchController>>>>,
     pub(crate) apple_selected: AtomicBool,
-    pub(crate) llama: mikomai_llm_llamacpp::LocalInference,
+    pub(crate) llama: std::sync::Arc<dyn mikomai_llm::LocalModelBackend>,
     #[cfg(target_os = "macos")]
     pub(crate) apple_cancellation: std::sync::Arc<AtomicBool>,
     runtime: OnceLock<Result<tokio::runtime::Runtime, String>>,
@@ -38,7 +48,43 @@ pub struct MikomaiService {
     pub(crate) document_lock: Mutex<()>,
 }
 
+impl Default for MikomaiService {
+    fn default() -> Self {
+        Self {
+            watch_control_lane: OnceLock::new(),
+            model_configuration_lane: OnceLock::new(),
+            host_network: OnceLock::new(),
+            operation_plans: OnceLock::new(),
+            generic_execution_claims: OnceLock::new(),
+            pending_agent_tasks: OnceLock::new(),
+            rag_ingested_paths: OnceLock::new(),
+            portable_graph: OnceLock::new(),
+            embedding_gemma2: OnceLock::new(),
+            device_workers: OnceLock::new(),
+            device_locks: OnceLock::new(),
+            inference_queue: std::sync::Arc::new(crate::scheduling::InferenceQueue::default()),
+            watch_runtime: OnceLock::new(),
+            apple_selected: AtomicBool::new(false),
+            llama: default_local_backend(),
+            #[cfg(target_os = "macos")]
+            apple_cancellation: std::sync::Arc::new(AtomicBool::new(false)),
+            runtime: OnceLock::new(),
+            database_path: None,
+            data_dir: None,
+            document_lock: Mutex::new(()),
+        }
+    }
+}
+
 impl MikomaiService {
+    /// Inject a concrete local inference backend (e.g. `mikomai_llm_llamacpp::LocalInference`).
+    pub fn with_local_backend(
+        mut self,
+        llama: std::sync::Arc<dyn mikomai_llm::LocalModelBackend>,
+    ) -> Self {
+        self.llama = llama;
+        self
+    }
     /// Reserve the FIFO position at submission, before the runtime can reorder jobs.
     fn reserve_lane(
         &self,

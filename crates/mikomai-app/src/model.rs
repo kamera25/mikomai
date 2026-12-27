@@ -251,7 +251,6 @@ mod tests {
     }
     #[test]
     fn owned_configuration_and_failed_load_keep_other_services_unchanged() {
-        use mikomai_core::port::InferencePort;
         let first = crate::api::test_engine();
         let second = crate::api::test_engine();
         let untouched = second.service.llama.capabilities().token_limits;
@@ -318,7 +317,6 @@ mod tests {
     }
     #[test]
     fn configuration_submission_order_and_queued_cancellation_are_preserved() {
-        use mikomai_core::port::InferencePort;
         let engine = crate::api::test_engine();
         let blocker = mikomai_core::block_on(engine.service.reserve_model_configuration()).unwrap();
         let mut ids = vec![];

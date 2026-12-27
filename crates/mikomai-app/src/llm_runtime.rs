@@ -77,10 +77,10 @@ fn apple_ready_for(service: &crate::MikomaiService) -> Result<(), String> {
 }
 
 #[cfg(test)]
-pub fn status() -> Result<String, String> {
+pub fn status() -> mikomai_core::error::CoreResult<String> {
     let service = crate::shared_service();
     if apple_selected_for(&service) {
-        apple_ready_for(&service)?;
+        apple_ready_for(&service).map_err(mikomai_core::error::CoreError::unsupported)?;
         Ok(APPLE_MODEL_ID.into())
     } else {
         service.llama.status()
@@ -101,19 +101,27 @@ fn infer_with_priority(
         "llm_request",
         serde_json::json!({"backend":if use_apple { "apple" } else { "llamacpp" }, "prompt":prompt}),
     );
-    let result = infer_untraced_for(&service, prompt);
+    let result = infer_untraced_for(&service, prompt).map_err(String::from);
     crate::debug_trace::emit("llm_response", serde_json::json!({"result":result}));
     result
 }
 
-fn infer_untraced_for(service: &crate::MikomaiService, prompt: &str) -> Result<String, String> {
+fn infer_untraced_for(
+    service: &crate::MikomaiService,
+    prompt: &str,
+) -> mikomai_core::error::CoreResult<String> {
     if apple_selected_for(service) {
         #[cfg(target_os = "macos")]
         return mikomai_core::block_on(
-            apple_session_for(service, mikomai_core::response::SYSTEM_PROMPT)?.complete(prompt),
-        );
+            apple_session_for(service, mikomai_core::response::SYSTEM_PROMPT)
+                .map_err(mikomai_core::error::CoreError::unsupported)?
+                .complete(prompt),
+        )
+        .map_err(mikomai_core::error::CoreError::internal);
         #[cfg(not(target_os = "macos"))]
-        return Err("AFM 3 Core はこの OS では利用できません".into());
+        return Err(mikomai_core::error::CoreError::unsupported(
+            "AFM 3 Core はこの OS では利用できません",
+        ));
     }
     service.llama.infer(prompt)
 }
@@ -388,7 +396,10 @@ pub fn infer_constrained(prompt: &str, constraints: &str) -> Result<String, Stri
     let result = if use_apple {
         infer_apple_structured_for(&service, prompt, schema)
     } else {
-        service.llama.infer_constrained(prompt, grammar)
+        service
+            .llama
+            .infer_constrained(prompt, grammar)
+            .map_err(String::from)
     };
     crate::debug_trace::emit(response_kind, serde_json::json!({"result":result}));
     result
@@ -517,7 +528,10 @@ impl mikomai_core::nev::DecisionPort for RuntimeDecisionPort {
                 Some(schema),
             )
         } else {
-            service.llama.infer_constrained(prompt, grammar)
+            service
+                .llama
+                .infer_constrained(prompt, grammar)
+                .map_err(String::from)
         };
         let elapsed_ms = started.elapsed().as_millis() as u64;
         crate::debug_trace::emit(
@@ -622,7 +636,10 @@ pub fn generate_task_parse_ir(
                 Err("AFM 3 Core はこの OS では利用できません".into())
             }
         } else {
-            service.llama.infer_constrained(&prompt, grammar)
+            service
+                .llama
+                .infer_constrained(&prompt, grammar)
+                .map_err(String::from)
         }
     })();
 

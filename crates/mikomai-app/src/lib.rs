@@ -41,11 +41,6 @@ pub use llm_runtime::nev_fast_route;
 use service::shared_service;
 pub use service::MikomaiService;
 
-/// Configures backend inference logging for callers such as `mikomai-cli`.
-pub fn configure_logging(debug: bool) {
-    mikomai_llm_llamacpp::logging::configure(debug);
-}
-
 #[cfg(test)]
 mod approval_boundary;
 #[cfg(test)]

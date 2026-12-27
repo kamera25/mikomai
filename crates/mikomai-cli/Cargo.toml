@@ -8,6 +8,7 @@ rust-version.workspace = true
 mikomai-core = { path = "../../mikomai-core" }
 mikomai-adapters = { path = "../mikomai-adapters" }
 mikomai-app = { path = "../mikomai-app" }
+mikomai-llm-llamacpp = { path = "../mikomai-llm-llamacpp" }
 mikomai-rag-ingest = { path = "../mikomai-rag-ingest", default-features = false }
 serde_json = "1"
 zeroize = "1"

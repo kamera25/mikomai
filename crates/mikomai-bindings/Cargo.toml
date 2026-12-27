@@ -6,11 +6,12 @@ rust-version.workspace = true
 
 [features]
 default = []
-vulkan = ["mikomai-app/vulkan"]
+vulkan = ["mikomai-llm-llamacpp/vulkan"]
 [lib]
 crate-type = ["cdylib", "rlib"]
 [dependencies]
 mikomai-app = { path = "../mikomai-app" }
+mikomai-llm-llamacpp = { path = "../mikomai-llm-llamacpp" }
 uniffi = { version = "=0.32.2", features = ["cli"] }
 serde_json = "1"
 [[bin]]

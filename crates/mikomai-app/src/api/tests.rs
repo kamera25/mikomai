@@ -96,7 +96,6 @@ fn engines_isolate_journals_listeners_and_legacy_model_state() {
             .load(std::sync::atomic::Ordering::Relaxed));
     });
     second.with_scope(|| {
-        use mikomai_core::port::InferencePort;
         assert!(!second
             .service
             .llama

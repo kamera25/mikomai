@@ -114,7 +114,10 @@ mod graph_path_tests {
 }
 
 pub fn run(args: Vec<String>, json: bool) -> Result<String, String> {
-    let engine = std::sync::Arc::new(mikomai_app::api::Engine::default());
+    let llama = std::sync::Arc::new(mikomai_llm_llamacpp::LocalInference::default());
+    let service =
+        std::sync::Arc::new(mikomai_app::MikomaiService::default().with_local_backend(llama));
+    let engine = std::sync::Arc::new(mikomai_app::api::Engine::new(service));
     let outcome = engine.with_scope(|| run_scoped(args, json));
     engine.shutdown();
     outcome
@@ -185,7 +188,7 @@ fn submit_and_wait(
 }
 
 fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
-    mikomai_app::configure_logging(
+    mikomai_llm_llamacpp::logging::configure(
         args.iter()
             .any(|arg| matches!(arg.as_str(), "--debug" | "-d")),
     );

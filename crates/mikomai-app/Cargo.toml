@@ -6,15 +6,14 @@ rust-version.workspace = true
 
 [features]
 default = []
-vulkan = ["mikomai-llm-llamacpp/vulkan"]
 onnx-embedding = ["mikomai-adapters/onnx-embedding"]
 
 [dependencies]
 mikomai-core = { path = "../../mikomai-core" }
+mikomai-llm = { path = "../mikomai-llm" }
 mikomai-vendors = { path = "../mikomai-vendors" }
 mikomai-topology = { path = "../mikomai-topology" }
 mikomai-adapters = { path = "../mikomai-adapters" }
-mikomai-llm-llamacpp = { path = "../mikomai-llm-llamacpp" }
 mikomai-rag-ingest = { path = "../mikomai-rag-ingest", default-features = false }
 serde_json = "1"
 base64 = "0.23"
@@ -28,3 +27,4 @@ tokio = { version = "1.54.2", features = ["rt-multi-thread", "rt", "time", "net"
 
 [dev-dependencies]
 mikomai-adapters = { path = "../mikomai-adapters", features = ["test-memory-secrets"] }
+mikomai-llm-llamacpp = { path = "../mikomai-llm-llamacpp" }

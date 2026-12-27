@@ -63,7 +63,7 @@ impl mikomai_core::port::StreamingInferencePort for StreamingInference {
             serde_json::json!({"backend":"llamacpp", "prompt":prompt}),
         );
         let result = mikomai_core::port::StreamingInferencePort::complete_streaming(
-            &crate::shared_service().llama,
+            crate::shared_service().llama.as_ref(),
             prompt,
             callback,
         );

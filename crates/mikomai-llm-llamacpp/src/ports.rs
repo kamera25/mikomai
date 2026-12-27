@@ -1,7 +1,63 @@
 use super::LocalInference;
-use mikomai_llm::{InferenceCapabilities, ModelAvailability, TokenLimits};
+use mikomai_core::error::{CoreError, CoreResult};
+use mikomai_llm::{InferenceCapabilities, LocalModelBackend, ModelAvailability, TokenLimits};
 use std::path::Path;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+impl LocalModelBackend for LocalInference {
+    fn cancellation_flag(&self) -> &AtomicBool {
+        LocalInference::cancellation_flag(self)
+    }
+    fn cancel(&self) {
+        LocalInference::cancel(self);
+    }
+    fn reset_cancellation(&self) {
+        LocalInference::reset_cancellation(self);
+    }
+    fn load(&self, path: &Path) -> CoreResult<String> {
+        LocalInference::load(self, path).map_err(CoreError::internal)
+    }
+    fn unload(&self) -> CoreResult<()> {
+        LocalInference::unload(self).map_err(CoreError::internal)
+    }
+    fn status(&self) -> CoreResult<String> {
+        LocalInference::status(self).map_err(CoreError::internal)
+    }
+    fn active_backend(&self) -> String {
+        LocalInference::active_backend(self)
+    }
+    fn set_params(
+        &self,
+        temperature: f32,
+        repetition_penalty: f32,
+        n_ctx: u32,
+        max_new_tokens: u32,
+    ) -> CoreResult<String> {
+        LocalInference::set_params(self, temperature, repetition_penalty, n_ctx, max_new_tokens)
+            .map_err(CoreError::internal)
+    }
+    fn configure_vision(&self, enabled: bool, projector: Option<&Path>) -> CoreResult<String> {
+        LocalInference::configure_vision(self, enabled, projector).map_err(CoreError::invalid_input)
+    }
+    fn configure_mtp(&self, enabled: bool, draft_model: Option<&Path>) -> CoreResult<String> {
+        LocalInference::configure_mtp(self, enabled, draft_model).map_err(CoreError::invalid_input)
+    }
+    fn infer(&self, prompt: &str) -> CoreResult<String> {
+        LocalInference::infer(self, prompt).map_err(CoreError::internal)
+    }
+    fn infer_constrained(&self, prompt: &str, grammar: &str) -> CoreResult<String> {
+        LocalInference::infer_constrained(self, prompt, grammar).map_err(CoreError::internal)
+    }
+    fn score_choice_logits(
+        &self,
+        system: &str,
+        prompt: &str,
+        option_keys: &[String],
+    ) -> CoreResult<Vec<f32>> {
+        LocalInference::score_choice_logits(self, system, prompt, option_keys)
+            .map_err(CoreError::internal)
+    }
+}
 
 impl LocalInference {
     pub fn configure_vision(

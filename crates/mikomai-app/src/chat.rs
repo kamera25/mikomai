@@ -132,7 +132,7 @@ pub(crate) fn prepare_typed_attachments_for(
         question,
         &text,
         images,
-        &service.llama,
+        service.llama.as_ref(),
     ))
 }
 

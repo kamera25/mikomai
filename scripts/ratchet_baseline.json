@@ -1,7 +1,7 @@
 {
   "shared_service": 42,
   "implicit_context_lookups": 71,
-  "result_string": 390,
+  "result_string": 389,
   "serde_json_value": 272,
   "thread_local": 0,
   "extern_c": 7,

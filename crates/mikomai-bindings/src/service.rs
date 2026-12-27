@@ -94,8 +94,10 @@ pub struct MikomaiService {
 impl MikomaiService {
     #[uniffi::constructor]
     pub fn new() -> Arc<Self> {
+        let llama = Arc::new(mikomai_llm_llamacpp::LocalInference::default());
+        let service = Arc::new(mikomai_app::MikomaiService::default().with_local_backend(llama));
         Arc::new(Self {
-            engine: Arc::new(mikomai_app::api::Engine::default()),
+            engine: Arc::new(mikomai_app::api::Engine::new(service)),
         })
     }
     pub fn submit(&self, command: Command) -> Result<String, AppError> {
