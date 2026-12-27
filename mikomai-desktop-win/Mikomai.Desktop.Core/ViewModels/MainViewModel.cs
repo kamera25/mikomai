@@ -161,7 +161,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Action<string?> setError = message => ErrorBanner = message;
 
         RightPane = new RightPaneViewModel();
-        Chat = new ChatViewModel(client, toast, setStatus, setError, RightPane.AppendLog);
+        Chat = new ChatViewModel(client, toast, _dispatcher, setStatus, setError, RightPane.AppendLog);
         SessionStore = new SessionViewModel(
             client,
             RightPane.AppendLog,

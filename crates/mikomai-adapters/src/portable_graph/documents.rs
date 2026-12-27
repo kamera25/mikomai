@@ -240,6 +240,28 @@ impl PortableGraph {
         self.commit_operation_state(&plans).await?;
         Ok(approved)
     }
+    /// Reject the current pending stored plan under the same lock used for approvals and claims.
+    pub async fn reject_operation(&self, id: &str, hash: &str) -> Result<Value, String> {
+        #[cfg(unix)]
+        if let Some(socket) = &self.remote {
+            return socket
+                .call("reject_operation", json!({"id":id,"hash":hash}))
+                .await;
+        }
+        let _guard = self.operations_lock.lock().await;
+        let mut plans = self
+            .load_app_document("operations")
+            .await?
+            .unwrap_or(json!({}));
+        let value = plans.get_mut(id).ok_or("operation plan not found")?;
+        let mut plan: mikomai_core::OperationPlan = serde_json::from_value(value.clone())
+            .map_err(|e| format!("invalid operation plan: {e}"))?;
+        mikomai_core::OperationGate::reject(&mut plan, hash)?;
+        *value = serde_json::to_value(plan).map_err(|e| e.to_string())?;
+        let rejected = value.clone();
+        self.commit_operation_state(&plans).await?;
+        Ok(rejected)
+    }
     pub async fn claim_operation(&self, id: &str, hash: &str) -> Result<Value, String> {
         #[cfg(unix)]
         if let Some(socket) = &self.remote {
@@ -270,7 +292,7 @@ impl PortableGraph {
             .filter(|(_, plan)| {
                 matches!(
                     plan["status"].as_str(),
-                    Some("approved" | "executing" | "executed" | "failed" | "unknown")
+                    Some("approved" | "executing" | "executed" | "failed" | "unknown" | "rejected")
                 )
             })
             .map(|(id, plan)| {

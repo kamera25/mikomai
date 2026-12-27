@@ -79,11 +79,11 @@ impl PlannerDecision {
                 && decision.target.is_none()
                 && decision.parameters.get("device").is_none()
             {
-                if let Some(device) = top_device {
+                if let Some(ref device) = top_device {
                     if decision.parameters.is_null() {
                         decision.parameters = serde_json::json!({});
                     }
-                    decision.parameters["device"] = device.into();
+                    decision.parameters["device"] = device.clone().into();
                 }
             }
             if decision.tool.as_deref() == Some("get_state")
@@ -161,6 +161,48 @@ impl PlannerDecision {
                     decision.parameters["host"] = host.into();
                 }
                 crate::service_ports::normalize_parameters(&mut decision.parameters)?;
+            }
+        }
+        // Recover target / commands for configuration proposals from common local-model shapes.
+        if matches!(
+            decision.action,
+            ActionType::Configure | ActionType::Rollback
+        ) {
+            if decision.target.is_none() {
+                let candidate = decision
+                    .parameters
+                    .get("target")
+                    .and_then(serde_json::Value::as_str)
+                    .or_else(|| {
+                        decision
+                            .parameters
+                            .get("device")
+                            .and_then(serde_json::Value::as_str)
+                    })
+                    .or(top_device.as_deref())
+                    .filter(|s| !s.trim().is_empty())
+                    .map(str::to_owned);
+                if let Some(target) = candidate {
+                    decision.target = Some(target);
+                    if let Some(map) = decision.parameters.as_object_mut() {
+                        map.remove("target");
+                    }
+                }
+            }
+            if decision.parameters.get("commands").is_none() {
+                if let Some(command) = decision
+                    .parameters
+                    .get("command")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                {
+                    if decision.parameters.is_null() {
+                        decision.parameters = serde_json::json!({});
+                    }
+                    decision.parameters["commands"] = serde_json::json!([command]);
+                }
             }
         }
         Ok(decision)
@@ -301,7 +343,7 @@ pub fn build_decision_schema(devices: &[String], tools: &[String]) -> String {
                 "service":{"type":"string"},"query":{"type":"string"},"ip":{"type":"string"},"mac":{"type":"string"},
                 "port":{"type":["integer","string"],"minimum":1,"maximum":65535,"description":"Port number or service name; e.g. ssh, dns, tcp/22"},
                 "protocol":{"type":"string","enum":["tcp"]},
-                "command":{"type":"string"},"host":{"type":"string"},"id":{"type":"string"},
+                "command":{"type":"string"},"commands":{"type":"array","items":{"type":"string","minLength":1}},"host":{"type":"string"},"id":{"type":"string"},
                 "intent":{"type":"string","enum":["analyze_broadcast","analyze_dhcp_response","prepare_dhcp_request","dhcp_request_probe"]},
                 "frame_hex":{"type":"string"},"client_mac":{"type":"string"},"transaction_id":{"type":"string"},
                 "requested_ip":{"type":"string"},"server_identifier":{"type":"string"},"interface":{"type":"string"},
@@ -516,6 +558,27 @@ mod tests {
             .as_array()
             .unwrap()
             .contains(&serde_json::json!("router-1")));
+    }
+
+    #[test]
+    fn configuration_schema_includes_commands_and_normalizes_target_and_single_command() {
+        let allowed = vec!["network_config".into()];
+        let schema: serde_json::Value =
+            serde_json::from_str(&build_decision_schema(&["router-1".into()], &allowed)).unwrap();
+        assert_eq!(
+            schema["properties"]["parameters"]["properties"]["commands"]["type"],
+            "array"
+        );
+        let decision = PlannerDecision::parse(
+            r#"{"action_type":"CONFIGURE","objective":"hostname変更","tool":"network_config","parameters":{"device":"router-1","command":"hostname r1"}}"#,
+        )
+        .unwrap();
+        assert_eq!(decision.target.as_deref(), Some("router-1"));
+        assert_eq!(
+            decision.parameters["commands"],
+            serde_json::json!(["hostname r1"])
+        );
+        decision.validate(&allowed).unwrap();
     }
 
     #[test]

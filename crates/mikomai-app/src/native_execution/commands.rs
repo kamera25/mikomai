@@ -73,8 +73,12 @@ pub fn execute_tool(tool: &str, target: &Value, args: &Value) -> Result<String, 
     }
     Ok(output)
 }
-pub(super) fn show_config(connection: &Value) -> &str {
-    match connection["deviceType"].as_str().unwrap_or("") {
+pub(crate) fn show_config(connection: &Value) -> &str {
+    match crate::native_features::canonical_device_id(
+        connection["deviceType"].as_str().unwrap_or(""),
+    )
+    .as_str()
+    {
         "juniper_junos" => "show configuration",
         "yamaha" => "show config",
         _ => "show running-config",

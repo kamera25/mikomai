@@ -193,15 +193,7 @@ pub fn execute_approved_with_cancel(
         if let Ok(result) = &mut outcome {
             if result.status == "completed" {
                 let output = result.payload["output"].as_str().unwrap_or("").to_owned();
-                static REJECTED_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-                let rejected = REJECTED_RE
-                    .get_or_init(|| {
-                        regex::Regex::new(
-                            r"(?im)^\s*%\s*(invalid|incomplete|ambiguous|error)|syntax error",
-                        )
-                        .expect("valid static config rejection regex")
-                    })
-                    .is_match(&output);
+                let rejected = is_config_output_rejected(&output);
                 let after = crate::shared_service()
                     .run(device_locked(
                         &connection,
@@ -292,16 +284,98 @@ pub fn execute_approved_with_cancel(
     })
 }
 
+pub(super) fn is_config_output_rejected(output: &str) -> bool {
+    static REJECTED_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    REJECTED_RE
+        .get_or_init(|| {
+            regex::Regex::new(
+                r"(?im)(?:^\s*%\s*(?:invalid|incomplete|ambiguous|error|unknown|bad|unrecognized|command rejected|authorization failed)|^\s*(?:error|エラー)\s*:|syntax error)",
+            )
+            .expect("valid static config rejection regex")
+        })
+        .is_match(output)
+}
+
 pub(super) fn line_diff(before: &str, after: &str) -> Vec<String> {
     let old = before.lines().collect::<Vec<_>>();
     let new = after.lines().collect::<Vec<_>>();
-    old.iter()
-        .filter(|line| !new.contains(line))
-        .map(|line| format!("- {line}"))
-        .chain(
-            new.iter()
-                .filter(|line| !old.contains(line))
-                .map(|line| format!("+ {line}")),
-        )
-        .collect()
+    // Trim matching prefix and suffix so LCS only handles the changed window.
+    let mut prefix = 0;
+    while prefix < old.len() && prefix < new.len() && old[prefix] == new[prefix] {
+        prefix += 1;
+    }
+    let mut old_end = old.len();
+    let mut new_end = new.len();
+    while old_end > prefix && new_end > prefix && old[old_end - 1] == new[new_end - 1] {
+        old_end -= 1;
+        new_end -= 1;
+    }
+    let a = &old[prefix..old_end];
+    let b = &new[prefix..new_end];
+    let m = a.len();
+    let n = b.len();
+    // Guard memory/time for extremely large changed sections.
+    if m.saturating_mul(n) > 4_000_000 {
+        let mut counts = std::collections::HashMap::<&str, isize>::new();
+        for line in a {
+            *counts.entry(line).or_insert(0) += 1;
+        }
+        let mut diff = Vec::new();
+        let mut remaining_new = Vec::new();
+        for line in b {
+            if let Some(count) = counts.get_mut(line) {
+                if *count > 0 {
+                    *count -= 1;
+                    continue;
+                }
+            }
+            remaining_new.push(*line);
+        }
+        for line in a {
+            if let Some(count) = counts.get_mut(line) {
+                if *count > 0 {
+                    *count -= 1;
+                    diff.push(format!("- {line}"));
+                }
+            }
+        }
+        for line in remaining_new {
+            diff.push(format!("+ {line}"));
+        }
+        return diff;
+    }
+    let width = n + 1;
+    let mut dp = vec![0u32; (m + 1) * width];
+    for i in (0..m).rev() {
+        for j in (0..n).rev() {
+            dp[i * width + j] = if a[i] == b[j] {
+                dp[(i + 1) * width + (j + 1)] + 1
+            } else {
+                dp[(i + 1) * width + j].max(dp[i * width + (j + 1)])
+            };
+        }
+    }
+    let mut diff = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    while i < m && j < n {
+        if a[i] == b[j] {
+            i += 1;
+            j += 1;
+        } else if dp[(i + 1) * width + j] >= dp[i * width + (j + 1)] {
+            diff.push(format!("- {}", a[i]));
+            i += 1;
+        } else {
+            diff.push(format!("+ {}", b[j]));
+            j += 1;
+        }
+    }
+    while i < m {
+        diff.push(format!("- {}", a[i]));
+        i += 1;
+    }
+    while j < n {
+        diff.push(format!("+ {}", b[j]));
+        j += 1;
+    }
+    diff
 }

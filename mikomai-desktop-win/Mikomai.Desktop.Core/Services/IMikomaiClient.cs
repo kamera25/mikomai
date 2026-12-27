@@ -22,7 +22,9 @@ public interface IMikomaiClient : IDisposable
 
     string SubmitCreateOperationPlan(string connectionId, string proposal, string rationale);
     string SubmitApproveOperation(string planId, string planHash);
+    string SubmitRejectOperation(string planId, string planHash);
     string SubmitExecuteApproved(string planId, string planHash);
+    (string State, string Result)? GetTaskStatus(string taskId);
 
     string SubmitReadDevice(string target, IReadOnlyList<string> commands, uint timeoutSeconds = 30);
 

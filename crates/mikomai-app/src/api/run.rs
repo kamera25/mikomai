@@ -342,6 +342,17 @@ impl Engine {
                 .map_err(AppError::from_legacy_message)?;
                 Ok((TaskEventKind::Completed, String::new()))
             }
+            Command::RejectOperation { plan_id, plan_hash } => {
+                let context = TaskContext::current()
+                    .ok_or_else(|| AppError::internal("task context missing"))?;
+                tokio::task::spawn_blocking(move || {
+                    context.scope_sync(|| crate::operations::reject_plan(&plan_id, &plan_hash))
+                })
+                .await
+                .map_err(|_| AppError::internal("operation rejection worker failed"))?
+                .map_err(AppError::from_legacy_message)?;
+                Ok((TaskEventKind::Completed, String::new()))
+            }
             Command::ExecuteApproved { plan_id, plan_hash } => {
                 // Lock waiting never occupies a scheduler slot.
                 permit.take();
@@ -439,18 +450,25 @@ impl Engine {
                         return Err(AppError::cancelled("cancelled"));
                     }
                 };
-                let state = if response.contains("__ASK_HUMAN__") {
-                    TaskEventKind::AwaitingUser
-                } else if response.contains("__MIKOMAI_APPROVAL_PLAN__")
-                    || response.contains("承認")
-                {
-                    TaskEventKind::AwaitingApproval
-                } else {
-                    TaskEventKind::Completed
-                };
+                let state = classify_chat_response_state(&response);
                 crate::sync::lock_recover(&slot).take();
                 Ok((state, response))
             }
         }
+    }
+}
+
+pub(crate) fn classify_chat_response_state(response: &str) -> TaskEventKind {
+    if response.starts_with("__MIKOMAI_CHOICE__")
+        || response.starts_with("### ❓")
+        || response.starts_with("__ASK_HUMAN__")
+    {
+        TaskEventKind::AwaitingUser
+    } else if response.starts_with("__MIKOMAI_APPROVAL_PLAN__")
+        || response.starts_with("### ✅ 承認待ち")
+    {
+        TaskEventKind::AwaitingApproval
+    } else {
+        TaskEventKind::Completed
     }
 }

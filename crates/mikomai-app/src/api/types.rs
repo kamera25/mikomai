@@ -26,6 +26,10 @@ pub enum Command {
         plan_id: String,
         plan_hash: String,
     },
+    RejectOperation {
+        plan_id: String,
+        plan_hash: String,
+    },
     DeleteAgentTask {
         task_id: String,
     },

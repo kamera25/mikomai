@@ -139,3 +139,91 @@ fn connection_test_result_formats_success_and_error_reasons_clearly() {
     let (succeeded, msg) = format_connection_test_result(&console, &ok);
     assert!(succeeded && msg.contains("Console・/dev/tty.usbserial-0001") && !msg.contains(":22"));
 }
+
+#[test]
+fn line_diff_preserves_duplicates_and_order() {
+    let before = "interface Gi0/1\n no shutdown\n exit\ninterface Gi0/2\n no shutdown\n exit\n";
+    let after = "interface Gi0/1\n no shutdown\n exit\ninterface Gi0/2\n shutdown\n exit\ninterface Gi0/3\n no shutdown\n exit\n";
+    let diff = super::approved::line_diff(before, after);
+    // LCS matches the trailing `no shutdown` / `exit` block cleanly while preserving duplicates.
+    assert_eq!(
+        diff,
+        vec![
+            "+  shutdown".to_string(),
+            "+  exit".to_string(),
+            "+ interface Gi0/3".to_string(),
+        ]
+    );
+    // Removing one duplicate occurrence must report exactly one deletion.
+    let dup_before = "vlan 10\n exit\nvlan 20\n exit\n";
+    let dup_after = "vlan 10\n exit\nvlan 20\n";
+    assert_eq!(
+        super::approved::line_diff(dup_before, dup_after),
+        vec!["-  exit".to_string()]
+    );
+}
+
+#[test]
+fn config_rejection_regex_catches_vendor_errors() {
+    for text in [
+        "% Invalid input detected at '^' marker.",
+        "% Unknown command",
+        "% Bad IP address",
+        "% Unrecognized command",
+        "% Command rejected",
+        "% Authorization failed",
+        "Error: invalid parameter",
+        "エラー: 構文エラーです",
+        "syntax error, expecting <command>",
+    ] {
+        assert!(
+            super::approved::is_config_output_rejected(text),
+            "expected rejection match for: {text}"
+        );
+    }
+    assert!(!super::approved::is_config_output_rejected(
+        "Building configuration...\n[OK]\nhostname edge-01\n"
+    ));
+}
+
+#[test]
+fn show_config_uses_canonical_device_id() {
+    assert_eq!(show_config(&json!({"deviceType": "yamaha"})), "show config");
+    assert_eq!(
+        show_config(&json!({"deviceType": "Yamaha RT"})),
+        "show config"
+    );
+    assert_eq!(
+        show_config(&json!({"deviceType": "juniper_junos"})),
+        "show configuration"
+    );
+    assert_eq!(
+        show_config(&json!({"deviceType": "cisco_ios"})),
+        "show running-config"
+    );
+}
+
+#[test]
+fn classify_chat_response_state_distinguishes_prose_choice_and_approval() {
+    use crate::event_kind::TaskEventKind;
+    assert_eq!(
+        crate::api::run::classify_chat_response_state("変更は承認後に実行してください。"),
+        TaskEventKind::Completed
+    );
+    assert_eq!(
+        crate::api::run::classify_chat_response_state("__MIKOMAI_CHOICE__{\"task_id\":\"1\"}"),
+        TaskEventKind::AwaitingUser
+    );
+    assert_eq!(
+        crate::api::run::classify_chat_response_state("### ❓ 確認要求\n選択してください"),
+        TaskEventKind::AwaitingUser
+    );
+    assert_eq!(
+        crate::api::run::classify_chat_response_state("### ✅ 承認待ち\n計画を確認してください"),
+        TaskEventKind::AwaitingApproval
+    );
+    assert_eq!(
+        crate::api::run::classify_chat_response_state("__MIKOMAI_APPROVAL_PLAN__{}\n承認"),
+        TaskEventKind::AwaitingApproval
+    );
+}

@@ -235,6 +235,7 @@ fn dispatch<'a>(
             ),
             "save_operation_state" => encode(graph.save_operation_state(&args["plans"]).await?),
             "approve_operation" => encode(graph.approve_operation(text("id"), text("hash")).await?),
+            "reject_operation" => encode(graph.reject_operation(text("id"), text("hash")).await?),
             "claim_operation" => encode(graph.claim_operation(text("id"), text("hash")).await?),
             "replace_rag_document" => encode(
                 graph

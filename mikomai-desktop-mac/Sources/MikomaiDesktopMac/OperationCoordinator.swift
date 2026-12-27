@@ -16,12 +16,49 @@ final class OperationCoordinator: ObservableObject {
     func preparePlan(connectionID: UUID, rationale: String) async -> String? {
         guard let model, let connection = model.connections.first(where: { $0.id == connectionID }) else { return "対象機器が見つかりません。" }
         do {
+            model.operationPhase = "現状のConfigを取得中…"
+            model.operationBeforeConfig = ""
+            model.operationAfterConfig = ""
+            model.operationDiffLines = []
+            let before = try await NativeOperations.readBeforeConfig(connectionID: connection.id.uuidString, deviceType: connection.deviceType, service: service)
+            model.operationBeforeConfig = before
+            model.operationLogs.append("[STATUS] 現状のConfigを取得しました")
+            model.operationPhase = "変更計画を作成中…"
             let record = try await NativeOperations.create(connectionID: connection.id.uuidString, proposal: model.operationProposal, rationale: rationale, service: service)
             guard let plan = NativeOperationPlan(record: record) else { return "変更計画の対象情報を読み取れませんでした。" }
             model.operationPlan = plan
-            model.operationPhase = "計画作成済み"
+            model.operationPhase = "計画作成済み・差分を確認"
             return nil
-        } catch { return error.localizedDescription }
+        } catch {
+            model.operationPhase = "計画作成に失敗"
+            return error.localizedDescription
+        }
+    }
+
+    func rejectPlan() async -> String? {
+        guard let model, let plan = model.operationPlan else { return "変更計画がありません。" }
+        model.operationPhase = "計画を却下中…"
+        do {
+            let rejected = try await NativeOperations.reject(plan.id, hash: plan.planHash, service: service)
+            model.operationPlan = NativeOperationPlan(record: rejected)
+            model.operationLogs.append("[STATUS] 変更計画を却下しました")
+            model.operationPhase = "計画を却下しました"
+            return nil
+        } catch {
+            model.operationPhase = "計画の却下に失敗"
+            return error.localizedDescription
+        }
+    }
+
+    func clearPlan() {
+        guard let model else { return }
+        model.operationProposal = ""
+        model.operationPlan = nil
+        model.operationBeforeConfig = ""
+        model.operationAfterConfig = ""
+        model.operationDiffLines = []
+        model.operationLogs = []
+        model.operationPhase = "idle"
     }
 
     func approveAndExecutePlan() async -> String? {

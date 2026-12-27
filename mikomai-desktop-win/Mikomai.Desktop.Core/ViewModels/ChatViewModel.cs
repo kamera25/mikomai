@@ -10,6 +10,7 @@ public sealed partial class ChatViewModel : ObservableObject
 {
     private readonly IMikomaiClient _client;
     private readonly INotificationService _notifications;
+    private readonly IDispatcherService _dispatcher;
     private readonly Action<string?> _setStatus;
     private readonly Action<string?> _setError;
     private readonly Action<string> _log;
@@ -43,12 +44,14 @@ public sealed partial class ChatViewModel : ObservableObject
     public ChatViewModel(
         IMikomaiClient client,
         INotificationService notifications,
+        IDispatcherService dispatcher,
         Action<string?> setStatus,
         Action<string?> setError,
         Action<string> log)
     {
         _client = client;
         _notifications = notifications;
+        _dispatcher = dispatcher;
         _setStatus = setStatus;
         _setError = setError;
         _log = log;
@@ -346,10 +349,19 @@ public sealed partial class ChatViewModel : ObservableObject
     {
         try
         {
-            _client.SubmitApproveOperation(card.PlanId, card.PlanHash);
-            UpdateApprovalStatus(card.PlanId, PlanStatusKind.Approved);
-            _setStatus($"計画 {card.PlanId} を承認しました。実行を開始します。");
-            _client.SubmitExecuteApproved(card.PlanId, card.PlanHash);
+            var approveTaskId = _client.SubmitApproveOperation(card.PlanId, card.PlanHash);
+            _setStatus($"計画 {card.PlanId} を承認中…");
+            var immediate = _client.GetTaskStatus(approveTaskId);
+            if (immediate is { } status && IsTerminalTaskState(status.State))
+            {
+                CompleteApproveOperation(card, status.State, status.Result);
+                return;
+            }
+            _ = Task.Run(async () =>
+            {
+                var finalStatus = await WaitForTerminalTaskAsync(approveTaskId, TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                _dispatcher.RunOnUIThread(() => CompleteApproveOperation(card, finalStatus.State, finalStatus.Result));
+            });
         }
         catch (Exception ex)
         {
@@ -357,10 +369,83 @@ public sealed partial class ChatViewModel : ObservableObject
         }
     }
 
+    private void CompleteApproveOperation(ApprovalCardItem card, string state, string result)
+    {
+        if (state == "Completed")
+        {
+            UpdateApprovalStatus(card.PlanId, PlanStatusKind.Approved);
+            _setStatus($"計画 {card.PlanId} を承認しました。実行を開始します。");
+            try
+            {
+                _client.SubmitExecuteApproved(card.PlanId, card.PlanHash);
+            }
+            catch (Exception ex)
+            {
+                _setError($"実行開始エラー: {ex.Message}");
+            }
+            return;
+        }
+        var message = string.IsNullOrWhiteSpace(result) ? $"承認が完了しませんでした ({state})" : result;
+        _setError($"承認エラー: {message}");
+    }
+
     public void RejectOperation(ApprovalCardItem card)
     {
-        UpdateApprovalStatus(card.PlanId, PlanStatusKind.Rejected);
-        _setStatus($"計画 {card.PlanId} を却下しました。");
+        try
+        {
+            var rejectTaskId = _client.SubmitRejectOperation(card.PlanId, card.PlanHash);
+            var immediate = _client.GetTaskStatus(rejectTaskId);
+            if (immediate is { } status && IsTerminalTaskState(status.State))
+            {
+                CompleteRejectOperation(card, status.State, status.Result);
+                return;
+            }
+            _ = Task.Run(async () =>
+            {
+                var finalStatus = await WaitForTerminalTaskAsync(rejectTaskId, TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                _dispatcher.RunOnUIThread(() => CompleteRejectOperation(card, finalStatus.State, finalStatus.Result));
+            });
+        }
+        catch (Exception ex)
+        {
+            _setError($"却下エラー: {ex.Message}");
+        }
+    }
+
+    private void CompleteRejectOperation(ApprovalCardItem card, string state, string result)
+    {
+        if (state == "Completed")
+        {
+            UpdateApprovalStatus(card.PlanId, PlanStatusKind.Rejected);
+            _setStatus($"計画 {card.PlanId} を却下しました。");
+            return;
+        }
+        var message = string.IsNullOrWhiteSpace(result) ? $"却下が完了しませんでした ({state})" : result;
+        _setError($"却下エラー: {message}");
+    }
+
+    private static bool IsTerminalTaskState(string state)
+        => state is "Completed" or "Failed" or "Cancelled" or "Unknown";
+
+    private async Task<(string State, string Result)> WaitForTerminalTaskAsync(string taskId, TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            try
+            {
+                if (_client.GetTaskStatus(taskId) is { } status && IsTerminalTaskState(status.State))
+                {
+                    return status;
+                }
+            }
+            catch (Exception ex)
+            {
+                return ("Failed", ex.Message);
+            }
+            await Task.Delay(20).ConfigureAwait(false);
+        }
+        return ("Timeout", "操作の完了確認がタイムアウトしました。");
     }
 
     public void DismissTaskProposal() => PendingTaskProposal = null;
@@ -399,9 +484,13 @@ public sealed partial class ChatViewModel : ObservableObject
 
         if (ev.Execution != null)
         {
-            UpdateApprovalStatus(
-                ev.Execution.PlanId,
-                ev.Execution.Outcome == ExecutionOutcomeKind.Completed ? PlanStatusKind.Executed : PlanStatusKind.Failed);
+            var nextStatus = ev.Execution.Outcome switch
+            {
+                ExecutionOutcomeKind.Completed => PlanStatusKind.Executed,
+                ExecutionOutcomeKind.Unknown => PlanStatusKind.Unknown,
+                _ => PlanStatusKind.Failed
+            };
+            UpdateApprovalStatus(ev.Execution.PlanId, nextStatus);
             onExecution(ev.Execution);
         }
 

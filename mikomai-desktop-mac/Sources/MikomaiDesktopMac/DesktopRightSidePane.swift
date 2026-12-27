@@ -113,11 +113,25 @@ struct DesktopRightSidePane: View {
                         }
                     }
                 } else if model.operationPlan == nil {
-                    AccessibleButton("現状を取得して差分を確認") { Task { await prepareOperationPlan() } }
-                        .accessibleButtonStyle(.prominent).disabled(selectedConnectionID == nil || model.connections.isEmpty)
+                    HStack(spacing: 8) {
+                        AccessibleButton("現状を取得して差分を確認") { Task { await prepareOperationPlan() } }
+                            .accessibleButtonStyle(.prominent).disabled(selectedConnectionID == nil || model.connections.isEmpty)
+                        AccessibleButton("閉じる") {
+                            operationAlert = ""
+                            model.operationCoordinator.clearPlan()
+                        }
+                    }
                 } else if model.operationPlan?.status == .pending {
-                    AccessibleButton("確認して承認・投入") { Task { await approveAndExecutePlan() } }
-                        .accessibleButtonStyle(.prominent)
+                    HStack(spacing: 8) {
+                        AccessibleButton("確認して承認・投入") { Task { await approveAndExecutePlan() } }
+                            .accessibleButtonStyle(.prominent)
+                        AccessibleButton("却下") { Task { await rejectOperationPlan() } }
+                    }
+                } else {
+                    AccessibleButton("変更計画を閉じる") {
+                        operationAlert = ""
+                        model.operationCoordinator.clearPlan()
+                    }
                 }
             }
         }
@@ -136,6 +150,16 @@ struct DesktopRightSidePane: View {
         isOperationRunning = true
         operationAlert = ""
         if let error = await model.operationCoordinator.preparePlan(connectionID: id, rationale: operationRationale) {
+            operationAlert = error
+        }
+        isOperationRunning = false
+    }
+
+    private func rejectOperationPlan() async {
+        guard !isOperationRunning else { return }
+        isOperationRunning = true
+        operationAlert = ""
+        if let error = await model.operationCoordinator.rejectPlan() {
             operationAlert = error
         }
         isOperationRunning = false

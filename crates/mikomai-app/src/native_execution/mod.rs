@@ -7,7 +7,7 @@ mod tests;
 
 pub use approved::execute_approved_with_cancel;
 pub use commands::execute_tool;
-pub(crate) use commands::{arp_command, cpu_command, cpu_usage};
+pub(crate) use commands::{arp_command, cpu_command, cpu_usage, show_config};
 
 use commands::validate_show;
 use mikomai_adapters::device_worker::{WorkerPool, WorkerResult};

@@ -156,6 +156,9 @@ pub enum Query {
     ArpCommand {
         device_type: String,
     },
+    ConfigCommand {
+        device_type: String,
+    },
     InterfaceCommand {
         device_type: String,
         interface: Option<String>,
@@ -243,6 +246,9 @@ pub enum QueryResponse {
         value: Option<f64>,
     },
     ArpCommand {
+        command: String,
+    },
+    ConfigCommand {
         command: String,
     },
     InterfaceCommand {
@@ -379,6 +385,12 @@ pub(crate) fn evaluate(query: Query) -> Result<QueryResponse, AppError> {
         },
         Q::ArpCommand { device_type } => R::ArpCommand {
             command: crate::native_execution::arp_command(
+                &serde_json::json!({"deviceType":policy::canonical_device_id(&device_type)}),
+            )
+            .into(),
+        },
+        Q::ConfigCommand { device_type } => R::ConfigCommand {
+            command: crate::native_execution::show_config(
                 &serde_json::json!({"deviceType":policy::canonical_device_id(&device_type)}),
             )
             .into(),

@@ -28,5 +28,7 @@ struct OperationContractTests {
         }
         do { _ = try service.submit(command: .approveOperation(planId: id, planHash: "bad-hash")); Issue.record("Invalid hash submitted") }
         catch let AppError.Failure(code, retryable, _) { #expect(code == .invalidInput && !retryable) }
+        do { _ = try await NativeOperations.reject(id, hash: hash, service: service); Issue.record("Approved plan rejected") }
+        catch let AppError.Failure(code, retryable, _) { #expect(code == .invalidState && !retryable) }
     }
 }

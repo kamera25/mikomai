@@ -122,6 +122,50 @@ public sealed class CorePoliciesAndViewModelTests
     }
 
     [Fact]
+    public async Task MainViewModel_WaitsForApprovalBeforeExecutingAndHandlesRejectAndUnknown()
+    {
+        var fake = new FakeMikomaiClient();
+        var vm = new MainViewModel(fake, ImmediateDispatcherService.Instance, new RecordingToast(new()));
+        vm.Initialize();
+
+        var asyncCard = new ApprovalCardItem("plan-async", "hash-async", "network_config", "r1", "理由", PlanStatusKind.Pending, "hostname r1", "承認してください");
+        vm.PendingApprovals.Add(asyncCard);
+        fake.TaskStatuses["approve-plan-async"] = ("Running", string.Empty);
+
+        vm.ApproveOperation(asyncCard);
+        Assert.Equal("plan-async", fake.ApprovedPlanId);
+        Assert.Null(fake.ExecutedPlanId);
+        Assert.Equal(PlanStatusKind.Pending, vm.PendingApprovals[0].Status);
+
+        fake.TaskStatuses["approve-plan-async"] = ("Completed", string.Empty);
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (fake.ExecutedPlanId == null && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10);
+        }
+        Assert.Equal("plan-async", fake.ExecutedPlanId);
+        Assert.Equal(PlanStatusKind.Approved, vm.PendingApprovals[0].Status);
+
+        fake.Emit(
+            new TaskEventModel("exec-task", 1, 2, "OperationExecution",
+                Execution: new OperationExecutionItem("plan-async", ExecutionOutcomeKind.Unknown, "", "結果不明", "old", null, Array.Empty<string>())));
+        Assert.Equal(PlanStatusKind.Unknown, vm.PendingApprovals[0].Status);
+
+        var failedCard = new ApprovalCardItem("plan-fail", "hash-fail", "network_config", "r1", "理由", PlanStatusKind.Pending, "hostname r1", "承認してください");
+        vm.PendingApprovals.Add(failedCard);
+        fake.TaskStatuses["approve-plan-fail"] = ("Failed", "approval hash mismatch");
+        vm.ApproveOperation(failedCard);
+        Assert.Equal("plan-async", fake.ExecutedPlanId);
+        Assert.Equal(PlanStatusKind.Pending, vm.PendingApprovals[1].Status);
+
+        var rejectCard = new ApprovalCardItem("plan-reject", "hash-reject", "network_config", "r1", "理由", PlanStatusKind.Pending, "hostname r1", "承認してください");
+        vm.PendingApprovals.Add(rejectCard);
+        vm.RejectOperation(rejectCard);
+        Assert.Equal("plan-reject", fake.RejectedPlanId);
+        Assert.Equal(PlanStatusKind.Rejected, vm.PendingApprovals[2].Status);
+    }
+
+    [Fact]
     public async Task MainViewModel_RerunUsesDeterministicWhenAvailableAndFallsBackToChat()
     {
         var fake = new FakeMikomaiClient

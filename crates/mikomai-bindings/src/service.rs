@@ -21,6 +21,10 @@ pub enum Command {
         plan_id: String,
         plan_hash: String,
     },
+    RejectOperation {
+        plan_id: String,
+        plan_hash: String,
+    },
     DeleteAgentTask {
         task_id: String,
     },
@@ -109,6 +113,9 @@ impl MikomaiService {
             },
             Command::ApproveOperation { plan_id, plan_hash } => {
                 C::ApproveOperation { plan_id, plan_hash }
+            }
+            Command::RejectOperation { plan_id, plan_hash } => {
+                C::RejectOperation { plan_id, plan_hash }
             }
             Command::DeleteAgentTask { task_id } => C::DeleteAgentTask { task_id },
             Command::DeleteAllAgentTasks => C::DeleteAllAgentTasks,

@@ -249,10 +249,51 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
             let record=serde_json::json!({"id":args[1],"name":args[2],"host":args[3],"deviceType":args[4],"connectionType":args[5],"port":args[6],"username":args[7]});
             mikomai_app::native_features::register_connection(&record)?;Ok("Device registered".into())
         }
+        Some("operation-create") => {
+            let connection_id = args.get(1).ok_or("connection ID required")?.clone();
+            let proposal = args.get(2).ok_or("config proposal required")?.clone();
+            let rationale = args.get(3).ok_or("rationale required")?.clone();
+            let engine = mikomai_app::api::current_engine();
+            let id = engine.submit(mikomai_app::api::Command::CreateOperationPlan {
+                connection_id,
+                proposal,
+                rationale,
+            })?;
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            loop {
+                let snapshot = engine.query(&id)?;
+                if snapshot.state == TaskState::Completed {
+                    let request = snapshot
+                        .events
+                        .iter()
+                        .rev()
+                        .find_map(|event| match &event.payload {
+                            mikomai_app::api::TaskEventPayload::Approval { request } => {
+                                Some(request)
+                            }
+                            _ => None,
+                        })
+                        .ok_or("created operation plan missing")?;
+                    return serde_json::to_string(request).map_err(|e| e.to_string());
+                }
+                if snapshot.state.is_terminal() {
+                    return Err(snapshot.result);
+                }
+                if std::time::Instant::now() >= deadline {
+                    return Err("operation-create timed out".into());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
         Some("operation-approve") => {
             let engine=mikomai_app::api::current_engine();
             submit_and_wait(&engine, mikomai_app::api::Command::ApproveOperation {plan_id:args.get(1).ok_or("plan ID required")?.clone(),plan_hash:args.get(2).ok_or("plan hash required")?.clone()})?;
             Ok("Operation approved".into())
+        }
+        Some("operation-reject") => {
+            let engine=mikomai_app::api::current_engine();
+            submit_and_wait(&engine, mikomai_app::api::Command::RejectOperation {plan_id:args.get(1).ok_or("plan ID required")?.clone(),plan_hash:args.get(2).ok_or("plan hash required")?.clone()})?;
+            Ok("Operation rejected".into())
         }
         Some("operation-execute") => {
             let engine=mikomai_app::api::current_engine();
@@ -329,7 +370,7 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
             let output = mikomai_app::native_execution::execute_tool("get_state", &serde_json::json!({"id":device}), &serde_json::json!({"resource":resource}))?;
             Ok(output)
         }
-        _ => Err("usage: mikomai-cli [--json] [--debug|-d] [--debug-jsonl] <chat|rag-ingest|rag-search|devices|resources|get-state|query-state|diff-state> ...".into()),
+        _ => Err("usage: mikomai-cli [--json] [--debug|-d] [--debug-jsonl] <chat|rag-ingest|rag-search|devices|resources|get-state|query-state|diff-state|device-register|operation-create|operation-approve|operation-reject|operation-execute> ...".into()),
     }
 }
 
@@ -358,12 +399,36 @@ fn chat(goal: String, json: bool, debug_jsonl: bool) -> Result<String, String> {
     let knowledge = std::env::var_os("MIKOMAI_KNOWLEDGE_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| std::env::temp_dir().join("mikomai-knowledge"));
+    let engine = mikomai_app::api::current_engine();
+    let registered_devices =
+        match engine.query_request(mikomai_app::queries::Query::LoadConnections) {
+            Ok(mikomai_app::queries::QueryResponse::Connections { connections }) => connections
+                .into_iter()
+                .map(|c| mikomai_app::chat_input::RegisteredDevice {
+                    id: c.id,
+                    hostname: c.name,
+                    ip: c.host,
+                    device_type: c.device_type,
+                })
+                .collect::<Vec<_>>(),
+            _ => vec![],
+        };
+    let device_names = registered_devices
+        .iter()
+        .flat_map(|d| [d.hostname.clone(), d.ip.clone()])
+        .collect::<Vec<_>>();
+    let use_agent = mikomai_core::dispatch::is_stored_state_request(&goal)
+        || mikomai_core::dispatch::is_configuration_change_request(&goal)
+        || (!registered_devices.is_empty()
+            && mikomai_core::dispatch::select_dispatch_mode_for_devices(&goal, &device_names)
+                == mikomai_core::DispatchMode::Agent);
+    let devices_json = serde_json::to_string(&registered_devices).unwrap_or_else(|_| "[]".into());
     let mut trace = debug_trace::Trace::journaled(std::io::stdout(), debug_jsonl);
     trace.emit(
         "cli_request",
         serde_json::json!({
-            "query": goal, "history": "", "attachments": "", "devices_json": "[]",
-            "mode": if mikomai_core::dispatch::is_stored_state_request(&goal) { "agent" } else if local_ndp { if mikomai_core::network::ndp::is_command(&goal) { "fast_router" } else { "agent" } } else if interface_check.is_some() { "agent" } else if next_hop.is_some() { "agent" } else if local_route.is_some() || port_check.is_some() { "fast_router" } else if local_mac.is_some() { "agent" } else { "worker" }, "documents": docs, "knowledge": knowledge,
+            "query": goal, "history": "", "attachments": "", "devices_json": devices_json,
+            "mode": if use_agent { "agent" } else if local_ndp { if mikomai_core::network::ndp::is_command(&goal) { "fast_router" } else { "agent" } } else if interface_check.is_some() { "agent" } else if next_hop.is_some() { "agent" } else if local_route.is_some() || port_check.is_some() { "fast_router" } else if local_mac.is_some() { "agent" } else { "worker" }, "documents": docs, "knowledge": knowledge,
             "backend": if greeting_reply.is_some() { "deterministic_reply" } else if local_ndp { "local_ndp" } else if interface_check.is_some() { "native_device_transport" } else if port_check.is_some() { "local_tcp" } else if local_route.is_some() { "local_route" } else if local_mac.is_some() { "local_arp" } else if model_path.is_some() { "local_model" } else { "markdown" }
         }),
     );
@@ -504,7 +569,6 @@ fn chat(goal: String, json: bool, debug_jsonl: bool) -> Result<String, String> {
             if let Some(output) = nev_output {
                 output
             } else {
-                let engine = mikomai_app::api::current_engine();
                 let rx = subscribe_events(&engine);
                 let id = engine.submit(mikomai_app::api::Command::Chat {
                     request: mikomai_app::chat_input::ChatRequest {
@@ -514,8 +578,8 @@ fn chat(goal: String, json: bool, debug_jsonl: bool) -> Result<String, String> {
                         documents_dir: docs.to_string_lossy().into(),
                         knowledge_dir: knowledge.to_string_lossy().into(),
                         attachments: vec![],
-                        devices: vec![],
-                        agent: mikomai_core::dispatch::is_stored_state_request(&goal),
+                        devices: registered_devices,
+                        agent: use_agent,
                     },
                 })?;
                 let mut seq = 0;

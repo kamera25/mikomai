@@ -158,8 +158,20 @@ public sealed class UniFfiMikomaiClient : IMikomaiClient, EventListener
     public string SubmitApproveOperation(string planId, string planHash)
         => _service.Submit(new Command.ApproveOperation(planId, planHash));
 
+    public string SubmitRejectOperation(string planId, string planHash)
+        => _service.Submit(new Command.RejectOperation(planId, planHash));
+
     public string SubmitExecuteApproved(string planId, string planHash)
         => _service.Submit(new Command.ExecuteApproved(planId, planHash));
+
+    public (string State, string Result)? GetTaskStatus(string taskId)
+    {
+        if (_service.Query(new Query.Task(taskId)) is QueryResponse.Task response)
+        {
+            return (response.Snapshot.State.ToString(), response.Snapshot.Result);
+        }
+        return null;
+    }
 
     public string SubmitReadDevice(string target, IReadOnlyList<string> commands, uint timeoutSeconds = 30)
         => _service.Submit(new Command.ReadDevice(target, commands.ToArray(), timeoutSeconds));

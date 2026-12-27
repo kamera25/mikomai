@@ -96,6 +96,14 @@ impl OperationGate {
         Ok(())
     }
 
+    pub fn reject(plan: &mut OperationPlan, hash: &str) -> Result<(), String> {
+        if plan.status != OperationStatus::Pending || plan.plan_hash != hash {
+            return Err("invalid operation rejection".into());
+        }
+        plan.status = OperationStatus::Rejected;
+        Ok(())
+    }
+
     /// Atomically claims an approved plan for one execution attempt.
     pub fn begin_execution(plan: &mut OperationPlan, approved_hash: &str) -> Result<(), String> {
         if plan.status != OperationStatus::Approved
@@ -195,5 +203,19 @@ mod tests {
         OperationGate::begin_execution(&mut failed_plan, &failed_hash).unwrap();
         OperationGate::finish_execution(&mut failed_plan, false).unwrap();
         assert_eq!(failed_plan.status, OperationStatus::Failed);
+
+        let mut rejected_plan = ChangePlanner::create(
+            "network_config".into(),
+            Some("edge-01".into()),
+            serde_json::json!({"commands": ["hostname reject-me"]}),
+            "Validate rejection transition".into(),
+        )
+        .unwrap();
+        let rejected_hash = rejected_plan.plan_hash.clone();
+        assert!(OperationGate::reject(&mut rejected_plan, "incorrect").is_err());
+        OperationGate::reject(&mut rejected_plan, &rejected_hash).unwrap();
+        assert_eq!(rejected_plan.status, OperationStatus::Rejected);
+        assert!(OperationGate::approve(&mut rejected_plan, &rejected_hash).is_err());
+        assert!(OperationGate::reject(&mut rejected_plan, &rejected_hash).is_err());
     }
 }

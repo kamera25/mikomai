@@ -17,7 +17,9 @@ internal sealed class FakeMikomaiClient : IMikomaiClient
     public string? LastTaskId { get; private set; }
     public string? LastTestTaskId { get; private set; }
     public string? ApprovedPlanId { get; private set; }
+    public string? RejectedPlanId { get; private set; }
     public string? ExecutedPlanId { get; private set; }
+    public Dictionary<string, (string State, string Result)> TaskStatuses { get; } = new();
     public string? DeterministicRerunTaskId { get; private set; }
     public string? LastChatMessage { get; private set; }
     public ChatSendRequest? LastChatRequest { get; private set; }
@@ -84,8 +86,21 @@ internal sealed class FakeMikomaiClient : IMikomaiClient
         };
 
     public string SubmitCreateOperationPlan(string connectionId, string proposal, string rationale) => "create-plan";
-    public string SubmitApproveOperation(string planId, string planHash) => ApprovedPlanId = planId;
+    public string SubmitApproveOperation(string planId, string planHash)
+    {
+        ApprovedPlanId = planId;
+        TaskStatuses.TryAdd("approve-" + planId, ("Completed", string.Empty));
+        return "approve-" + planId;
+    }
+    public string SubmitRejectOperation(string planId, string planHash)
+    {
+        RejectedPlanId = planId;
+        TaskStatuses.TryAdd("reject-" + planId, ("Completed", string.Empty));
+        return "reject-" + planId;
+    }
     public string SubmitExecuteApproved(string planId, string planHash) => ExecutedPlanId = planId;
+    public (string State, string Result)? GetTaskStatus(string taskId)
+        => TaskStatuses.TryGetValue(taskId, out var status) ? status : null;
     public string SubmitReadDevice(string target, IReadOnlyList<string> commands, uint timeoutSeconds = 30) => "read";
     public string SubmitStartWatch() => "start-watch";
     public string SubmitStopWatch() => "stop-watch";

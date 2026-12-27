@@ -1,7 +1,7 @@
 //! Synchronous submission/query/cancellation with ordered recoverable events.
 mod context;
 mod engine;
-mod run;
+pub(crate) mod run;
 mod types;
 
 pub use crate::event_kind::TaskEventKind;

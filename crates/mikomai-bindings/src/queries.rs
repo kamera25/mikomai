@@ -608,6 +608,9 @@ pub enum Query {
     ArpCommand {
         device_type: String,
     },
+    ConfigCommand {
+        device_type: String,
+    },
     InterfaceCommand {
         device_type: String,
         interface: Option<String>,
@@ -699,6 +702,9 @@ impl From<Query> for mikomai_app::queries::Query {
             V::ArpCommand { device_type } => Self::ArpCommand {
                 device_type,
             },
+            V::ConfigCommand { device_type } => Self::ConfigCommand {
+                device_type,
+            },
             V::InterfaceCommand {
                 device_type,
                 interface,
@@ -749,6 +755,7 @@ pub enum QueryResponse {
     CpuCommand { command: String },
     CpuUsage { value: Option<f64> },
     ArpCommand { command: String },
+    ConfigCommand { command: String },
     InterfaceCommand { command: String },
     PingParse { command: Option<PingSpec> },
     PingArguments { arguments: Option<Vec<String>> },
@@ -820,6 +827,7 @@ impl From<mikomai_app::queries::QueryResponse> for QueryResponse {
             V::CpuCommand { command } => Self::CpuCommand { command },
             V::CpuUsage { value } => Self::CpuUsage { value },
             V::ArpCommand { command } => Self::ArpCommand { command },
+            V::ConfigCommand { command } => Self::ConfigCommand { command },
             V::InterfaceCommand { command } => Self::InterfaceCommand { command },
             V::PingParse { command } => Self::PingParse {
                 command: command.map(Into::into),

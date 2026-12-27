@@ -343,7 +343,9 @@ impl Engine {
                 return Err(AppError::invalid_input("operation rationale is required"));
             }
         }
-        if let Command::ApproveOperation { plan_id, plan_hash } = &command {
+        if let Command::ApproveOperation { plan_id, plan_hash }
+        | Command::RejectOperation { plan_id, plan_hash } = &command
+        {
             crate::operations::validate_plan_id(plan_id)?;
             if plan_hash.len() != 64 || !plan_hash.bytes().all(|b| b.is_ascii_hexdigit()) {
                 return Err(AppError::invalid_input("invalid operation plan hash"));

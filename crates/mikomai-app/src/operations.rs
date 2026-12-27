@@ -75,7 +75,10 @@ pub(super) fn validate_native_config_command(command: &str) -> Result<(), String
             ));
         }
         if !character.is_alphanumeric()
-            && ![' ', '-', '_', '.', '/', ':', '?', '*', '[', ']', ','].contains(&character)
+            && ![
+                ' ', '-', '_', '.', '/', ':', '?', '*', '[', ']', ',', '!', '#', '=', '+', '@',
+            ]
+            .contains(&character)
         {
             return Err(format!(
                 "Config command contains unsafe character: '{character}'"
@@ -248,6 +251,23 @@ pub(crate) fn approve_plan(id: &str, hash: &str) -> Result<(), String> {
     audit_operation(
         &plan,
         "approved",
+        &serde_json::json!({"plan_hash":plan.plan_hash}),
+    );
+    Ok(())
+}
+
+pub(crate) fn reject_plan(id: &str, hash: &str) -> Result<(), String> {
+    let id = validate_plan_id(id)?;
+    let service = shared_service();
+    let value = service.run(service.graph()?.reject_operation(&id, hash))??;
+    let plan: OperationPlan = serde_json::from_value(value).map_err(|e| e.to_string())?;
+    operation_plans()?
+        .lock()
+        .map_err(|_| "operation plan state is unavailable")?
+        .insert(id, plan.clone());
+    audit_operation(
+        &plan,
+        "rejected",
         &serde_json::json!({"plan_hash":plan.plan_hash}),
     );
     Ok(())
@@ -698,6 +718,64 @@ mod typed_plan_tests {
                 assert_eq!(stored_plan(&engine.service, &large.id.to_string()).unwrap().rationale, rationale);
                 assert_eq!(large.status, mikomai_core::OperationStatus::Pending);
             });
+    }
+
+    #[test]
+    fn reject_operation_persists_status_and_blocks_subsequent_approval() {
+        let engine = crate::api::test_engine();
+        let connection_id = uuid::Uuid::new_v4().to_string();
+        engine.service.save_document("connections", &serde_json::json!([{
+            "id":connection_id, "name":"登録機器", "host":"192.0.2.10", "username":"admin", "deviceType":"furukawa_fitelnet", "connectionType":"SSH", "port":"22"
+        }])).unwrap();
+        let task = engine
+            .submit(Command::CreateOperationPlan {
+                connection_id,
+                proposal: "description uplink #1\nsnmp-server contact ops@example.com\n!".into(),
+                rationale: "却下テスト".into(),
+            })
+            .unwrap();
+        assert_eq!(wait(&engine, &task), TaskState::Completed);
+        let request = engine
+            .query(&task)
+            .unwrap()
+            .events
+            .into_iter()
+            .find_map(|event| match event.payload {
+                crate::event_payload::TaskEventPayload::Approval { request } => Some(request),
+                _ => None,
+            })
+            .unwrap();
+        let wrong = engine
+            .submit(Command::RejectOperation {
+                plan_id: request.id.clone(),
+                plan_hash: "0".repeat(64),
+            })
+            .unwrap();
+        assert_eq!(wait(&engine, &wrong), TaskState::Failed);
+        assert_eq!(
+            status(&engine, &request.id),
+            mikomai_core::OperationStatus::Pending
+        );
+        let reject = engine
+            .submit(Command::RejectOperation {
+                plan_id: request.id.clone(),
+                plan_hash: request.plan_hash.clone(),
+            })
+            .unwrap();
+        assert_eq!(wait(&engine, &reject), TaskState::Completed);
+        assert_eq!(
+            status(&engine, &request.id),
+            mikomai_core::OperationStatus::Rejected
+        );
+        let approvals = engine.service.load_document("approvals").unwrap().unwrap();
+        assert_eq!(approvals[&request.id]["status"], "rejected");
+        let approve_after_reject = engine
+            .submit(Command::ApproveOperation {
+                plan_id: request.id,
+                plan_hash: request.plan_hash,
+            })
+            .unwrap();
+        assert_eq!(wait(&engine, &approve_after_reject), TaskState::Failed);
     }
 
     #[test]

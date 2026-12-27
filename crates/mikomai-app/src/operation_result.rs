@@ -70,6 +70,7 @@ mod execution_contract_tests {
             "verified",
             "send_failed",
             "readback_failed",
+            "cli_error_after_send",
             "config_rejected",
             "cancelled",
             "storage_failed",
@@ -95,7 +96,7 @@ for line in sys.stdin:
         if mode=='storage_failed':
             import time
             while not (root/'continue').exists(): time.sleep(0.005)
-        result['payload']={'output':'設定を投入しました'}
+        result['payload']={'output':'% Unknown command\n' if mode=='cli_error_after_send' else '設定を投入しました'}
         if mode=='send_failed': result.update(status='failed',payload={'error':'送信後の接続が失われました'})
     elif op=='show':
         changed=(root/'changed').exists()
