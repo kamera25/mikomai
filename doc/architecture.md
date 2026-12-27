@@ -54,9 +54,9 @@ flowchart TB
 | `mikomai-topology` | `nwdiag` パース・レイアウト・日本語 SVG 生成 | `mikomai-core` |
 | `mikomai-llm-llamacpp` | llama.cpp 推論バックエンド（Metal / Vulkan / CPU） | `mikomai-core`, `mikomai-llm` |
 | `mikomai-llm-apple` | Apple Foundation Models バックエンド（macOS 専用、workspace exclude） | `mikomai-llm` |
-| `mikomai-rag-ingest` | ドキュメント抽出・チャンク・FTS5 インジェスト（OpenConfig IR 対応） | `mikomai-core`, `mikomai-store`（※移行中） |
+| `mikomai-rag-ingest` | ドキュメント抽出・チャンク・FTS5 インジェスト（OpenConfig IR 対応） | `mikomai-core`, `mikomai-store`（※lib は純粋、bin は optional `store` feature） |
 | `mikomai-adapters` | Graph / RAG / Keychain / HostNetwork / SNMP 通信 / Netmiko ワーカークライアント | `mikomai-core`, `mikomai-store`, `mikomai-vendors`, `mikomai-llm*` |
-| `mikomai-app` | `MikomaiService`・型付き Command/Query/Event・Scheduler・DeviceLockManager | `mikomai-core`, `mikomai-vendors`, `mikomai-topology`, `mikomai-llm`（※移行中） |
+| `mikomai-app` | `MikomaiService`・型付き Command/Query/Event・Scheduler・DeviceLockManager | `mikomai-core`, `mikomai-vendors`, `mikomai-topology`, `mikomai-llm`（※`mikomai-llm-llamacpp` 分離完了、残: `mikomai-adapters`, `mikomai-rag-ingest`） |
 | `mikomai-bindings` | UniFFI 公開 API + 合成ルート（Swift / C# 共通） | `mikomai-app`, `mikomai-adapters` 等 |
 | `mikomai-cli` | CLI + `--debug-jsonl`（TaskEvent 出力）+ 合成ルート | `mikomai-app`, `mikomai-adapters` 等 |
 

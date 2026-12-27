@@ -33,10 +33,11 @@
 - [x] **P5. 配布・ABI・後始末**
   - [x] `mikomai-adapters` の不要な本番依存 `mikomai-llm-llamacpp` を `[dev-dependencies]` へ移動（`vulkan` feature は `mikomai-app` から直接委譲）
   - [x] 旧バイナリの追跡残存なしを確認（`workers/device-worker` 構成確認済み）
-  - [x] ワークスペース全体を `cargo fmt --all` で整形
+  - [x] `mikomai-app` 本番依存から `mikomai-llm-llamacpp` を分離（`mikomai-llm::LocalModelBackend` 経由へ注入化）
+  - [x] ワークスペース全体を `cargo fmt --all` で整形、`cargo clippy --workspace --all-targets -- -D warnings` 通過
   - [ ] 残タスク（継続改善）:
-    - [ ] `Result<_, String>`（現在 435）の残りファイルを段階的に型付き化
-    - [ ] `shared_service()`（現在 61）/ `current_engine()` の完全撤去
-    - [ ] `mikomai-app` から `mikomai-adapters` / `mikomai-llm-llamacpp` / `mikomai-rag-ingest` 具象依存の分離
-    - [ ] Swift / C# の `ui_policy` 呼び出しを UniFFI 経由へ切替
+    - [ ] `Result<_, String>`（現在 389）の残りファイルを段階的に型付き化
+    - [ ] `shared_service()`（現在 42）/ `current_engine()` の完全撤去
+    - [ ] `mikomai-app` から `mikomai-adapters` / `mikomai-rag-ingest` 具象依存の分離
+    - [ ] C# (`ChatHistoryPolicy`, `DeviceCompletionPolicy`) の Rust `ui_policy` 切替
     - [ ] Windows 実機 / CI 項目および `DeviceLockManager` の最終仕上げ

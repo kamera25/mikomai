@@ -173,10 +173,10 @@ mod os_contract_tests {
         );
         update(&engine, &id, None, Some(""));
         let stored = mikomai_adapters::secrets::load(&id).unwrap();
-        assert!(stored.password == "fixture-password 日本語" && stored.enable_password == "");
+        assert!(stored.password == "fixture-password 日本語" && stored.enable_password.is_empty());
         update(&engine, &id, Some(""), None);
         let stored = mikomai_adapters::secrets::load(&id).unwrap();
-        assert!(stored.password == "" && stored.enable_password == "");
+        assert!(stored.password.is_empty() && stored.enable_password.is_empty());
         let all_tasks = engine
             .service
             .load_document("tasks")
