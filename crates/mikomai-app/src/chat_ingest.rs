@@ -82,7 +82,7 @@ pub(crate) fn ingest_attached_documents(
         if crate::snmp_service::is_mib_filename(name) {
             let module = crate::snmp_service::install_mib_bytes(name, bytes, "custom")?;
             mib_summaries.push(format!(
-                "- **{}**（{} 件の OID 定義を SurrealDB MIB-DB にインストール）",
+                "- **{}**（{} 件の OID 定義を SQLite MIB-DB にインストール）",
                 module.name, module.object_count
             ));
             continue;
@@ -117,7 +117,7 @@ pub(crate) fn ingest_attached_documents(
     if summaries.is_empty() && !mib_summaries.is_empty() {
         return Ok(Some(ChatIngestOutcome {
             summary_markdown: format!(
-                "拡張 MIB を MIB-DB（SurrealDB）にインストールしました：\n{}",
+                "拡張 MIB を MIB-DB（SQLite）にインストールしました：\n{}",
                 mib_summaries.join("\n")
             ),
             ingest_only: is_ingest_only_prompt(&request.message),
@@ -175,7 +175,7 @@ pub(crate) fn ingest_attached_documents(
         }
     }
     md.push_str(&format!(
-        "- 保存先: `{}`\n- SurrealDB 投入チャンク数: {}\n",
+        "- 保存先: `{}`\n- SQLite RAG 投入チャンク数: {}\n",
         target_dir.display(),
         db_chunks
     ));

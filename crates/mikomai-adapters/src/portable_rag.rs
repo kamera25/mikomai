@@ -518,7 +518,7 @@ fn format_search_results(candidates: Vec<RagChunkCandidate>, query: &str) -> Rag
     }
 
     if output.is_empty() {
-        output = "SurrealDBに該当する情報が見つかりませんでした。".to_owned();
+        output = "RAG データベースに該当する情報が見つかりませんでした。".to_owned();
     }
     RagSearchResult {
         success: true,

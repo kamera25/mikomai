@@ -3,8 +3,6 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::sync::LazyLock;
 
-pub const ROUTER_SCHEMA_SQL: &str = include_str!("schema/router-schema.surql");
-
 #[derive(Debug, Deserialize)]
 pub struct RouterField {
     pub name: String,
@@ -36,8 +34,85 @@ pub fn resource_schema(table: &str) -> Result<&'static RouterResource, String> {
         .ok_or_else(|| format!("Unsupported router graph table: {table}"))
 }
 
-/// Validate native normalized records before observation persistence. Ranges
-/// and uniqueness are also enforced by SurrealDB when writing the typed rows.
+/// Validate a single router resource record against schema rules.
+#[cfg(test)]
+pub(crate) fn validate_record(table: &str, record: &Value) -> Result<(), String> {
+    let resource = resource_schema(table)?;
+    let object = record
+        .as_object()
+        .ok_or("Router graph record must be an object")?;
+    for name in object.keys() {
+        if matches!(
+            name.as_str(),
+            "schema_version" | "key" | "device_name" | "observation_id" | "observed_at" | "id"
+        ) {
+            continue;
+        }
+        if !resource.fields.iter().any(|field| field.name == *name) {
+            return Err(format!("Unknown {} field: {name}", resource.table));
+        }
+    }
+    for field in &resource.fields {
+        let Some(value) = record.get(&field.name) else {
+            if field.required {
+                return Err(format!("{}.{} is required", resource.table, field.name));
+            }
+            continue;
+        };
+        let valid = match field.field_type.as_str() {
+            "string" => value
+                .as_str()
+                .is_some_and(|v| !field.required || !v.trim().is_empty()),
+            "int" => value.as_i64().is_some_and(|v| v >= 0),
+            "float" => value.is_number(),
+            "bool" => value.is_boolean(),
+            "object" => value.is_object(),
+            "array<object>" => value
+                .as_array()
+                .is_some_and(|v| v.iter().all(Value::is_object)),
+            "array<string>" => value
+                .as_array()
+                .is_some_and(|v| v.iter().all(Value::is_string)),
+            "array<int>" => value
+                .as_array()
+                .is_some_and(|v| v.iter().all(|n| n.as_i64().is_some_and(|n| n >= 0))),
+            _ => false,
+        };
+        if !valid {
+            return Err(format!(
+                "Invalid type for {}.{}: expected {}",
+                resource.table, field.name, field.field_type
+            ));
+        }
+        if !field.allowed.is_empty() && !field.allowed.contains(value) {
+            return Err(format!(
+                "Invalid value for {}.{}",
+                resource.table, field.name
+            ));
+        }
+        if let Some(number) = value.as_i64() {
+            if field.minimum.is_some_and(|min| number < min)
+                || field.maximum.is_some_and(|max| number > max)
+            {
+                return Err(format!("Out of range: {}.{}", resource.table, field.name));
+            }
+        }
+        if resource.table == "ike_sa"
+            && matches!(field.name.as_str(), "initiator_spi" | "responder_spi")
+        {
+            let text = value.as_str().ok_or("SPI must be a decimal string")?;
+            if text.parse::<u64>().is_err()
+                || text.starts_with('+')
+                || (text.len() > 1 && text.starts_with('0'))
+            {
+                return Err("SPI must be a canonical decimal uint64 string".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Validate native normalized records before observation persistence.
 pub(crate) fn validate_normalized(value: &Value) -> Result<(), String> {
     for resource in ROUTER_RESOURCES.iter() {
         let Some(records) = value.get(&resource.table) else {

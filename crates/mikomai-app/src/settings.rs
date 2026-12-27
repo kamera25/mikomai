@@ -204,7 +204,8 @@ mod tests {
 
         // Once canonical Mikomai holds active data markers, case-insensitive aliasing
         // must never report Library/Application Support/mikomai as legacy data.
-        std::fs::create_dir_all(canonical_dir.join("surrealdb")).unwrap();
+        std::fs::create_dir_all(&canonical_dir).unwrap();
+        std::fs::write(canonical_dir.join("mikomai.sqlite3"), b"").unwrap();
         let found_with_canonical_data = macos_legacy_locations(&home.0, Some(&desktop_mac));
         assert!(found_with_canonical_data.contains(&legacy_tauri.to_string_lossy().into_owned()));
         if is_same_dir(&lowercase_dir, &canonical_dir) {

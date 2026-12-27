@@ -5,9 +5,7 @@ use std::sync::Mutex;
 
 #[cfg(any(target_os = "macos", test))]
 pub(super) const MACOS_APP_DATA_MARKERS: &[&str] = &[
-    "surrealdb",
-    "settings.json",
-    "watches.json",
+    "mikomai.sqlite3",
     "artifacts",
     "knowledge",
     "models",
@@ -24,13 +22,7 @@ pub(super) fn macos_dir_has_canonical_data(dir: &Path) -> bool {
 #[cfg(any(target_os = "macos", test))]
 pub(super) fn resolve_macos_app_data_dir(home: &Path) -> PathBuf {
     let support = home.join("Library/Application Support");
-    let canonical = support.join("Mikomai");
-    let legacy = support.join("MikomaiDesktopMac");
-    let canonical_has_data = macos_dir_has_canonical_data(&canonical);
-    if !canonical_has_data && legacy.exists() {
-        return legacy;
-    }
-    canonical
+    support.join("Mikomai")
 }
 
 pub(super) fn home_dir() -> Option<PathBuf> {
@@ -116,7 +108,7 @@ pub(super) fn resolve_portable_graph_path() -> Result<PathBuf, String> {
         let base = portable_app_data_dir().map_err(|_| {
             "graph database path is unavailable; set MIKOMAI_GRAPH_DB_PATH".to_string()
         })?;
-        Ok(base.join("surrealdb"))
+        Ok(base.join("mikomai.sqlite3"))
     }
 }
 

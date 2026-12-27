@@ -1,7 +1,6 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use surrealdb::types::SurrealValue;
 
 pub const GRAPH_TTL_MINUTES: i64 = 20;
 
@@ -132,10 +131,7 @@ pub struct GraphQueryResult {
     pub candidate_devices: Vec<Value>,
 }
 
-/// One embedded knowledge chunk stored in the graph's existing `rag_chunk`
-/// table.  The embedding is supplied by the platform adapter so the graph
-/// remains the single owner of persistence while the model can be selected by
-/// the host.
+/// One embedded knowledge chunk stored in SQLite `rag_chunks`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RagChunkRecord {
     pub path: String,
@@ -154,7 +150,7 @@ pub struct RagChunkRecord {
 }
 
 /// Candidate returned by vector or full-text search before evidence reranking.
-#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RagChunkCandidate {
     pub path: String,
     pub text: String,
@@ -164,7 +160,7 @@ pub struct RagChunkCandidate {
 }
 
 /// Stored chunk projection used to preview and expand a selected source.
-#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RagDocumentChunk {
     pub path: String,
     pub text: String,
@@ -179,6 +175,7 @@ pub struct SubgraphRequest {
     pub depth: u8,
     pub relations: Vec<SubgraphRelation>,
 }
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SubgraphRelation {
@@ -218,6 +215,7 @@ pub enum SubgraphRelation {
     PlatformComponent,
     System,
 }
+
 impl SubgraphRelation {
     pub(super) fn kinds(self) -> Vec<String> {
         let table = match self {
@@ -267,6 +265,7 @@ pub struct SubgraphResult {
     pub edges: Vec<Value>,
     pub missing_roots: Vec<String>,
 }
+
 impl SubgraphRequest {
     pub(super) fn validate(&self) -> Result<(), String> {
         if self.roots.is_empty()

@@ -179,7 +179,7 @@ fn cmd_parse(args: &[String], allow_db: bool) -> Result<(), String> {
             );
         }
         if let Some(chunks) = db_chunks {
-            println!("Ingested {chunks} chunks into SurrealDB RAG store.");
+            println!("Ingested {chunks} chunks into SQLite RAG store.");
         }
     }
     Ok(())
@@ -217,15 +217,9 @@ fn default_graph_path() -> PathBuf {
     };
     let root = home.map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
     if cfg!(target_os = "windows") {
-        root.join("Mikomai/surrealdb")
+        root.join("Mikomai/mikomai.sqlite3")
     } else {
-        let canonical = root.join("Library/Application Support/Mikomai/surrealdb");
-        let legacy = root.join("Library/Application Support/MikomaiDesktopMac/surrealdb");
-        if !canonical.exists() && legacy.exists() {
-            legacy
-        } else {
-            canonical
-        }
+        root.join("Library/Application Support/Mikomai/mikomai.sqlite3")
     }
 }
 

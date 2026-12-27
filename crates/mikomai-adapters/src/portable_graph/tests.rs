@@ -3,11 +3,11 @@ use super::*;
 use crate::router_schema::ROUTER_RESOURCES;
 use chrono::{DateTime, Duration, Utc};
 use serde_json::json;
+
 #[tokio::test]
 async fn native_router_tables_enforce_schema_and_preserve_scoped_facts() {
     let path = std::env::temp_dir().join(format!("mikomai-router-schema-{}", uuid::Uuid::new_v4()));
     let graph = PortableGraph::initialize_at(&path).await.unwrap();
-    graph.define_schema().await.unwrap();
     let now = Utc::now();
     let input = |device: &str, normalized: Value, time: DateTime<Utc>| GraphIngestInput {
         source_id: "test:native".into(),
@@ -20,7 +20,6 @@ async fn native_router_tables_enforce_schema_and_preserve_scoped_facts() {
         evidence: Some(json!({"transport":"fixture"})),
         normalizer_version: "test".into(),
     };
-    // Exercise every actual table, typed column and index against RocksDB.
     let mut normalized = serde_json::Map::new();
     let planner_schema: Value = serde_json::from_str(
         &mikomai_core::planner::build_decision_schema(&["r1".into()], &["get_subgraph".into()]),
@@ -176,11 +175,8 @@ async fn native_router_tables_enforce_schema_and_preserve_scoped_facts() {
         assert!(graph.ingest(input("invalid", invalid, now)).await.is_err());
     }
     assert!(graph
-        .select(
-            "SELECT * FROM observation WHERE device_name = $value;",
-            "invalid"
-        )
-        .await
+        .store
+        .observations_for_device("invalid", 10)
         .unwrap()
         .is_empty());
     assert!(graph
@@ -188,7 +184,7 @@ async fn native_router_tables_enforce_schema_and_preserve_scoped_facts() {
         .await
         .is_err());
     assert!(graph.router_facts("openconfig", "r1").await.is_err());
-    // The database enforces types and protocol ranges independently of ingestion.
+    // Schema validation runs at the upsert boundary independently of ingestion.
     let mut bad = rows[0].clone();
     bad.as_object_mut().unwrap().remove("id");
     bad["version"] = json!(4);
@@ -198,37 +194,13 @@ async fn native_router_tables_enforce_schema_and_preserve_scoped_facts() {
         .is_err());
     bad["version"] = json!("2");
     assert!(graph.upsert("ospf", "bad-type", bad).await.is_err());
-    let mut response = graph
-        .db
-        .query("INFO FOR DB;")
-        .await
-        .unwrap()
-        .check()
-        .unwrap();
-    let info: Option<Value> = response.take(0).unwrap();
-    let info = info.unwrap();
-    assert!(info["tables"].get("ospf").is_some());
-    assert!(info["tables"].get("lldp").is_some());
-    assert!(info["tables"].get("openconfig").is_none());
     drop(graph);
-    let mut reopened = None;
-    for _ in 0..100 {
-        match PortableGraph::initialize_at(&path).await {
-            Ok(graph) => {
-                reopened = Some(graph);
-                break;
-            }
-            Err(error) if error.contains("LOCK") || error.contains("lock") => {
-                tokio::time::sleep(std::time::Duration::from_millis(20)).await
-            }
-            Err(error) => panic!("Reopening graph failed: {error}"),
-        }
-    }
-    let graph = reopened.expect("RocksDB should release its lock after drop");
+    let graph = PortableGraph::initialize_at(&path).await.unwrap();
     assert_eq!(graph.router_facts("ospf", "r2").await.unwrap().len(), 2);
     drop(graph);
     let _ = std::fs::remove_dir_all(path);
 }
+
 #[test]
 fn mac_formats_normalize_and_mac_table_extracts_ports() {
     assert_eq!(
@@ -241,27 +213,26 @@ fn mac_formats_normalize_and_mac_table_extracts_ports() {
     );
     assert!(normalize_mac("not-a-mac").is_none());
 }
+
 #[tokio::test]
 async fn ingested_observations_drive_graph_queries_and_endpoint_lookups() {
-    let path =
-        std::env::temp_dir().join(format!("mikomai-portable-graph-{}", uuid::Uuid::new_v4()));
-    let graph = PortableGraph::initialize_at(&path).await.unwrap();
+    let graph = PortableGraph::in_memory().await.unwrap();
     graph
-            .ingest(GraphIngestInput {
-                source_id: "swift:test".into(),
-                collected_at: Utc::now(),
-                device_name: "gw01".into(),
-                kind: GraphDataKind::Interfaces,
-                raw: String::new(),
-                normalized: Some(json!({"interfaces":[{"name":"vlan10","ipv4_addresses":["10.0.0.1/24"]}],"routes":[{"destination":"10.1.0.0/16","gateway":"10.0.0.2"}]})),
-                canonical: Some(
-                    json!({"interfaces":[{"name":"vlan10","ipv4_addresses":["10.0.0.1/24"]}]}),
-                ),
-                evidence: Some(json!({"source":"test"})),
-                normalizer_version: "test".into(),
-            })
-            .await
-            .unwrap();
+        .ingest(GraphIngestInput {
+            source_id: "swift:test".into(),
+            collected_at: Utc::now(),
+            device_name: "gw01".into(),
+            kind: GraphDataKind::Interfaces,
+            raw: String::new(),
+            normalized: Some(json!({"interfaces":[{"name":"vlan10","ipv4_addresses":["10.0.0.1/24"]}],"routes":[{"destination":"10.1.0.0/16","gateway":"10.0.0.2"}]})),
+            canonical: Some(
+                json!({"interfaces":[{"name":"vlan10","ipv4_addresses":["10.0.0.1/24"]}]}),
+            ),
+            evidence: Some(json!({"source":"test"})),
+            normalizer_version: "test".into(),
+        })
+        .await
+        .unwrap();
     let graph_result = graph
         .query_network(GraphQuery {
             query: "10.0.0.10".into(),
@@ -287,8 +258,17 @@ async fn ingested_observations_drive_graph_queries_and_endpoint_lookups() {
         .iter()
         .any(|node| node["type"] == "interface"));
     assert!(subgraph.nodes.iter().any(|node| node["type"] == "route"));
-    graph.ingest(GraphIngestInput { source_id:"swift:arp".into(),collected_at:Utc::now(),device_name:"gw01".into(),kind:GraphDataKind::Arp,raw:String::new(),normalized:None,
-            canonical:Some(json!({"arp_table":[{"ip_address":"10.0.0.10","mac_address":"aa:bb:cc:dd:ee:ff","interface":"vlan10"}]})),evidence:None,normalizer_version:"test".into() }).await.unwrap();
+    graph.ingest(GraphIngestInput {
+        source_id: "swift:arp".into(),
+        collected_at: Utc::now(),
+        device_name: "gw01".into(),
+        kind: GraphDataKind::Arp,
+        raw: String::new(),
+        normalized: None,
+        canonical: Some(json!({"arp_table":[{"ip_address":"10.0.0.10","mac_address":"aa:bb:cc:dd:ee:ff","interface":"vlan10"}]})),
+        evidence: None,
+        normalizer_version: "test".into(),
+    }).await.unwrap();
     let by_mac = graph
         .find_endpoint(EndpointLookup::IpByMac, "AA-BB-CC-DD-EE-FF", None)
         .await
@@ -318,8 +298,6 @@ async fn ingested_observations_drive_graph_queries_and_endpoint_lookups() {
         .await
         .unwrap();
     assert_eq!(port["matches"][0]["interface"], "Gi1/0/2");
-    drop(graph);
-    let _ = std::fs::remove_dir_all(path);
 }
 
 #[cfg(test)]
@@ -327,8 +305,7 @@ mod app_document_tests {
     use super::*;
     #[tokio::test]
     async fn documents_share_the_graph_store_and_reject_unknown_collections() {
-        let path = std::env::temp_dir().join(format!("mikomai-documents-{}", uuid::Uuid::new_v4()));
-        let db = PortableGraph::initialize_at(&path).await.unwrap();
+        let db = PortableGraph::in_memory().await.unwrap();
         assert!(db.load_app_document("sessions").await.unwrap().is_none());
         let payload = json!({"sessions":[{"id":"test","messages":[{"text":"日本語\nquoted"}]}], "activeSessionID":"test"});
         db.save_app_document("sessions", &payload).await.unwrap();
@@ -344,11 +321,16 @@ mod app_document_tests {
             db.load_app_document("sessions").await.unwrap(),
             Some(payload)
         );
-        db.db
-            .query("UPSERT settings:current CONTENT {schema_version: 999, payload: '{}'};")
-            .await
-            .unwrap()
-            .check()
+        db.store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO app_documents (collection, schema_version, payload, updated_at)
+                     VALUES ('settings', 999, '{}', '2026-01-01T00:00:00Z')",
+                    [],
+                )
+                .map_err(|e| e.to_string())?;
+                Ok(())
+            })
             .unwrap();
         assert!(db
             .load_app_document("settings")
@@ -400,12 +382,18 @@ mod canonical_concurrency_tests {
             .await
             .unwrap();
         assert!(client.approve_operation(&id, "wrong").await.is_err());
+        // Simulate schema incompatibility in approvals table to confirm rollback.
         owner
-            .db
-            .query("DEFINE FIELD OVERWRITE payload ON TABLE approvals TYPE int;")
-            .await
-            .unwrap()
-            .check()
+            .store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT OR REPLACE INTO app_documents (collection, schema_version, payload, updated_at)
+                     VALUES ('approvals', 999, '{}', '2026-01-01T00:00:00Z')",
+                    [],
+                )
+                .map_err(|e| e.to_string())?;
+                Ok(())
+            })
             .unwrap();
         assert!(client.approve_operation(&id, &hash).await.is_err());
         assert_eq!(
@@ -417,11 +405,12 @@ mod canonical_concurrency_tests {
             "pending"
         );
         owner
-            .db
-            .query("REMOVE FIELD payload ON TABLE approvals;")
-            .await
-            .unwrap()
-            .check()
+            .store
+            .with_conn(|conn| {
+                conn.execute("DELETE FROM app_documents WHERE collection = 'approvals'", [])
+                    .map_err(|e| e.to_string())?;
+                Ok(())
+            })
             .unwrap();
         assert_eq!(
             client.approve_operation(&id, &hash).await.unwrap()["status"],
@@ -430,11 +419,15 @@ mod canonical_concurrency_tests {
         assert!(owner.approve_operation(&id, &hash).await.is_err());
         assert!(client.claim_operation(&id, "wrong").await.is_err());
         owner
-            .db
-            .query("DEFINE FIELD OVERWRITE payload ON TABLE approvals TYPE int;")
-            .await
-            .unwrap()
-            .check()
+            .store
+            .with_conn(|conn| {
+                conn.execute(
+                    "UPDATE app_documents SET schema_version = 999 WHERE collection = 'approvals'",
+                    [],
+                )
+                .map_err(|e| e.to_string())?;
+                Ok(())
+            })
             .unwrap();
         assert!(client.claim_operation(&id, &hash).await.is_err());
         assert_eq!(
@@ -446,11 +439,15 @@ mod canonical_concurrency_tests {
             "approved"
         );
         owner
-            .db
-            .query("REMOVE FIELD payload ON TABLE approvals;")
-            .await
-            .unwrap()
-            .check()
+            .store
+            .with_conn(|conn| {
+                conn.execute(
+                    "UPDATE app_documents SET schema_version = 1 WHERE collection = 'approvals'",
+                    [],
+                )
+                .map_err(|e| e.to_string())?;
+                Ok(())
+            })
             .unwrap();
         assert_eq!(
             client.claim_operation(&id, &hash).await.unwrap()["status"],
@@ -461,5 +458,8 @@ mod canonical_concurrency_tests {
             owner.load_app_document("approvals").await.unwrap().unwrap()[&id]["status"],
             "executing"
         );
+        drop(owner);
+        drop(client);
+        let _ = std::fs::remove_dir_all(path);
     }
 }

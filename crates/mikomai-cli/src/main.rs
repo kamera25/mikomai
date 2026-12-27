@@ -43,15 +43,9 @@ fn cli_graph_path(
         base.map(|base| {
             let root = PathBuf::from(base);
             if cfg!(target_os = "windows") {
-                root.join("Mikomai/surrealdb")
+                root.join("Mikomai/mikomai.sqlite3")
             } else {
-                let canonical = root.join("Library/Application Support/Mikomai/surrealdb");
-                let legacy = root.join("Library/Application Support/MikomaiDesktopMac/surrealdb");
-                if !canonical.exists() && legacy.exists() {
-                    legacy
-                } else {
-                    canonical
-                }
+                root.join("Library/Application Support/Mikomai/mikomai.sqlite3")
             }
         })
     })
@@ -67,14 +61,14 @@ mod graph_path_tests {
         let cli = cli_graph_path(None, Some(home.clone().into_os_string())).unwrap();
         assert_ne!(
             cli,
-            home.join("Library/Application Support/com.mikomai.agent/surrealdb")
+            home.join("Library/Application Support/com.mikomai.agent/mikomai.sqlite3")
         );
         assert_eq!(
             cli,
             if cfg!(target_os = "windows") {
-                home.join("Mikomai/surrealdb")
+                home.join("Mikomai/mikomai.sqlite3")
             } else {
-                home.join("Library/Application Support/Mikomai/surrealdb")
+                home.join("Library/Application Support/Mikomai/mikomai.sqlite3")
             }
         );
     }

@@ -19,7 +19,7 @@ pub use types::{Command, EventListener, Snapshot, TaskEvent, TaskState};
 pub(crate) fn test_engine() -> std::sync::Arc<Engine> {
     let root = std::env::temp_dir().join(format!("mikomai-test-engine-{}", uuid::Uuid::new_v4()));
     std::sync::Arc::new(Engine::new(std::sync::Arc::new(
-        crate::service::MikomaiService::at(root.join("surrealdb")).with_data_dir(root),
+        crate::service::MikomaiService::at(root.join("mikomai.sqlite3")).with_data_dir(root),
     )))
 }
 

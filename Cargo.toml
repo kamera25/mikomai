@@ -5,6 +5,9 @@ rust-version = "1.100"
 resolver = "2"
 members = [
   "mikomai-core",
+  "crates/mikomai-vendors",
+  "crates/mikomai-topology",
+  "crates/mikomai-store",
   "crates/mikomai-adapters",
   "crates/mikomai-app",
   "crates/mikomai-cli",

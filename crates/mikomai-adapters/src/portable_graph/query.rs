@@ -23,6 +23,7 @@ pub(super) fn normalize_mac(value: &str) -> Option<String> {
             .join(":"),
     )
 }
+
 pub(super) fn mac_table_ports(raw: &str, mac: &str) -> Vec<String> {
     let mut ports = vec![];
     for line in raw.lines() {
@@ -45,21 +46,31 @@ pub(super) fn mac_table_ports(raw: &str, mac: &str) -> Vec<String> {
 
 impl PortableGraph {
     pub async fn query_network(&self, query: GraphQuery) -> Result<GraphQueryResult, String> {
-        #[cfg(unix)]
-        if let Some(socket) = &self.remote {
-            return socket.call("query_network", json!({"query":query})).await;
-        }
-
-        let citations = if let Some(device) = &query.device_name {
-            let mut res = self.db.query("SELECT * FROM observation WHERE device_name = $device ORDER BY collected_at DESC LIMIT 10;")
-                .bind(("device", device.clone())).await.map_err(|e| e.to_string())?;
-            res.take(0).map_err(|e| e.to_string())?
+        let citations: Vec<Value> = if let Some(device) = &query.device_name {
+            self.store
+                .observations_for_device(device, 10)?
+                .into_iter()
+                .map(|row| {
+                    json!({
+                        "id": row.id,
+                        "source_id": row.source_id,
+                        "device_name": row.device_name,
+                        "kind": row.kind,
+                        "collected_at": row.collected_at,
+                        "raw": row.raw,
+                        "normalized": row.normalized,
+                        "canonical": row.canonical,
+                        "evidence": row.evidence,
+                        "normalizer_version": row.normalizer_version,
+                    })
+                })
+                .collect()
         } else {
             vec![]
         };
         let latest = citations
             .first()
-            .and_then(|v: &Value| v.get("collected_at"))
+            .and_then(|v| v.get("collected_at"))
             .and_then(Value::as_str)
             .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
             .map(|d| d.with_timezone(&Utc));
@@ -68,10 +79,7 @@ impl PortableGraph {
             .unwrap_or(false);
         let mut facts = Vec::new();
         if let Some(device) = &query.device_name {
-            facts.extend(
-                self.select("SELECT * FROM device WHERE name = $value;", device)
-                    .await?,
-            );
+            facts.extend(self.store.devices_by_name(device)?);
             if router_schema::resource_schema(query.query.trim()).is_ok() {
                 let resources = self.router_facts(query.query.trim(), device).await?;
                 fresh = !resources.is_empty()
@@ -89,32 +97,36 @@ impl PortableGraph {
             }
         }
         if let Some(ip) = &query.ip_address {
-            facts.extend(
-                self.select("SELECT * FROM ip_address WHERE address = $value;", ip)
-                    .await?,
-            );
+            facts.extend(self.store.entities_by_field("ip_address", "address", ip)?);
         }
         if let Some(vlan) = query.vlan {
             facts.extend(
-                self.select("SELECT * FROM vlan WHERE key = $value;", &vlan.to_string())
-                    .await?,
+                self.store
+                    .entities_by_field("vlan", "entity_key", &vlan.to_string())?,
             );
         }
         if let Some(acl) = &query.acl {
-            facts.extend(
-                self.select("SELECT * FROM acl WHERE name = $value;", acl)
-                    .await?,
-            );
+            facts.extend(self.store.entities_by_field("acl", "name", acl)?);
         }
         if facts.is_empty() && !query.query.trim().is_empty() {
-            facts.extend(self.select("SELECT * FROM device WHERE string::lowercase(name) CONTAINS string::lowercase($value);", &query.query).await?);
+            facts.extend(self.store.devices_containing(&query.query)?);
         }
         let relationships = if let Some(device) = &query.device_name {
-            self.select(
-                "SELECT * FROM graph_edge WHERE from = $value;",
-                &record_key(device),
-            )
-            .await?
+            self.store
+                .edges_from(&record_key(device))?
+                .into_iter()
+                .map(|e| {
+                    json!({
+                        "id": e.id,
+                        "key": e.key,
+                        "kind": e.kind,
+                        "from": e.from_id,
+                        "to": e.to_id,
+                        "observation_id": e.observation_id,
+                        "updated_at": e.updated_at,
+                    })
+                })
+                .collect()
         } else {
             vec![]
         };
@@ -142,22 +154,18 @@ impl PortableGraph {
         let Ok(target) = ip.parse::<Ipv4Addr>() else {
             return Ok(vec![]);
         };
-        let mut response = self.db.query("SELECT device_name, canonical, collected_at FROM observation WHERE kind = 'interfaces' ORDER BY collected_at DESC LIMIT 200;")
-            .await.map_err(|e| e.to_string())?;
-        let records: Vec<Value> = response.take(0).map_err(|e| e.to_string())?;
+        let records = self.store.observations_by_kind("interfaces", 200)?;
         let (mut seen, mut candidates) = (HashSet::new(), vec![]);
         for record in records {
-            let Some(device) = record.get("device_name").and_then(Value::as_str) else {
-                continue;
-            };
             let Some(interfaces) = record
-                .get("canonical")
+                .canonical
+                .as_ref()
                 .and_then(|v| v.get("interfaces"))
                 .and_then(Value::as_array)
             else {
                 continue;
             };
-            if !seen.insert(device.to_owned()) {
+            if !seen.insert(record.device_name.clone()) {
                 continue;
             }
             for intf in interfaces {
@@ -190,7 +198,12 @@ impl PortableGraph {
                         u32::MAX << (32 - bits)
                     };
                     if u32::from(target) & mask == u32::from(base_ip) & mask {
-                        candidates.push(json!({"device_name":device,"interface":intf.get("name"),"subnet":format!("{base}/{bits}"),"collected_at":record.get("collected_at")}));
+                        candidates.push(json!({
+                            "device_name": record.device_name,
+                            "interface": intf.get("name"),
+                            "subnet": format!("{base}/{bits}"),
+                            "collected_at": record.collected_at,
+                        }));
                     }
                 }
             }
@@ -205,16 +218,6 @@ impl PortableGraph {
         value: &str,
         device: Option<&str>,
     ) -> Result<Value, String> {
-        #[cfg(unix)]
-        if let Some(socket) = &self.remote {
-            return socket
-                .call(
-                    "find_endpoint",
-                    json!({"lookup":lookup,"value":value,"device":device}),
-                )
-                .await;
-        }
-
         let needle = match lookup {
             EndpointLookup::MacByIp => value
                 .parse::<std::net::IpAddr>()
@@ -227,32 +230,26 @@ impl PortableGraph {
         } else {
             "arp"
         };
-        let mut response = self.db.query("SELECT device_name, kind, canonical, raw, collected_at, source_id FROM observation WHERE kind = $kind ORDER BY collected_at DESC LIMIT 200;")
-            .bind(("kind",kind)).await.map_err(|e| e.to_string())?;
-        let observations: Vec<Value> = response.take(0).map_err(|e| e.to_string())?;
+        let observations = self.store.observations_by_kind(kind, 200)?;
         let (mut seen, mut matches) = (HashSet::new(), vec![]);
         for row in observations {
-            let Some(name) = row.get("device_name").and_then(Value::as_str) else {
-                continue;
-            };
+            let name = &row.device_name;
             if device.is_some_and(|d| !d.eq_ignore_ascii_case(name)) {
                 continue;
             }
             if lookup != EndpointLookup::InterfaceByMac
                 && row
-                    .get("canonical")
+                    .canonical
+                    .as_ref()
                     .and_then(|v| v.get("arp_table"))
                     .is_none()
             {
                 continue;
             }
-            if !seen.insert(name.to_owned()) {
+            if !seen.insert(name.clone()) {
                 continue;
             }
-            let Some(timestamp) = row.get("collected_at").and_then(Value::as_str) else {
-                continue;
-            };
-            let Ok(timestamp_parsed) = DateTime::parse_from_rfc3339(timestamp) else {
+            let Ok(timestamp_parsed) = DateTime::parse_from_rfc3339(&row.collected_at) else {
                 continue;
             };
             if Utc::now() - timestamp_parsed.with_timezone(&Utc)
@@ -261,13 +258,18 @@ impl PortableGraph {
                 continue;
             }
             if lookup == EndpointLookup::InterfaceByMac {
-                if let Some(raw) = row.get("raw").and_then(Value::as_str) {
-                    for port in mac_table_ports(raw, &needle) {
-                        matches.push(json!({"device_name":name,"mac_address":needle,"interface":port,"collected_at":timestamp,"source_id":row.get("source_id")}));
-                    }
+                for port in mac_table_ports(&row.raw, &needle) {
+                    matches.push(json!({
+                        "device_name": name,
+                        "mac_address": needle,
+                        "interface": port,
+                        "collected_at": row.collected_at,
+                        "source_id": row.source_id,
+                    }));
                 }
             } else if let Some(entries) = row
-                .get("canonical")
+                .canonical
+                .as_ref()
                 .and_then(|v| v.get("arp_table"))
                 .and_then(Value::as_array)
             {
@@ -283,24 +285,28 @@ impl PortableGraph {
                         EndpointLookup::InterfaceByMac => false,
                     };
                     if matched {
-                        matches.push(json!({"device_name":name,"ip_address":ip,"mac_address":mac,"interface":entry.get("interface"),"collected_at":timestamp,"source_id":row.get("source_id")}));
+                        matches.push(json!({
+                            "device_name": name,
+                            "ip_address": ip,
+                            "mac_address": mac,
+                            "interface": entry.get("interface"),
+                            "collected_at": row.collected_at,
+                            "source_id": row.source_id,
+                        }));
                     }
                 }
             }
         }
-        Ok(
-            json!({"query":value,"matches":matches,"found":!matches.is_empty(),"resource":kind,"requires_refresh":matches.is_empty()}),
-        )
+        Ok(json!({
+            "query": value,
+            "matches": matches,
+            "found": !matches.is_empty(),
+            "resource": kind,
+            "requires_refresh": matches.is_empty(),
+        }))
     }
 
     pub async fn get_subgraph(&self, request: SubgraphRequest) -> Result<SubgraphResult, String> {
-        #[cfg(unix)]
-        if let Some(socket) = &self.remote {
-            return socket
-                .call("get_subgraph", json!({"request":request}))
-                .await;
-        }
-
         request.validate()?;
         let mut result = SubgraphResult {
             nodes: vec![],
@@ -309,11 +315,7 @@ impl PortableGraph {
         };
         let mut visited = BTreeSet::new();
         for root in request.roots.iter().collect::<BTreeSet<_>>() {
-            if self
-                .select("SELECT * FROM device WHERE name = $value;", root)
-                .await?
-                .is_empty()
-            {
+            if self.store.devices_by_name(root)?.is_empty() {
                 result.missing_roots.push(root.clone());
             } else {
                 visited.insert(record_key(root));
@@ -323,7 +325,6 @@ impl PortableGraph {
             .relations
             .iter()
             .flat_map(|r| r.kinds())
-            .map(|kind| kind.to_owned())
             .collect();
         let mut frontier = visited.clone();
         let mut edge_keys = BTreeSet::new();
@@ -331,25 +332,29 @@ impl PortableGraph {
             if frontier.is_empty() {
                 break;
             }
-            let mut response = self.db.query("SELECT * FROM graph_edge WHERE kind IN $kinds AND (from IN $frontier OR to IN $frontier) ORDER BY key LIMIT 2001;")
-                .bind(("kinds",kinds.clone())).bind(("frontier",frontier.into_iter().collect::<Vec<_>>())).await.map_err(|e|e.to_string())?;
-            let edges: Vec<Value> = response.take(0).map_err(|e| e.to_string())?;
+            let frontier_vec: Vec<String> = frontier.into_iter().collect();
+            let edges = self.store.edges_matching(&kinds, &frontier_vec, 2001)?;
             if edges.len() > 2000 {
                 return Err("Subgraph exceeds 2000 edges; reduce roots or depth".into());
             }
             frontier = BTreeSet::new();
             for edge in edges {
-                for endpoint in ["from", "to"] {
-                    if let Some(id) = edge[endpoint].as_str() {
-                        if visited.insert(id.to_owned()) {
-                            frontier.insert(id.to_owned());
-                        }
-                    }
+                if visited.insert(edge.from_id.clone()) {
+                    frontier.insert(edge.from_id.clone());
                 }
-                if let Some(key) = edge["key"].as_str() {
-                    if edge_keys.insert(key.to_owned()) {
-                        result.edges.push(edge);
-                    }
+                if visited.insert(edge.to_id.clone()) {
+                    frontier.insert(edge.to_id.clone());
+                }
+                if edge_keys.insert(edge.key.clone()) {
+                    result.edges.push(json!({
+                        "id": edge.id,
+                        "key": edge.key,
+                        "kind": edge.kind,
+                        "from": edge.from_id,
+                        "to": edge.to_id,
+                        "observation_id": edge.observation_id,
+                        "updated_at": edge.updated_at,
+                    }));
                 }
             }
             if visited.len() > 1000 || result.edges.len() > 2000 {
@@ -358,31 +363,17 @@ impl PortableGraph {
                 );
             }
         }
-        for table in ["device", "interface", "bgp", "vrf", "route"]
+        let tables: Vec<&str> = ["device", "interface", "bgp", "vrf", "route"]
             .into_iter()
-            .chain(
-                ROUTER_RESOURCES
-                    .iter()
-                    .map(|resource| resource.table.as_str()),
-            )
-        {
-            let sql=format!("SELECT *, record::id(id) AS traversal_id FROM {table} WHERE record::id(id) IN $ids ORDER BY key;");
-            let mut response = self
-                .db
-                .query(sql)
-                .bind(("ids", visited.iter().cloned().collect::<Vec<_>>()))
-                .await
-                .map_err(|e| e.to_string())?;
-            let nodes: Vec<Value> = response.take(0).map_err(|e| e.to_string())?;
-            for mut node in nodes {
-                let id = node
-                    .as_object_mut()
-                    .and_then(|n| n.remove("traversal_id"))
-                    .unwrap_or(Value::Null);
-                result
-                    .nodes
-                    .push(json!({"node_id":id,"type":table,"record":node}));
-            }
+            .chain(ROUTER_RESOURCES.iter().map(|r| r.table.as_str()))
+            .collect();
+        let ids: Vec<String> = visited.into_iter().collect();
+        for (id, table, record) in self.store.nodes_for_ids(&tables, &ids)? {
+            result.nodes.push(json!({
+                "node_id": id,
+                "type": table,
+                "record": record,
+            }));
         }
         Ok(result)
     }

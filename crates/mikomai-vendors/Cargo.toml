@@ -1,0 +1,9 @@
+[package]
+name = "mikomai-vendors"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+
+[dependencies]
+regex = "1"
+serde = { version = "1", features = ["derive"] }

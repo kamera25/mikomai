@@ -23,9 +23,6 @@ pub use mikomai_llm_apple as apple;
 pub mod device_worker;
 pub mod secrets;
 
-#[cfg(unix)]
-mod store_broker;
-
 pub mod state;
 
 pub mod host_network;
