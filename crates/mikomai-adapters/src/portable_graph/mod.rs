@@ -63,7 +63,9 @@ impl PortableGraph {
             documents_lock: Default::default(),
         };
         // Crash recovery: move orphaned `executing` operations to `unknown`.
-        if let Some(mut plans) = state.load_app_document("operations").await? {
+        // If `operations` is malformed, leave it untouched so callers receive
+        // an explicit storage error instead of blocking unrelated task reads.
+        if let Ok(Some(mut plans)) = state.load_app_document("operations").await {
             if let Some(map) = plans.as_object_mut() {
                 let mut changed = false;
                 for plan in map.values_mut() {
@@ -75,8 +77,6 @@ impl PortableGraph {
                 if changed {
                     state.commit_operation_state(&plans).await?;
                 }
-            } else {
-                return Err("invalid operation store".into());
             }
         }
         Ok(state)
