@@ -18,7 +18,9 @@ pub use types::*;
 use chrono::Utc;
 use mikomai_core::graph_identity::record_key;
 use mikomai_store::{graph::EdgeRow, SqliteStore};
-use serde_json::{json, Value};
+use serde_json::json;
+#[cfg(test)]
+use serde_json::Value;
 use std::path::Path;
 
 /// Lightweight shutdown lease kept for API compatibility with `MikomaiService`.
