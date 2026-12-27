@@ -25,7 +25,7 @@ struct DesktopActivityBar: View {
     private func activityButton(_ item: Workspace) -> some View {
         AccessibleButton(item.rawValue, value: model.workspace == item ? "選択中" : "未選択") {
             model.workspace = item
-            if (item == .chat || item == .agentHistory) && !isTiled { onOpenHistory() }
+            if (item == .chat || item == .agentHistory || item == .monitoring) && !isTiled { onOpenHistory() }
         } label: {
             Image(systemName: item.icon).font(.system(size: 16, weight: .medium))
                 .foregroundStyle(model.workspace == item ? .primary : .secondary)
@@ -47,6 +47,7 @@ struct DesktopActivityBar: View {
 struct DesktopHistorySidebar: View {
     @ObservedObject var model: DesktopModel
     @Environment(\.colorScheme) private var colorScheme
+    @State private var pendingDeleteWatch: NativeWatch?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -63,6 +64,18 @@ struct DesktopHistorySidebar: View {
                     .accessibleButtonHoverHighlight(cornerRadius: 6)
                     .help("エージェント履歴を更新")
                     .accessibilityLabel("エージェント履歴を更新")
+                } else if model.workspace == .monitoring {
+                    Text("タスク").font(.system(size: 14, weight: .semibold))
+                    Spacer()
+                    AccessibleButton("タスクを更新") { model.refreshWatches() } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibleButtonStyle(.plain)
+                    .accessibleButtonHoverHighlight(cornerRadius: 6)
+                    .help("タスクを更新")
+                    .accessibilityLabel("タスクを更新")
                 } else {
                     AccessibleButton("新しいチャット", fillsWidth: true) { model.createSession() } label: {
                         HStack(spacing: 7) {
@@ -100,6 +113,16 @@ struct DesktopHistorySidebar: View {
                             selectedTaskID: $model.selectedAgentTaskID,
                             onSelect: { task in model.loadAgentTaskHistory(task) },
                             onDelete: { task in model.deleteAgentTask(task) }
+                        )
+                    } else if model.workspace == .monitoring {
+                        ScheduledTaskList(
+                            tasks: model.watches,
+                            selectedTaskID: model.selectedWatchID ?? model.watches.first?.id,
+                            onSelect: { task in
+                                model.selectedWatchID = task.id
+                                model.clearWatchUnread(task)
+                            },
+                            onDelete: { task in pendingDeleteWatch = task }
                         )
                     } else {
                         ForEach(model.sessions) { session in
@@ -143,5 +166,20 @@ struct DesktopHistorySidebar: View {
         }
         .background(Color(nsColor: .controlBackgroundColor).opacity(0.7))
         .accessibleButtonHoverHighlight(cornerRadius: 6)
+        .confirmationDialog(
+            "タスクを削除しますか？",
+            isPresented: Binding(
+                get: { pendingDeleteWatch != nil },
+                set: { if !$0 { pendingDeleteWatch = nil } }
+            ),
+            presenting: pendingDeleteWatch
+        ) { target in
+            Button("タスクと履歴を削除", role: .destructive) {
+                model.deleteWatch(target)
+                pendingDeleteWatch = nil
+            }
+        } message: { target in
+            Text("「\(target.name)」のスケジュールを停止し、保存されているすべての実行ログを削除します。")
+        }
     }
 }

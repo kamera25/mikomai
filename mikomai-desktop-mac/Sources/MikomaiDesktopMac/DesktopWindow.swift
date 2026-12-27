@@ -28,92 +28,25 @@ struct DesktopWindow: View {
     @State private var operationRationale = "選択した変更案を適用する"
 
     var body: some View {
+        windowObservers
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResizeNotification)) { notif in
+                updateWindowIfNeeded(notif)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didMoveNotification)) { notif in
+                updateWindowIfNeeded(notif)
+            }
+            .alert("保存エラー", isPresented: Binding(
+                get: { !model.persistenceError.isEmpty },
+                set: { if !$0 { model.persistenceError = "" } }
+            )) { Button("OK", role: .cancel) {} } message: { Text(model.persistenceError) }
+            .alert(item: $model.watchAlert) { alert in
+                Alert(title: Text("タスク通知"), message: Text(alert.message), dismissButton: .default(Text("閉じる")))
+            }
+    }
+
+    private var windowStage: some View {
         GeometryReader { geometry in
-            HStack(spacing: 0) {
-                DesktopActivityBar(model: model, isTiled: isTiled) {
-                    isHistoryOpen = true
-                }
-                HSplitView {
-                    if showsHistorySidebar && isHistoryOpen {
-                        DesktopHistorySidebar(model: model)
-                            .frame(minWidth: 180, idealWidth: historyWidth, maxWidth: 420)
-                            .background(PaneInitialSizing(width: historyWidth, isHistoryPane: true))
-                            .overlay(alignment: .trailing) {
-                                PaneDragCollapse(isHistoryPane: true, onClose: { width in
-                                    historyWidth = width
-                                    withAnimation(.easeInOut(duration: 0.22)) { isHistoryOpen = false }
-                                }, onReopen: { width in
-                                    historyWidth = width
-                                    withAnimation(.easeInOut(duration: 0.22)) { isHistoryOpen = true }
-                                }, onResize: { historyWidth = $0 })
-                                    .frame(width: 8).offset(x: 4)
-                                    .help("ドラッグで幅を調整・最小幅まで左へ縮めると自動で閉じる")
-                            }
-                    }
-                    VStack(spacing: 0) {
-                        Group {
-                            switch model.workspace {
-                            case .chat:
-                                DesktopChatWorkspace(
-                                    model: model,
-                                    onSelectConfig: handleSelectedConfig,
-                                    onShowTraceResults: { messageID in
-                                        model.selectedExecutionMessageID = messageID
-                                        model.workspace = .chat
-                                        rightPaneTab = "execution"
-                                        isRightPaneOpen = true
-                                    }
-                                )
-                            case .connections: ConnectionsWorkspace(model: model)
-                            case .agentHistory: agentHistoryWorkspace
-                            case .monitoring: MonitoringWorkspace(model: model)
-                            case .settings: SettingsWorkspace(model: model)
-                            }
-                        }
-                        DesktopStatusBar(model: model, isTiled: isTiled)
-                    }
-                    .frame(minWidth: isTiled ? 0 : 440, maxWidth: .infinity)
-                    .frame(width: isTiled && !isHistoryOpen && !isRightPaneOpen
-                           ? max(0, geometry.size.width - 50) : nil)
-                    .background(Color(nsColor: .windowBackgroundColor))
-                    if model.workspace == .chat && isRightPaneOpen {
-                        DesktopRightSidePane(
-                            model: model,
-                            rightPaneTab: $rightPaneTab,
-                            developerMode: developerMode,
-                            selectedConnectionID: $selectedConnectionID,
-                            isOperationRunning: $isOperationRunning,
-                            operationAlert: $operationAlert,
-                            operationRationale: $operationRationale
-                        )
-                        .frame(minWidth: 180, idealWidth: rightPaneWidth, maxWidth: 600)
-                        .background(PaneInitialSizing(width: rightPaneWidth, isHistoryPane: false))
-                        .overlay(alignment: .leading) {
-                            PaneDragCollapse(isHistoryPane: false, onClose: { width in
-                                rightPaneWidth = Double(width)
-                                withAnimation(.easeInOut(duration: 0.22)) { isRightPaneOpen = false }
-                            }, onReopen: { width in
-                                rightPaneWidth = Double(width)
-                                withAnimation(.easeInOut(duration: 0.22)) { isRightPaneOpen = true }
-                            }, onResize: { rightPaneWidth = Double($0) })
-                                .frame(width: 8).offset(x: -4)
-                                .help("ドラッグで幅を調整・最小幅まで右へ縮めると自動で閉じる")
-                        }
-                    }
-                }
-                .frame(width: max(0, geometry.size.width - 50))
-            }
-            .background(Color(nsColor: .underPageBackgroundColor))
-            .background(WindowAccessor(window: $window))
-            .background(KeyboardNavigationScope())
-            .onAppear {
-                currentContainerWidth = geometry.size.width
-                evaluateTiling(containerWidth: geometry.size.width)
-            }
-            .onChange(of: geometry.size.width) { newWidth in
-                currentContainerWidth = newWidth
-                evaluateTiling(containerWidth: newWidth)
-            }
+            windowContent(geometry: geometry)
         }
         .toolbar { windowToolbar }
         .toolbarBackground(Color(nsColor: .controlBackgroundColor), for: .windowToolbar)
@@ -141,80 +74,160 @@ struct DesktopWindow: View {
                 }
             }
         }
-        .alert(
-            "SNMP 情報を追加しますか？",
-            isPresented: Binding(
-                get: { model.pendingSnmpPrompt != nil },
-                set: { if !$0 { Task { await model.respondToSnmpPrompt(accepted: false) } } }
-            ),
-            presenting: model.pendingSnmpPrompt
-        ) { _ in
-            Button("追加する") {
-                Task { await model.respondToSnmpPrompt(accepted: true) }
+    }
+
+    private var windowObservers: some View {
+        windowStage
+            .alert(
+                "SNMP 情報を追加しますか？",
+                isPresented: Binding(
+                    get: { model.pendingSnmpPrompt != nil },
+                    set: { if !$0 { Task { await model.respondToSnmpPrompt(accepted: false) } } }
+                ),
+                presenting: model.pendingSnmpPrompt
+            ) { _ in
+                Button("追加する") {
+                    Task { await model.respondToSnmpPrompt(accepted: true) }
+                }
+                Button("今はしない", role: .cancel) {
+                    Task { await model.respondToSnmpPrompt(accepted: false) }
+                }
+            } message: { prompt in
+                if let v = prompt.detectedVersion {
+                    Text("\(prompt.deviceName) の Config から SNMP 設定候補（\(v)）が見つかりました。機器情報に登録しますか？（この確認は最初の1回のみ表示されます）")
+                } else {
+                    Text("\(prompt.deviceName) に SNMP 情報を登録しますか？（この確認は最初の1回のみ表示されます）")
+                }
             }
-            Button("今はしない", role: .cancel) {
-                Task { await model.respondToSnmpPrompt(accepted: false) }
+            .onChange(of: model.operationPlan?.id) { _ in
+                guard let plan = model.operationPlan,
+                      let id = UUID(uuidString: plan.args.deviceSnapshot.id) else { return }
+                selectedConnectionID = id
+                model.workspace = .chat
+                if rightPaneTab != "debug" {
+                    rightPaneTab = "diff"
+                    isRightPaneOpen = true
+                }
             }
-        } message: { prompt in
-            if let v = prompt.detectedVersion {
-                Text("\(prompt.deviceName) の Config から SNMP 設定候補（\(v)）が見つかりました。機器情報に登録しますか？（この確認は最初の1回のみ表示されます）")
-            } else {
-                Text("\(prompt.deviceName) に SNMP 情報を登録しますか？（この確認は最初の1回のみ表示されます）")
-            }
-        }
-        .onChange(of: model.operationPlan?.id) { _ in
-            guard let plan = model.operationPlan,
-                  let id = UUID(uuidString: plan.args.deviceSnapshot.id) else { return }
-            selectedConnectionID = id
-            model.workspace = .chat
-            if rightPaneTab != "debug" {
-                rightPaneTab = "diff"
+            .onChange(of: model.executionResultsInActiveSession.last?.id) { id in
+                guard id != nil, !(isRightPaneOpen && rightPaneTab == "debug") else { return }
+                rightPaneTab = "execution"
                 isRightPaneOpen = true
             }
+            .onChange(of: model.workspace) { workspace in
+                if keepsHistorySidebarVisible(for: workspace) && !isTiled {
+                    isHistoryOpen = true
+                }
+            }
+            .onChange(of: developerMode) { enabled in
+                if !enabled && rightPaneTab == "debug" {
+                    rightPaneTab = "diff"
+                }
+            }
+            .onAppear {
+                if !developerMode && rightPaneTab == "debug" {
+                    rightPaneTab = "diff"
+                }
+                model.startWatchService()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                model.flushSessionsSynchronously()
+                model.stopWatchService()
+            }
+    }
+
+    private func updateWindowIfNeeded(_ notification: Notification) {
+        if let w = notification.object as? NSWindow, window == nil || w == window {
+            if window == nil { window = w }
+            evaluateTiling(containerWidth: currentContainerWidth)
         }
-        .onChange(of: model.executionResultsInActiveSession.last?.id) { id in
-            guard id != nil, !(isRightPaneOpen && rightPaneTab == "debug") else { return }
-            rightPaneTab = "execution"
-            isRightPaneOpen = true
-        }
-        .onChange(of: model.workspace) { workspace in
-            if (workspace == .chat || workspace == .agentHistory) && !isTiled {
+    }
+
+    private func windowContent(geometry: GeometryProxy) -> some View {
+        HStack(spacing: 0) {
+            DesktopActivityBar(model: model, isTiled: isTiled) {
                 isHistoryOpen = true
             }
-        }
-        .onChange(of: developerMode) { enabled in
-            if !enabled && rightPaneTab == "debug" {
-                rightPaneTab = "diff"
+            HSplitView {
+                if showsHistorySidebar && isHistoryOpen {
+                    DesktopHistorySidebar(model: model)
+                        .frame(minWidth: 180, idealWidth: historyWidth, maxWidth: 420)
+                        .background(PaneInitialSizing(width: historyWidth, isHistoryPane: true))
+                        .overlay(alignment: .trailing) {
+                            PaneDragCollapse(isHistoryPane: true, onClose: { width in
+                                historyWidth = width
+                                withAnimation(.easeInOut(duration: 0.22)) { isHistoryOpen = false }
+                            }, onReopen: { width in
+                                historyWidth = width
+                                withAnimation(.easeInOut(duration: 0.22)) { isHistoryOpen = true }
+                            }, onResize: { historyWidth = $0 })
+                                .frame(width: 8).offset(x: 4)
+                                .help("ドラッグで幅を調整・最小幅まで左へ縮めると自動で閉じる")
+                        }
+                }
+                VStack(spacing: 0) {
+                    Group {
+                        switch model.workspace {
+                        case .chat:
+                            DesktopChatWorkspace(
+                                model: model,
+                                onSelectConfig: handleSelectedConfig,
+                                onShowTraceResults: { messageID in
+                                    model.selectedExecutionMessageID = messageID
+                                    model.workspace = .chat
+                                    rightPaneTab = "execution"
+                                    isRightPaneOpen = true
+                                }
+                            )
+                        case .connections: ConnectionsWorkspace(model: model)
+                        case .agentHistory: agentHistoryWorkspace
+                        case .monitoring: MonitoringWorkspace(model: model)
+                        case .settings: SettingsWorkspace(model: model)
+                        }
+                    }
+                    DesktopStatusBar(model: model, isTiled: isTiled)
+                }
+                .frame(minWidth: isTiled ? 0 : 440, maxWidth: .infinity)
+                .frame(width: isTiled && !isHistoryOpen && !isRightPaneOpen
+                       ? max(0, geometry.size.width - 50) : nil)
+                .background(Color(nsColor: .windowBackgroundColor))
+                if model.workspace == .chat && isRightPaneOpen {
+                    DesktopRightSidePane(
+                        model: model,
+                        rightPaneTab: $rightPaneTab,
+                        developerMode: developerMode,
+                        selectedConnectionID: $selectedConnectionID,
+                        isOperationRunning: $isOperationRunning,
+                        operationAlert: $operationAlert,
+                        operationRationale: $operationRationale
+                    )
+                    .frame(minWidth: 180, idealWidth: rightPaneWidth, maxWidth: 600)
+                    .background(PaneInitialSizing(width: rightPaneWidth, isHistoryPane: false))
+                    .overlay(alignment: .leading) {
+                        PaneDragCollapse(isHistoryPane: false, onClose: { width in
+                            rightPaneWidth = Double(width)
+                            withAnimation(.easeInOut(duration: 0.22)) { isRightPaneOpen = false }
+                        }, onReopen: { width in
+                            rightPaneWidth = Double(width)
+                            withAnimation(.easeInOut(duration: 0.22)) { isRightPaneOpen = true }
+                        }, onResize: { rightPaneWidth = Double($0) })
+                            .frame(width: 8).offset(x: -4)
+                            .help("ドラッグで幅を調整・最小幅まで右へ縮めると自動で閉じる")
+                    }
+                }
             }
+            .frame(width: max(0, geometry.size.width - 50))
         }
+        .background(Color(nsColor: .underPageBackgroundColor))
+        .background(WindowAccessor(window: $window))
+        .background(KeyboardNavigationScope())
         .onAppear {
-            if !developerMode && rightPaneTab == "debug" {
-                rightPaneTab = "diff"
-            }
-            model.startWatchService()
+            currentContainerWidth = geometry.size.width
+            evaluateTiling(containerWidth: geometry.size.width)
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
-            model.flushSessionsSynchronously()
-            model.stopWatchService()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResizeNotification)) { notif in
-            if let w = notif.object as? NSWindow, window == nil || w == window {
-                if window == nil { window = w }
-                evaluateTiling(containerWidth: currentContainerWidth)
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didMoveNotification)) { notif in
-            if let w = notif.object as? NSWindow, window == nil || w == window {
-                if window == nil { window = w }
-                evaluateTiling(containerWidth: currentContainerWidth)
-            }
-        }
-        .alert("保存エラー", isPresented: Binding(
-            get: { !model.persistenceError.isEmpty },
-            set: { if !$0 { model.persistenceError = "" } }
-        )) { Button("OK", role: .cancel) {} } message: { Text(model.persistenceError) }
-        .alert(item: $model.watchAlert) { alert in
-            Alert(title: Text("タスク通知"), message: Text(alert.message), dismissButton: .default(Text("閉じる")))
+        .onChange(of: geometry.size.width) { newWidth in
+            currentContainerWidth = newWidth
+            evaluateTiling(containerWidth: newWidth)
         }
     }
 
@@ -245,7 +258,11 @@ struct DesktopWindow: View {
     }
 
     private var showsHistorySidebar: Bool {
-        model.workspace == .chat || model.workspace == .agentHistory
+        keepsHistorySidebarVisible(for: model.workspace)
+    }
+
+    private func keepsHistorySidebarVisible(for workspace: Workspace) -> Bool {
+        workspace == .chat || workspace == .agentHistory || workspace == .monitoring
     }
 
     private var agentHistoryWorkspace: some View {

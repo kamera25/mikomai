@@ -16,7 +16,6 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <TextBlock Grid.Column="0" Text="タスク" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" />
-            <TextBlock Grid.Column="1" Text="起票・編集はチャット画面から行ってください" FontSize="12" Opacity="0.7" VerticalAlignment="Center" />
             <Button Grid.Column="2" x:Name="SchedulerButton" Content="スケジューラ開始" Click="OnToggleSchedulerClick" />
         </Grid>
 

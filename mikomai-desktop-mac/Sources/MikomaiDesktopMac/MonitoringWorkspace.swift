@@ -12,17 +12,75 @@ struct MonitoringWorkspace: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            headerBar
-            Divider()
-            HSplitView {
-                taskListPane
-                    .frame(minWidth: 230, idealWidth: 270, maxWidth: 360)
-                taskDetailPane
-                    .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
+        VStack(alignment: .leading, spacing: 12) {
+            if !model.watchStatus.isEmpty {
+                Text(model.watchStatus)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            HStack {
+                Text("タスク実行履歴")
+                    .font(.system(size: 16, weight: .semibold))
+                Spacer()
+                AccessibleButton("タスクを再読込") {
+                    model.refreshWatches()
+                } label: {
+                    Label("更新", systemImage: "arrow.clockwise")
+                }
+                .help("タスクを再読込")
+            }
+
+            if let task = selectedWatch {
+                taskSummaryHeader(task)
+                Text("実行タイムライン (\(task.history.count) 件)")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 4)
+                ScrollView {
+                    if task.history.isEmpty {
+                        VStack(spacing: 8) {
+                            Image(systemName: "clock")
+                                .font(.system(size: 28))
+                                .foregroundStyle(.secondary)
+                            Text("まだ実行結果はありません")
+                                .font(.system(size: 13))
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(36)
+                    } else {
+                        let records = Array(task.history.reversed())
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(records.enumerated()), id: \.element.runId) { index, record in
+                                if let date = dayDividerDate(for: records, at: index) {
+                                    dayDivider(for: date)
+                                }
+                                runCard(task: task, record: record)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding(10)
+                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+            } else {
+                VStack(spacing: 12) {
+                    Spacer()
+                    Image(systemName: "checklist")
+                        .font(.system(size: 40))
+                        .foregroundStyle(.secondary)
+                    Text("左側の一覧からタスクを選択してください。")
+                        .font(.system(size: 15))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(nsColor: .textBackgroundColor).opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(20)
         .onAppear { model.refreshWatches() }
         .confirmationDialog(
             "タスクを削除しますか？",
@@ -41,151 +99,16 @@ struct MonitoringWorkspace: View {
         }
     }
 
-    private var headerBar: some View {
-        HStack(spacing: 12) {
-            Text("タスク").font(.system(size: 22, weight: .semibold))
-            Text("起票・編集はチャット画面から行ってください")
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-            Spacer()
-            if !model.watchStatus.isEmpty {
-                Text(model.watchStatus)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            AccessibleButton("更新") { model.refreshWatches() }
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 14)
-    }
-
-    private var taskListPane: some View {
-        ScrollView {
-            if model.watches.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "checklist")
-                        .font(.system(size: 28))
-                        .foregroundStyle(.secondary)
-                    Text("登録されたタスクはありません")
-                        .font(.system(size: 14, weight: .semibold))
-                    Text("チャット画面で定期実行や予約タスクを依頼すると、承認後にここへ表示されます。")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                }
-                .padding(24)
-                .frame(maxWidth: .infinity)
-            } else {
-                LazyVStack(alignment: .leading, spacing: 2) {
-                    ForEach(model.watches, id: \.id) { task in
-                        let isSelected = selectedWatch?.id == task.id
-                        HistorySelectionRow(
-                            "\(task.name)、\(ScheduledTaskPresentation.statusLabel(task.status))",
-                            isSelected: isSelected,
-                            action: {
-                                model.selectedWatchID = task.id
-                                model.clearWatchUnread(task)
-                            }
-                        ) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack(spacing: 6) {
-                                    statusDot(for: task.status)
-                                    Text(task.name)
-                                        .font(.system(size: 14, weight: .medium))
-                                        .lineLimit(1)
-                                    Spacer(minLength: 4)
-                                    if task.unreadNotifications > 0 {
-                                        Text("\(task.unreadNotifications)")
-                                            .font(.system(size: 11, weight: .semibold))
-                                            .foregroundStyle(.white)
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 1)
-                                            .background(Color.red, in: Capsule())
-                                    }
-                                }
-                                Text("\(ScheduledTaskPresentation.statusLabel(task.status)) · \(ScheduledTaskPresentation.scheduleSummary(task.ir.schedule))")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                if let lastRun = task.lastRunAt {
-                                    Text("直近: \(ScheduledTaskPresentation.formatTimestamp(lastRun))")
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
-                            }
-                        }
-                    }
-                }
-                .padding(8)
-            }
-        }
-        .background(Color(nsColor: .underPageBackgroundColor).opacity(0.4))
-    }
-
-    @ViewBuilder
-    private var taskDetailPane: some View {
-        if let task = selectedWatch {
-            VStack(alignment: .leading, spacing: 14) {
-                taskSummaryHeader(task)
-                Divider()
-                Text("実行結果タイムライン (\(task.history.count) 件)")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                ScrollView {
-                    if task.history.isEmpty {
-                        VStack(spacing: 8) {
-                            Image(systemName: "clock")
-                                .font(.system(size: 28))
-                                .foregroundStyle(.secondary)
-                            Text("まだ実行結果はありません")
-                                .font(.system(size: 14))
-                                .foregroundStyle(.secondary)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(36)
-                    } else {
-                        LazyVStack(alignment: .leading, spacing: 10) {
-                            ForEach(Array(task.history.reversed()), id: \.runId) { record in
-                                runCard(task: task, record: record)
-                            }
-                        }
-                        .padding(.bottom, 12)
-                    }
-                }
-            }
-            .padding(20)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        } else {
-            VStack(spacing: 10) {
-                Image(systemName: "checklist")
-                    .font(.system(size: 36))
-                    .foregroundStyle(.secondary)
-                Text("左の一覧からタスクを選択してください")
-                    .font(.system(size: 15))
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-    }
-
     private func taskSummaryHeader(_ task: NativeWatch) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 12) {
+            HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
+                    Text("タスク")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
                     Text(task.name)
-                        .font(.system(size: 19, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                         .textSelection(.enabled)
-                    HStack(spacing: 10) {
-                        statusBadge(task.status)
-                        Text(ScheduledTaskPresentation.scheduleSummary(task.ir.schedule))
-                            .font(.system(size: 13))
-                            .foregroundStyle(.secondary)
-                        Text(ScheduledTaskPresentation.notificationSummary(task.ir.notification))
-                            .font(.system(size: 13))
-                            .foregroundStyle(.secondary)
-                    }
                 }
                 Spacer()
                 HStack(spacing: 8) {
@@ -198,9 +121,26 @@ struct MonitoringWorkspace: View {
                     AccessibleButton("タスクを削除: \(task.name)", role: .destructive) {
                         taskPendingDelete = task
                     } label: {
-                        Label("削除", systemImage: "trash")
+                        Image(systemName: "trash")
                     }
                     .disabled(model.updatingWatches)
+                    .help("このタスクを削除")
+                    .accessibilityLabel("タスクを削除: \(task.name)")
+                }
+            }
+
+            HStack(spacing: 16) {
+                ScheduledTaskStatusLabel(status: task.status, showsStatusName: true)
+                Text(ScheduledTaskPresentation.scheduleSummary(task.ir.schedule))
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                Text(ScheduledTaskPresentation.notificationSummary(task.ir.notification))
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                if let lastRun = task.lastRunAt {
+                    Text("直近: \(ScheduledTaskPresentation.formatTimestamp(lastRun))")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
                 }
             }
 
@@ -251,29 +191,54 @@ struct MonitoringWorkspace: View {
                 }
             }
         }
-        .padding(14)
+        .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
     }
 
+    private func dayDividerDate(for records: [WatchRunRecord], at index: Int) -> Date? {
+        guard records.indices.contains(index),
+              let date = AgentTaskHistoryPresentation.parseTimestamp(records[index].completedAt) else { return nil }
+        guard let previous = records[..<index].reversed()
+            .compactMap({ AgentTaskHistoryPresentation.parseTimestamp($0.completedAt) })
+            .first else { return date }
+        return Calendar.current.isDate(previous, inSameDayAs: date) ? nil : date
+    }
+
+    private func dayDivider(for date: Date) -> some View {
+        HStack(spacing: 10) {
+            Rectangle().fill(Color.secondary.opacity(0.35)).frame(height: 1)
+            Text(AgentTaskHistoryPresentation.dateLabel(date))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+                .fixedSize()
+            Rectangle().fill(Color.secondary.opacity(0.35)).frame(height: 1)
+        }
+        .padding(.vertical, 14)
+        .accessibilityElement(children: .combine)
+    }
+
     private func runCard(task: NativeWatch, record: WatchRunRecord) -> some View {
         let isExpanded = expandedRunIDs.contains(record.runId)
-        return GroupBox {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Image(systemName: ScheduledTaskPresentation.outcomeIcon(record.outcome))
-                        .foregroundStyle(outcomeColor(record.outcome))
+        return HStack(alignment: .top, spacing: 10) {
+            Image(systemName: ScheduledTaskPresentation.outcomeIcon(record.outcome))
+                .font(.system(size: 16, weight: .medium))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(outcomeColor(record.outcome))
+                .frame(width: 22, height: 22)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(ScheduledTaskPresentation.outcomeLabel(record.outcome))
-                        .font(.system(size: 13, weight: .semibold))
-                    Text(ScheduledTaskPresentation.formatTimestamp(record.completedAt))
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 14, weight: .semibold))
                     Text(ScheduledTaskPresentation.judgmentBadge(record))
                         .font(.system(size: 11, weight: .medium))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(Color.secondary.opacity(0.14), in: Capsule())
-                    Spacer()
+                    Spacer(minLength: 8)
+                    Text(ScheduledTaskPresentation.formatTimestamp(record.completedAt))
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(.secondary)
                     AccessibleButton(isExpanded ? "閉じる" : "詳細") {
                         if isExpanded {
                             expandedRunIDs.remove(record.runId)
@@ -289,6 +254,7 @@ struct MonitoringWorkspace: View {
                     .disabled(model.updatingWatches)
                     .help("この実行ログを削除")
                 }
+
                 if let answer = record.answer, !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Text(answer)
                         .font(.system(size: 14, weight: .medium))
@@ -364,25 +330,9 @@ struct MonitoringWorkspace: View {
                     }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
-    }
-
-    private func statusDot(for status: WatchStatus) -> some View {
-        Circle()
-            .fill(status == .enabled ? Color.green : (status == .completed ? Color.blue : Color.orange))
-            .frame(width: 8, height: 8)
-    }
-
-    private func statusBadge(_ status: WatchStatus) -> some View {
-        Text(ScheduledTaskPresentation.statusLabel(status))
-            .font(.system(size: 12, weight: .medium))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 2)
-            .background(
-                (status == .enabled ? Color.green : (status == .completed ? Color.blue : Color.orange)).opacity(0.18),
-                in: Capsule()
-            )
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 6)
     }
 
     private func outcomeColor(_ outcome: RunOutcome) -> Color {
@@ -391,6 +341,98 @@ struct MonitoringWorkspace: View {
         case .failed: .red
         case .indeterminate: .orange
         case .cancelled: .secondary
+        }
+    }
+}
+
+struct ScheduledTaskList: View {
+    let tasks: [NativeWatch]
+    let selectedTaskID: String?
+    let onSelect: (NativeWatch) -> Void
+    let onDelete: (NativeWatch) -> Void
+
+    var body: some View {
+        if tasks.isEmpty {
+            Text("登録されたタスクはありません")
+                .font(.system(size: 14)).foregroundStyle(.secondary).padding(8)
+        } else {
+            LazyVStack(alignment: .leading, spacing: 2) {
+                ForEach(tasks, id: \.id) { task in
+                    HistorySelectionRow("\(task.name)、\(ScheduledTaskPresentation.statusLabel(task.status))、\(ScheduledTaskPresentation.scheduleSummary(task.ir.schedule))", isSelected: task.id == selectedTaskID, action: {
+                        onSelect(task)
+                    }) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                Text(task.name)
+                                    .font(.system(size: 14, weight: .medium))
+                                    .lineLimit(2)
+                                Spacer(minLength: 4)
+                                if task.unreadNotifications > 0 {
+                                    Text("\(task.unreadNotifications)")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 1)
+                                        .background(Color.red, in: Capsule())
+                                }
+                            }
+                            HStack(spacing: 8) {
+                                ScheduledTaskStatusLabel(status: task.status, showsStatusName: true)
+                                Text(ScheduledTaskPresentation.scheduleSummary(task.ir.schedule))
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            if let lastRun = task.lastRunAt {
+                                Text("直近: \(ScheduledTaskPresentation.formatTimestamp(lastRun))")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
+                    .contextMenu {
+                        Button("削除", role: .destructive) {
+                            onDelete(task)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct ScheduledTaskStatusLabel: View {
+    let status: WatchStatus
+    var showsStatusName = false
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: statusSystemImage)
+                .symbolRenderingMode(.hierarchical)
+            if showsStatusName {
+                Text(ScheduledTaskPresentation.statusLabel(status))
+            }
+        }
+        .font(.system(size: 13))
+        .foregroundStyle(statusColor)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(ScheduledTaskPresentation.statusLabel(status)))
+    }
+
+    private var statusSystemImage: String {
+        switch status {
+        case .enabled: "play.circle.fill"
+        case .paused: "pause.circle.fill"
+        case .completed: "checkmark.circle.fill"
+        }
+    }
+
+    private var statusColor: Color {
+        switch status {
+        case .enabled: .green
+        case .paused: .orange
+        case .completed: .blue
         }
     }
 }
