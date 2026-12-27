@@ -8,7 +8,7 @@ struct OperationCreationContractTests {
     @Test func creationUsesRegisteredDeviceAndReturnsTypedPlan() async throws {
         let service = MikomaiService()
         let connectionID = UUID().uuidString
-        let connection = ConnectionRecord(id: connectionID, sourceId: nil, name: "登録機器", host: "192.0.2.10", port: "22", connectionType: "SSH", username: "admin", deviceType: "furukawa_fitelnet", hasPassword: false, hasEnablePassword: false)
+        let connection = ConnectionRecord(id: connectionID, sourceId: nil, name: "登録機器", host: "192.0.2.10", port: "22", connectionType: "SSH", username: "admin", deviceType: "furukawa_fitelnet", hasPassword: false, hasEnablePassword: false, snmp: nil, snmpPrompted: false)
         let saveID = try service.submit(command: .saveConnections(connections: [connection]))
         let deadline = Date().addingTimeInterval(10)
         while try service.taskSnapshot(taskId: saveID).state != .completed {
