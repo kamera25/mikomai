@@ -23,7 +23,7 @@ public enum NativeModel {
     public static func submit(_ configuration: ModelConfiguration, service: any MikomaiServiceProtocol = desktopService) throws -> String {
         try service.submit(command: .configureModel(configuration: configuration))
     }
-    public static func configure(_ configuration: ModelConfiguration, service: any MikomaiServiceProtocol = desktopService, onTaskID: ((String) -> Void)? = nil) async throws -> ModelStatusRecord {
+    public static func configure(_ configuration: ModelConfiguration, service: any MikomaiServiceProtocol = desktopService, onTaskID: (@Sendable (String) -> Void)? = nil) async throws -> ModelStatusRecord {
         let taskId = try submit(configuration, service: service)
         onTaskID?(taskId)
         return try await wait(taskId: taskId, service: service)
