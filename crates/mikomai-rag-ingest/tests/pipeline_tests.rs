@@ -447,3 +447,68 @@ queue class filter num class1[/class2] [cos=cos] ip src_addr [dest_addr]
 
     let _ = std::fs::remove_dir_all(out_dir);
 }
+
+#[test]
+fn extracts_nec_ix_bare_syntax_marker_and_strips_prose() {
+    use mikomai_rag_ingest::pipeline::ingest_extracted_to_dir;
+    use mikomai_rag_ingest::types::ExtractedDocument;
+
+    let nec_ix_text = "\
+IX2000/IX3000 シリーズ コマンドリファレンスマニュアル 10.11
+■ 回線速度設定
+入力形式
+speed SPEED
+no speed
+パラメータ
+SPEED: 10/100/1000/auto
+説明
+回線速度を固定速度あるいはオートネゴシエーションに設定します。
+デフォルト値
+auto
+■ VLAN グループ設定
+入力形式
+vlan-group GROUP port PORT [PORT [ ... ]]
+no vlan-group GROUP [port PORT [ PORT [ ... ]]]
+パラメータ
+GROUP: グループ番号
+";
+
+    assert_eq!(Vendor::parse("nec_ix"), Some(Vendor::NecIx));
+    assert_eq!(Vendor::parse("IX2215"), Some(Vendor::NecIx));
+    assert_eq!(Vendor::infer_from_text(nec_ix_text), Vendor::NecIx);
+
+    let out_dir = temp_root("mikomai-ir-nec-ix");
+    let doc = ExtractedDocument {
+        format: SourceFormat::Pdf,
+        source_name: "CRM-ver10.11-1.2.pdf".into(),
+        source_sha256: "3333".into(),
+        title: "IX2000/IX3000シリーズ コマンドリファレンスマニュアル 10.11".into(),
+        pages: 2,
+        text: nec_ix_text.into(),
+        sections: Vec::new(),
+    };
+
+    let summary = ingest_extracted_to_dir(
+        &doc,
+        &out_dir,
+        None,
+        Some("interfaces"),
+        IngestMode::Repo,
+        None,
+    )
+    .unwrap();
+
+    assert_eq!(summary.vendor, "nec_ix");
+    let md = std::fs::read_to_string(&summary.written_files[0]).unwrap();
+    assert!(md.contains("brand: nec_ix"), "md:\n{md}");
+    assert!(md.contains("os_version: Ver.10.11"), "md:\n{md}");
+    assert!(md.contains("copyright_safe: true"), "md:\n{md}");
+    assert!(md.contains("speed SPEED"), "md:\n{md}");
+    assert!(md.contains("vlan-group GROUP port PORT"), "md:\n{md}");
+    assert!(!md.contains("回線速度を固定速度"), "prose leaked:\n{md}");
+
+    let lint = lint_directory(&out_dir.join("openconfig"), true, &[]).unwrap();
+    assert!(lint.ok, "lint failed: {:?}", lint.issues);
+
+    let _ = std::fs::remove_dir_all(out_dir);
+}

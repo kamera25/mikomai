@@ -25,6 +25,10 @@ children:
   furukawa_fitelnet:
   - vendor/furukawa_fitelnet_cmd_refe_config.md
   - vendor/furukawa_fitelnet_cmd_refe_ope.md
+  nec_ix:
+  - vendor/nec_ix_crm_ver10_11_1_2_bgp_p01.md
+  - vendor/nec_ix_crm_ver10_11_1_2_bgp_p02.md
+  - vendor/nec_ix_crm_ver10_11_1_2_bgp_p03.md
   yamaha:
   - vendor/yamaha.md
   - vendor/yamaha_cmdref.md
@@ -48,6 +52,9 @@ keywords:
 [TreeLink: brand=cisco_ios path=vendor/cisco_ios.md]
 [TreeLink: brand=furukawa_fitelnet path=vendor/furukawa_fitelnet_cmd_refe_config.md]
 [TreeLink: brand=furukawa_fitelnet path=vendor/furukawa_fitelnet_cmd_refe_ope.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_bgp_p01.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_bgp_p02.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_bgp_p03.md]
 [TreeLink: brand=yamaha path=vendor/yamaha.md]
 [TreeLink: brand=yamaha path=vendor/yamaha_cmdref.md]
 
@@ -64,6 +71,10 @@ keywords:
 - **furukawa_fitelnet**:
   - `vendor/furukawa_fitelnet_cmd_refe_config.md`
   - `vendor/furukawa_fitelnet_cmd_refe_ope.md`
+- **nec_ix**:
+  - `vendor/nec_ix_crm_ver10_11_1_2_bgp_p01.md`
+  - `vendor/nec_ix_crm_ver10_11_1_2_bgp_p02.md`
+  - `vendor/nec_ix_crm_ver10_11_1_2_bgp_p03.md`
 - **yamaha**:
   - `vendor/yamaha.md`
   - `vendor/yamaha_cmdref.md`

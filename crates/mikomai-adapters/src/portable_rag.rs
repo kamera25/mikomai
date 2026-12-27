@@ -752,6 +752,8 @@ fn normalize_brand(input: &str) -> Option<String> {
         "arista" | "eos" | "arista_eos" => "arista_eos",
         "yamaha" => "yamaha",
         "furukawa" | "fitelnet" | "furukawa_fitelnet" => "furukawa_fitelnet",
+        "nec" | "nec_ix" | "univerge_ix" | "ix2000" | "ix3000" | "ix2107" | "ix2215"
+        | "ix2235" | "ix2310" | "ix3315" => "nec_ix",
         "fortinet" | "fortigate" | "fortios" => "fortinet",
         "a10" | "a10_ax" | "a10_vthreads" => "a10",
         "paloalto" | "palo_alto" | "panos" | "paloalto_panos" => "paloalto_panos",

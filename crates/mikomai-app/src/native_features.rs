@@ -37,6 +37,7 @@ pub fn canonical_device_id(value: &str) -> String {
     match value.to_lowercase().as_str() {
         "other" => "generic".into(),
         "f220" | "fitelnet" | "furukawa fitelnet" => "furukawa_fitelnet".into(),
+        "ix" | "nec ix" | "nec univerge ix" | "ixルータ" | "ixルーター" => "nec_ix".into(),
         _ => value.to_lowercase().replace(' ', "_"),
     }
 }

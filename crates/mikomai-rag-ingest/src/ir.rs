@@ -12,10 +12,20 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::Path;
 
+/// Maximum commands extracted from a single section/document (prevents runaway
+/// extraction while avoiding the old 80-command truncation on large manuals).
+const MAX_COMMANDS_PER_SECTION: usize = 500;
+
+/// Target maximum commands per generated IR Markdown file, tuned for lightweight
+/// local LLMs such as Gemma 4 E4B (~2-3.5 KB / ~700-1,000 tokens per file).
+const MAX_COMMANDS_PER_IR_DOC: usize = 25;
+
 /// Convert an extracted document into one or more OpenConfig-domain `IrDocument`s.
 /// When the document carries multi-chapter `sections` (e.g. a PDF command reference
 /// with outline bookmarks) and no explicit `domain_override` is given, chapters are
-/// grouped by their classified OpenConfig domain so each domain gets a focused IR file.
+/// grouped by their classified OpenConfig domain. Domains exceeding
+/// `MAX_COMMANDS_PER_IR_DOC` are further split by sub-chapter and chunked so each
+/// IR file stays concise for Gemma 4 E4B context budgets without dropping commands.
 pub fn build_ir_documents(
     extracted: &ExtractedDocument,
     vendor_override: Option<Vendor>,
@@ -55,19 +65,8 @@ pub fn build_ir_documents(
         )];
     }
 
-    let mut docs = Vec::with_capacity(grouped.len());
+    let mut docs = Vec::new();
     for (domain, secs) in grouped {
-        let combined_body = secs
-            .iter()
-            .map(|s| format!("### {} (p.{}-{})\n{}", s.title, s.start_page, s.end_page, s.text))
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        let chapter_summary = secs
-            .iter()
-            .map(|s| format!("{} (p.{}-{})", s.title, s.start_page, s.end_page))
-            .collect::<Vec<_>>()
-            .join(", ");
-
         let entry = openconfig::find_domain(&domain);
         let openconfig_paths = match entry {
             Some(e) => vec![e.root_path.clone()],
@@ -82,71 +81,248 @@ pub fn build_ir_documents(
                 .collect(),
             None => Vec::new(),
         };
-
-        let commands = extract_commands(&combined_body, vendor, mode);
-        let parameters = extract_parameters(&combined_body, &commands);
-        let constraints = extract_constraints(&combined_body, &domain, vendor);
-        let domain_title = format!(
-            "{} {} ({})",
-            vendor.display_name(),
-            entry.map(|e| e.title.as_str()).unwrap_or(&domain),
-            slug.replace(['_', '-'], " ")
-        );
-        let mut concepts = build_concepts(&domain_title, &domain, &commands, &constraints, mode);
-        if mode == IngestMode::Local {
-            concepts.push(format!("収録章: {}", truncate_chars(&chapter_summary, 140)));
-        }
-        let keywords = collect_keywords(&domain_title, &domain, vendor, &commands);
-
-        let doc_id = format!("{}-{}-{}", domain, vendor.as_brand(), slug);
-        let parent_index = format!("openconfig/{domain}/INDEX.md");
-        let relative_path = format!(
-            "openconfig/{domain}/vendor/{}_{}.md",
-            vendor.as_brand(),
-            slug
-        );
-        let detailed_body = if mode == IngestMode::Local {
-            combined_body
-        } else {
-            String::new()
-        };
         let category = infer_category(&domain).to_owned();
+        let domain_label = entry.map(|e| e.title.as_str()).unwrap_or(&domain);
 
-        docs.push(IrDocument {
-            frontmatter: IrFrontmatter {
-                schema: IR_SCHEMA_VERSION.to_owned(),
-                doc_type: IrDocType::VendorIr,
-                id: doc_id,
-                brand: vendor.as_brand().to_owned(),
-                os_version: os_version.clone(),
-                target_model: target_model.clone(),
-                domain,
-                category,
-                command_type: if commands.is_empty() {
-                    "reference".to_owned()
-                } else {
-                    "configure".to_owned()
+        // Extract per-section command sets first so we never silently truncate a domain.
+        let mut sec_items: Vec<(&ExtractedSection, Vec<IrCommand>)> = Vec::with_capacity(secs.len());
+        let mut total_cmds = 0usize;
+        for sec in &secs {
+            let body = format!("### {} (p.{}-{})\n{}", sec.title, sec.start_page, sec.end_page, sec.text);
+            let cmds = extract_commands(&body, vendor, mode);
+            total_cmds += cmds.len();
+            sec_items.push((sec, cmds));
+        }
+
+        // Small domains stay in a single concise file.
+        if total_cmds <= MAX_COMMANDS_PER_IR_DOC || sec_items.len() == 1 && total_cmds <= MAX_COMMANDS_PER_IR_DOC {
+            let combined_body = secs
+                .iter()
+                .map(|s| format!("### {} (p.{}-{})\n{}", s.title, s.start_page, s.end_page, s.text))
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            let chapter_summary = secs
+                .iter()
+                .map(|s| format!("{} (p.{}-{})", s.title, s.start_page, s.end_page))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let commands: Vec<IrCommand> = sec_items.into_iter().flat_map(|(_, c)| c).collect();
+            let parameters = extract_parameters(&combined_body, &commands);
+            let constraints = extract_constraints(&combined_body, &domain, vendor);
+            let domain_title = format!(
+                "{} {} ({})",
+                vendor.display_name(),
+                domain_label,
+                slug.replace(['_', '-'], " ")
+            );
+            let mut concepts = build_concepts(&domain_title, &domain, &commands, &constraints, mode);
+            if mode == IngestMode::Local {
+                concepts.push(format!("収録章: {}", truncate_chars(&chapter_summary, 140)));
+            }
+            let keywords = collect_keywords(&domain_title, &domain, vendor, &commands);
+            let doc_id = format!("{}-{}-{}", domain, vendor.as_brand(), slug);
+            let relative_path = format!(
+                "openconfig/{domain}/vendor/{}_{}.md",
+                vendor.as_brand(),
+                slug
+            );
+            docs.push(IrDocument {
+                frontmatter: IrFrontmatter {
+                    schema: IR_SCHEMA_VERSION.to_owned(),
+                    doc_type: IrDocType::VendorIr,
+                    id: doc_id,
+                    brand: vendor.as_brand().to_owned(),
+                    os_version: os_version.clone(),
+                    target_model: target_model.clone(),
+                    domain: domain.clone(),
+                    category,
+                    command_type: if commands.is_empty() {
+                        "reference".to_owned()
+                    } else {
+                        "configure".to_owned()
+                    },
+                    openconfig_paths,
+                    yang_modules,
+                    parent_index: Some(format!("openconfig/{domain}/INDEX.md")),
+                    children: BTreeMap::new(),
+                    ingest_mode: mode,
+                    copyright_safe: mode.copyright_safe(),
+                    source_sha256: extracted.source_sha256.clone(),
+                    keywords,
+                    parameters,
+                    constraints,
                 },
-                openconfig_paths,
-                yang_modules,
-                parent_index: Some(parent_index),
-                children: BTreeMap::new(),
-                ingest_mode: mode,
-                copyright_safe: mode.copyright_safe(),
-                source_sha256: extracted.source_sha256.clone(),
-                keywords,
-                parameters,
-                constraints,
-            },
-            title: domain_title,
-            concepts,
-            commands,
-            detailed_body,
-            relative_path,
-        });
+                title: domain_title,
+                concepts,
+                commands,
+                detailed_body: if mode == IngestMode::Local {
+                    combined_body
+                } else {
+                    String::new()
+                },
+                relative_path,
+            });
+            continue;
+        }
+
+        // Large domains: emit one concise file per sub-chapter (chunked to
+        // MAX_COMMANDS_PER_IR_DOC commands each for Gemma 4 E4B context efficiency).
+        let mut used_slugs: HashSet<String> = HashSet::new();
+        let mut sec_idx = 0usize;
+        for (sec, commands) in sec_items {
+            if commands.is_empty() {
+                continue;
+            }
+            sec_idx += 1;
+            let raw_sec_slug = subchapter_slug(&sec.title, sec_idx);
+            let sec_slug = if used_slugs.insert(raw_sec_slug.clone()) {
+                raw_sec_slug
+            } else {
+                let unique = format!("{raw_sec_slug}_{sec_idx}");
+                used_slugs.insert(unique.clone());
+                unique
+            };
+
+            let body = format!("### {} (p.{}-{})\n{}", sec.title, sec.start_page, sec.end_page, sec.text);
+            let all_constraints = extract_constraints(&body, &domain, vendor);
+            let chunks: Vec<&[IrCommand]> = commands.chunks(MAX_COMMANDS_PER_IR_DOC).collect();
+            let part_count = chunks.len();
+
+            for (part_idx, chunk_cmds) in chunks.into_iter().enumerate() {
+                let cmd_vec = chunk_cmds.to_vec();
+                let part_suffix = if part_count > 1 {
+                    format!("_p{:02}", part_idx + 1)
+                } else {
+                    String::new()
+                };
+                let part_label = if part_count > 1 {
+                    format!(" [{}/{}]", part_idx + 1, part_count)
+                } else {
+                    String::new()
+                };
+                let doc_title = format!(
+                    "{} {} / {}{} ({})",
+                    vendor.display_name(),
+                    domain_label,
+                    sec.title.trim(),
+                    part_label,
+                    slug.replace(['_', '-'], " ")
+                );
+                let chunk_constraints = if part_idx == 0 {
+                    all_constraints.clone()
+                } else {
+                    Vec::new()
+                };
+                let parameters = extract_parameters(&body, &cmd_vec);
+                let mut concepts = build_concepts(&doc_title, &domain, &cmd_vec, &chunk_constraints, mode);
+                concepts.push(format!("章: {}{part_label}", sec.title.trim()));
+                let keywords = collect_keywords(&doc_title, &domain, vendor, &cmd_vec);
+                let file_stem = format!("{}_{}_{}{}", vendor.as_brand(), slug, sec_slug, part_suffix);
+                let doc_id = format!("{}-{}-{}-{}{}", domain, vendor.as_brand(), slug, sec_slug, part_suffix);
+                let relative_path = format!("openconfig/{domain}/vendor/{file_stem}.md");
+
+                docs.push(IrDocument {
+                    frontmatter: IrFrontmatter {
+                        schema: IR_SCHEMA_VERSION.to_owned(),
+                        doc_type: IrDocType::VendorIr,
+                        id: doc_id,
+                        brand: vendor.as_brand().to_owned(),
+                        os_version: os_version.clone(),
+                        target_model: target_model.clone(),
+                        domain: domain.clone(),
+                        category: category.clone(),
+                        command_type: "configure".to_owned(),
+                        openconfig_paths: openconfig_paths.clone(),
+                        yang_modules: yang_modules.clone(),
+                        parent_index: Some(format!("openconfig/{domain}/INDEX.md")),
+                        children: BTreeMap::new(),
+                        ingest_mode: mode,
+                        copyright_safe: mode.copyright_safe(),
+                        source_sha256: extracted.source_sha256.clone(),
+                        keywords,
+                        parameters,
+                        constraints: chunk_constraints,
+                    },
+                    title: doc_title,
+                    concepts,
+                    commands: cmd_vec,
+                    detailed_body: if mode == IngestMode::Local {
+                        body.clone()
+                    } else {
+                        String::new()
+                    },
+                    relative_path,
+                });
+            }
+        }
     }
 
     docs
+}
+
+fn subchapter_slug(title: &str, idx: usize) -> String {
+    let lower = title.trim().to_ascii_lowercase();
+    let mapped = [
+        ("オペレーションモード", "op_mode"),
+        ("グローバルコンフィグ", "global_config"),
+        ("インタフェース", "interface"),
+        ("インターフェース", "interface"),
+        ("端末認証", "dot1x_auth"),
+        ("mac認証", "mac_auth"),
+        ("web認証", "web_auth"),
+        ("ブリッジ", "bridge"),
+        ("マルチキャスト", "multicast"),
+        ("トンネル", "tunnel"),
+        ("パケットフィルタ", "packet_filter"),
+        ("パケトフィルタ", "packet_filter"),
+        ("urlフィルタ", "url_filter"),
+        ("macフィルタ", "mac_filter"),
+        ("ダイナミックvpn", "dynamic_vpn"),
+        ("ダイナミックqos", "dynamic_qos"),
+        ("ポリシーマップ", "policy_map"),
+        ("クラスマップ", "class_map"),
+        ("冗長構成", "vrrp"),
+        ("ネットワークモニタ", "net_monitor"),
+        ("スケジューラ", "scheduler"),
+        ("アクションリスト", "action_list"),
+        ("ループ検出", "loop_detect"),
+        ("ルートマップ", "route_map"),
+        ("ipv4プレフィックスリスト", "ipv4_prefix_list"),
+        ("ipv6プレフィックスリスト", "ipv6_prefix_list"),
+        ("ipv4アクセスリスト", "ipv4_acl"),
+        ("ipv6アクセスリスト", "ipv6_acl"),
+        ("macアクセスリスト", "mac_acl"),
+        ("プロキシdns", "proxy_dns"),
+        ("dnsリゾルバ", "dns_resolver"),
+        ("ダイナミックdns", "ddns"),
+        ("urlリダイレクト", "url_redirect"),
+        ("urlオフロード", "url_offload"),
+        ("アプリケーション解析", "app_analysis"),
+        ("オプションソフトウェア", "opt_software"),
+        ("ブートモニタ", "boot_monitor"),
+        ("ブートコンフィグ", "boot_config"),
+        ("テクニカルサポート", "tech_support"),
+        ("syslog", "syslog"),
+        ("ロギング", "logging"),
+        ("アドレス通知", "addr_notify"),
+        ("コンフィグレーションチェック", "config_check"),
+        ("ソフトウェア更新", "sw_update"),
+        ("リンクマネージャ", "link_manager"),
+        ("usbメモリ", "usb_memory"),
+        ("usb-wan", "usb_wan"),
+        ("radius", "radius"),
+    ];
+    for (pat, slug) in mapped {
+        if lower.contains(pat) {
+            return slug.to_owned();
+        }
+    }
+    let ascii = slugify(title);
+    if ascii != "document" && !ascii.is_empty() {
+        ascii.chars().take(28).collect()
+    } else {
+        format!("ch{idx:02}")
+    }
 }
 
 fn is_non_command_chapter(title: &str) -> bool {
@@ -595,19 +771,19 @@ fn extract_commands(text: &str, vendor: Vendor, mode: IngestMode) -> Vec<IrComma
             } else {
                 push_block(&mut current, &mut commands);
             }
-            if commands.len() >= 80 {
+            if commands.len() >= MAX_COMMANDS_PER_SECTION {
                 break;
             }
         }
         push_block(&mut current, &mut commands);
     }
 
-    commands.truncate(80);
+    commands.truncate(MAX_COMMANDS_PER_SECTION);
     commands
 }
 
 /// Extract command syntax definitions immediately following manual markers like
-/// `【入力形式】` (FITELnet) or `[書式]` (Yamaha).
+/// `【入力形式】` (FITELnet), `[書式]` (Yamaha), or `入力形式` (NEC IX).
 fn extract_formatted_manual_commands(
     text: &str,
     vendor: Vendor,
@@ -622,6 +798,7 @@ fn extract_formatted_manual_commands(
         let trimmed = lines[i].trim();
         let is_syntax_marker = trimmed == "【入力形式】"
             || trimmed == "[書式]"
+            || trimmed == "入力形式"
             || trimmed.starts_with("【入力形式】")
             || trimmed.starts_with("[書式]");
         if !is_syntax_marker {
@@ -637,8 +814,19 @@ fn extract_formatted_manual_commands(
             if candidate.is_empty()
                 || candidate.starts_with('【')
                 || candidate.starts_with('[')
+                || candidate.starts_with('■')
                 || candidate.starts_with("###")
                 || candidate.starts_with("第")
+                || matches!(
+                    candidate,
+                    "パラメータ"
+                        | "説明"
+                        | "デフォルト値"
+                        | "実行モード"
+                        | "ユーザ権限"
+                        | "入力例"
+                        | "ノート"
+                )
             {
                 break;
             }
@@ -672,7 +860,7 @@ fn extract_formatted_manual_commands(
                     concept: None,
                     parameters: Vec::new(),
                 });
-                if commands.len() >= 80 {
+                if commands.len() >= MAX_COMMANDS_PER_SECTION {
                     break;
                 }
             }
@@ -799,7 +987,7 @@ fn infer_cli_mode(template: &str, vendor: Vendor) -> String {
     }
     match vendor {
         Vendor::Yamaha => "admin_config".into(),
-        Vendor::CiscoIos | Vendor::FurukawaFitelnet => {
+        Vendor::CiscoIos | Vendor::FurukawaFitelnet | Vendor::NecIx => {
             if lower.contains("interface ") {
                 "config-if".into()
             } else if lower.contains("router ") {
@@ -1094,6 +1282,15 @@ fn infer_os_version(text: &str, vendor: Vendor) -> String {
                 "RTX".into()
             }
         }
+        Vendor::NecIx => {
+            if lower.contains("10.11") {
+                "Ver.10.11".into()
+            } else if let Some(cap) = Regex::new(r"(?i)version\s+(\d+\.\d+)").ok().and_then(|re| re.captures(&lower)) {
+                format!("Ver.{}", &cap[1])
+            } else {
+                "IX-Series".into()
+            }
+        }
         Vendor::Generic => String::new(),
     }
 }
@@ -1146,6 +1343,27 @@ fn infer_target_model(text: &str, vendor: Vendor) -> String {
                 "Catalyst 9300".into()
             } else {
                 "IOS/IOS-XE".into()
+            }
+        }
+        Vendor::NecIx => {
+            let mut models = Vec::new();
+            for (pat, label) in [
+                ("ix2000", "IX2000"),
+                ("ix3000", "IX3000"),
+                ("ix2107", "IX2107"),
+                ("ix2215", "IX2215"),
+                ("ix2235", "IX2235"),
+                ("ix2310", "IX2310"),
+                ("ix3315", "IX3315"),
+            ] {
+                if lower.contains(pat) {
+                    models.push(label);
+                }
+            }
+            if models.is_empty() {
+                "IX2000 IX3000".into()
+            } else {
+                models.join(" ")
             }
         }
         Vendor::Generic => String::new(),

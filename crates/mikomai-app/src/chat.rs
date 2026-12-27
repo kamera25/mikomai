@@ -231,6 +231,25 @@ pub(super) fn infer_rag_brand(query: &str) -> Option<&'static str> {
         Some("cisco_ios")
     } else if normalized.contains("juniper") || normalized.contains("junos") {
         Some("juniper_junos")
+    } else if [
+        "nec_ix",
+        "nec ix",
+        "necルータ",
+        "univerge ix",
+        "ix2000",
+        "ix3000",
+        "ix2107",
+        "ix2215",
+        "ix2235",
+        "ix2310",
+        "ix3315",
+        "ixルータ",
+        "ixルーター",
+    ]
+    .iter()
+    .any(|model| normalized.contains(model))
+    {
+        Some("nec_ix")
     } else if normalized.contains("yamaha") || normalized.contains("rtx") {
         Some("yamaha")
     } else {

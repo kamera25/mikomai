@@ -19,6 +19,11 @@ children:
   - vendor/furukawa_fitelnet.md
   - vendor/furukawa_fitelnet_cmd_refe_config.md
   - vendor/furukawa_fitelnet_cmd_refe_ope.md
+  nec_ix:
+  - vendor/nec_ix_crm_ver10_11_1_2_class_map.md
+  - vendor/nec_ix_crm_ver10_11_1_2_dynamic_qos.md
+  - vendor/nec_ix_crm_ver10_11_1_2_policy_map.md
+  - vendor/nec_ix_crm_ver10_11_1_2_qos.md
   yamaha:
   - vendor/yamaha_cmdref.md
 ingest_mode: repo
@@ -44,6 +49,10 @@ keywords:
 [TreeLink: brand=furukawa_fitelnet path=vendor/furukawa_fitelnet.md]
 [TreeLink: brand=furukawa_fitelnet path=vendor/furukawa_fitelnet_cmd_refe_config.md]
 [TreeLink: brand=furukawa_fitelnet path=vendor/furukawa_fitelnet_cmd_refe_ope.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_class_map.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_dynamic_qos.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_policy_map.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_qos.md]
 [TreeLink: brand=yamaha path=vendor/yamaha_cmdref.md]
 
 # OpenConfig Index: Quality of Service (QoS) (qos)
@@ -58,6 +67,11 @@ keywords:
   - `vendor/furukawa_fitelnet.md`
   - `vendor/furukawa_fitelnet_cmd_refe_config.md`
   - `vendor/furukawa_fitelnet_cmd_refe_ope.md`
+- **nec_ix**:
+  - `vendor/nec_ix_crm_ver10_11_1_2_class_map.md`
+  - `vendor/nec_ix_crm_ver10_11_1_2_dynamic_qos.md`
+  - `vendor/nec_ix_crm_ver10_11_1_2_policy_map.md`
+  - `vendor/nec_ix_crm_ver10_11_1_2_qos.md`
 - **yamaha**:
   - `vendor/yamaha_cmdref.md`
 

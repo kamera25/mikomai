@@ -18,6 +18,10 @@ children:
   - vendor/furukawa_fitelnet.md
   - vendor/furukawa_fitelnet_cmd_refe_config.md
   - vendor/furukawa_fitelnet_cmd_refe_ope.md
+  nec_ix:
+  - vendor/nec_ix_crm_ver10_11_1_2_rip_p01.md
+  - vendor/nec_ix_crm_ver10_11_1_2_rip_p02.md
+  - vendor/nec_ix_crm_ver10_11_1_2_ripng.md
   yamaha:
   - vendor/yamaha.md
 ingest_mode: repo
@@ -44,6 +48,9 @@ keywords:
 [TreeLink: brand=furukawa_fitelnet path=vendor/furukawa_fitelnet.md]
 [TreeLink: brand=furukawa_fitelnet path=vendor/furukawa_fitelnet_cmd_refe_config.md]
 [TreeLink: brand=furukawa_fitelnet path=vendor/furukawa_fitelnet_cmd_refe_ope.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_rip_p01.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_rip_p02.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_ripng.md]
 [TreeLink: brand=yamaha path=vendor/yamaha.md]
 
 # OpenConfig Index: Local & Static Routing (local-routing)
@@ -60,6 +67,10 @@ keywords:
   - `vendor/furukawa_fitelnet.md`
   - `vendor/furukawa_fitelnet_cmd_refe_config.md`
   - `vendor/furukawa_fitelnet_cmd_refe_ope.md`
+- **nec_ix**:
+  - `vendor/nec_ix_crm_ver10_11_1_2_rip_p01.md`
+  - `vendor/nec_ix_crm_ver10_11_1_2_rip_p02.md`
+  - `vendor/nec_ix_crm_ver10_11_1_2_ripng.md`
 - **yamaha**:
   - `vendor/yamaha.md`
 

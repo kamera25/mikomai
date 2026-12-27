@@ -1387,10 +1387,12 @@ public struct ConnectionRecord: Equatable, Hashable {
     public var deviceType: String
     public var hasPassword: Bool
     public var hasEnablePassword: Bool
+    public var snmp: SnmpConfig?
+    public var snmpPrompted: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, sourceId: String?, name: String, host: String, port: String, connectionType: String?, username: String, deviceType: String, hasPassword: Bool, hasEnablePassword: Bool) {
+    public init(id: String, sourceId: String?, name: String, host: String, port: String, connectionType: String?, username: String, deviceType: String, hasPassword: Bool, hasEnablePassword: Bool, snmp: SnmpConfig?, snmpPrompted: Bool) {
         self.id = id
         self.sourceId = sourceId
         self.name = name
@@ -1401,6 +1403,8 @@ public struct ConnectionRecord: Equatable, Hashable {
         self.deviceType = deviceType
         self.hasPassword = hasPassword
         self.hasEnablePassword = hasEnablePassword
+        self.snmp = snmp
+        self.snmpPrompted = snmpPrompted
     }
 
 
@@ -1428,7 +1432,9 @@ public struct FfiConverterTypeConnectionRecord: FfiConverterRustBuffer {
                 username: FfiConverterString.read(from: &buf),
                 deviceType: FfiConverterString.read(from: &buf),
                 hasPassword: FfiConverterBool.read(from: &buf),
-                hasEnablePassword: FfiConverterBool.read(from: &buf)
+                hasEnablePassword: FfiConverterBool.read(from: &buf),
+                snmp: FfiConverterOptionTypeSnmpConfig.read(from: &buf),
+                snmpPrompted: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -1443,6 +1449,8 @@ public struct FfiConverterTypeConnectionRecord: FfiConverterRustBuffer {
         FfiConverterString.write(value.deviceType, into: &buf)
         FfiConverterBool.write(value.hasPassword, into: &buf)
         FfiConverterBool.write(value.hasEnablePassword, into: &buf)
+        FfiConverterOptionTypeSnmpConfig.write(value.snmp, into: &buf)
+        FfiConverterBool.write(value.snmpPrompted, into: &buf)
     }
 }
 
@@ -3312,6 +3320,158 @@ public func FfiConverterTypeSnapshot_lower(_ value: Snapshot) -> RustBuffer {
 }
 
 
+public struct SnmpConfig: Equatable, Hashable {
+    public var enabled: Bool
+    public var version: String
+    public var port: String
+    public var securityLevel: String
+    public var username: String
+    public var authProtocol: String
+    public var privProtocol: String
+    public var contextName: String
+    public var hasCommunity: Bool
+    public var hasAuthPassphrase: Bool
+    public var hasPrivPassphrase: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(enabled: Bool, version: String, port: String, securityLevel: String, username: String, authProtocol: String, privProtocol: String, contextName: String, hasCommunity: Bool, hasAuthPassphrase: Bool, hasPrivPassphrase: Bool) {
+        self.enabled = enabled
+        self.version = version
+        self.port = port
+        self.securityLevel = securityLevel
+        self.username = username
+        self.authProtocol = authProtocol
+        self.privProtocol = privProtocol
+        self.contextName = contextName
+        self.hasCommunity = hasCommunity
+        self.hasAuthPassphrase = hasAuthPassphrase
+        self.hasPrivPassphrase = hasPrivPassphrase
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SnmpConfig: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSnmpConfig: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SnmpConfig {
+        return
+            try SnmpConfig(
+                enabled: FfiConverterBool.read(from: &buf),
+                version: FfiConverterString.read(from: &buf),
+                port: FfiConverterString.read(from: &buf),
+                securityLevel: FfiConverterString.read(from: &buf),
+                username: FfiConverterString.read(from: &buf),
+                authProtocol: FfiConverterString.read(from: &buf),
+                privProtocol: FfiConverterString.read(from: &buf),
+                contextName: FfiConverterString.read(from: &buf),
+                hasCommunity: FfiConverterBool.read(from: &buf),
+                hasAuthPassphrase: FfiConverterBool.read(from: &buf),
+                hasPrivPassphrase: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SnmpConfig, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.enabled, into: &buf)
+        FfiConverterString.write(value.version, into: &buf)
+        FfiConverterString.write(value.port, into: &buf)
+        FfiConverterString.write(value.securityLevel, into: &buf)
+        FfiConverterString.write(value.username, into: &buf)
+        FfiConverterString.write(value.authProtocol, into: &buf)
+        FfiConverterString.write(value.privProtocol, into: &buf)
+        FfiConverterString.write(value.contextName, into: &buf)
+        FfiConverterBool.write(value.hasCommunity, into: &buf)
+        FfiConverterBool.write(value.hasAuthPassphrase, into: &buf)
+        FfiConverterBool.write(value.hasPrivPassphrase, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSnmpConfig_lift(_ buf: RustBuffer) throws -> SnmpConfig {
+    return try FfiConverterTypeSnmpConfig.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSnmpConfig_lower(_ value: SnmpConfig) -> RustBuffer {
+    return FfiConverterTypeSnmpConfig.lower(value)
+}
+
+
+public struct SnmpCredentialUpdate: Equatable, Hashable {
+    public var connectionId: String
+    public var community: String?
+    public var authPassphrase: String?
+    public var privPassphrase: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(connectionId: String, community: String?, authPassphrase: String?, privPassphrase: String?) {
+        self.connectionId = connectionId
+        self.community = community
+        self.authPassphrase = authPassphrase
+        self.privPassphrase = privPassphrase
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SnmpCredentialUpdate: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSnmpCredentialUpdate: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SnmpCredentialUpdate {
+        return
+            try SnmpCredentialUpdate(
+                connectionId: FfiConverterString.read(from: &buf),
+                community: FfiConverterOptionString.read(from: &buf),
+                authPassphrase: FfiConverterOptionString.read(from: &buf),
+                privPassphrase: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SnmpCredentialUpdate, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.connectionId, into: &buf)
+        FfiConverterOptionString.write(value.community, into: &buf)
+        FfiConverterOptionString.write(value.authPassphrase, into: &buf)
+        FfiConverterOptionString.write(value.privPassphrase, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSnmpCredentialUpdate_lift(_ buf: RustBuffer) throws -> SnmpCredentialUpdate {
+    return try FfiConverterTypeSnmpCredentialUpdate.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSnmpCredentialUpdate_lower(_ value: SnmpCredentialUpdate) -> RustBuffer {
+    return FfiConverterTypeSnmpCredentialUpdate.lower(value)
+}
+
+
 public struct StepRunRecord: Equatable, Hashable {
     public var stepId: String
     public var tool: TaskTool
@@ -4726,6 +4886,8 @@ public enum Command: Equatable, Hashable {
     )
     case updateCredentials(update: CredentialUpdate
     )
+    case updateSnmpCredentials(update: SnmpCredentialUpdate
+    )
     case createOperationPlan(connectionId: String, proposal: String, rationale: String
     )
     case approveOperation(planId: String, planHash: String
@@ -4791,51 +4953,54 @@ public struct FfiConverterTypeCommand: FfiConverterRustBuffer {
         case 5: return .updateCredentials(update: try FfiConverterTypeCredentialUpdate.read(from: &buf)
         )
 
-        case 6: return .createOperationPlan(connectionId: try FfiConverterString.read(from: &buf), proposal: try FfiConverterString.read(from: &buf), rationale: try FfiConverterString.read(from: &buf)
+        case 6: return .updateSnmpCredentials(update: try FfiConverterTypeSnmpCredentialUpdate.read(from: &buf)
         )
 
-        case 7: return .approveOperation(planId: try FfiConverterString.read(from: &buf), planHash: try FfiConverterString.read(from: &buf)
+        case 7: return .createOperationPlan(connectionId: try FfiConverterString.read(from: &buf), proposal: try FfiConverterString.read(from: &buf), rationale: try FfiConverterString.read(from: &buf)
         )
 
-        case 8: return .rejectOperation(planId: try FfiConverterString.read(from: &buf), planHash: try FfiConverterString.read(from: &buf)
+        case 8: return .approveOperation(planId: try FfiConverterString.read(from: &buf), planHash: try FfiConverterString.read(from: &buf)
         )
 
-        case 9: return .deleteAgentTask(taskId: try FfiConverterString.read(from: &buf)
+        case 9: return .rejectOperation(planId: try FfiConverterString.read(from: &buf), planHash: try FfiConverterString.read(from: &buf)
         )
 
-        case 10: return .deleteAllAgentTasks
-
-        case 11: return .rerunAgentTaskDeterministic(taskId: try FfiConverterString.read(from: &buf)
+        case 10: return .deleteAgentTask(taskId: try FfiConverterString.read(from: &buf)
         )
 
-        case 12: return .registerTaskFromAgentHistory(taskId: try FfiConverterString.read(from: &buf), scheduleText: try FfiConverterString.read(from: &buf)
+        case 11: return .deleteAllAgentTasks
+
+        case 12: return .rerunAgentTaskDeterministic(taskId: try FfiConverterString.read(from: &buf)
         )
 
-        case 13: return .configureModel(configuration: try FfiConverterTypeModelConfiguration.read(from: &buf)
+        case 13: return .registerTaskFromAgentHistory(taskId: try FfiConverterString.read(from: &buf), scheduleText: try FfiConverterString.read(from: &buf)
         )
 
-        case 14: return .saveSettings(settings: try FfiConverterTypeSettingsRecord.read(from: &buf)
+        case 14: return .configureModel(configuration: try FfiConverterTypeModelConfiguration.read(from: &buf)
         )
 
-        case 15: return .saveSessions(state: try FfiConverterTypeSessionStateRecord.read(from: &buf)
+        case 15: return .saveSettings(settings: try FfiConverterTypeSettingsRecord.read(from: &buf)
         )
 
-        case 16: return .saveConnections(connections: try FfiConverterSequenceTypeConnectionRecord.read(from: &buf)
+        case 16: return .saveSessions(state: try FfiConverterTypeSessionStateRecord.read(from: &buf)
         )
 
-        case 17: return .chat(request: try FfiConverterTypeChatRequest.read(from: &buf)
+        case 17: return .saveConnections(connections: try FfiConverterSequenceTypeConnectionRecord.read(from: &buf)
         )
 
-        case 18: return .readDevice(target: try FfiConverterString.read(from: &buf), commands: try FfiConverterSequenceString.read(from: &buf), timeoutSeconds: try FfiConverterUInt32.read(from: &buf)
+        case 18: return .chat(request: try FfiConverterTypeChatRequest.read(from: &buf)
         )
 
-        case 19: return .testConnection(request: try FfiConverterTypeConnectionTestRequest.read(from: &buf)
+        case 19: return .readDevice(target: try FfiConverterString.read(from: &buf), commands: try FfiConverterSequenceString.read(from: &buf), timeoutSeconds: try FfiConverterUInt32.read(from: &buf)
         )
 
-        case 20: return .executeApproved(planId: try FfiConverterString.read(from: &buf), planHash: try FfiConverterString.read(from: &buf)
+        case 20: return .testConnection(request: try FfiConverterTypeConnectionTestRequest.read(from: &buf)
         )
 
-        case 21: return .contract(fixtureJson: try FfiConverterString.read(from: &buf)
+        case 21: return .executeApproved(planId: try FfiConverterString.read(from: &buf), planHash: try FfiConverterString.read(from: &buf)
+        )
+
+        case 22: return .contract(fixtureJson: try FfiConverterString.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -4869,90 +5034,95 @@ public struct FfiConverterTypeCommand: FfiConverterRustBuffer {
             FfiConverterTypeCredentialUpdate.write(update, into: &buf)
 
 
-        case let .createOperationPlan(connectionId,proposal,rationale):
+        case let .updateSnmpCredentials(update):
             writeInt(&buf, Int32(6))
+            FfiConverterTypeSnmpCredentialUpdate.write(update, into: &buf)
+
+
+        case let .createOperationPlan(connectionId,proposal,rationale):
+            writeInt(&buf, Int32(7))
             FfiConverterString.write(connectionId, into: &buf)
             FfiConverterString.write(proposal, into: &buf)
             FfiConverterString.write(rationale, into: &buf)
 
 
         case let .approveOperation(planId,planHash):
-            writeInt(&buf, Int32(7))
-            FfiConverterString.write(planId, into: &buf)
-            FfiConverterString.write(planHash, into: &buf)
-
-
-        case let .rejectOperation(planId,planHash):
             writeInt(&buf, Int32(8))
             FfiConverterString.write(planId, into: &buf)
             FfiConverterString.write(planHash, into: &buf)
 
 
-        case let .deleteAgentTask(taskId):
+        case let .rejectOperation(planId,planHash):
             writeInt(&buf, Int32(9))
+            FfiConverterString.write(planId, into: &buf)
+            FfiConverterString.write(planHash, into: &buf)
+
+
+        case let .deleteAgentTask(taskId):
+            writeInt(&buf, Int32(10))
             FfiConverterString.write(taskId, into: &buf)
 
 
         case .deleteAllAgentTasks:
-            writeInt(&buf, Int32(10))
+            writeInt(&buf, Int32(11))
 
 
         case let .rerunAgentTaskDeterministic(taskId):
-            writeInt(&buf, Int32(11))
+            writeInt(&buf, Int32(12))
             FfiConverterString.write(taskId, into: &buf)
 
 
         case let .registerTaskFromAgentHistory(taskId,scheduleText):
-            writeInt(&buf, Int32(12))
+            writeInt(&buf, Int32(13))
             FfiConverterString.write(taskId, into: &buf)
             FfiConverterString.write(scheduleText, into: &buf)
 
 
         case let .configureModel(configuration):
-            writeInt(&buf, Int32(13))
+            writeInt(&buf, Int32(14))
             FfiConverterTypeModelConfiguration.write(configuration, into: &buf)
 
 
         case let .saveSettings(settings):
-            writeInt(&buf, Int32(14))
+            writeInt(&buf, Int32(15))
             FfiConverterTypeSettingsRecord.write(settings, into: &buf)
 
 
         case let .saveSessions(state):
-            writeInt(&buf, Int32(15))
+            writeInt(&buf, Int32(16))
             FfiConverterTypeSessionStateRecord.write(state, into: &buf)
 
 
         case let .saveConnections(connections):
-            writeInt(&buf, Int32(16))
+            writeInt(&buf, Int32(17))
             FfiConverterSequenceTypeConnectionRecord.write(connections, into: &buf)
 
 
         case let .chat(request):
-            writeInt(&buf, Int32(17))
+            writeInt(&buf, Int32(18))
             FfiConverterTypeChatRequest.write(request, into: &buf)
 
 
         case let .readDevice(target,commands,timeoutSeconds):
-            writeInt(&buf, Int32(18))
+            writeInt(&buf, Int32(19))
             FfiConverterString.write(target, into: &buf)
             FfiConverterSequenceString.write(commands, into: &buf)
             FfiConverterUInt32.write(timeoutSeconds, into: &buf)
 
 
         case let .testConnection(request):
-            writeInt(&buf, Int32(19))
+            writeInt(&buf, Int32(20))
             FfiConverterTypeConnectionTestRequest.write(request, into: &buf)
 
 
         case let .executeApproved(planId,planHash):
-            writeInt(&buf, Int32(20))
+            writeInt(&buf, Int32(21))
             FfiConverterString.write(planId, into: &buf)
             FfiConverterString.write(planHash, into: &buf)
 
 
         case let .contract(fixtureJson):
-            writeInt(&buf, Int32(21))
+            writeInt(&buf, Int32(22))
             FfiConverterString.write(fixtureJson, into: &buf)
 
         }
@@ -4984,6 +5154,7 @@ public enum ConnectionIssueCode: Equatable, Hashable {
     case port
     case username
     case deviceType
+    case snmp
 
 
 
@@ -5015,6 +5186,8 @@ public struct FfiConverterTypeConnectionIssueCode: FfiConverterRustBuffer {
 
         case 5: return .deviceType
 
+        case 6: return .snmp
+
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -5041,6 +5214,10 @@ public struct FfiConverterTypeConnectionIssueCode: FfiConverterRustBuffer {
 
         case .deviceType:
             writeInt(&buf, Int32(5))
+
+
+        case .snmp:
+            writeInt(&buf, Int32(6))
 
         }
     }
@@ -9155,6 +9332,30 @@ fileprivate struct FfiConverterOptionTypeSettingsRecord: FfiConverterRustBuffer 
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeSettingsRecord.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeSnmpConfig: FfiConverterRustBuffer {
+    typealias SwiftType = SnmpConfig?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeSnmpConfig.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeSnmpConfig.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }

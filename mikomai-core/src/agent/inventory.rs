@@ -23,6 +23,8 @@ pub fn rag_brand_for_device_type(kind: &str) -> Option<&'static str> {
         "furukawa" | "fitelnet" | "furukawa_fitelnet" | "f220" | "fx201" | "fx310" => {
             Some("furukawa_fitelnet")
         }
+        "nec" | "nec_ix" | "univerge_ix" | "ix2000" | "ix3000" | "ix2107" | "ix2215"
+        | "ix2235" | "ix2310" | "ix3315" => Some("nec_ix"),
         "arista" | "arista_eos" => Some("arista_eos"),
         "fortinet" | "fortigate" | "fortios" => Some("fortinet"),
         "a10" | "a10_ax" | "a10_vthreads" => Some("a10"),

@@ -1031,12 +1031,30 @@ for i in 0..<pageCount {
 var rawChapters: [(String, Int)] = []
 if let root = doc.outlineRoot {
     for i in 0..<root.numberOfChildren {
-        if let child = root.child(at: i),
-           let page = child.destination?.page {
-            let idx = doc.index(for: page)
-            let label = (child.label ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if !label.isEmpty && idx >= 0 && idx < pageCount {
-                rawChapters.append((label, idx))
+        if let child = root.child(at: i) {
+            let childLabel = (child.label ?? "")
+                .replacingOccurrences(of: "\r\n", with: " ")
+                .replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if child.numberOfChildren >= 2 {
+                for j in 0..<child.numberOfChildren {
+                    if let sub = child.child(at: j),
+                       let page = sub.destination?.page {
+                        let idx = doc.index(for: page)
+                        let subLabel = (sub.label ?? "")
+                            .replacingOccurrences(of: "\r\n", with: " ")
+                            .replacingOccurrences(of: "\n", with: " ")
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !subLabel.isEmpty && idx >= 0 && idx < pageCount {
+                            rawChapters.append((subLabel, idx))
+                        }
+                    }
+                }
+            } else if let page = child.destination?.page {
+                let idx = doc.index(for: page)
+                if !childLabel.isEmpty && idx >= 0 && idx < pageCount {
+                    rawChapters.append((childLabel, idx))
+                }
             }
         }
     }

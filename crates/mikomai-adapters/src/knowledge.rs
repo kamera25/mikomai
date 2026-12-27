@@ -266,6 +266,24 @@ fn extract_vendor_context(query: &str) -> (Option<String>, String) {
             .any(|kw| lower.contains(kw))
         {
             vendor = Some("yamaha".to_owned());
+        } else if [
+            "ix2000",
+            "ix3000",
+            "ix2107",
+            "ix2215",
+            "ix2235",
+            "ix2310",
+            "ix3315",
+            "nec_ix",
+            "nec ix",
+            "ixルータ",
+            "ixルーター",
+            "univerge ix",
+        ]
+        .iter()
+        .any(|kw| lower.contains(kw))
+        {
+            vendor = Some("nec_ix".to_owned());
         } else if ["cisco", "catalyst", "ios-xe", "ios xe"]
             .iter()
             .any(|kw| lower.contains(kw))
@@ -289,6 +307,8 @@ fn normalize_knowledge_brand(raw: &str) -> Option<String> {
         "fitelnet" | "furukawa" | "furukawa_fitelnet" | "f220" | "f221" | "fx201" | "fx310" => {
             Some("furukawa_fitelnet".to_owned())
         }
+        "nec" | "nec_ix" | "univerge_ix" | "ix" | "ix2000" | "ix3000" | "ix2107" | "ix2215"
+        | "ix2235" | "ix2310" | "ix3315" => Some("nec_ix".to_owned()),
         "generic" | "openconfig" => Some("generic".to_owned()),
         _ => None,
     }
@@ -325,6 +345,8 @@ fn infer_doc_brand(doc: &KnowledgeDocument) -> (Option<String>, bool) {
         (Some("yamaha".to_owned()), is_index)
     } else if norm_src.contains("/fitelnet/") || norm_src.contains("furukawa_fitelnet") {
         (Some("furukawa_fitelnet".to_owned()), is_index)
+    } else if norm_src.contains("/nec_ix") || norm_src.contains("nec_ix") {
+        (Some("nec_ix".to_owned()), is_index)
     } else {
         (None, is_index)
     }

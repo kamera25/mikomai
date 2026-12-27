@@ -39,11 +39,11 @@ fn run(args: &[String]) -> Result<(), String> {
 fn usage() -> String {
     "\
 usage:
-  mikomai-rag-ingest parse <input> --out <dir> [--vendor <cisco|fitelnet|yamaha>] [--domain <name>] [--mode <repo|local>] [--copyright-safe] [--json]
-  mikomai-rag-ingest ingest <input> [--out <dir>] [--db <path>] [--vendor <cisco|fitelnet|yamaha>] [--domain <name>] [--mode <repo|local>] [--copyright-safe] [--skip-db] [--json]
-  mikomai-rag-ingest validate --vendor <cisco|fitelnet|yamaha> [--model <model>] [--ir-dir <dir>] (--config <text> | --file <path>) [--json]
+  mikomai-rag-ingest parse <input> --out <dir> [--vendor <cisco|fitelnet|yamaha|nec_ix>] [--domain <name>] [--mode <repo|local>] [--copyright-safe] [--json]
+  mikomai-rag-ingest ingest <input> [--out <dir>] [--db <path>] [--vendor <cisco|fitelnet|yamaha|nec_ix>] [--domain <name>] [--mode <repo|local>] [--copyright-safe] [--skip-db] [--json]
+  mikomai-rag-ingest validate --vendor <cisco|fitelnet|yamaha|nec_ix> [--model <model>] [--ir-dir <dir>] (--config <text> | --file <path>) [--json]
   mikomai-rag-ingest lint <dir> [--copyright-safe] [--source <raw_file>] [--json]
-  mikomai-rag-ingest tree [<dir>] [--domain <name>] [--vendor <cisco|fitelnet|yamaha>] [--query <text>] [--json]"
+  mikomai-rag-ingest tree [<dir>] [--domain <name>] [--vendor <cisco|fitelnet|yamaha|nec_ix>] [--query <text>] [--json]"
         .to_owned()
 }
 

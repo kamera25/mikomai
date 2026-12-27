@@ -46,6 +46,7 @@ pub enum Vendor {
     CiscoIos,
     FurukawaFitelnet,
     Yamaha,
+    NecIx,
     Generic,
 }
 
@@ -55,6 +56,7 @@ impl Vendor {
             Self::CiscoIos => "cisco_ios",
             Self::FurukawaFitelnet => "furukawa_fitelnet",
             Self::Yamaha => "yamaha",
+            Self::NecIx => "nec_ix",
             Self::Generic => "generic",
         }
     }
@@ -64,6 +66,7 @@ impl Vendor {
             Self::CiscoIos => "Cisco IOS / IOS-XE",
             Self::FurukawaFitelnet => "Furukawa Fitelnet",
             Self::Yamaha => "Yamaha RTX",
+            Self::NecIx => "NEC UNIVERGE IX",
             Self::Generic => "Generic",
         }
     }
@@ -82,6 +85,9 @@ impl Vendor {
             "yamaha" | "yamaha_rtx" | "rtx" | "rtx1210" | "rtx1300" | "rtx830" => {
                 Some(Self::Yamaha)
             }
+            "nec" | "nec_ix" | "univerge_ix" | "ix" | "ix2000" | "ix3000" | "ix2107" | "ix2215"
+            | "ix2235" | "ix2310" | "ix3315" | "ix2207" | "ix2106" | "ix2105" | "ix2015"
+            | "ix3110" | "ix3215" | "ix3010" => Some(Self::NecIx),
             "generic" | "common" | "vendor_neutral" => Some(Self::Generic),
             _ => None,
         }
@@ -135,14 +141,34 @@ impl Vendor {
                 "no shutdown",
             ],
         );
-        if fitelnet_hits > cisco_hits && fitelnet_hits > yamaha_hits && fitelnet_hits > 0 {
-            Self::FurukawaFitelnet
-        } else if yamaha_hits > cisco_hits && yamaha_hits > fitelnet_hits && yamaha_hits > 0 {
-            Self::Yamaha
-        } else if cisco_hits > 0 {
-            Self::CiscoIos
-        } else {
-            Self::Generic
+        let nec_ix_hits = score_vendor(
+            &[
+                "univerge ix",
+                "ix2000",
+                "ix3000",
+                "ix2107",
+                "ix2215",
+                "ix2235",
+                "ix2310",
+                "ix3315",
+                "ix2207",
+                "ix2106",
+                "ix3110",
+                "netmeister",
+            ],
+            &["svintr-config", "enable-config", "gigaethernet0.0", "proxy-arp"],
+        );
+        let best = [
+            (Self::FurukawaFitelnet, fitelnet_hits),
+            (Self::Yamaha, yamaha_hits),
+            (Self::NecIx, nec_ix_hits),
+            (Self::CiscoIos, cisco_hits),
+        ]
+        .into_iter()
+        .max_by_key(|(_, score)| *score);
+        match best {
+            Some((vendor, score)) if score > 0 => vendor,
+            _ => Self::Generic,
         }
     }
 }
@@ -285,7 +311,7 @@ pub struct IrFrontmatter {
     pub yang_modules: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_index: Option<String>,
-    /// Vendor key (`cisco_ios`, `furukawa_fitelnet`, `yamaha`, `generic`) -> relative paths.
+    /// Vendor key (`cisco_ios`, `furukawa_fitelnet`, `yamaha`, `nec_ix`, `generic`) -> relative paths.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub children: BTreeMap<String, Vec<String>>,
     #[serde(default)]

@@ -11,7 +11,10 @@ yang_modules:
 - openflow/openconfig-openflow-types.yang
 - openflow/openconfig-openflow.yang
 parent_index: openconfig/INDEX.md
-children: {}
+children:
+  nec_ix:
+  - vendor/nec_ix_crm_ver10_11_1_2_31_p01.md
+  - vendor/nec_ix_crm_ver10_11_1_2_31_p02.md
 ingest_mode: repo
 copyright_safe: true
 keywords:
@@ -22,14 +25,18 @@ keywords:
 [Schema: mikomai-ir-v1 | DocType: openconfig_index | Brand: vendor_neutral | Domain: openflow | Mode: repo]
 [OpenConfig: /openflow]
 [ParentIndex: openconfig/INDEX.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_31_p01.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_31_p02.md]
 
 # OpenConfig Index: OpenFlow (openflow)
 
 ## 共通概念
 - 領域概要: OpenFlowエージェント
 - ルートYANGパス: `/openflow`
-- 網羅YANGモジュール数: 2
+- 関連YANGモジュール数: 2
 
-## 対象 OpenConfig YANG モジュール
-- `openflow/openconfig-openflow-types.yang`
-- `openflow/openconfig-openflow.yang`
+## ベンダー別IRリンク
+- **nec_ix**:
+  - `vendor/nec_ix_crm_ver10_11_1_2_31_p01.md`
+  - `vendor/nec_ix_crm_ver10_11_1_2_31_p02.md`
+

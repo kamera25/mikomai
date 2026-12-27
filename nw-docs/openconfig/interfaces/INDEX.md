@@ -27,6 +27,28 @@ children:
   - vendor/furukawa_fitelnet.md
   - vendor/furukawa_fitelnet_cmd_refe_config.md
   - vendor/furukawa_fitelnet_cmd_refe_ope.md
+  nec_ix:
+  - vendor/nec_ix_crm_ver10_11_1_2_arp.md
+  - vendor/nec_ix_crm_ver10_11_1_2_crtp.md
+  - vendor/nec_ix_crm_ver10_11_1_2_ethernet.md
+  - vendor/nec_ix_crm_ver10_11_1_2_interface.md
+  - vendor/nec_ix_crm_ver10_11_1_2_ipv4_p01.md
+  - vendor/nec_ix_crm_ver10_11_1_2_ipv4_p02.md
+  - vendor/nec_ix_crm_ver10_11_1_2_ipv4_prefix_list.md
+  - vendor/nec_ix_crm_ver10_11_1_2_ipv6_p01.md
+  - vendor/nec_ix_crm_ver10_11_1_2_ipv6_p02.md
+  - vendor/nec_ix_crm_ver10_11_1_2_ipv6_p03.md
+  - vendor/nec_ix_crm_ver10_11_1_2_ipv6_prefix_list.md
+  - vendor/nec_ix_crm_ver10_11_1_2_isdn.md
+  - vendor/nec_ix_crm_ver10_11_1_2_ngn_p01.md
+  - vendor/nec_ix_crm_ver10_11_1_2_ngn_p02.md
+  - vendor/nec_ix_crm_ver10_11_1_2_ppp_p01.md
+  - vendor/nec_ix_crm_ver10_11_1_2_ppp_p02.md
+  - vendor/nec_ix_crm_ver10_11_1_2_ppp_p03.md
+  - vendor/nec_ix_crm_ver10_11_1_2_pppoe.md
+  - vendor/nec_ix_crm_ver10_11_1_2_tunnel.md
+  - vendor/nec_ix_crm_ver10_11_1_2_v6pv.md
+  - vendor/nec_ix_crm_ver10_11_1_2_vrrp.md
   yamaha:
   - vendor/yamaha.md
   - vendor/yamaha_cmdref.md
@@ -70,6 +92,27 @@ keywords:
 [TreeLink: brand=furukawa_fitelnet path=vendor/furukawa_fitelnet.md]
 [TreeLink: brand=furukawa_fitelnet path=vendor/furukawa_fitelnet_cmd_refe_config.md]
 [TreeLink: brand=furukawa_fitelnet path=vendor/furukawa_fitelnet_cmd_refe_ope.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_arp.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_crtp.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_ethernet.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_interface.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_ipv4_p01.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_ipv4_p02.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_ipv4_prefix_list.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_ipv6_p01.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_ipv6_p02.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_ipv6_p03.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_ipv6_prefix_list.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_isdn.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_ngn_p01.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_ngn_p02.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_ppp_p01.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_ppp_p02.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_ppp_p03.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_pppoe.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_tunnel.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_v6pv.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_vrrp.md]
 [TreeLink: brand=yamaha path=vendor/yamaha.md]
 [TreeLink: brand=yamaha path=vendor/yamaha_cmdref.md]
 
@@ -87,6 +130,28 @@ keywords:
   - `vendor/furukawa_fitelnet.md`
   - `vendor/furukawa_fitelnet_cmd_refe_config.md`
   - `vendor/furukawa_fitelnet_cmd_refe_ope.md`
+- **nec_ix**:
+  - `vendor/nec_ix_crm_ver10_11_1_2_arp.md`
+  - `vendor/nec_ix_crm_ver10_11_1_2_crtp.md`
+  - `vendor/nec_ix_crm_ver10_11_1_2_ethernet.md`
+  - `vendor/nec_ix_crm_ver10_11_1_2_interface.md`
+  - `vendor/nec_ix_crm_ver10_11_1_2_ipv4_p01.md`
+  - `vendor/nec_ix_crm_ver10_11_1_2_ipv4_p02.md`
+  - `vendor/nec_ix_crm_ver10_11_1_2_ipv4_prefix_list.md`
+  - `vendor/nec_ix_crm_ver10_11_1_2_ipv6_p01.md`
+  - `vendor/nec_ix_crm_ver10_11_1_2_ipv6_p02.md`
+  - `vendor/nec_ix_crm_ver10_11_1_2_ipv6_p03.md`
+  - `vendor/nec_ix_crm_ver10_11_1_2_ipv6_prefix_list.md`
+  - `vendor/nec_ix_crm_ver10_11_1_2_isdn.md`
+  - `vendor/nec_ix_crm_ver10_11_1_2_ngn_p01.md`
+  - `vendor/nec_ix_crm_ver10_11_1_2_ngn_p02.md`
+  - `vendor/nec_ix_crm_ver10_11_1_2_ppp_p01.md`
+  - `vendor/nec_ix_crm_ver10_11_1_2_ppp_p02.md`
+  - `vendor/nec_ix_crm_ver10_11_1_2_ppp_p03.md`
+  - `vendor/nec_ix_crm_ver10_11_1_2_pppoe.md`
+  - `vendor/nec_ix_crm_ver10_11_1_2_tunnel.md`
+  - `vendor/nec_ix_crm_ver10_11_1_2_v6pv.md`
+  - `vendor/nec_ix_crm_ver10_11_1_2_vrrp.md`
 - **yamaha**:
   - `vendor/yamaha.md`
   - `vendor/yamaha_cmdref.md`

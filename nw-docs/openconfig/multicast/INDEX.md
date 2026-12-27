@@ -17,6 +17,12 @@ children:
   furukawa_fitelnet:
   - vendor/furukawa_fitelnet_cmd_refe_config.md
   - vendor/furukawa_fitelnet_cmd_refe_ope.md
+  nec_ix:
+  - vendor/nec_ix_crm_ver10_11_1_2_igmp.md
+  - vendor/nec_ix_crm_ver10_11_1_2_mld.md
+  - vendor/nec_ix_crm_ver10_11_1_2_multicast.md
+  - vendor/nec_ix_crm_ver10_11_1_2_multicast_3.md
+  - vendor/nec_ix_crm_ver10_11_1_2_pim.md
 ingest_mode: repo
 copyright_safe: true
 keywords:
@@ -32,6 +38,11 @@ keywords:
 [ParentIndex: openconfig/INDEX.md]
 [TreeLink: brand=furukawa_fitelnet path=vendor/furukawa_fitelnet_cmd_refe_config.md]
 [TreeLink: brand=furukawa_fitelnet path=vendor/furukawa_fitelnet_cmd_refe_ope.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_igmp.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_mld.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_multicast.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_multicast_3.md]
+[TreeLink: brand=nec_ix path=vendor/nec_ix_crm_ver10_11_1_2_pim.md]
 
 # OpenConfig Index: Multicast (PIM / IGMP) (multicast)
 
@@ -44,4 +55,10 @@ keywords:
 - **furukawa_fitelnet**:
   - `vendor/furukawa_fitelnet_cmd_refe_config.md`
   - `vendor/furukawa_fitelnet_cmd_refe_ope.md`
+- **nec_ix**:
+  - `vendor/nec_ix_crm_ver10_11_1_2_igmp.md`
+  - `vendor/nec_ix_crm_ver10_11_1_2_mld.md`
+  - `vendor/nec_ix_crm_ver10_11_1_2_multicast.md`
+  - `vendor/nec_ix_crm_ver10_11_1_2_multicast_3.md`
+  - `vendor/nec_ix_crm_ver10_11_1_2_pim.md`
 
