@@ -118,6 +118,25 @@ final class AgentTaskStore: ObservableObject {
         }
     }
 
+    func deleteAgentTasks(_ tasks: [NativeAgentTask]) {
+        guard !tasks.isEmpty else { return }
+        if tasks.count == 1 {
+            deleteAgentTask(tasks[0])
+            return
+        }
+        let service = self.service
+        Task {
+            do {
+                for task in tasks {
+                    try await NativeAgentTasks.delete(task.id, service: service)
+                }
+                agentTaskRevision &+= 1
+                agentTaskError = ""
+                refreshAgentTasks()
+            } catch { agentTaskError = NativeModel.errorMessage(error) }
+        }
+    }
+
     func deleteAllAgentTasks() {
         let service = self.service
         Task {

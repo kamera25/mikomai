@@ -137,10 +137,34 @@ final class WatchStore: ObservableObject {
     }
 
     func deleteWatch(_ watch: NativeWatch) {
-        updateWatch(.delete(id: watch.id), message: "タスクを削除しました") {
-            if self.selectedWatchID == watch.id {
-                self.selectedWatchID = nil
+        deleteWatches([watch])
+    }
+
+    func deleteWatches(_ watches: [NativeWatch]) {
+        guard !updatingWatches, !watches.isEmpty else { return }
+        updatingWatches = true
+        let service = self.service
+        Task { @MainActor in
+            defer { updatingWatches = false }
+            do {
+                if !watchRunning {
+                    subscribeToWatches()
+                    try await NativeWatches.start(service: service)
+                    watchRunning = true
+                }
+                for watch in watches {
+                    try await NativeWatches.mutate(.delete(id: watch.id), service: service)
+                    if self.selectedWatchID == watch.id {
+                        self.selectedWatchID = nil
+                    }
+                }
+                watchStatus = watches.count == 1
+                    ? "タスクを削除しました"
+                    : "\(watches.count)件のタスクを削除しました"
+            } catch {
+                watchStatus = error.localizedDescription
             }
+            refreshWatches()
         }
     }
 

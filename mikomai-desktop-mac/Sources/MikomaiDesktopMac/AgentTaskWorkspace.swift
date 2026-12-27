@@ -6,21 +6,23 @@ struct HistorySelectionRow<Content: View>: View {
     let title: String
     let isSelected: Bool
     let action: () -> Void
+    let modifierAction: ((NSEvent.ModifierFlags) -> Void)?
     private let content: Content
     let accessibilityActions: [AccessibleControlAction]
     let onRename: (() -> Void)?
 
-    init(_ title: String, isSelected: Bool, action: @escaping () -> Void, accessibilityActions: [AccessibleControlAction] = [], onRename: (() -> Void)? = nil, @ViewBuilder content: () -> Content) {
+    init(_ title: String, isSelected: Bool, action: @escaping () -> Void, modifierAction: ((NSEvent.ModifierFlags) -> Void)? = nil, accessibilityActions: [AccessibleControlAction] = [], onRename: (() -> Void)? = nil, @ViewBuilder content: () -> Content) {
         self.title = title
         self.isSelected = isSelected
         self.action = action
+        self.modifierAction = modifierAction
         self.content = content()
         self.accessibilityActions = accessibilityActions
         self.onRename = onRename
     }
 
     var body: some View {
-        AccessibleButton(title, value: isSelected ? "選択中" : "未選択", accessibilityActions: accessibilityActions, onRename: onRename, fillsWidth: true, action: action) {
+        AccessibleButton(title, value: isSelected ? "選択中" : "未選択", accessibilityActions: accessibilityActions, onRename: onRename, modifierAction: modifierAction, fillsWidth: true, action: action) {
             content
                 .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
                 .padding(.horizontal, 8)
@@ -39,35 +41,43 @@ struct AgentTaskHistoryList: View {
     @Binding var selectedTaskID: String?
     let onSelect: (NativeAgentTask) -> Void
     var onDelete: ((NativeAgentTask) -> Void)? = nil
+    var onDeleteTasks: (([NativeAgentTask]) -> Void)? = nil
+
+    @State private var selectedIDs: Set<String> = []
+    @State private var anchorID: String?
 
     var body: some View {
-        if tasks.isEmpty {
-            Text("エージェント履歴はありません")
-                .font(.system(size: 14)).foregroundStyle(.secondary).padding(8)
-        } else {
-            LazyVStack(alignment: .leading, spacing: 2) {
-                ForEach(AgentTaskHistoryPresentation.taskDateGroups(tasks)) { group in
-                    VStack(alignment: .leading, spacing: 2) {
-                        historyDayDivider(group.date.map { AgentTaskHistoryPresentation.dateLabel($0) } ?? "日時不明")
-                        ForEach(group.tasks) { task in
-                            HStack(spacing: 0) {
-                                HistorySelectionRow("\(task.goal)、\(AgentTaskHistoryIcon(status: task.status).accessibilityLabel)、\(task.eventCount)件", isSelected: task.id == selectedTaskID, action: {
-                                    selectedTaskID = task.id
-                                    onSelect(task)
-                                }) {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(task.goal).font(.system(size: 14, weight: .medium)).lineLimit(2)
-                                        HStack(spacing: 8) {
-                                            AgentTaskStatusLabel(status: task.status, updatedAt: task.lastEventAt, showsUnknownTime: true)
-                                            Text("\(task.eventCount)件")
-                                                .font(.system(size: 12)).foregroundStyle(.secondary)
+        Group {
+            if tasks.isEmpty {
+                Text("エージェント履歴はありません")
+                    .font(.system(size: 14)).foregroundStyle(.secondary).padding(8)
+            } else {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(AgentTaskHistoryPresentation.taskDateGroups(tasks)) { group in
+                        VStack(alignment: .leading, spacing: 2) {
+                            historyDayDivider(group.date.map { AgentTaskHistoryPresentation.dateLabel($0) } ?? "日時不明")
+                            ForEach(group.tasks) { task in
+                                HStack(spacing: 0) {
+                                    HistorySelectionRow("\(task.goal)、\(AgentTaskHistoryIcon(status: task.status).accessibilityLabel)、\(task.eventCount)件", isSelected: selectedIDs.contains(task.id), action: {
+                                        handleSelect(task, modifiers: [])
+                                    }, modifierAction: { modifiers in
+                                        handleSelect(task, modifiers: modifiers)
+                                    }) {
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text(task.goal).font(.system(size: 14, weight: .medium)).lineLimit(2)
+                                            HStack(spacing: 8) {
+                                                AgentTaskStatusLabel(status: task.status, updatedAt: task.lastEventAt, showsUnknownTime: true)
+                                                Text("\(task.eventCount)件")
+                                                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                                            }
                                         }
                                     }
-                                }
-                                .contextMenu {
-                                    if let onDelete {
-                                        Button("削除", role: .destructive) {
-                                            onDelete(task)
+                                    .contextMenu {
+                                        Button("全選択") { selectAll() }
+                                        if let onDelete {
+                                            Button("削除", role: .destructive) {
+                                                delete(for: task)
+                                            }
                                         }
                                     }
                                 }
@@ -76,6 +86,101 @@ struct AgentTaskHistoryList: View {
                     }
                 }
             }
+        }
+        .background(HistoryListKeyboardBridge(
+            onSelectAll: { selectAll() },
+            onDelete: { deleteSelected() }
+        ))
+        .onAppear { syncSelection() }
+        .onChange(of: selectedTaskID) { _ in syncSelection() }
+        .onChange(of: tasks.map(\.id)) { _ in pruneSelection() }
+    }
+
+    private func syncSelection() {
+        if let selectedTaskID, tasks.contains(where: { $0.id == selectedTaskID }) {
+            if selectedIDs.isEmpty || !selectedIDs.contains(selectedTaskID) {
+                selectedIDs = [selectedTaskID]
+                anchorID = selectedTaskID
+            }
+        } else if selectedTaskID == nil, let selected = selectedIDs.first, tasks.contains(where: { $0.id == selected }) {
+            return
+        } else {
+            selectedIDs.removeAll()
+            anchorID = nil
+        }
+    }
+
+    private func pruneSelection() {
+        let valid = Set(tasks.map(\.id))
+        selectedIDs.formIntersection(valid)
+        if let anchorID, !valid.contains(anchorID) { self.anchorID = nil }
+        if selectedIDs.isEmpty, let selectedTaskID, valid.contains(selectedTaskID) {
+            selectedIDs = [selectedTaskID]
+            anchorID = selectedTaskID
+        }
+    }
+
+    private func handleSelect(_ task: NativeAgentTask, modifiers: NSEvent.ModifierFlags) {
+        let indexPath = tasks.firstIndex(where: { $0.id == task.id })
+        if modifiers.contains(.shift),
+           let anchor = anchorID ?? selectedTaskID,
+           let anchorIndex = tasks.firstIndex(where: { $0.id == anchor }),
+           let targetIndex = indexPath {
+            let range = min(anchorIndex, targetIndex)...max(anchorIndex, targetIndex)
+            selectedIDs = Set(tasks[range].map(\.id))
+        } else if modifiers.contains(.command) {
+            if selectedIDs.contains(task.id) {
+                selectedIDs.remove(task.id)
+                if selectedTaskID == task.id {
+                    if let next = tasks.first(where: { selectedIDs.contains($0.id) }) {
+                        selectedTaskID = next.id
+                        onSelect(next)
+                    } else {
+                        selectedTaskID = nil
+                    }
+                }
+                return
+            }
+            selectedIDs.insert(task.id)
+            anchorID = task.id
+        } else {
+            selectedIDs = [task.id]
+            anchorID = task.id
+        }
+        selectedTaskID = task.id
+        onSelect(task)
+    }
+
+    private func selectAll() {
+        selectedIDs = Set(tasks.map(\.id))
+        anchorID = tasks.first?.id
+        if selectedTaskID == nil, let first = tasks.first {
+            selectedTaskID = first.id
+            onSelect(first)
+        }
+    }
+
+    private func delete(for task: NativeAgentTask) {
+        let targets: [NativeAgentTask]
+        if selectedIDs.contains(task.id), selectedIDs.count > 1 {
+            targets = tasks.filter { selectedIDs.contains($0.id) }
+        } else {
+            targets = [task]
+        }
+        delete(targets)
+    }
+
+    private func deleteSelected() {
+        guard !selectedIDs.isEmpty else { return }
+        delete(tasks.filter { selectedIDs.contains($0.id) })
+    }
+
+    private func delete(_ targets: [NativeAgentTask]) {
+        guard !targets.isEmpty else { return }
+        if let onDeleteTasks {
+            onDeleteTasks(targets)
+        } else {
+            for target in targets { onDelete?(target) }
         }
     }
 
@@ -93,7 +198,6 @@ struct AgentTaskHistoryList: View {
         .accessibilityElement(children: .combine)
     }
 }
-
 struct AgentTaskWorkspace: View {
     let tasks: [NativeAgentTask]
     var errorMessage: String = ""

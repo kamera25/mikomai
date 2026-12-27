@@ -17,6 +17,7 @@ struct AccessibleButton<Label: View>: NSViewRepresentable {
     var toggleValue: Bool? = nil
     var accessibilityActions: [AccessibleControlAction] = []
     var onRename: (() -> Void)? = nil
+    var modifierAction: ((NSEvent.ModifierFlags) -> Void)? = nil
     var fillsWidth = false
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.font) private var font
@@ -26,7 +27,7 @@ struct AccessibleButton<Label: View>: NSViewRepresentable {
     @Environment(\.accessibleButtonHoverHighlight) private var hoverHighlight
     @Environment(\.accessibleButtonHoverCornerRadius) private var hoverCornerRadius
 
-    init(_ title: String, value: String = "", role: ButtonRole? = nil, toggleValue: Bool? = nil, accessibilityActions: [AccessibleControlAction] = [], onRename: (() -> Void)? = nil, fillsWidth: Bool = false, action: @escaping () -> Void,
+    init(_ title: String, value: String = "", role: ButtonRole? = nil, toggleValue: Bool? = nil, accessibilityActions: [AccessibleControlAction] = [], onRename: (() -> Void)? = nil, modifierAction: ((NSEvent.ModifierFlags) -> Void)? = nil, fillsWidth: Bool = false, action: @escaping () -> Void,
          @ViewBuilder label: () -> Label) {
         self.title = title
         self.value = value
@@ -34,12 +35,13 @@ struct AccessibleButton<Label: View>: NSViewRepresentable {
         self.toggleValue = toggleValue
         self.accessibilityActions = accessibilityActions
         self.onRename = onRename
+        self.modifierAction = modifierAction
         self.fillsWidth = fillsWidth
         self.action = action
         self.label = label()
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(action: action) }
+    func makeCoordinator() -> Coordinator { Coordinator(action: action, modifierAction: modifierAction) }
 
     func makeNSView(context: Context) -> KeyboardActionButton {
         let button = KeyboardActionButton()
@@ -50,6 +52,7 @@ struct AccessibleButton<Label: View>: NSViewRepresentable {
 
     func updateNSView(_ button: KeyboardActionButton, context: Context) {
         context.coordinator.action = action
+        context.coordinator.modifierAction = modifierAction
         let wasEnabled = button.isEnabled
         if button.isEnabled != isEnabled { button.isEnabled = isEnabled }
         if button.appearanceKind != appearance { button.appearanceKind = appearance }
@@ -100,17 +103,25 @@ struct AccessibleButton<Label: View>: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject {
         var action: () -> Void
-        init(action: @escaping () -> Void) { self.action = action }
+        var modifierAction: ((NSEvent.ModifierFlags) -> Void)?
+        init(action: @escaping () -> Void, modifierAction: ((NSEvent.ModifierFlags) -> Void)?) {
+            self.action = action
+            self.modifierAction = modifierAction
+        }
         @objc func activate(_ sender: NSButton) {
             guard sender.isEnabled else { return }
-            action()
+            if let modifierAction {
+                modifierAction((sender as? KeyboardActionButton)?.lastMouseModifierFlags ?? [])
+            } else {
+                action()
+            }
         }
     }
 }
 
 extension AccessibleButton where Label == Text {
-    init(_ title: String, role: ButtonRole? = nil, toggleValue: Bool? = nil, accessibilityActions: [AccessibleControlAction] = [], onRename: (() -> Void)? = nil, fillsWidth: Bool = false, action: @escaping () -> Void) {
-        self.init(title, role: role, toggleValue: toggleValue, accessibilityActions: accessibilityActions, onRename: onRename, fillsWidth: fillsWidth, action: action) { Text(title) }
+    init(_ title: String, role: ButtonRole? = nil, toggleValue: Bool? = nil, accessibilityActions: [AccessibleControlAction] = [], onRename: (() -> Void)? = nil, modifierAction: ((NSEvent.ModifierFlags) -> Void)? = nil, fillsWidth: Bool = false, action: @escaping () -> Void) {
+        self.init(title, role: role, toggleValue: toggleValue, accessibilityActions: accessibilityActions, onRename: onRename, modifierAction: modifierAction, fillsWidth: fillsWidth, action: action) { Text(title) }
     }
 }
 
@@ -168,6 +179,7 @@ final class ButtonLabelHostingView: NSHostingView<AnyView> {
 
 final class KeyboardActionButton: NSButton {
     var onRename: (() -> Void)?
+    var lastMouseModifierFlags: NSEvent.ModifierFlags = []
     var labelView: ButtonLabelHostingView?
     private var cachedLabelSize: NSSize?
     func invalidateLabelSize() {
@@ -259,6 +271,11 @@ final class KeyboardActionButton: NSButton {
                 isHovered = inside
             }
         }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        lastMouseModifierFlags = event.modifierFlags
+        super.mouseDown(with: event)
     }
 
     override func mouseEntered(with event: NSEvent) {

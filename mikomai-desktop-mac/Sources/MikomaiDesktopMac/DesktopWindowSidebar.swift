@@ -47,7 +47,7 @@ struct DesktopActivityBar: View {
 struct DesktopHistorySidebar: View {
     @ObservedObject var model: DesktopModel
     @Environment(\.colorScheme) private var colorScheme
-    @State private var pendingDeleteWatch: NativeWatch?
+    @State private var pendingDeleteWatches: [NativeWatch] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -112,7 +112,8 @@ struct DesktopHistorySidebar: View {
                             tasks: model.agentTasks,
                             selectedTaskID: $model.selectedAgentTaskID,
                             onSelect: { task in model.loadAgentTaskHistory(task) },
-                            onDelete: { task in model.deleteAgentTask(task) }
+                            onDelete: { task in model.deleteAgentTask(task) },
+                            onDeleteTasks: { tasks in model.deleteAgentTasks(tasks) }
                         )
                     } else if model.workspace == .monitoring {
                         ScheduledTaskList(
@@ -122,7 +123,9 @@ struct DesktopHistorySidebar: View {
                                 model.selectedWatchID = task.id
                                 model.clearWatchUnread(task)
                             },
-                            onDelete: { task in pendingDeleteWatch = task }
+                            onDelete: { task in pendingDeleteWatches = [task] },
+                            onDeleteTasks: { tasks in pendingDeleteWatches = tasks },
+                            onSetEnabled: { task, enabled in model.setWatch(task, enabled: enabled) }
                         )
                     } else {
                         ForEach(model.sessions) { session in
@@ -169,17 +172,29 @@ struct DesktopHistorySidebar: View {
         .confirmationDialog(
             "タスクを削除しますか？",
             isPresented: Binding(
-                get: { pendingDeleteWatch != nil },
-                set: { if !$0 { pendingDeleteWatch = nil } }
-            ),
-            presenting: pendingDeleteWatch
-        ) { target in
-            Button("タスクと履歴を削除", role: .destructive) {
-                model.deleteWatch(target)
-                pendingDeleteWatch = nil
+                get: { !pendingDeleteWatches.isEmpty },
+                set: { if !$0 { pendingDeleteWatches = [] } }
+            )
+        ) {
+            if pendingDeleteWatches.count == 1 {
+                Button("タスクと履歴を削除", role: .destructive) {
+                    let targets = pendingDeleteWatches
+                    pendingDeleteWatches = []
+                    model.deleteWatches(targets)
+                }
+            } else {
+                Button("選択した\(pendingDeleteWatches.count)件を削除", role: .destructive) {
+                    let targets = pendingDeleteWatches
+                    pendingDeleteWatches = []
+                    model.deleteWatches(targets)
+                }
             }
-        } message: { target in
-            Text("「\(target.name)」のスケジュールを停止し、保存されているすべての実行ログを削除します。")
+        } message: {
+            if pendingDeleteWatches.count == 1, let target = pendingDeleteWatches.first {
+                Text("「\(target.name)」のスケジュールを停止し、保存されているすべての実行ログを削除します。")
+            } else {
+                Text("選択した\(pendingDeleteWatches.count)件のタスクのスケジュールを停止し、保存されているすべての実行ログを削除します。")
+            }
         }
     }
 }

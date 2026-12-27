@@ -350,58 +350,166 @@ struct ScheduledTaskList: View {
     let selectedTaskID: String?
     let onSelect: (NativeWatch) -> Void
     let onDelete: (NativeWatch) -> Void
+    var onDeleteTasks: (([NativeWatch]) -> Void)? = nil
+    var onSetEnabled: ((NativeWatch, Bool) -> Void)? = nil
+
+    @State private var selectedIDs: Set<String> = []
+    @State private var anchorID: String?
 
     var body: some View {
-        if tasks.isEmpty {
-            Text("登録されたタスクはありません")
-                .font(.system(size: 14)).foregroundStyle(.secondary).padding(8)
-        } else {
-            LazyVStack(alignment: .leading, spacing: 2) {
-                ForEach(tasks, id: \.id) { task in
-                    HistorySelectionRow("\(task.name)、\(ScheduledTaskPresentation.statusLabel(task.status))、\(ScheduledTaskPresentation.scheduleSummary(task.ir.schedule))", isSelected: task.id == selectedTaskID, action: {
-                        onSelect(task)
-                    }) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 6) {
-                                Text(task.name)
-                                    .font(.system(size: 14, weight: .medium))
-                                    .lineLimit(2)
-                                Spacer(minLength: 4)
-                                if task.unreadNotifications > 0 {
-                                    Text("\(task.unreadNotifications)")
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 1)
-                                        .background(Color.red, in: Capsule())
+        Group {
+            if tasks.isEmpty {
+                Text("登録されたタスクはありません")
+                    .font(.system(size: 14)).foregroundStyle(.secondary).padding(8)
+            } else {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(tasks, id: \.id) { task in
+                        HistorySelectionRow("\(task.name)、\(ScheduledTaskPresentation.statusLabel(task.status))、\(ScheduledTaskPresentation.scheduleSummary(task.ir.schedule))", isSelected: selectedIDs.contains(task.id), action: {
+                            handleSelect(task, modifiers: [])
+                        }, modifierAction: { modifiers in
+                            handleSelect(task, modifiers: modifiers)
+                        }) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(spacing: 6) {
+                                    Text(task.name)
+                                        .font(.system(size: 14, weight: .medium))
+                                        .lineLimit(2)
+                                    Spacer(minLength: 4)
+                                    if task.unreadNotifications > 0 {
+                                        Text("\(task.unreadNotifications)")
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .foregroundStyle(.white)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 1)
+                                            .background(Color.red, in: Capsule())
+                                    }
+                                }
+                                HStack(spacing: 8) {
+                                    ScheduledTaskStatusLabel(status: task.status, showsStatusName: true)
+                                    Text(ScheduledTaskPresentation.scheduleSummary(task.ir.schedule))
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                if let lastRun = task.lastRunAt {
+                                    Text("直近: \(ScheduledTaskPresentation.formatTimestamp(lastRun))")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
                                 }
                             }
-                            HStack(spacing: 8) {
-                                ScheduledTaskStatusLabel(status: task.status, showsStatusName: true)
-                                Text(ScheduledTaskPresentation.scheduleSummary(task.ir.schedule))
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                            if let lastRun = task.lastRunAt {
-                                Text("直近: \(ScheduledTaskPresentation.formatTimestamp(lastRun))")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
                         }
-                    }
-                    .contextMenu {
-                        Button("削除", role: .destructive) {
-                            onDelete(task)
+                        .contextMenu {
+                            Button("全選択") { selectAll() }
+                            if let onSetEnabled {
+                                if task.status == .enabled {
+                                    Button("一時停止") {
+                                        onSetEnabled(task, false)
+                                    }
+                                } else if task.status == .paused {
+                                    Button("再開") {
+                                        onSetEnabled(task, true)
+                                    }
+                                }
+                            }
+                            Button("削除", role: .destructive) {
+                                delete(for: task)
+                            }
                         }
                     }
                 }
             }
         }
+        .background(HistoryListKeyboardBridge(
+            onSelectAll: { selectAll() },
+            onDelete: { deleteSelected() }
+        ))
+        .onAppear { syncSelection() }
+        .onChange(of: selectedTaskID) { _ in syncSelection() }
+        .onChange(of: tasks.map(\.id)) { _ in pruneSelection() }
+    }
+
+    private func syncSelection() {
+        if let selectedTaskID, tasks.contains(where: { $0.id == selectedTaskID }) {
+            if selectedIDs.isEmpty || !selectedIDs.contains(selectedTaskID) {
+                selectedIDs = [selectedTaskID]
+                anchorID = selectedTaskID
+            }
+        } else if selectedTaskID == nil, let selected = selectedIDs.first, tasks.contains(where: { $0.id == selected }) {
+            return
+        } else {
+            selectedIDs.removeAll()
+            anchorID = nil
+        }
+    }
+
+    private func pruneSelection() {
+        let valid = Set(tasks.map(\.id))
+        selectedIDs.formIntersection(valid)
+        if let anchorID, !valid.contains(anchorID) { self.anchorID = nil }
+        if selectedIDs.isEmpty, let selectedTaskID, valid.contains(selectedTaskID) {
+            selectedIDs = [selectedTaskID]
+            anchorID = selectedTaskID
+        }
+    }
+
+    private func handleSelect(_ task: NativeWatch, modifiers: NSEvent.ModifierFlags) {
+        let targetIndex = tasks.firstIndex(where: { $0.id == task.id })
+        if modifiers.contains(.shift),
+           let anchor = anchorID ?? selectedTaskID,
+           let anchorIndex = tasks.firstIndex(where: { $0.id == anchor }),
+           let targetIndex {
+            let range = min(anchorIndex, targetIndex)...max(anchorIndex, targetIndex)
+            selectedIDs = Set(tasks[range].map(\.id))
+        } else if modifiers.contains(.command) {
+            if selectedIDs.contains(task.id) {
+                selectedIDs.remove(task.id)
+                if selectedTaskID == task.id, let next = tasks.first(where: { selectedIDs.contains($0.id) }) {
+                    onSelect(next)
+                }
+                return
+            }
+            selectedIDs.insert(task.id)
+            anchorID = task.id
+        } else {
+            selectedIDs = [task.id]
+            anchorID = task.id
+        }
+        onSelect(task)
+    }
+
+    private func selectAll() {
+        selectedIDs = Set(tasks.map(\.id))
+        anchorID = tasks.first?.id
+        if selectedTaskID == nil, let first = tasks.first {
+            onSelect(first)
+        }
+    }
+
+    private func delete(for task: NativeWatch) {
+        let targets: [NativeWatch]
+        if selectedIDs.contains(task.id), selectedIDs.count > 1 {
+            targets = tasks.filter { selectedIDs.contains($0.id) }
+        } else {
+            targets = [task]
+        }
+        delete(targets)
+    }
+
+    private func deleteSelected() {
+        guard !selectedIDs.isEmpty else { return }
+        delete(tasks.filter { selectedIDs.contains($0.id) })
+    }
+
+    private func delete(_ targets: [NativeWatch]) {
+        guard !targets.isEmpty else { return }
+        if let onDeleteTasks {
+            onDeleteTasks(targets)
+        } else {
+            for target in targets { onDelete(target) }
+        }
     }
 }
-
 struct ScheduledTaskStatusLabel: View {
     let status: WatchStatus
     var showsStatusName = false

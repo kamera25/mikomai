@@ -343,6 +343,7 @@ final class DesktopModel: ObservableObject {
 
     func refreshAgentTasks() { agentTaskStore.refreshAgentTasks() }
     func deleteAgentTask(_ task: NativeAgentTask) { agentTaskStore.deleteAgentTask(task) }
+    func deleteAgentTasks(_ tasks: [NativeAgentTask]) { agentTaskStore.deleteAgentTasks(tasks) }
     func deleteAllAgentTasks() { agentTaskStore.deleteAllAgentTasks() }
     func refreshOperationAudit() { agentTaskStore.refreshOperationAudit() }
     func loadAgentTaskHistory(_ task: NativeAgentTask) { agentTaskStore.loadAgentTaskHistory(task) }
@@ -436,6 +437,7 @@ final class DesktopModel: ObservableObject {
     func refreshWatches() { watchStore.refreshWatches() }
     func setWatch(_ watch: NativeWatch, enabled: Bool) { watchStore.setWatch(watch, enabled: enabled) }
     func deleteWatch(_ watch: NativeWatch) { watchStore.deleteWatch(watch) }
+    func deleteWatches(_ watches: [NativeWatch]) { watchStore.deleteWatches(watches) }
     func deleteWatchRun(_ watch: NativeWatch, runID: String) { watchStore.deleteWatchRun(watch, runID: runID) }
     func clearWatchUnread(_ watch: NativeWatch) { watchStore.clearWatchUnread(watch) }
 
