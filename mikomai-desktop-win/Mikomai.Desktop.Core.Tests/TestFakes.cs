@@ -56,6 +56,7 @@ internal sealed class FakeMikomaiClient : IMikomaiClient
     public string SubmitSaveConnections(IReadOnlyList<ConnectionItem> connections) => "save-conn";
     public IReadOnlyList<ConnectionItem> LoadConnections() => InitialConnections;
     public string SubmitUpdateCredentials(string connectionId, string? password, string? enablePassword) => "creds";
+    public string SubmitUpdateSnmpCredentials(string connectionId, string? community, string? authPassphrase, string? privPassphrase) => "snmp-creds";
 
     public string SubmitTestConnection(ConnectionItem connection, string? password, string? enablePassword, uint timeoutSeconds = 15)
     {

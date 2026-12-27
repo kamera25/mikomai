@@ -124,6 +124,19 @@ public sealed record OperationExecutionItem(
     string? AfterConfig,
     IReadOnlyList<string> DiffLines);
 
+public sealed record SnmpConfigItem(
+    bool Enabled = false,
+    string Version = "v2c",
+    string Port = "161",
+    string SecurityLevel = "authPriv",
+    string Username = "",
+    string AuthProtocol = "SHA256",
+    string PrivProtocol = "AES128",
+    string ContextName = "",
+    bool HasCommunity = false,
+    bool HasAuthPassphrase = false,
+    bool HasPrivPassphrase = false);
+
 public sealed record ConnectionItem(
     string Id,
     string? SourceId,
@@ -134,11 +147,13 @@ public sealed record ConnectionItem(
     string Username,
     string DeviceType,
     bool HasPassword,
-    bool HasEnablePassword)
+    bool HasEnablePassword,
+    SnmpConfigItem? Snmp = null,
+    bool SnmpPrompted = false)
 {
     public string DisplaySubtitle => string.IsNullOrWhiteSpace(Host)
         ? ConnectionType
-        : $"{ConnectionType} · {Host}{(string.IsNullOrWhiteSpace(Port) ? "" : $":{Port}")}";
+        : $"{ConnectionType} · {Host}{(string.IsNullOrWhiteSpace(Port) ? "" : $":{Port}")}{(Snmp?.Enabled == true ? $" · SNMP {Snmp.Version}" : "")}";
 }
 
 public sealed record WatchStepRunItem(

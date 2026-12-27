@@ -44,7 +44,23 @@ pub fn execute_tool(tool: &str, target: &Value, args: &Value) -> Result<String, 
         .or_else(|| target["hostname"].as_str())
         .ok_or("target missing")?;
     let connection = connection(name)?;
+    if matches!(tool, "snmp_get" | "snmp_walk") {
+        return crate::snmp_service::execute_snmp_tool(tool, &connection, args);
+    }
     let resource = args["resource"].as_str().unwrap_or("");
+    let prefer_snmp = args["transport"]
+        .as_str()
+        .is_some_and(|t| t.eq_ignore_ascii_case("snmp"))
+        || args["protocol"]
+            .as_str()
+            .is_some_and(|t| t.eq_ignore_ascii_case("snmp"));
+    if prefer_snmp {
+        if let Some(oid) = crate::snmp_service::resource_to_snmp_oid(resource) {
+            let mut snmp_args = args.clone();
+            snmp_args["oid"] = json!(oid);
+            return crate::snmp_service::execute_snmp_tool("snmp_walk", &connection, &snmp_args);
+        }
+    }
     let command = match tool {
         "network_show" => args["command"]
             .as_str()
@@ -56,15 +72,43 @@ pub fn execute_tool(tool: &str, target: &Value, args: &Value) -> Result<String, 
         "get_state" => resource_command(resource, &connection, args)?,
         _ => return Err("unsupported read-only tool".into()),
     };
-    let result = crate::shared_service().run(device(
+    let result = match crate::shared_service().run(device(
         &connection,
         "show",
         json!([command]),
         60.,
         args["watch_run"].as_bool().unwrap_or(false),
         &mut cancel,
-    ))??;
+    )) {
+        Ok(Ok(res)) => res,
+        Ok(Err(err)) | Err(err) => {
+            // Fall back to SNMP for supported resources when SSH/Telnet fails and SNMP is enabled.
+            if connection["snmp"]["enabled"].as_bool() == Some(true) {
+                if let Some(oid) = crate::snmp_service::resource_to_snmp_oid(resource) {
+                    let mut snmp_args = args.clone();
+                    snmp_args["oid"] = json!(oid);
+                    if let Ok(output) =
+                        crate::snmp_service::execute_snmp_tool("snmp_walk", &connection, &snmp_args)
+                    {
+                        return Ok(output);
+                    }
+                }
+            }
+            return Err(err);
+        }
+    };
     if result.status != "completed" {
+        if connection["snmp"]["enabled"].as_bool() == Some(true) {
+            if let Some(oid) = crate::snmp_service::resource_to_snmp_oid(resource) {
+                let mut snmp_args = args.clone();
+                snmp_args["oid"] = json!(oid);
+                if let Ok(output) =
+                    crate::snmp_service::execute_snmp_tool("snmp_walk", &connection, &snmp_args)
+                {
+                    return Ok(output);
+                }
+            }
+        }
         return Err(result.payload.to_string());
     }
     let output = result.payload["output"].as_str().unwrap_or("").to_owned();

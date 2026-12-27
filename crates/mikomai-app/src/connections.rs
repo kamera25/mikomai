@@ -3,6 +3,147 @@ use crate::error::{AppError, ErrorCode};
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SnmpConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    /// "v1" | "v2c" | "v3"
+    #[serde(default = "default_snmp_version")]
+    pub version: String,
+    #[serde(default = "default_snmp_port")]
+    pub port: String,
+    /// "noAuthNoPriv" | "authNoPriv" | "authPriv" (SNMPv3)
+    #[serde(default = "default_snmp_security_level")]
+    pub security_level: String,
+    #[serde(default)]
+    pub username: String,
+    /// "MD5" | "SHA1" | "SHA256" (SNMPv3)
+    #[serde(default = "default_snmp_auth_protocol")]
+    pub auth_protocol: String,
+    /// "DES" | "AES128" (SNMPv3)
+    #[serde(default = "default_snmp_priv_protocol")]
+    pub priv_protocol: String,
+    #[serde(default)]
+    pub context_name: String,
+    #[serde(default)]
+    pub has_community: bool,
+    #[serde(default)]
+    pub has_auth_passphrase: bool,
+    #[serde(default)]
+    pub has_priv_passphrase: bool,
+}
+
+fn default_snmp_version() -> String {
+    "v2c".into()
+}
+fn default_snmp_port() -> String {
+    "161".into()
+}
+fn default_snmp_security_level() -> String {
+    "authPriv".into()
+}
+fn default_snmp_auth_protocol() -> String {
+    "SHA256".into()
+}
+fn default_snmp_priv_protocol() -> String {
+    "AES128".into()
+}
+
+impl Default for SnmpConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            version: default_snmp_version(),
+            port: default_snmp_port(),
+            security_level: default_snmp_security_level(),
+            username: String::new(),
+            auth_protocol: default_snmp_auth_protocol(),
+            priv_protocol: default_snmp_priv_protocol(),
+            context_name: String::new(),
+            has_community: false,
+            has_auth_passphrase: false,
+            has_priv_passphrase: false,
+        }
+    }
+}
+
+impl SnmpConfig {
+    pub fn effective_port(&self) -> u16 {
+        self.port.parse::<u16>().ok().filter(|p| *p > 0).unwrap_or(161)
+    }
+    pub fn issue(&self) -> Option<ConnectionIssue> {
+        let problem = |code, message: &str| {
+            Some(ConnectionIssue {
+                code,
+                message: message.into(),
+            })
+        };
+        if !self.port.is_empty() && !self.port.parse::<u16>().is_ok_and(|p| p > 0) {
+            return problem(
+                ConnectionIssueCode::Port,
+                "SNMP ポートは 1 から 65535 の数値で入力してください。",
+            );
+        }
+        let version = self.version.to_ascii_lowercase();
+        if !matches!(version.as_str(), "v1" | "v2c" | "v3") {
+            return problem(
+                ConnectionIssueCode::Snmp,
+                "SNMP バージョンは v1 / v2c / v3 のいずれかを指定してください。",
+            );
+        }
+        if version == "v3" {
+            let level = self.security_level.as_str();
+            if !matches!(level, "noAuthNoPriv" | "authNoPriv" | "authPriv") {
+                return problem(
+                    ConnectionIssueCode::Snmp,
+                    "SNMPv3 セキュリティレベルが不正です。",
+                );
+            }
+            if self.enabled
+                && (self.username.trim().is_empty()
+                    || self.username.chars().count() > 128
+                    || self.username.chars().any(char::is_control))
+            {
+                return problem(
+                    ConnectionIssueCode::Snmp,
+                    "SNMPv3 ユーザー名は 1 から 128 文字で入力してください。",
+                );
+            }
+            if matches!(level, "authNoPriv" | "authPriv")
+                && !matches!(
+                    self.auth_protocol.to_ascii_uppercase().as_str(),
+                    "MD5" | "SHA1" | "SHA256"
+                )
+            {
+                return problem(
+                    ConnectionIssueCode::Snmp,
+                    "SNMPv3 認証プロトコルは MD5 / SHA1 / SHA256 を指定してください。",
+                );
+            }
+            if level == "authPriv"
+                && !matches!(
+                    self.priv_protocol.to_ascii_uppercase().as_str(),
+                    "DES" | "AES128"
+                )
+            {
+                return problem(
+                    ConnectionIssueCode::Snmp,
+                    "SNMPv3 暗号化プロトコルは DES / AES128 を指定してください。",
+                );
+            }
+        }
+        if self.context_name.chars().count() > 128 || self.context_name.chars().any(char::is_control)
+        {
+            return problem(
+                ConnectionIssueCode::Snmp,
+                "SNMP コンテキスト名が長すぎるか不正な文字を含んでいます。",
+            );
+        }
+        None
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConnectionRecord {
     pub id: String,
     #[serde(rename = "sourceID")]
@@ -19,6 +160,10 @@ pub struct ConnectionRecord {
     pub has_password: bool,
     #[serde(default)]
     pub has_enable_password: bool,
+    #[serde(default)]
+    pub snmp: Option<SnmpConfig>,
+    #[serde(default)]
+    pub snmp_prompted: bool,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ConnectionIssueCode {
@@ -27,6 +172,7 @@ pub enum ConnectionIssueCode {
     Port,
     Username,
     DeviceType,
+    Snmp,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ConnectionIssue {
@@ -104,6 +250,11 @@ impl ConnectionRecord {
                 ConnectionIssueCode::DeviceType,
                 "機器タイプは 1 から 128 文字で入力してください。",
             );
+        }
+        if let Some(snmp) = &self.snmp {
+            if let Some(issue) = snmp.issue() {
+                return Some(issue);
+            }
         }
         None
     }
@@ -219,6 +370,8 @@ mod tests {
             device_type: "cisco_ios".into(),
             has_password: true,
             has_enable_password: false,
+            snmp: None,
+            snmp_prompted: false,
         }
     }
     #[test]

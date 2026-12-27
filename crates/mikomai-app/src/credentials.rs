@@ -38,6 +38,51 @@ impl Drop for CredentialUpdate {
         }
     }
 }
+
+/// Ephemeral SNMP credential updates: secret fields are excluded from serialization and zeroized on drop.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct SnmpCredentialUpdate {
+    pub connection_id: String,
+    #[serde(skip)]
+    pub community: Option<String>,
+    #[serde(skip)]
+    pub auth_passphrase: Option<String>,
+    #[serde(skip)]
+    pub priv_passphrase: Option<String>,
+}
+impl SnmpCredentialUpdate {
+    pub(crate) fn validate(&self) -> Result<(), crate::error::AppError> {
+        uuid::Uuid::parse_str(&self.connection_id).map_err(|_| {
+            crate::error::AppError::new(
+                crate::error::ErrorCode::InvalidInput,
+                false,
+                "invalid credential reference",
+            )
+        })?;
+        Ok(())
+    }
+    pub(crate) fn apply(self) -> Result<(), String> {
+        mikomai_adapters::secrets::update_snmp(
+            &self.connection_id,
+            self.community.as_deref(),
+            self.auth_passphrase.as_deref(),
+            self.priv_passphrase.as_deref(),
+        )
+    }
+}
+impl Drop for SnmpCredentialUpdate {
+    fn drop(&mut self) {
+        if let Some(value) = &mut self.community {
+            value.zeroize();
+        }
+        if let Some(value) = &mut self.auth_passphrase {
+            value.zeroize();
+        }
+        if let Some(value) = &mut self.priv_passphrase {
+            value.zeroize();
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

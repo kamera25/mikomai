@@ -44,6 +44,35 @@
                 <TextBox x:Name="UsernameBox" Header="ユーザー名" />
                 <PasswordBox x:Name="PasswordBox" Header="パスワード（変更時のみ入力）" />
                 <PasswordBox x:Name="EnablePasswordBox" Header="Enable パスワード（変更時のみ入力）" />
+
+                <MenuFlyoutSeparator Margin="0,8" />
+                <CheckBox x:Name="SnmpEnabledCheckBox" Content="SNMP 情報を登録（オプション）" />
+                <ComboBox x:Name="SnmpVersionBox" Header="SNMP バージョン" HorizontalAlignment="Stretch">
+                    <x:String>v2c</x:String>
+                    <x:String>v3</x:String>
+                    <x:String>v1</x:String>
+                </ComboBox>
+                <TextBox x:Name="SnmpPortBox" Header="SNMP ポート" PlaceholderText="161" />
+                <PasswordBox x:Name="SnmpCommunityBox" Header="SNMPv1/v2c コミュニティ名（変更時のみ入力）" />
+                <TextBox x:Name="SnmpUsernameBox" Header="SNMPv3 ユーザー名" />
+                <ComboBox x:Name="SnmpSecurityLevelBox" Header="SNMPv3 セキュリティレベル" HorizontalAlignment="Stretch">
+                    <x:String>authPriv</x:String>
+                    <x:String>authNoPriv</x:String>
+                    <x:String>noAuthNoPriv</x:String>
+                </ComboBox>
+                <ComboBox x:Name="SnmpAuthProtocolBox" Header="SNMPv3 認証プロトコル" HorizontalAlignment="Stretch">
+                    <x:String>SHA256</x:String>
+                    <x:String>SHA1</x:String>
+                    <x:String>MD5</x:String>
+                </ComboBox>
+                <PasswordBox x:Name="SnmpAuthPasswordBox" Header="SNMPv3 認証パスフレーズ（変更時のみ入力）" />
+                <ComboBox x:Name="SnmpPrivProtocolBox" Header="SNMPv3 暗号化プロトコル" HorizontalAlignment="Stretch">
+                    <x:String>AES128</x:String>
+                    <x:String>DES</x:String>
+                </ComboBox>
+                <PasswordBox x:Name="SnmpPrivPasswordBox" Header="SNMPv3 暗号化パスフレーズ（変更時のみ入力）" />
+                <TextBox x:Name="SnmpContextBox" Header="SNMPv3 コンテキスト名（省略可）" />
+
                 <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
                     <Button Content="保存" Style="{StaticResource AccentButtonStyle}" Click="OnSaveClick" AutomationProperties.Name="接続情報を保存" />
                     <Button Content="削除" Click="OnDeleteClick" AutomationProperties.Name="選択した接続を削除" />

@@ -316,6 +316,100 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
             submit_and_wait(&engine, mikomai_app::api::Command::UpdateCredentials {update})?;
             Ok("Credentials updated".into())
         }
+        Some("snmp-credentials-stdin") => {
+            let credential_id = args.get(1).ok_or("credential reference required")?.clone();
+            let mut input = zeroize::Zeroizing::new(String::new());
+            use std::io::Read;
+            std::io::stdin()
+                .take(64 * 1024)
+                .read_to_string(&mut input)
+                .map_err(|_| "credential stdin unavailable")?;
+            let mut value: serde_json::Value =
+                serde_json::from_str(&input).map_err(|_| "invalid SNMP credential JSON")?;
+            let update = mikomai_app::credentials::SnmpCredentialUpdate {
+                connection_id: credential_id,
+                community: value["community"].as_str().map(str::to_owned),
+                auth_passphrase: value["authPassphrase"].as_str().map(str::to_owned),
+                priv_passphrase: value["privPassphrase"].as_str().map(str::to_owned),
+            };
+            mikomai_adapters::secrets::wipe(&mut value);
+            let engine = mikomai_app::api::current_engine();
+            submit_and_wait(
+                &engine,
+                mikomai_app::api::Command::UpdateSnmpCredentials { update },
+            )?;
+            Ok("SNMP credentials updated".into())
+        }
+        Some("snmp-get") => {
+            let target_name = args.get(1).ok_or("target required")?;
+            let oid = args.get(2).ok_or("OID or symbol required")?;
+            let timeout: u64 = args.get(3).and_then(|v| v.parse().ok()).unwrap_or(5);
+            let connection = mikomai_app::native_execution::connection(target_name)?;
+            mikomai_app::snmp_service::execute_snmp_tool(
+                "snmp_get",
+                &connection,
+                &serde_json::json!({"oid": oid, "timeout": timeout}),
+            )
+        }
+        Some("snmp-walk") => {
+            let target_name = args.get(1).ok_or("target required")?;
+            let oid = args.get(2).ok_or("OID or symbol required")?;
+            let max_items: u64 = args.get(3).and_then(|v| v.parse().ok()).unwrap_or(200);
+            let connection = mikomai_app::native_execution::connection(target_name)?;
+            mikomai_app::snmp_service::execute_snmp_tool(
+                "snmp_walk",
+                &connection,
+                &serde_json::json!({"oid": oid, "max_items": max_items}),
+            )
+        }
+        Some("mib-list") => {
+            let modules = mikomai_app::snmp_service::list_mib_modules()?;
+            if json {
+                let data: Vec<_> = modules
+                    .iter()
+                    .map(mikomai_app::snmp_service::mib_module_to_json)
+                    .collect();
+                serde_json::to_string_pretty(&serde_json::json!({"ok": true, "modules": data}))
+                    .map_err(|e| e.to_string())
+            } else {
+                Ok(modules
+                    .iter()
+                    .map(|m| format!("{} [{}] ({} objects, vendor={}, license={})", m.name, m.source, m.object_count, m.vendor, m.license))
+                    .collect::<Vec<_>>()
+                    .join("\n"))
+            }
+        }
+        Some("mib-install") => {
+            let path = PathBuf::from(args.get(1).ok_or("MIB file path required")?);
+            let vendor = args.get(2).map(String::as_str).unwrap_or("custom");
+            let bytes = std::fs::read(&path).map_err(|e| format!("failed to read MIB file: {e}"))?;
+            let name = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("custom.mib");
+            let module = mikomai_app::snmp_service::install_mib_bytes(name, &bytes, vendor)?;
+            Ok(if json {
+                mikomai_app::snmp_service::mib_module_to_json(&module).to_string()
+            } else {
+                format!("Installed MIB {} ({} objects)", module.name, module.object_count)
+            })
+        }
+        Some("mib-delete") => {
+            let name = args.get(1).ok_or("MIB module name required")?;
+            mikomai_app::snmp_service::delete_mib_module(name)?;
+            Ok(format!("Deleted MIB {name}"))
+        }
+        Some("mib-resolve") => {
+            let query = args.get(1).ok_or("OID or symbol required")?;
+            let objects = mikomai_app::snmp_service::load_mib_objects()?;
+            if let Some(sym) = mikomai_core::mib::translate_oid(query, &objects) {
+                Ok(sym)
+            } else if let Some(oid) = mikomai_core::mib::resolve_symbol_to_oid(query, &objects) {
+                Ok(oid)
+            } else {
+                Err(format!("MIB-DB に一致する定義がありません: {query}"))
+            }
+        }
         Some("native-query") => {
             let request:serde_json::Value=serde_json::from_str(args.get(1).ok_or("query JSON required")?).map_err(|e|e.to_string())?;
             if request["op"]=="store_save"&&request["collection"]=="connections" {return Err("bulk connection import is not supported; register devices individually".into());}

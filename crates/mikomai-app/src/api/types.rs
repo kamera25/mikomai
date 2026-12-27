@@ -17,6 +17,9 @@ pub enum Command {
     UpdateCredentials {
         update: crate::credentials::CredentialUpdate,
     },
+    UpdateSnmpCredentials {
+        update: crate::credentials::SnmpCredentialUpdate,
+    },
     CreateOperationPlan {
         connection_id: String,
         proposal: String,

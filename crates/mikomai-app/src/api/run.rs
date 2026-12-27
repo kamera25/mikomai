@@ -293,6 +293,13 @@ impl Engine {
                     .map_err(AppError::from_legacy_message)?;
                 Ok((TaskEventKind::Completed, String::new()))
             }
+            Command::UpdateSnmpCredentials { update } => {
+                tokio::task::spawn_blocking(move || update.apply())
+                    .await
+                    .map_err(|_| AppError::internal("SNMP credential update worker failed"))?
+                    .map_err(AppError::from_legacy_message)?;
+                Ok((TaskEventKind::Completed, String::new()))
+            }
             Command::CreateOperationPlan {
                 connection_id,
                 proposal,

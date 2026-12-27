@@ -38,12 +38,30 @@ public sealed partial class ConnectionsViewModel : ObservableObject
     public ConnectionValidationResult ValidateConnection(ConnectionItem item, string baseDriver = "")
         => _client.ValidateConnection(item, baseDriver);
 
-    public void SaveConnection(ConnectionItem item, string? password, string? enablePassword)
+    public void SaveConnection(
+        ConnectionItem item,
+        string? password,
+        string? enablePassword,
+        string? snmpCommunity = null,
+        string? snmpAuthPassphrase = null,
+        string? snmpPrivPassphrase = null)
     {
         var existingIndex = Connections.ToList().FindIndex(c => c.Id == item.Id);
         bool? passwordPresent = !string.IsNullOrEmpty(password) ? true : null;
         bool? enablePresent = !string.IsNullOrEmpty(enablePassword) ? true : null;
         var updated = _client.ApplyCredentialFlags(item, passwordPresent, enablePresent);
+        if (updated.Snmp != null)
+        {
+            updated = updated with
+            {
+                Snmp = updated.Snmp with
+                {
+                    HasCommunity = snmpCommunity != null ? !string.IsNullOrEmpty(snmpCommunity) : updated.Snmp.HasCommunity,
+                    HasAuthPassphrase = snmpAuthPassphrase != null ? !string.IsNullOrEmpty(snmpAuthPassphrase) : updated.Snmp.HasAuthPassphrase,
+                    HasPrivPassphrase = snmpPrivPassphrase != null ? !string.IsNullOrEmpty(snmpPrivPassphrase) : updated.Snmp.HasPrivPassphrase
+                }
+            };
+        }
 
         if (existingIndex >= 0)
         {
@@ -59,6 +77,10 @@ public sealed partial class ConnectionsViewModel : ObservableObject
             if (password != null || enablePassword != null)
             {
                 _client.SubmitUpdateCredentials(updated.Id, password, enablePassword);
+            }
+            if (snmpCommunity != null || snmpAuthPassphrase != null || snmpPrivPassphrase != null)
+            {
+                _client.SubmitUpdateSnmpCredentials(updated.Id, snmpCommunity, snmpAuthPassphrase, snmpPrivPassphrase);
             }
             _setStatus($"接続「{updated.Name}」を保存しました。");
         }

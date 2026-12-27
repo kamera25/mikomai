@@ -167,7 +167,7 @@ struct DesktopChatWorkspace: View {
                 Text("ファイルをドロップして添付")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.primary)
-                Text("テキスト (.txt, .md, .json, .yaml, .xml, .log) または画像 (.png, .jpg)")
+                Text("テキスト (.txt, .md, .json, .yaml, .xml, .log)、拡張 MIB (.mib, .my, .smi)、画像 (.png, .jpg)")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(.primary)
                     .multilineTextAlignment(.center)

@@ -1,4 +1,53 @@
-// Device connection, credential update, and connection-test contracts.
+// Device connection, SNMP, credential update, and connection-test contracts.
+#[derive(uniffi::Record)]
+pub struct SnmpConfig {
+    pub enabled: bool,
+    pub version: String,
+    pub port: String,
+    pub security_level: String,
+    pub username: String,
+    pub auth_protocol: String,
+    pub priv_protocol: String,
+    pub context_name: String,
+    pub has_community: bool,
+    pub has_auth_passphrase: bool,
+    pub has_priv_passphrase: bool,
+}
+impl From<SnmpConfig> for mikomai_app::connections::SnmpConfig {
+    fn from(v: SnmpConfig) -> Self {
+        Self {
+            enabled: v.enabled,
+            version: v.version,
+            port: v.port,
+            security_level: v.security_level,
+            username: v.username,
+            auth_protocol: v.auth_protocol,
+            priv_protocol: v.priv_protocol,
+            context_name: v.context_name,
+            has_community: v.has_community,
+            has_auth_passphrase: v.has_auth_passphrase,
+            has_priv_passphrase: v.has_priv_passphrase,
+        }
+    }
+}
+impl From<mikomai_app::connections::SnmpConfig> for SnmpConfig {
+    fn from(v: mikomai_app::connections::SnmpConfig) -> Self {
+        Self {
+            enabled: v.enabled,
+            version: v.version,
+            port: v.port,
+            security_level: v.security_level,
+            username: v.username,
+            auth_protocol: v.auth_protocol,
+            priv_protocol: v.priv_protocol,
+            context_name: v.context_name,
+            has_community: v.has_community,
+            has_auth_passphrase: v.has_auth_passphrase,
+            has_priv_passphrase: v.has_priv_passphrase,
+        }
+    }
+}
+
 #[derive(uniffi::Record)]
 pub struct ConnectionRecord {
     pub id: String,
@@ -11,6 +60,8 @@ pub struct ConnectionRecord {
     pub device_type: String,
     pub has_password: bool,
     pub has_enable_password: bool,
+    pub snmp: Option<SnmpConfig>,
+    pub snmp_prompted: bool,
 }
 impl From<ConnectionRecord> for mikomai_app::connections::ConnectionRecord {
     fn from(v: ConnectionRecord) -> Self {
@@ -25,6 +76,8 @@ impl From<ConnectionRecord> for mikomai_app::connections::ConnectionRecord {
             device_type: v.device_type,
             has_password: v.has_password,
             has_enable_password: v.has_enable_password,
+            snmp: v.snmp.map(Into::into),
+            snmp_prompted: v.snmp_prompted,
         }
     }
 }
@@ -41,6 +94,8 @@ impl From<mikomai_app::connections::ConnectionRecord> for ConnectionRecord {
             device_type: v.device_type,
             has_password: v.has_password,
             has_enable_password: v.has_enable_password,
+            snmp: v.snmp.map(Into::into),
+            snmp_prompted: v.snmp_prompted,
         }
     }
 }
@@ -51,6 +106,7 @@ pub enum ConnectionIssueCode {
     Port,
     Username,
     DeviceType,
+    Snmp,
 }
 impl From<mikomai_app::connections::ConnectionIssueCode> for ConnectionIssueCode {
     fn from(v: mikomai_app::connections::ConnectionIssueCode) -> Self {
@@ -61,6 +117,7 @@ impl From<mikomai_app::connections::ConnectionIssueCode> for ConnectionIssueCode
             V::Port => Self::Port,
             V::Username => Self::Username,
             V::DeviceType => Self::DeviceType,
+            V::Snmp => Self::Snmp,
         }
     }
 }
@@ -108,6 +165,23 @@ impl From<CredentialUpdate> for mikomai_app::credentials::CredentialUpdate {
             connection_id: v.connection_id,
             password: v.password,
             enable_password: v.enable_password,
+        }
+    }
+}
+#[derive(uniffi::Record)]
+pub struct SnmpCredentialUpdate {
+    pub connection_id: String,
+    pub community: Option<String>,
+    pub auth_passphrase: Option<String>,
+    pub priv_passphrase: Option<String>,
+}
+impl From<SnmpCredentialUpdate> for mikomai_app::credentials::SnmpCredentialUpdate {
+    fn from(v: SnmpCredentialUpdate) -> Self {
+        Self {
+            connection_id: v.connection_id,
+            community: v.community,
+            auth_passphrase: v.auth_passphrase,
+            priv_passphrase: v.priv_passphrase,
         }
     }
 }

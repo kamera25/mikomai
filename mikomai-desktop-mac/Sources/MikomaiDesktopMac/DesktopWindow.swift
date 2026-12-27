@@ -121,14 +121,45 @@ struct DesktopWindow: View {
         .sheet(item: $model.editingConnection) { connection in
             ConnectionEditor(
                 connection: connection,
+                initialSnmpCommunity: model.pendingInitialSnmpCommunity,
                 onTestConnection: { tested, pwd, enPwd, onTaskID in
                     await model.testConnection(tested, password: pwd, enablePassword: enPwd, onTaskID: onTaskID)
                 },
                 onCancelTest: { taskID in
                     model.cancelConnectionTest(taskID: taskID)
                 }
-            ) { saved, pwd, enPwd in
-                Task { await model.saveConnection(saved, password: pwd, enablePassword: enPwd) }
+            ) { saved, pwd, enPwd, snmpComm, snmpAuth, snmpPriv in
+                Task {
+                    await model.saveConnection(
+                        saved,
+                        password: pwd,
+                        enablePassword: enPwd,
+                        snmpCommunity: snmpComm,
+                        snmpAuthPassphrase: snmpAuth,
+                        snmpPrivPassphrase: snmpPriv
+                    )
+                }
+            }
+        }
+        .alert(
+            "SNMP 情報を追加しますか？",
+            isPresented: Binding(
+                get: { model.pendingSnmpPrompt != nil },
+                set: { if !$0 { Task { await model.respondToSnmpPrompt(accepted: false) } } }
+            ),
+            presenting: model.pendingSnmpPrompt
+        ) { _ in
+            Button("追加する") {
+                Task { await model.respondToSnmpPrompt(accepted: true) }
+            }
+            Button("今はしない", role: .cancel) {
+                Task { await model.respondToSnmpPrompt(accepted: false) }
+            }
+        } message: { prompt in
+            if let v = prompt.detectedVersion {
+                Text("\(prompt.deviceName) の Config から SNMP 設定候補（\(v)）が見つかりました。機器情報に登録しますか？（この確認は最初の1回のみ表示されます）")
+            } else {
+                Text("\(prompt.deviceName) に SNMP 情報を登録しますか？（この確認は最初の1回のみ表示されます）")
             }
         }
         .onChange(of: model.operationPlan?.id) { _ in

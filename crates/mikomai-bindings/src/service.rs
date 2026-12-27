@@ -12,6 +12,9 @@ pub enum Command {
     UpdateCredentials {
         update: CredentialUpdate,
     },
+    UpdateSnmpCredentials {
+        update: SnmpCredentialUpdate,
+    },
     CreateOperationPlan {
         connection_id: String,
         proposal: String,
@@ -100,6 +103,9 @@ impl MikomaiService {
                 mutation: mutation.try_into()?,
             },
             Command::UpdateCredentials { update } => C::UpdateCredentials {
+                update: update.into(),
+            },
+            Command::UpdateSnmpCredentials { update } => C::UpdateSnmpCredentials {
                 update: update.into(),
             },
             Command::CreateOperationPlan {

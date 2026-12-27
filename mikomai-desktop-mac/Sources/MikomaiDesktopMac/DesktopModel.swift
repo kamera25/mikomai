@@ -219,8 +219,87 @@ final class DesktopModel: ObservableObject {
 
     // MARK: - Connections
 
-    func saveConnection(_ connection: SavedConnection, password: String? = nil, enablePassword: String? = nil) async {
-        await connectionStore.save(connection, password: password, enablePassword: enablePassword)
+    struct SnmpPromptRequest: Identifiable, Equatable {
+        let id = UUID()
+        let connectionID: UUID
+        let deviceName: String
+        let detectedVersion: String?
+        let detectedCommunity: String?
+        let detectedV3Username: String?
+    }
+
+    @Published var pendingSnmpPrompt: SnmpPromptRequest?
+    var pendingInitialSnmpCommunity: String?
+
+    func saveConnection(
+        _ connection: SavedConnection,
+        password: String? = nil,
+        enablePassword: String? = nil,
+        snmpCommunity: String? = nil,
+        snmpAuthPassphrase: String? = nil,
+        snmpPrivPassphrase: String? = nil
+    ) async {
+        pendingInitialSnmpCommunity = nil
+        await connectionStore.save(
+            connection,
+            password: password,
+            enablePassword: enablePassword,
+            snmpCommunity: snmpCommunity,
+            snmpAuthPassphrase: snmpAuthPassphrase,
+            snmpPrivPassphrase: snmpPrivPassphrase
+        )
+    }
+
+    /// Ask once per device whether to configure SNMP when a device config is read.
+    func maybePromptForSnmp(connectionID: UUID, configText: String) {
+        guard let conn = connections.first(where: { $0.id == connectionID }),
+              !conn.snmpPrompted,
+              !(conn.snmp?.enabled ?? false) else { return }
+        let lower = configText.lowercased()
+        var version: String?
+        var community: String?
+        var v3User: String?
+        if let regex = try? NSRegularExpression(pattern: #"(?im)^\s*snmp-server\s+community\s+(\S+)"#),
+           let match = regex.firstMatch(in: configText, range: NSRange(configText.startIndex..., in: configText)),
+           let range = Range(match.range(at: 1), in: configText) {
+            version = "v2c"
+            community = String(configText[range]).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+        } else if let regex = try? NSRegularExpression(pattern: #"(?im)^\s*snmp\s+community\s+(?:read-only|read-write)\s+(\S+)"#),
+                  let match = regex.firstMatch(in: configText, range: NSRange(configText.startIndex..., in: configText)),
+                  let range = Range(match.range(at: 1), in: configText) {
+            version = "v2c"
+            community = String(configText[range]).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+        }
+        if lower.contains("snmp-server user"),
+           let regex = try? NSRegularExpression(pattern: #"(?im)^\s*snmp-server\s+user\s+(\S+)\s+\S+\s+v3"#),
+           let match = regex.firstMatch(in: configText, range: NSRange(configText.startIndex..., in: configText)),
+           let range = Range(match.range(at: 1), in: configText) {
+            version = "v3"
+            v3User = String(configText[range])
+        }
+        pendingSnmpPrompt = SnmpPromptRequest(
+            connectionID: conn.id,
+            deviceName: conn.name,
+            detectedVersion: version,
+            detectedCommunity: community,
+            detectedV3Username: v3User
+        )
+    }
+
+    func respondToSnmpPrompt(accepted: Bool) async {
+        guard let prompt = pendingSnmpPrompt else { return }
+        pendingSnmpPrompt = nil
+        guard var conn = connections.first(where: { $0.id == prompt.connectionID }) else { return }
+        conn.snmpPrompted = true
+        await connectionStore.save(conn)
+        guard accepted else { return }
+        var snmp = conn.snmp ?? SavedSnmpConfig()
+        snmp.enabled = true
+        if let v = prompt.detectedVersion { snmp.version = v }
+        if let u = prompt.detectedV3Username { snmp.username = u }
+        conn.snmp = snmp
+        pendingInitialSnmpCommunity = prompt.detectedCommunity
+        editingConnection = conn
     }
 
     func deleteConnection(_ id: UUID) async {

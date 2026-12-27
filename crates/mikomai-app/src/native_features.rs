@@ -54,6 +54,11 @@ pub fn validate_connection(connection: &Value) -> Option<String> {
         device_type: text("deviceType"),
         has_password: connection["hasPassword"].as_bool().unwrap_or(false),
         has_enable_password: connection["hasEnablePassword"].as_bool().unwrap_or(false),
+        snmp: connection
+            .get("snmp")
+            .filter(|v| !v.is_null())
+            .and_then(|v| serde_json::from_value(v.clone()).ok()),
+        snmp_prompted: connection["snmpPrompted"].as_bool().unwrap_or(false),
     }
     .issue()
     .map(|issue| issue.message)

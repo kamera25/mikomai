@@ -220,6 +220,78 @@ public enum AttachmentMediaPolicy {
     }
 }
 
+public struct SavedSnmpConfig: Codable, Equatable, Sendable {
+    public var enabled: Bool
+    public var version: String
+    public var port: String
+    public var securityLevel: String
+    public var username: String
+    public var authProtocol: String
+    public var privProtocol: String
+    public var contextName: String
+    public var hasCommunity: Bool
+    public var hasAuthPassphrase: Bool
+    public var hasPrivPassphrase: Bool
+
+    public init(
+        enabled: Bool = false,
+        version: String = "v2c",
+        port: String = "161",
+        securityLevel: String = "authPriv",
+        username: String = "",
+        authProtocol: String = "SHA256",
+        privProtocol: String = "AES128",
+        contextName: String = "",
+        hasCommunity: Bool = false,
+        hasAuthPassphrase: Bool = false,
+        hasPrivPassphrase: Bool = false
+    ) {
+        self.enabled = enabled
+        self.version = version
+        self.port = port
+        self.securityLevel = securityLevel
+        self.username = username
+        self.authProtocol = authProtocol
+        self.privProtocol = privProtocol
+        self.contextName = contextName
+        self.hasCommunity = hasCommunity
+        self.hasAuthPassphrase = hasAuthPassphrase
+        self.hasPrivPassphrase = hasPrivPassphrase
+    }
+
+    var nativeRecord: SnmpConfig {
+        SnmpConfig(
+            enabled: enabled,
+            version: version,
+            port: port,
+            securityLevel: securityLevel,
+            username: username,
+            authProtocol: authProtocol,
+            privProtocol: privProtocol,
+            contextName: contextName,
+            hasCommunity: hasCommunity,
+            hasAuthPassphrase: hasAuthPassphrase,
+            hasPrivPassphrase: hasPrivPassphrase
+        )
+    }
+
+    public init(record: SnmpConfig) {
+        self.init(
+            enabled: record.enabled,
+            version: record.version,
+            port: record.port,
+            securityLevel: record.securityLevel,
+            username: record.username,
+            authProtocol: record.authProtocol,
+            privProtocol: record.privProtocol,
+            contextName: record.contextName,
+            hasCommunity: record.hasCommunity,
+            hasAuthPassphrase: record.hasAuthPassphrase,
+            hasPrivPassphrase: record.hasPrivPassphrase
+        )
+    }
+}
+
 public struct SavedConnection: Identifiable, Codable, Equatable, Sendable {
     public var id: UUID
     public var sourceID: String?
@@ -231,11 +303,13 @@ public struct SavedConnection: Identifiable, Codable, Equatable, Sendable {
     public var deviceType: String
     public var hasPassword: Bool
     public var hasEnablePassword: Bool
+    public var snmp: SavedSnmpConfig?
+    public var snmpPrompted: Bool
 
     public init(
         id: UUID = UUID(), sourceID: String? = nil, name: String, host: String, port: String = "22",
         connectionType: String? = "SSH", username: String = "", deviceType: String = "cisco_ios", hasPassword: Bool = false,
-        hasEnablePassword: Bool = false
+        hasEnablePassword: Bool = false, snmp: SavedSnmpConfig? = nil, snmpPrompted: Bool = false
     ) {
         self.id = id
         self.sourceID = sourceID
@@ -247,12 +321,15 @@ public struct SavedConnection: Identifiable, Codable, Equatable, Sendable {
         self.deviceType = deviceType
         self.hasPassword = hasPassword
         self.hasEnablePassword = hasEnablePassword
+        self.snmp = snmp
+        self.snmpPrompted = snmpPrompted
     }
 
     var nativeRecord: ConnectionRecord {
         ConnectionRecord(id: id.uuidString, sourceId: sourceID, name: name, host: host, port: port,
             connectionType: connectionType, username: username, deviceType: deviceType,
-            hasPassword: hasPassword, hasEnablePassword: hasEnablePassword)
+            hasPassword: hasPassword, hasEnablePassword: hasEnablePassword,
+            snmp: snmp?.nativeRecord, snmpPrompted: snmpPrompted)
     }
     public init(record: ConnectionRecord) throws {
         guard let id = UUID(uuidString: record.id) else {
@@ -260,7 +337,8 @@ public struct SavedConnection: Identifiable, Codable, Equatable, Sendable {
         }
         self.init(id: id, sourceID: record.sourceId, name: record.name, host: record.host,
             port: record.port, connectionType: record.connectionType, username: record.username,
-            deviceType: record.deviceType, hasPassword: record.hasPassword, hasEnablePassword: record.hasEnablePassword)
+            deviceType: record.deviceType, hasPassword: record.hasPassword, hasEnablePassword: record.hasEnablePassword,
+            snmp: record.snmp.map(SavedSnmpConfig.init(record:)), snmpPrompted: record.snmpPrompted)
     }
     static func policyRecord(_ record: ConnectionRecord) -> SavedConnection {
         do { return try SavedConnection(record: record) }

@@ -29,6 +29,7 @@ mod operations;
 mod runtime_support;
 pub mod scheduling;
 mod service;
+pub mod snmp_service;
 mod sync;
 pub mod watch;
 

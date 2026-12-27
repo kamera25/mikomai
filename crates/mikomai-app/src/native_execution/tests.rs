@@ -64,6 +64,8 @@ fn connection_test_result_formats_success_and_error_reasons_clearly() {
         device_type: "cisco_ios".into(),
         has_password: true,
         has_enable_password: false,
+        snmp: None,
+        snmp_prompted: false,
     };
     let ok = WorkerResult {
         status: "completed".into(),

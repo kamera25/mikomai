@@ -29,13 +29,35 @@ final class ConnectionStore: ObservableObject {
         }
     }
 
-    func save(_ connection: SavedConnection, password: String? = nil, enablePassword: String? = nil) async {
+    func save(
+        _ connection: SavedConnection,
+        password: String? = nil,
+        enablePassword: String? = nil,
+        snmpCommunity: String? = nil,
+        snmpAuthPassphrase: String? = nil,
+        snmpPrivPassphrase: String? = nil
+    ) async {
         guard connection.validationError == nil, !updatingConnections.contains(connection.id) else { return }
         updatingConnections.insert(connection.id)
         defer { updatingConnections.remove(connection.id) }
         do {
             try await NativeCredentials.update(id: connection.id.uuidString, password: password, enablePassword: enablePassword, service: service)
-            let updated = ConnectionCredentialPolicy.applying(password: password, enablePassword: enablePassword, to: connection)
+            if snmpCommunity != nil || snmpAuthPassphrase != nil || snmpPrivPassphrase != nil {
+                try await NativeCredentials.updateSnmp(
+                    id: connection.id.uuidString,
+                    community: snmpCommunity,
+                    authPassphrase: snmpAuthPassphrase,
+                    privPassphrase: snmpPrivPassphrase,
+                    service: service
+                )
+            }
+            var updated = ConnectionCredentialPolicy.applying(password: password, enablePassword: enablePassword, to: connection)
+            if var snmp = updated.snmp {
+                if let c = snmpCommunity { snmp.hasCommunity = !c.isEmpty }
+                if let a = snmpAuthPassphrase { snmp.hasAuthPassphrase = !a.isEmpty }
+                if let p = snmpPrivPassphrase { snmp.hasPrivPassphrase = !p.isEmpty }
+                updated.snmp = snmp
+            }
             connections = ConnectionInventoryPolicy.saving(updated, into: connections)
             persist()
             if editingConnection?.id == connection.id { editingConnection = nil }
@@ -50,6 +72,7 @@ final class ConnectionStore: ObservableObject {
         defer { updatingConnections.remove(id) }
         do {
             try await NativeCredentials.update(id: id.uuidString, password: "", enablePassword: "", service: service)
+            try? await NativeCredentials.updateSnmp(id: id.uuidString, community: "", authPassphrase: "", privPassphrase: "", service: service)
             connections = ConnectionInventoryPolicy.removing(id, from: connections)
             persist()
         } catch {

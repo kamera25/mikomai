@@ -77,7 +77,16 @@ pub(crate) fn ingest_attached_documents(
         .map_err(|e| format!("RAG取り込み先の作成に失敗しました: {e}"))?;
 
     let mut summaries = Vec::new();
+    let mut mib_summaries = Vec::new();
     for (name, mime, bytes) in files {
+        if crate::snmp_service::is_mib_filename(name) {
+            let module = crate::snmp_service::install_mib_bytes(name, bytes, "custom")?;
+            mib_summaries.push(format!(
+                "- **{}**（{} 件の OID 定義を SurrealDB MIB-DB にインストール）",
+                module.name, module.object_count
+            ));
+            continue;
+        }
         let ext = Path::new(name)
             .extension()
             .and_then(|v| v.to_str())
@@ -103,6 +112,16 @@ pub(crate) fn ingest_attached_documents(
             None,
         )?;
         summaries.push(summary);
+    }
+
+    if summaries.is_empty() && !mib_summaries.is_empty() {
+        return Ok(Some(ChatIngestOutcome {
+            summary_markdown: format!(
+                "拡張 MIB を MIB-DB（SurrealDB）にインストールしました：\n{}",
+                mib_summaries.join("\n")
+            ),
+            ingest_only: is_ingest_only_prompt(&request.message),
+        }));
     }
 
     // Index newly generated IR + OpenConfig index files into SurrealDB RAG.

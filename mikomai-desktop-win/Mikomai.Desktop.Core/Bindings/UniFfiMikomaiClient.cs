@@ -94,6 +94,9 @@ public sealed class UniFfiMikomaiClient : IMikomaiClient, EventListener
     public string SubmitUpdateCredentials(string connectionId, string? password, string? enablePassword)
         => _service.Submit(new Command.UpdateCredentials(new CredentialUpdate(connectionId, password, enablePassword)));
 
+    public string SubmitUpdateSnmpCredentials(string connectionId, string? community, string? authPassphrase, string? privPassphrase)
+        => _service.Submit(new Command.UpdateSnmpCredentials(new SnmpCredentialUpdate(connectionId, community, authPassphrase, privPassphrase)));
+
     public string SubmitTestConnection(ConnectionItem connection, string? password, string? enablePassword, uint timeoutSeconds = 15)
         => _service.Submit(new Command.TestConnection(new ConnectionTestRequest(
             ToConnectionRecord(connection),
@@ -138,7 +141,20 @@ public sealed class UniFfiMikomaiClient : IMikomaiClient, EventListener
         c.Username,
         c.DeviceType,
         c.HasPassword,
-        c.HasEnablePassword);
+        c.HasEnablePassword,
+        c.Snmp == null ? null : new SnmpConfig(
+            c.Snmp.Enabled,
+            c.Snmp.Version,
+            c.Snmp.Port,
+            c.Snmp.SecurityLevel,
+            c.Snmp.Username,
+            c.Snmp.AuthProtocol,
+            c.Snmp.PrivProtocol,
+            c.Snmp.ContextName,
+            c.Snmp.HasCommunity,
+            c.Snmp.HasAuthPassphrase,
+            c.Snmp.HasPrivPassphrase),
+        c.SnmpPrompted);
 
     private static ConnectionItem FromConnectionRecord(ConnectionRecord c) => new(
         c.Id,
@@ -150,7 +166,20 @@ public sealed class UniFfiMikomaiClient : IMikomaiClient, EventListener
         c.Username,
         c.DeviceType,
         c.HasPassword,
-        c.HasEnablePassword);
+        c.HasEnablePassword,
+        c.Snmp == null ? null : new SnmpConfigItem(
+            c.Snmp.Enabled,
+            c.Snmp.Version,
+            c.Snmp.Port,
+            c.Snmp.SecurityLevel,
+            c.Snmp.Username,
+            c.Snmp.AuthProtocol,
+            c.Snmp.PrivProtocol,
+            c.Snmp.ContextName,
+            c.Snmp.HasCommunity,
+            c.Snmp.HasAuthPassphrase,
+            c.Snmp.HasPrivPassphrase),
+        c.SnmpPrompted);
 
     public string SubmitCreateOperationPlan(string connectionId, string proposal, string rationale)
         => _service.Submit(new Command.CreateOperationPlan(connectionId, proposal, rationale));

@@ -291,8 +291,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public ConnectionValidationResult ValidateConnection(ConnectionItem item, string baseDriver = "")
         => ConnectionStore.ValidateConnection(item, baseDriver);
 
-    public void SaveConnection(ConnectionItem item, string? password, string? enablePassword)
-        => ConnectionStore.SaveConnection(item, password, enablePassword);
+    public void SaveConnection(
+        ConnectionItem item,
+        string? password,
+        string? enablePassword,
+        string? snmpCommunity = null,
+        string? snmpAuthPassphrase = null,
+        string? snmpPrivPassphrase = null)
+        => ConnectionStore.SaveConnection(item, password, enablePassword, snmpCommunity, snmpAuthPassphrase, snmpPrivPassphrase);
 
     [RelayCommand]
     public void DeleteConnection(string connectionId) => ConnectionStore.DeleteConnection(connectionId);

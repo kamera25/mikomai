@@ -10,7 +10,18 @@ struct ConnectionEditor: View {
     @State var connection: SavedConnection
     @State private var password = ""
     @State private var enablePassword = ""
-    let onSave: (SavedConnection, String?, String?) -> Void
+    @State private var snmpEnabled: Bool
+    @State private var snmpVersion: String
+    @State private var snmpPort: String
+    @State private var snmpCommunity = ""
+    @State private var snmpSecurityLevel: String
+    @State private var snmpUsername: String
+    @State private var snmpAuthProtocol: String
+    @State private var snmpAuthPassphrase = ""
+    @State private var snmpPrivProtocol: String
+    @State private var snmpPrivPassphrase = ""
+    @State private var snmpContextName: String
+    let onSave: (SavedConnection, String?, String?, String?, String?, String?) -> Void
     let onTestConnection: (SavedConnection, String?, String?, @escaping @Sendable (String) -> Void) async -> ConnectionTestResult
     let onCancelTest: (String) -> Void
     @State private var showsDeviceTypes = false
@@ -24,13 +35,14 @@ struct ConnectionEditor: View {
 
     init(
         connection: SavedConnection,
+        initialSnmpCommunity: String? = nil,
         onTestConnection: @escaping (SavedConnection, String?, String?, @escaping @Sendable (String) -> Void) async -> ConnectionTestResult = { connection, password, enablePassword, onTaskID in
             await NativeConnections.test(connection, password: password, enablePassword: enablePassword, onTaskID: onTaskID)
         },
         onCancelTest: @escaping (String) -> Void = { taskID in
             NativeConnections.cancelTest(taskID: taskID)
         },
-        onSave: @escaping (SavedConnection, String?, String?) -> Void
+        onSave: @escaping (SavedConnection, String?, String?, String?, String?, String?) -> Void
     ) {
         self._connection = State(initialValue: connection)
         self.isNewConnection = connection.name.isEmpty
@@ -39,6 +51,16 @@ struct ConnectionEditor: View {
         self.onSave = onSave
         self._password = State(initialValue: "")
         self._enablePassword = State(initialValue: "")
+        let snmp = connection.snmp ?? SavedSnmpConfig()
+        self._snmpEnabled = State(initialValue: snmp.enabled)
+        self._snmpVersion = State(initialValue: snmp.version)
+        self._snmpPort = State(initialValue: snmp.port.isEmpty ? "161" : snmp.port)
+        self._snmpCommunity = State(initialValue: initialSnmpCommunity ?? "")
+        self._snmpSecurityLevel = State(initialValue: snmp.securityLevel)
+        self._snmpUsername = State(initialValue: snmp.username)
+        self._snmpAuthProtocol = State(initialValue: snmp.authProtocol)
+        self._snmpPrivProtocol = State(initialValue: snmp.privProtocol)
+        self._snmpContextName = State(initialValue: snmp.contextName)
     }
 
     static func normalizedProtocol(for connectionType: String?) -> String {
@@ -145,6 +167,69 @@ struct ConnectionEditor: View {
                             .font(.system(size: 12)).foregroundStyle(.secondary)
                             .keyboardReadable("資格情報の保存について", text: "パスワードはmacOS Keychainに暗号化して保存されます。")
                     }
+
+                    Divider()
+
+                    VStack(alignment: .leading, spacing: 12) {
+                        Toggle("SNMP 情報を登録（オプション）", isOn: $snmpEnabled)
+                            .font(.headline)
+                        if snmpEnabled {
+                            Picker("SNMP バージョン", selection: $snmpVersion) {
+                                Text("v2c").tag("v2c")
+                                Text("v3").tag("v3")
+                                Text("v1").tag("v1")
+                            }
+                            .pickerStyle(.segmented)
+                            AccessibleTextField(title: "SNMP ポート", text: $snmpPort, help: "既定値は 161 です。", placeholder: "161")
+                            if snmpVersion == "v3" {
+                                AccessibleTextField(title: "SNMPv3 ユーザー名（必須）", text: $snmpUsername, help: "SNMPv3 USM ユーザー名。")
+                                Picker("セキュリティレベル", selection: $snmpSecurityLevel) {
+                                    Text("authPriv").tag("authPriv")
+                                    Text("authNoPriv").tag("authNoPriv")
+                                    Text("noAuthNoPriv").tag("noAuthNoPriv")
+                                }
+                                if snmpSecurityLevel != "noAuthNoPriv" {
+                                    Picker("認証プロトコル", selection: $snmpAuthProtocol) {
+                                        Text("SHA256").tag("SHA256")
+                                        Text("SHA1").tag("SHA1")
+                                        Text("MD5").tag("MD5")
+                                    }
+                                    AccessibleTextField(
+                                        title: "認証パスフレーズ (Keychain)",
+                                        text: $snmpAuthPassphrase,
+                                        help: "SNMPv3 認証パスフレーズ。Keychain に保存されます。",
+                                        isSecure: true,
+                                        placeholder: connection.snmp?.hasAuthPassphrase == true ? "*****" : ""
+                                    )
+                                }
+                                if snmpSecurityLevel == "authPriv" {
+                                    Picker("暗号化プロトコル", selection: $snmpPrivProtocol) {
+                                        Text("AES128").tag("AES128")
+                                        Text("DES").tag("DES")
+                                    }
+                                    AccessibleTextField(
+                                        title: "暗号化パスフレーズ (Keychain)",
+                                        text: $snmpPrivPassphrase,
+                                        help: "SNMPv3 暗号化パスフレーズ。Keychain に保存されます。",
+                                        isSecure: true,
+                                        placeholder: connection.snmp?.hasPrivPassphrase == true ? "*****" : ""
+                                    )
+                                }
+                                AccessibleTextField(title: "コンテキスト名", text: $snmpContextName, help: "省略可能です。")
+                            } else {
+                                AccessibleTextField(
+                                    title: "コミュニティ名 (Keychain)",
+                                    text: $snmpCommunity,
+                                    help: "SNMPv1/v2c コミュニティ名。Keychain に安全に保存されます。",
+                                    isSecure: true,
+                                    placeholder: connection.snmp?.hasCommunity == true ? "*****" : "public"
+                                )
+                            }
+                            Text("SNMP の秘密情報（コミュニティ名 / パスフレーズ）は macOS Keychain に保存されます。")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(2)
             }
             if let validationError = connection.validationError {
@@ -203,14 +288,32 @@ struct ConnectionEditor: View {
                     cancelConnectionTest()
                     var toSave = connection
                     toSave.connectionType = selectedProtocol
+                    var snmpConfig = toSave.snmp ?? SavedSnmpConfig()
+                    snmpConfig.enabled = snmpEnabled
+                    snmpConfig.version = snmpVersion
+                    snmpConfig.port = snmpPort.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "161" : snmpPort.trimmingCharacters(in: .whitespacesAndNewlines)
+                    snmpConfig.securityLevel = snmpSecurityLevel
+                    snmpConfig.username = snmpUsername.trimmingCharacters(in: .whitespacesAndNewlines)
+                    snmpConfig.authProtocol = snmpAuthProtocol
+                    snmpConfig.privProtocol = snmpPrivProtocol
+                    snmpConfig.contextName = snmpContextName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    toSave.snmp = snmpEnabled ? snmpConfig : (toSave.snmp != nil ? snmpConfig : nil)
+                    toSave.snmpPrompted = true
                     guard toSave.validationError == nil else { return }
-                    onSave(toSave, password.isEmpty ? nil : password, enablePassword.isEmpty ? nil : enablePassword)
+                    onSave(
+                        toSave,
+                        password.isEmpty ? nil : password,
+                        enablePassword.isEmpty ? nil : enablePassword,
+                        snmpCommunity.isEmpty ? nil : snmpCommunity,
+                        snmpAuthPassphrase.isEmpty ? nil : snmpAuthPassphrase,
+                        snmpPrivPassphrase.isEmpty ? nil : snmpPrivPassphrase
+                    )
                     dismiss()
                 }
                 .accessibleDefaultAction()
                 .disabled(connection.validationError != nil)
             }
-        }.padding(18).frame(width: 480, height: 620)
+        }.padding(18).frame(width: 500, height: 700)
         .background(KeyboardNavigationScope())
         .onChange(of: connection) { _ in
             if !isTestingConnection { testResult = nil }

@@ -380,6 +380,9 @@ impl Engine {
         if let Command::UpdateCredentials { update } = &command {
             update.validate()?;
         }
+        if let Command::UpdateSnmpCredentials { update } = &command {
+            update.validate()?;
+        }
         if let Command::CreateOperationPlan {
             connection_id,
             proposal,

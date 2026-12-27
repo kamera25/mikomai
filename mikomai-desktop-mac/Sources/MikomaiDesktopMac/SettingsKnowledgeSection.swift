@@ -44,6 +44,165 @@ struct SettingsKnowledgeSection: View {
                 )
             )
             Text("ベクトルインデックスやメタデータキャッシュが保存されるローカルディレクトリです。").font(.system(size: 13)).foregroundStyle(.secondary)
+
+            Divider()
+
+            MibManagementSection()
+        }
+    }
+}
+
+private struct MibModuleSummary: Identifiable, Decodable {
+    let name: String
+    let vendor: String
+    let source: String
+    let license: String
+    let objectCount: Int
+    var id: String { name }
+}
+
+private struct MibManagementSection: View {
+    @State private var modules: [MibModuleSummary] = []
+    @State private var statusMessage: String = ""
+    @State private var isDropTargeted = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("SNMP MIB-DB（SurrealDB）").font(.system(size: 15, weight: .semibold))
+                Spacer()
+                AccessibleButton("MIB 一覧を更新") {
+                    refreshMibs()
+                }
+                .accessibleButtonStyle(.standard)
+            }
+            Text("標準 MIB（IETF/IANA）はライセンス準拠で Built-in されています。拡張 MIB（.mib / .my / .smi）をここにドロップすると既存 SurrealDB の MIB-DB にインストールされます。")
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(isDropTargeted ? Color.accentColor : Color(nsColor: .separatorColor), style: StrokeStyle(lineWidth: isDropTargeted ? 2 : 1, dash: [6, 4]))
+                .background(
+                    (isDropTargeted ? Color.accentColor.opacity(0.08) : Color(nsColor: .controlBackgroundColor).opacity(0.5)),
+                    in: RoundedRectangle(cornerRadius: 8)
+                )
+                .frame(height: 68)
+                .overlay {
+                    HStack(spacing: 8) {
+                        Image(systemName: "tray.and.arrow.down")
+                            .foregroundStyle(isDropTargeted ? Color.accentColor : Color.secondary)
+                        Text("拡張 MIB ファイル (.mib / .my / .smi) をドロップしてインストール")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .dropDestination(for: URL.self) { urls, _ in
+                    guard !urls.isEmpty else { return false }
+                    installMibs(urls)
+                    return true
+                } isTargeted: { isDropTargeted = $0 }
+
+            if !statusMessage.isEmpty {
+                Text(statusMessage)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+
+            if !modules.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(modules) { mod in
+                        HStack {
+                            Text(mod.name).font(.system(size: 12, design: .monospaced))
+                            Text(mod.source == "built-in" ? "Built-in" : "拡張")
+                                .font(.system(size: 11))
+                                .padding(.horizontal, 6).padding(.vertical, 1)
+                                .background(
+                                    (mod.source == "built-in" ? Color.blue : Color.green).opacity(0.14),
+                                    in: Capsule()
+                                )
+                            Text("\(mod.objectCount) OIDs")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            if mod.source != "built-in" {
+                                AccessibleButton("削除", role: .destructive) {
+                                    deleteMib(mod.name)
+                                }
+                                .accessibleButtonStyle(.plain)
+                                .foregroundStyle(.red)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+                .padding(8)
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+            }
+        }
+        .onAppear { refreshMibs() }
+    }
+
+    private func runCli(_ args: [String]) -> (Int32, String) {
+        let proc = Process()
+        let out = Pipe()
+        let err = Pipe()
+        proc.standardOutput = out
+        proc.standardError = err
+        if let bundled = Bundle.main.url(forAuxiliaryExecutable: "mikomai-cli") {
+            proc.executableURL = bundled
+            proc.arguments = args
+        } else {
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            proc.arguments = ["mikomai-cli"] + args
+        }
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+            let data = out.fileHandleForReading.readDataToEndOfFile()
+            let errData = err.fileHandleForReading.readDataToEndOfFile()
+            let text = String(data: data.isEmpty ? errData : data, encoding: .utf8) ?? ""
+            return (proc.terminationStatus, text.trimmingCharacters(in: .whitespacesAndNewlines))
+        } catch {
+            return (1, error.localizedDescription)
+        }
+    }
+
+    private func refreshMibs() {
+        Task.detached {
+            let (code, output) = runCli(["mib-list", "--json"])
+            struct Resp: Decodable { let modules: [MibModuleSummary] }
+            await MainActor.run {
+                if code == 0, let data = output.data(using: .utf8),
+                   let resp = try? JSONDecoder().decode(Resp.self, from: data) {
+                    modules = resp.modules
+                } else {
+                    statusMessage = output.isEmpty ? "MIB 一覧を取得できませんでした。" : output
+                }
+            }
+        }
+    }
+
+    private func installMibs(_ urls: [URL]) {
+        Task.detached {
+            var msgs: [String] = []
+            for url in urls {
+                let (code, output) = runCli(["mib-install", url.path, "custom"])
+                msgs.append(code == 0 ? output : "エラー (\(url.lastPathComponent)): \(output)")
+            }
+            await MainActor.run {
+                statusMessage = msgs.joined(separator: "\n")
+                refreshMibs()
+            }
+        }
+    }
+
+    private func deleteMib(_ name: String) {
+        Task.detached {
+            let (code, output) = runCli(["mib-delete", name])
+            await MainActor.run {
+                statusMessage = code == 0 ? "\(name) を削除しました。" : output
+                refreshMibs()
+            }
         }
     }
 }
