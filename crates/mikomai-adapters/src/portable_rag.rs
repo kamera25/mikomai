@@ -13,12 +13,10 @@ use std::{
     sync::Arc,
 };
 
-const EMBEDDING_DIMENSION: usize = 1024;
-const VECTOR_INSTRUCTION: &str =
-    "ネットワーク機器の操作マニュアルから、関連する設定コマンドや手順を検索します。";
+const EMBEDDING_DIMENSION: usize = crate::embedding_gemma2::EMBEDDING_DIMENSION;
 
-/// Host-provided E5 embedding implementation. Inputs are raw text; this
-/// module applies the legacy `passage:` and E5 query instruction prefixes.
+/// Host-provided embedding implementation. Inputs are formatted with the
+/// EmbeddingGemma 2 task/document prefixes by this module.
 pub trait RagEmbedder: Send + Sync {
     fn embed(&self, inputs: &[String]) -> Result<Vec<Vec<f32>>, String>;
 }
@@ -122,8 +120,17 @@ impl PortableRag {
                     .unwrap_or_default()
             };
             let doc_idx = pending_docs.len();
+            let doc_title = if title.trim().is_empty() {
+                "none"
+            } else {
+                title.trim()
+            };
             for (chunk_idx, chunk) in chunks.iter().enumerate() {
-                flat_inputs.push((doc_idx, chunk_idx, format!("passage: {chunk}")));
+                flat_inputs.push((
+                    doc_idx,
+                    chunk_idx,
+                    format!("title: {doc_title} | text: {chunk}"),
+                ));
             }
             pending_docs.push(PendingDoc {
                 source_path,
@@ -216,7 +223,7 @@ impl PortableRag {
             None => None,
         };
 
-        let instruction_query = format!("Instruct: {VECTOR_INSTRUCTION}\nQuery: {query}");
+        let instruction_query = format!("task: search result | query: {query}");
         let inputs = vec![instruction_query];
         let mut embeddings = self.embedder.embed(&inputs)?;
         validate_embedding_batch(&inputs, &embeddings, "query")?;

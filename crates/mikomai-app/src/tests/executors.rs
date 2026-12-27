@@ -13,7 +13,7 @@ fn named_yamaha_manual_query_executes_filtered_rag_without_device_io() {
                 Ok(inputs
                     .iter()
                     .map(|_| {
-                        let mut vector = vec![0.0; 1024];
+                        let mut vector = vec![0.0; mikomai_adapters::embedding_gemma2::EMBEDDING_DIMENSION];
                         vector[0] = 1.0;
                         vector
                     })
@@ -110,7 +110,7 @@ fn plotter_validation_and_renderer_errors_remain_observations_for_repair() {
             transport,
             rag: mikomai_adapters::portable_rag::PortableRag::new(
                 graph.clone(),
-                std::sync::Arc::new(mikomai_adapters::e5_embedder::FastEmbedE5::new()),
+                std::sync::Arc::new(mikomai_adapters::embedding_gemma2::EmbeddingGemma2::new()),
             ),
             graph,
             rag_sources: vec![],
@@ -162,7 +162,7 @@ fn stored_state_executor_uses_no_transport_or_inference() {
         transport: forbidden,
         rag: mikomai_adapters::portable_rag::PortableRag::new(
             graph.clone(),
-            std::sync::Arc::new(mikomai_adapters::e5_embedder::FastEmbedE5::new()),
+            std::sync::Arc::new(mikomai_adapters::embedding_gemma2::EmbeddingGemma2::new()),
         ),
         graph,
         rag_sources: vec![],
@@ -225,7 +225,7 @@ fn interface_executor_canonicalizes_with_llm_and_reads_saved_graph_state() {
         transport: read_lan,
         rag: mikomai_adapters::portable_rag::PortableRag::new(
             graph.clone(),
-            std::sync::Arc::new(mikomai_adapters::e5_embedder::FastEmbedE5::new()),
+            std::sync::Arc::new(mikomai_adapters::embedding_gemma2::EmbeddingGemma2::new()),
         ),
         graph: graph.clone(),
         rag_sources: vec![],
@@ -323,7 +323,7 @@ fn router_state_executor_canonicalizes_registered_target_and_reuses_graph() {
         transport: read_dns,
         rag: mikomai_adapters::portable_rag::PortableRag::new(
             graph.clone(),
-            std::sync::Arc::new(mikomai_adapters::e5_embedder::FastEmbedE5::new()),
+            std::sync::Arc::new(mikomai_adapters::embedding_gemma2::EmbeddingGemma2::new()),
         ),
         graph: graph.clone(),
         rag_sources: vec![],
@@ -419,7 +419,7 @@ fn arp_executor_hides_raw_canonicalizes_and_reuses_graph() {
         transport: fake_raw_arp_transport(calls.clone()),
         rag: mikomai_adapters::portable_rag::PortableRag::new(
             graph.clone(),
-            Arc::new(mikomai_adapters::e5_embedder::FastEmbedE5::new()),
+            Arc::new(mikomai_adapters::embedding_gemma2::EmbeddingGemma2::new()),
         ),
         graph: graph.clone(),
         rag_sources: vec![],

@@ -29,9 +29,10 @@ impl PortableGraph {
             if chunk.path != path {
                 return Err(format!("RAG chunk path mismatch while storing {path}"));
             }
-            if chunk.embedding.len() != 1024 {
+            if chunk.embedding.len() != crate::embedding_gemma2::EMBEDDING_DIMENSION {
                 return Err(format!(
-                    "RAG embedding for {path} must contain 1024 values (got {})",
+                    "RAG embedding for {path} must contain {} values (got {})",
+                    crate::embedding_gemma2::EMBEDDING_DIMENSION,
                     chunk.embedding.len()
                 ));
             }
@@ -70,9 +71,10 @@ impl PortableGraph {
                 .await;
         }
 
-        if embedding.len() != 1024 {
+        if embedding.len() != crate::embedding_gemma2::EMBEDDING_DIMENSION {
             return Err(format!(
-                "RAG query embedding must contain 1024 values (got {})",
+                "RAG query embedding must contain {} values (got {})",
+                crate::embedding_gemma2::EMBEDDING_DIMENSION,
                 embedding.len()
             ));
         }

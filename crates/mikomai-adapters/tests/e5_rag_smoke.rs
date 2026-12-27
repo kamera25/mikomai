@@ -1,28 +1,31 @@
-//! Opt-in real model smoke. Downloads/loads multilingual E5-Large (about 2.3 GB)
-//! into the same cache used by `FastEmbedE5`, then exercises actual F220 retrieval.
+//! Opt-in real model smoke. Downloads/loads EmbeddingGemma 2 q8 ONNX (~300 MB)
+//! into the same cache used by `EmbeddingGemma2`, then exercises actual F220 retrieval.
 
 use mikomai_adapters::{
-    e5_embedder::FastEmbedE5,
+    embedding_gemma2::{EmbeddingGemma2, EMBEDDING_DIMENSION},
     portable_graph::PortableGraph,
     portable_rag::{PortableRag, RagEmbedder},
 };
 use std::{fs, path::PathBuf, sync::Arc};
 
 #[tokio::test]
-#[ignore = "downloads/loads the real multilingual E5-Large model (~2.3 GB)"]
-async fn multilingual_e5_embeds_and_retrieves_f220_vlan_with_vendor_filter_and_citation() {
-    let embedder = Arc::new(FastEmbedE5::new());
+#[ignore = "downloads/loads the real EmbeddingGemma 2 q8 ONNX model (~300 MB)"]
+async fn embedding_gemma2_embeds_and_retrieves_f220_vlan_with_vendor_filter_and_citation() {
+    let embedder = Arc::new(EmbeddingGemma2::new());
     let vector = embedder
-        .embed(&["passage: F220 access VLAN 設定".to_owned()])
-        .expect("multilingual E5-Large should initialize and embed");
+        .embed(&["title: none | text: F220 access VLAN 設定".to_owned()])
+        .expect("EmbeddingGemma 2 should initialize and embed");
     assert_eq!(vector.len(), 1);
-    assert_eq!(vector[0].len(), 1024);
+    assert_eq!(vector[0].len(), EMBEDDING_DIMENSION);
     assert!(vector[0].iter().all(|value| value.is_finite()));
     assert!(vector[0].iter().any(|value| value.abs() > 1e-8));
-    println!("real E5 embedding verified: {} dimensions", vector[0].len());
+    println!(
+        "real EmbeddingGemma 2 embedding verified: {} dimensions",
+        vector[0].len()
+    );
 
     let db_path =
-        std::env::temp_dir().join(format!("mikomai-e5-rag-smoke-{}", uuid::Uuid::new_v4()));
+        std::env::temp_dir().join(format!("mikomai-gemma2-rag-smoke-{}", uuid::Uuid::new_v4()));
     let graph = PortableGraph::initialize_at(&db_path)
         .await
         .expect("temporary graph database should initialize");
@@ -53,7 +56,7 @@ async fn multilingual_e5_embeds_and_retrieves_f220_vlan_with_vendor_filter_and_c
     let result = rag
         .search(query, Some("Fitelnet"))
         .await
-        .expect("E5-backed filtered search should complete");
+        .expect("EmbeddingGemma 2-backed filtered search should complete");
     assert!(result.success);
     assert!(
         result

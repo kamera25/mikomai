@@ -206,9 +206,26 @@ DEFINE INDEX IF NOT EXISTS edge_key ON TABLE graph_edge FIELDS key UNIQUE;
 DEFINE INDEX IF NOT EXISTS rag_chunk_path ON TABLE rag_chunk FIELDS path;
 DEFINE INDEX IF NOT EXISTS rag_chunk_brand ON TABLE rag_chunk FIELDS brand;
 DEFINE INDEX IF NOT EXISTS rag_chunk_text ON TABLE rag_chunk FIELDS text FULLTEXT ANALYZER rag_text BM25;
-DEFINE INDEX IF NOT EXISTS rag_chunk_embedding ON TABLE rag_chunk FIELDS embedding HNSW DIMENSION 1024 DIST COSINE;
+DEFINE INDEX IF NOT EXISTS rag_chunk_embedding ON TABLE rag_chunk FIELDS embedding HNSW DIMENSION 768 DIST COSINE;
 "#).await.map_err(|e| format!("Failed to define graph schema: {e}"))?
             .check().map_err(|e| format!("Failed to define graph schema: {e}"))?;
+        // Migrate existing databases created with legacy 1024-dim E5 embeddings.
+        if let Ok(mut resp) = self.db.query("INFO FOR TABLE rag_chunk;").await {
+            if let Ok(info) = resp.take::<Option<Value>>(0) {
+                let text = info
+                    .as_ref()
+                    .map(|v| v.to_string())
+                    .unwrap_or_default();
+                if text.contains("rag_chunk_embedding") && !text.contains("DIMENSION 768") {
+                    self.db
+                        .query("REMOVE INDEX IF EXISTS rag_chunk_embedding ON TABLE rag_chunk; DELETE rag_chunk WHERE array::len(embedding) != 768; DEFINE INDEX rag_chunk_embedding ON TABLE rag_chunk FIELDS embedding HNSW DIMENSION 768 DIST COSINE;")
+                        .await
+                        .map_err(|e| format!("Failed to migrate rag_chunk_embedding index to 768 dims: {e}"))?
+                        .check()
+                        .map_err(|e| format!("Failed to migrate rag_chunk_embedding index to 768 dims: {e}"))?;
+                }
+            }
+        }
         self.db
             .query(ROUTER_SCHEMA_SQL)
             .await

@@ -22,7 +22,10 @@ chrono = { version = "0.4.46", features = ["serde"] }
 surrealdb = { version = "=3.3.5", default-features = false, features = ["kv-rocksdb"] }
 tokio = { version = "1.54.2", features = ["full"] }
 serialport = { version = "4.10.1", default-features = false }
-fastembed = "8"
+hf-hub = { version = "0.5.0", default-features = false, features = ["ureq", "native-tls"] }
+ndarray = { version = "0.17.2", default-features = false }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["ndarray", "std", "api-24", "download-binaries", "tls-native"] }
+tokenizers = { version = "1.0.0", features = ["regex"] }
 
 mikomai-llm-llamacpp = { path = "../mikomai-llm-llamacpp" }
 base64 = "0.23"

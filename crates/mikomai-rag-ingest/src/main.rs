@@ -195,7 +195,7 @@ fn ingest_into_surreal(docs_dir: &Path, explicit_db: Option<PathBuf>) -> Result<
         let graph = mikomai_adapters::portable_graph::PortableGraph::initialize_at(&db_path).await?;
         let rag = mikomai_adapters::portable_rag::PortableRag::new(
             graph,
-            std::sync::Arc::new(mikomai_adapters::e5_embedder::FastEmbedE5::new()),
+            std::sync::Arc::new(mikomai_adapters::embedding_gemma2::EmbeddingGemma2::new()),
         );
         rag.ingest_path(docs_dir).await
     })

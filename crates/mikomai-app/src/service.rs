@@ -20,8 +20,8 @@ pub struct MikomaiService {
     pub(crate) rag_ingested_paths: OnceLock<std::sync::Arc<Mutex<HashSet<PathBuf>>>>,
     pub(crate) portable_graph:
         OnceLock<Mutex<Option<mikomai_adapters::portable_graph::PortableGraph>>>,
-    pub(crate) e5_embedder:
-        OnceLock<std::sync::Arc<mikomai_adapters::e5_embedder::FastEmbedE5>>,
+    pub(crate) embedding_gemma2:
+        OnceLock<std::sync::Arc<mikomai_adapters::embedding_gemma2::EmbeddingGemma2>>,
     pub(crate) device_workers:
         OnceLock<Result<std::sync::Arc<mikomai_adapters::device_worker::WorkerPool>, String>>,
     pub(crate) device_locks: OnceLock<std::sync::Arc<crate::scheduling::DeviceLockManager>>,
