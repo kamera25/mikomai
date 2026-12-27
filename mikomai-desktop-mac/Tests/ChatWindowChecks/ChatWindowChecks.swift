@@ -183,6 +183,55 @@ import MikomaiDesktopCore
  }
  print("PASS: history title editor focuses, selects all, cancels with Esc, and saves with Enter")
 
+ // Verify loading circle appears to the right of the replying chat history title.
+ let replyingSession = ChatSession(title: "返信中セッション", messages: [ChatMessage(role: .user, text: "VLANについて")])
+ let idleSession = ChatSession(title: "待機セッション", messages: [])
+ model.workspace = .chat
+ model.sessions = [replyingSession, idleSession]
+ model.activeSessionID = replyingSession.id
+ pump()
+
+ func findDescendants(_ view: NSView) -> [NSView] {
+     [view] + view.subviews.flatMap(findDescendants)
+ }
+ func findHistoryButton(_ title: String) -> KeyboardActionButton? {
+     findDescendants(host).compactMap { $0 as? KeyboardActionButton }.first { $0.accessibilityLabel() == title }
+ }
+
+ let requestID = model.chatResponse.begin(sessionID: replyingSession.id)!
+ pump()
+ guard let replyingButton = findHistoryButton("返信中セッション、返信中"),
+       let idleButton = findHistoryButton("待機セッション") else {
+     fatalError("Expected both replying and idle session rows in sidebar")
+ }
+ let replyingIndicators = findDescendants(replyingButton).compactMap { $0 as? NSProgressIndicator }
+ let idleIndicators = findDescendants(idleButton).compactMap { $0 as? NSProgressIndicator }
+ precondition(replyingIndicators.count == 1, "Replying session row must show one loading circle")
+ precondition(idleIndicators.isEmpty, "Idle session row must not show a loading circle")
+ let indicatorRect = replyingIndicators[0].convert(replyingIndicators[0].bounds, to: replyingButton)
+ precondition(indicatorRect.minX > replyingButton.bounds.midX && indicatorRect.maxX <= replyingButton.bounds.maxX + 1,
+              "Loading circle must sit on the right side of the chat history title: \(indicatorRect) in \(replyingButton.bounds)")
+ precondition(replyingButton.bounds.height >= 36, "Replying history row must keep at least 36pt height")
+
+ // Switching to another session keeps the loading circle on the replying session.
+ model.select(idleSession.id)
+ pump()
+ guard let backgroundReplyingButton = findHistoryButton("返信中セッション、返信中") else {
+     fatalError("Replying session row must remain marked after switching sessions")
+ }
+ precondition(findDescendants(backgroundReplyingButton).contains { $0 is NSProgressIndicator },
+              "Background replying session must keep its loading circle")
+
+ // Finishing the reply removes the loading circle.
+ model.chatResponse.finish(requestID)
+ pump()
+ guard let finishedButton = findHistoryButton("返信中セッション") else {
+     fatalError("Replying session row label must restore after response finishes")
+ }
+ precondition(findDescendants(finishedButton).compactMap { $0 as? NSProgressIndicator }.isEmpty,
+              "Loading circle must disappear after response finishes")
+ print("PASS: replying chat history row shows loading circle on the right and clears on completion")
+
  _ = app
  }
 }

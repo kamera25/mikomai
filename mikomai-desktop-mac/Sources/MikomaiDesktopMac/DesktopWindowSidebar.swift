@@ -103,10 +103,14 @@ struct DesktopHistorySidebar: View {
                         )
                     } else {
                         ForEach(model.sessions) { session in
-                            SessionRow(session: session, isSelected: session.id == model.activeSessionID,
-                                       onSelect: { model.select(session.id) },
-                                       onRename: { model.renameSession(session.id, title: $0) },
-                                       onDelete: { model.deleteSession(session.id) })
+                            SessionRow(
+                                session: session,
+                                isSelected: session.id == model.activeSessionID,
+                                isReplying: model.isReplying(in: session.id),
+                                onSelect: { model.select(session.id) },
+                                onRename: { model.renameSession(session.id, title: $0) },
+                                onDelete: { model.deleteSession(session.id) }
+                            )
                         }
                     }
                 }.padding(8)

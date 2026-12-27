@@ -52,8 +52,20 @@ import MikomaiDesktopCore
     precondition(button("選択と読み上げの検証", in: host).accessibilityValue() as? String == "選択中")
     let namedActions = row.accessibilityCustomActions() ?? []
     precondition(namedActions.map(\.name) == ["名前を変更", "削除"])
-    precondition(window.makeFirstResponder(row))
-    row.keyDown(with: key(120, modifiers: [.function, .numericPad]))
+
+    // Replying state keeps the history row as one named button with no exposed spinner child.
+    let replyRequest = model.chatResponse.begin(sessionID: secondID)!
+    pump()
+    let replyingRow = button("選択と読み上げの検証、返信中", in: host)
+    precondition(replyingRow.accessibilityRole() == .button)
+    precondition(replyingRow.accessibilityChildren()?.isEmpty == true, "Replying history row must remain one named button")
+    model.chatResponse.finish(replyRequest)
+    pump()
+    let restoredRow = button("選択と読み上げの検証", in: host)
+    print("PASS: replying history row keeps single accessible button semantics")
+
+    precondition(window.makeFirstResponder(restoredRow))
+    restoredRow.keyDown(with: key(120, modifiers: [.function, .numericPad]))
     pump()
     precondition(descendants(host).contains { $0 is ChatTitleEditor.TitleField }, "F2 opens the native rename field")
     print("PASS: production history label, single accessibility element, selected value, Return selection and F2 rename")

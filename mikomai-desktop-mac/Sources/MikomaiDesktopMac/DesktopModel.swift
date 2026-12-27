@@ -49,6 +49,10 @@ final class DesktopModel: ObservableObject {
     var isWorkingInActiveSession: Bool { chatResponse.showsProgress(in: activeSessionID) }
     var isCancelling: Bool { chatResponse.isCancelling }
 
+    func isReplying(in sessionID: UUID) -> Bool {
+        chatResponse.showsProgress(in: sessionID)
+    }
+
     var queuedSubmissionsInActiveSession: [QueuedChatSubmission] {
         chatQueue.submissions.filter { $0.sessionID == activeSessionID }
     }

@@ -4,19 +4,32 @@ import MikomaiDesktopCore
 struct SessionRow: View {
     let session: ChatSession
     let isSelected: Bool
+    var isReplying: Bool = false
     let onSelect: () -> Void
     let onRename: (String) -> Void
     let onDelete: () -> Void
     @State private var isHovered = false
 
+    private var accessibilityTitle: String {
+        isReplying ? "\(session.title)、返信中" : session.title
+    }
+
     var body: some View {
         EditableChatTitle(title: session.title, onRename: onRename) { beginEditing in
-            HistorySelectionRow(session.title, isSelected: isSelected, action: onSelect,
+            HistorySelectionRow(accessibilityTitle, isSelected: isSelected, action: onSelect,
                                 accessibilityActions: [
                                     AccessibleControlAction(title: "名前を変更", perform: beginEditing),
                                     AccessibleControlAction(title: "削除", perform: onDelete)
                                 ], onRename: beginEditing) {
-                HoverScrollTitle(title: session.title, isHovered: isHovered)
+                HStack(spacing: 6) {
+                    HoverScrollTitle(title: session.title, isHovered: isHovered)
+                    if isReplying {
+                        ProgressView()
+                            .progressViewStyle(.circular)
+                            .controlSize(.small)
+                            .accessibilityHidden(true)
+                    }
+                }
             }
             .contextMenu {
                 Button("名前を変更", action: beginEditing)
