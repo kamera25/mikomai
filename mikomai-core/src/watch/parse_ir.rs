@@ -77,7 +77,9 @@ impl ParseOp {
             }
             Self::Field { index, .. } => {
                 if *index > MAX_FIELD_INDEX {
-                    return Err(format!("field index {index} exceeds maximum {MAX_FIELD_INDEX}"));
+                    return Err(format!(
+                        "field index {index} exceeds maximum {MAX_FIELD_INDEX}"
+                    ));
                 }
                 Ok(())
             }
@@ -107,7 +109,9 @@ impl ParseOp {
             }
             Self::Line { index } => {
                 if *index > MAX_LINE_INDEX {
-                    return Err(format!("line index {index} exceeds maximum {MAX_LINE_INDEX}"));
+                    return Err(format!(
+                        "line index {index} exceeds maximum {MAX_LINE_INDEX}"
+                    ));
                 }
                 Ok(())
             }
@@ -130,11 +134,12 @@ impl ParseOp {
                     format!("{prefix} \"{pattern}\"")
                 }
             }
-            Self::Field { delimiter, index } => match delimiter.as_deref().filter(|d| !d.is_empty())
-            {
-                Some(d) => format!("field[{index}] (delim \"{d}\")"),
-                None => format!("field[{index}]"),
-            },
+            Self::Field { delimiter, index } => {
+                match delimiter.as_deref().filter(|d| !d.is_empty()) {
+                    Some(d) => format!("field[{index}] (delim \"{d}\")"),
+                    None => format!("field[{index}]"),
+                }
+            }
             Self::RegexCapture { pattern, group, .. } => {
                 format!("regex /{pattern}/ group {group}")
             }
@@ -172,9 +177,7 @@ impl OutputExtractor {
         let name = self.name.trim();
         if name.is_empty()
             || name.len() > 64
-            || !name
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_')
+            || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         {
             return Err(format!("invalid extractor name '{}'", self.name));
         }
@@ -185,7 +188,10 @@ impl OutputExtractor {
             ));
         }
         if self.ops.is_empty() {
-            return Err(format!("extractor '{}' requires at least one op", self.name));
+            return Err(format!(
+                "extractor '{}' requires at least one op",
+                self.name
+            ));
         }
         if self.ops.len() > MAX_OPS_PER_EXTRACTOR {
             return Err(format!(
@@ -263,7 +269,10 @@ fn compile_safe_regex(pattern: &str, case_sensitive: bool) -> Result<regex::Rege
         .map_err(|e| format!("invalid regex '{pattern}': {e}"))
 }
 
-fn resolve_json_path<'a>(root: &'a serde_json::Value, raw_path: &str) -> Option<&'a serde_json::Value> {
+fn resolve_json_path<'a>(
+    root: &'a serde_json::Value,
+    raw_path: &str,
+) -> Option<&'a serde_json::Value> {
     let trimmed = raw_path.trim();
     if trimmed.is_empty() {
         return None;
@@ -741,8 +750,8 @@ pub fn parse_generated_parse_ir(
     raw: &str,
     valid_step_ids: &HashSet<String>,
 ) -> Result<GeneratedParseIr, String> {
-    let json_slice =
-        extract_json_object(raw).ok_or_else(|| "no JSON object found in parse IR output".to_owned())?;
+    let json_slice = extract_json_object(raw)
+        .ok_or_else(|| "no JSON object found in parse IR output".to_owned())?;
     let mut parsed: GeneratedParseIr =
         serde_json::from_str(json_slice).map_err(|e| format!("invalid parse IR JSON: {e}"))?;
     if parsed

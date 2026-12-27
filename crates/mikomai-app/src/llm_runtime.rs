@@ -639,10 +639,8 @@ pub fn generate_task_parse_ir(
             let preview_steps: Vec<mikomai_core::watch::StepRunRecord> = sample_outputs
                 .iter()
                 .filter_map(|(step_id, output)| {
-                    steps
-                        .iter()
-                        .find(|s| s.id == *step_id)
-                        .map(|step| mikomai_core::watch::StepRunRecord {
+                    steps.iter().find(|s| s.id == *step_id).map(|step| {
+                        mikomai_core::watch::StepRunRecord {
                             step_id: step.id.clone(),
                             tool: step.tool,
                             target: step
@@ -654,7 +652,8 @@ pub fn generate_task_parse_ir(
                             output: output.clone(),
                             error: None,
                             duration_ms: 0,
-                        })
+                        }
+                    })
                 })
                 .collect();
             let preview_ir = mikomai_core::watch::ExecutionIr {

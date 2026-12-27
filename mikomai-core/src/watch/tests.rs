@@ -516,8 +516,7 @@ fn parse_ir_annotates_columns_and_parses_llm_json_with_fences() {
     assert!(annotated.contains("[1]=\"192.168.1.5\""));
     assert!(annotated.contains("[3]=\"1c:7c:98:eb:49:f0\""));
 
-    let valid_ids: std::collections::HashSet<String> =
-        ["step-1".to_owned()].into_iter().collect();
+    let valid_ids: std::collections::HashSet<String> = ["step-1".to_owned()].into_iter().collect();
     let fenced = "```json\n{\"extractors\":[{\"name\":\"mac\",\"stepId\":\"step-1\",\"label\":\"MAC\",\"ops\":[{\"op\":\"grep\",\"pattern\":\"192.168.1.5\"},{\"op\":\"field\",\"index\":3}]}],\"answerTemplate\":\"MAC: {{mac}}\"}\n```";
     let parsed = parse_generated_parse_ir(fenced, &valid_ids).unwrap();
     assert_eq!(parsed.extractors.len(), 1);
