@@ -26,6 +26,7 @@ pub mod service_ports;
 pub mod snmp;
 pub mod snmp_crypto;
 pub mod tool_kind;
+pub mod ui_policy;
 pub mod vision;
 pub use application::{ApplicationError, ApplicationResult, TaskManager};
 pub use application::{ChangeService, ChatService, DiagnoseService};

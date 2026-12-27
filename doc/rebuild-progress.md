@@ -25,8 +25,9 @@
   - [x] `mikomai-core/src/snmp.rs` にトランスポート注入可能な `snmp_get_with` / `execute_pdu_with_transport` を導入
   - [x] `planner.rs` と `agent/planner.rs` の責務コメントを整理
   - [x] `ratchet_check.py --check-deps` で `mikomai-rag-ingest` ライブラリの純粋依存を確認（残: `mikomai-app` の具象依存 3 件を段階的に分離）
-- [ ] **P4. UI ロジックの Rust 移行**
-  - [ ] `MikomaiDesktopCore`（Swift）と `DesktopPolicies.cs`（Win）の重複判定ロジックを Rust へ集約
+- [x] **P4. UI ロジックの Rust 移行（共通ポリシー集約完了）**
+  - [x] `mikomai-core/src/ui_policy.rs` に `suggest_hosts` / `update_recent_hosts` / `select_history_indices` / `MINIMUM_SELECTION_ROW_HEIGHT_PT` を追加
+  - [ ] Swift (`HostSuggestionPolicy`) / C# (`ChatHistoryPolicy`, `DeviceCompletionPolicy`) の呼び出しを UniFFI 経由へ切替（次回 binding 再生成と合わせて実施）
 - [ ] **P5. 配布・ABI・後始末**
   - [ ] 不要な互換ブリッジ・旧資産の整理
   - [ ] Windows 実機 / CI 項目および `DeviceLockManager` の仕上げ

@@ -3,7 +3,6 @@ use crate::error::{AdapterError, AdapterErrorKind};
 use mikomai_core::error::{CoreError, CoreResult};
 use mikomai_core::port::{SecretPort, SnmpTransportPort, StorePort};
 use mikomai_store::SqliteStore;
-use serde_json::Value;
 use std::net::{SocketAddr, UdpSocket};
 use std::time::Duration;
 
@@ -68,7 +67,7 @@ impl StorePort for SqliteStorePort {
     }
 
     fn save_document_json(&self, collection: &str, json: &str) -> CoreResult<()> {
-        let value: Value = serde_json::from_str(json)
+        let value = serde_json::from_str(json)
             .map_err(|e| CoreError::invalid_input(format!("invalid JSON document: {e}")))?;
         self.store
             .save_document(collection, &value)
