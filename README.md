@@ -29,31 +29,32 @@ Mikomaiは、ネットワーク機器の操作をより直感的に、かつ安�
 
 ## システムアーキテクチャ
 
-UI 以外のロジックはすべて Rust で共有し、UniFFI 経由でネイティブ UI（macOS: SwiftUI / Windows: WinUI 3）および CLI から利用します。
+UI 以外のロジックはすべて Rust で共有し、UniFFI 経由でネイティブ UI（macOS: SwiftUI / Windows: WinUI 3）および CLI から利用します。詳細な設計正本は [`doc/architecture.md`](doc/architecture.md)、再構築チェックリストは [`doc/rebuild-progress.md`](doc/rebuild-progress.md) を参照してください。
 
 ```mermaid
 flowchart TD
   subgraph UI ["フロントエンド"]
     SwiftUI["macOS アプリ (SwiftUI)"]
     WinUI["Windows アプリ (WinUI 3)"]
-    CLI["mikomai-cli"]
+    CLI["mikomai-cli<br/>(合成ルート)"]
   end
 
-  subgraph Bindings ["バインディング層"]
+  subgraph Bindings ["バインディング / 合成ルート層"]
     UniFFI["crates/mikomai-bindings<br/>(UniFFI: Swift / C#)"]
   end
 
   subgraph CoreLayer ["コア・アプリケーション層 (Rust)"]
-    App["crates/mikomai-app<br/>(MikomaiService, タスク管理, 状態統合, Tokio Runtime)"]
-    Core["mikomai-core<br/>(ドメインモデル, 承認ゲート, エージェントループ, RustCrypto SNMP)"]
+    App["crates/mikomai-app<br/>(MikomaiService, 型付き API/TaskOutcome, Scheduler, Lock)"]
+    Core["mikomai-core<br/>(ドメイン, 承認ゲート, エージェント, ui_policy, Ports, SNMP)"]
     Vendors["crates/mikomai-vendors<br/>(宣言的マルチベンダードライバ)"]
     Topology["crates/mikomai-topology<br/>(純 Rust トポロジレイアウト・SVG 生成)"]
-    Store["crates/mikomai-store<br/>(SQLite WAL + FTS5 + ベクトル検索)"]
-    LLMContract["crates/mikomai-llm<br/>(InferencePort 共通契約)"]
+    Store["crates/mikomai-store<br/>(SQLite WAL + FTS5 + 正規化 v3)"]
+    LLMContract["crates/mikomai-llm<br/>(InferencePort / LocalModelBackend 契約)"]
+    RagIngest["crates/mikomai-rag-ingest<br/>(文書抽出・OpenConfig IR)"]
   end
 
   subgraph Adapters ["インフラ・アダプター層 (Rust / Python)"]
-    AdaptersCrate["crates/mikomai-adapters<br/>(SQLite Graph/RAG, Keychain, シリアル)"]
+    AdaptersCrate["crates/mikomai-adapters<br/>(Graph/RAG, OsSecretPort, SqliteStorePort, UdpSnmpTransport, シリアル)"]
     LlamaBackend["crates/mikomai-llm-llamacpp<br/>(llama.cpp: Metal / Vulkan / CPU)"]
     AppleBackend["crates/mikomai-llm-apple<br/>(Apple Foundation Models)"]
     Worker["Python Netmiko Worker<br/>(SSH / Telnet / Serial TTL SessionPool, 設定変換)"]
@@ -62,22 +63,27 @@ flowchart TD
   SwiftUI --> UniFFI
   WinUI --> UniFFI
   UniFFI --> App
+  UniFFI --> LlamaBackend
   CLI --> App
+  CLI --> LlamaBackend
   CLI --> AdaptersCrate
   CLI --> Core
+  CLI --> RagIngest
   App --> Core
+  App --> LLMContract
   App --> Vendors
   App --> Topology
   App --> AdaptersCrate
+  App -.->|default-features = false| RagIngest
   AdaptersCrate --> Core
   AdaptersCrate --> Vendors
   AdaptersCrate --> Store
-  AdaptersCrate --> LlamaBackend
   AdaptersCrate -.->|macOS| AppleBackend
   AdaptersCrate --> Worker
   LlamaBackend --> LLMContract
   AppleBackend --> LLMContract
   LLMContract --> Core
+  Topology --> Core
 ```
 
 ---
@@ -88,11 +94,11 @@ flowchart TD
 | --- | --- |
 | **日本語対話 & ハイブリッド RAG 検索** | SQLite WAL + FTS5 (BM25) + RRF ハイブリッド検索（ベクトル検索は任意拡張）。フロントマターや内部抽出指示を除外し、ベンダー単位で高精度な根拠付き回答を提供。 |
 | **自律エージェント診断** | Ping、経路・ARP テーブル調査、機器設定取得、SNMPv2c/v3 (RustCrypto) 監視、パケット解析などを自動で複数ステップ実行し、障害原因を究明。 |
-| **安全な変更承認ゲート** | 設定投入やファイル転送などの変更操作は、SHA-256 ハッシュ・有効期限付きの変更計画（`OperationPlan`）を作成。ユーザー承認なしには 1 バイトも送信しません。 |
-| **ローカル推論 (GGUF / Apple FM)** | llama.cpp（GGUF、Metal / Vulkan / CPU）および Apple Foundation Models に対応。画像対応モデル（Gemma 4 mmproj）によるトポロジ図解析もサポート。 |
+| **安全な変更承認ゲート** | 設定投入やファイル転送などの変更操作は、SHA-256 ハッシュ・有効期限付きの変更計画（`OperationPlan`）を作成。型付きエラー（`CoreError` / `StoreError` / `AdapterError` / `AppError`）とユーザー承認なしには 1 バイトも送信しません。 |
+| **ローカル推論 (GGUF / Apple FM)** | `mikomai-llm::LocalModelBackend` 契約を通じて合成ルート（`mikomai-bindings` / `mikomai-cli`）から llama.cpp（GGUF、Metal / Vulkan / CPU）および Apple Foundation Models を注入。画像対応モデル（Gemma 4 mmproj）によるトポロジ図解析もサポート。 |
 | **ネイティブ構成図生成** | 純 Rust の `mikomai-topology` が `nwdiag` DSL / ネットワーク情報から直接レイアウトし、日本語対応 SVG 構成図を高速生成（Python / `nwdiag` 非依存）。 |
 | **マルチベンダー拡張基盤** | `mikomai-vendors` の宣言的ドライバにより、Cisco IOS / Juniper Junos / Yamaha RTX / Furukawa FITELnet / NEC UNIVERGE IX / Arista EOS を一元管理。 |
-| **機密情報の保護** | ログインパスワードや Enable パスワード、SNMP 認証情報は OS Keychain / Credential Manager に暗号化保存。LLM プロンプトやログへの流出を自動遮断。 |
+| **機密情報の保護** | ログインパスワードや Enable パスワード、SNMP 認証情報は OS Keychain / Credential Manager に暗号化保存。メモリ上ではゼロ消去付き型付き構造体（`DeviceSecrets` / `SnmpSecrets`）で扱い、LLM プロンプトやログへの流出を自動遮断。 |
 
 ### コア・アーキテクチャの強み
 
@@ -118,11 +124,15 @@ flowchart TD
 
 | ディレクトリ | 役割 | README |
 | --- | --- | --- |
-| [`mikomai-core/`](mikomai-core/) | OS・UI・I/O に依存しない純粋なドメイン層（RustCrypto SNMP 含む） | [詳細](mikomai-core/README.md) |
-| [`crates/mikomai-store/`](crates/mikomai-store/) | SQLite WAL + FTS5 + ベクトル検索・マイグレーション基盤 | - |
+| [`mikomai-core/`](mikomai-core/) | OS・UI・I/O 非依存の純粋ドメイン層（承認ゲート、`ui_policy`、Ports、`CoreError`、トランスポート注入可能な RustCrypto SNMP） | [詳細](mikomai-core/README.md) |
+| [`crates/mikomai-store/`](crates/mikomai-store/) | SQLite WAL + FTS5 + 正規化 v3 スキーマ・マイグレーション・`StoreError` 基盤 | - |
+| [`crates/mikomai-llm/`](crates/mikomai-llm/) | `InferencePort` / `LocalModelBackend` 共通契約（推論バックエンド注入用） | - |
 | [`crates/mikomai-vendors/`](crates/mikomai-vendors/) | 宣言的マルチベンダードライバ・CLI コマンド・SNMP ヒント抽出 | - |
 | [`crates/mikomai-topology/`](crates/mikomai-topology/) | 純 Rust ネットワーク構成図パーサ・レイアウト・SVG レンダラー | - |
-| [`crates/`](crates/) | アプリケーション、アダプター、UniFFI、CLI、LLM 実装 | [詳細](crates/README.md) |
+| [`crates/mikomai-rag-ingest/`](crates/mikomai-rag-ingest/) | ドキュメント抽出・チャンク・OpenConfig IR（lib は純粋、bin は optional `store` feature） | - |
+| [`crates/`](crates/) | アプリケーション（`mikomai-app`）、アダプター（`mikomai-adapters`）、UniFFI、CLI、LLM 実装 | [詳細](crates/README.md) |
+| [`doc/architecture.md`](doc/architecture.md) | 唯一の設計正本（レイヤー・公開 API・排他制御・品質ゲート） | [詳細](doc/architecture.md) |
+| [`doc/rebuild-progress.md`](doc/rebuild-progress.md) | 再構築の進捗チェックリスト（旧記録は [`doc/archive/`](doc/archive/)） | [詳細](doc/rebuild-progress.md) |
 | [`mikomai-desktop-mac/`](mikomai-desktop-mac/) | macOS 向け SwiftUI デスクトップアプリケーション | [詳細](mikomai-desktop-mac/README.md) |
 | [`mikomai-desktop-win/`](mikomai-desktop-win/) | Windows 向け WinUI 3 デスクトップアプリケーション | [詳細](mikomai-desktop-win/README.md) |
 | [`workers/device-worker/`](workers/device-worker/) | TTL セッションプール付き SSH / Telnet / Serial・設定変換の Python ワーカー | - |
@@ -185,8 +195,11 @@ npm run cli -- rag-ingest nw-docs
 ```bash
 # Rust フォーマット・Lint・テスト（並列）
 cargo fmt --all --check
-cargo clippy --workspace --all-targets
+cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+
+# 負債メトリクスの ratchet チェック（任意で --check-deps）
+python3 scripts/ratchet_check.py
 
 # macOS SwiftUI デスクトップアプリの統合テスト
 ./mikomai-desktop-mac/test-all.sh core
