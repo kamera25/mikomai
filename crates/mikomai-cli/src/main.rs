@@ -248,6 +248,9 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
             let proposal = args.get(2).ok_or("config proposal required")?.clone();
             let rationale = args.get(3).ok_or("rationale required")?.clone();
             let engine = mikomai_app::api::current_engine();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let listener = std::sync::Arc::new(TaskWatcher { tx });
+            engine.subscribe(listener);
             let id = engine.submit(mikomai_app::api::Command::CreateOperationPlan {
                 connection_id,
                 proposal,
@@ -273,10 +276,18 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
                 if snapshot.state.is_terminal() {
                     return Err(snapshot.result);
                 }
-                if std::time::Instant::now() >= deadline {
-                    return Err("operation-create timed out".into());
+                let remaining = deadline
+                    .checked_duration_since(std::time::Instant::now())
+                    .ok_or("operation-create timed out")?;
+                match rx.recv_timeout(remaining) {
+                    Ok(_) => continue,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        return Err("operation-create timed out".into());
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                        return Err("operation-create event stream disconnected".into());
+                    }
                 }
-                std::thread::sleep(std::time::Duration::from_millis(10));
             }
         }
         Some("operation-approve") => {

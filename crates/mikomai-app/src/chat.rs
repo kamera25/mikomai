@@ -149,26 +149,44 @@ pub(super) fn chat_with_paths(
     let graph = portable_graph()?;
     let rag = mikomai_adapters::portable_rag::PortableRag::new(graph, portable_embedder());
     let retrieval = portable_runtime()?.block_on(async {
-        for source in [&documents, &knowledge_root] {
-            if !source.is_dir() {
-                continue;
-            }
-            let should_ingest = rag_ingested_paths()
-                .lock()
-                .map_err(|_| "RAG index state is unavailable".to_string())?
-                .insert(source.clone());
-            if should_ingest {
-                if let Err(error) = rag.ingest_path(source).await {
-                    rag_ingested_paths()
-                        .lock()
-                        .ok()
-                        .map(|mut paths| paths.remove(source));
-                    return Err(error);
+        let brand = infer_rag_brand(goal);
+        if cfg!(feature = "onnx-embedding") {
+            for source in [&documents, &knowledge_root] {
+                if !source.is_dir() {
+                    continue;
+                }
+                let should_ingest = rag_ingested_paths()
+                    .lock()
+                    .map_err(|_| "RAG index state is unavailable".to_string())?
+                    .insert(source.clone());
+                if should_ingest {
+                    if let Err(error) = rag.ingest_path(source).await {
+                        rag_ingested_paths()
+                            .lock()
+                            .ok()
+                            .map(|mut paths| paths.remove(source));
+                        return Err(error);
+                    }
                 }
             }
+            let result = rag.search(goal, brand).await?;
+            let paths = result
+                .citations
+                .iter()
+                .take(3)
+                .map(|citation| citation.source_path.clone())
+                .collect::<Vec<_>>();
+            if paths.is_empty() {
+                return Ok(None);
+            }
+            return rag
+                .expand_selected_documents_for_brand(&paths, brand)
+                .await
+                .map(Some);
         }
-        let brand = infer_rag_brand(goal);
-        let result = rag.search(goal, brand).await?;
+        // Without optional vector embedding, prefer SQLite FTS5 + CJK hybrid search
+        // over any chunks already indexed; otherwise cleanly fall through to sanitized KnowledgeStore.
+        let result = rag.search_hybrid_lexical(goal, brand).await?;
         let paths = result
             .citations
             .iter()
@@ -176,7 +194,7 @@ pub(super) fn chat_with_paths(
             .map(|citation| citation.source_path.clone())
             .collect::<Vec<_>>();
         if paths.is_empty() {
-            Ok(None)
+            Err("no indexed SQLite FTS5 chunks".into())
         } else {
             rag.expand_selected_documents_for_brand(&paths, brand)
                 .await
@@ -196,11 +214,10 @@ pub(super) fn chat_with_paths(
             return Ok(compact);
         }
         Ok(None) => return Ok(String::new()),
-        Err(error) => eprintln!("Semantic RAG unavailable; using lexical search: {error}"),
+        Err(_) => {}
     }
 
-    // Keep a local lexical fallback when the optional E5 model cannot be
-    // downloaded or when no vector candidates meet the legacy evidence bar.
+    // Sanitized local lexical search (frontmatter & internal LLM rules stripped).
     let store = KnowledgeStore::at(knowledge_root);
     store.ingest(documents)?;
     let manager = TaskManager::new(JsonTaskRepository::default());

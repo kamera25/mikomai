@@ -29,6 +29,12 @@ pub struct OperationPlan {
     pub plan_hash: String,
     pub operation_class: OperationClass,
     pub status: OperationStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pre_snapshot_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rollback_hint: Option<Vec<String>>,
 }
 impl OperationPlan {
     pub fn new(
@@ -56,7 +62,19 @@ impl OperationPlan {
             plan_hash,
             operation_class: OperationClass::Change,
             status: OperationStatus::Pending,
+            expires_at: None,
+            pre_snapshot_id: None,
+            rollback_hint: None,
         })
+    }
+
+    pub fn is_expired(&self) -> bool {
+        let Some(raw) = self.expires_at.as_deref() else {
+            return false;
+        };
+        chrono::DateTime::parse_from_rfc3339(raw)
+            .map(|ts| ts.with_timezone(&chrono::Utc) <= chrono::Utc::now())
+            .unwrap_or(true)
     }
 }
 pub struct ChangePlanner;
@@ -82,6 +100,9 @@ impl OperationGate {
         ) {
             return Err("operation plan is not approved".into());
         }
+        if plan.status == OperationStatus::Approved && plan.is_expired() {
+            return Err("operation plan approval has expired".into());
+        }
         if approved_hash == Some(plan.plan_hash.as_str()) {
             Ok(())
         } else {
@@ -89,6 +110,9 @@ impl OperationGate {
         }
     }
     pub fn approve(plan: &mut OperationPlan, hash: &str) -> Result<(), String> {
+        if plan.is_expired() {
+            return Err("operation plan has expired".into());
+        }
         if plan.status != OperationStatus::Pending || plan.plan_hash != hash {
             return Err("invalid operation approval".into());
         }
@@ -106,6 +130,9 @@ impl OperationGate {
 
     /// Atomically claims an approved plan for one execution attempt.
     pub fn begin_execution(plan: &mut OperationPlan, approved_hash: &str) -> Result<(), String> {
+        if plan.is_expired() {
+            return Err("operation plan approval has expired".into());
+        }
         if plan.status != OperationStatus::Approved
             || approved_hash != plan.plan_hash
             || plan.operation_class != OperationClass::Change
@@ -217,5 +244,20 @@ mod tests {
         assert_eq!(rejected_plan.status, OperationStatus::Rejected);
         assert!(OperationGate::approve(&mut rejected_plan, &rejected_hash).is_err());
         assert!(OperationGate::reject(&mut rejected_plan, &rejected_hash).is_err());
+    }
+
+    #[test]
+    fn operation_gate_rejects_expired_plans() {
+        let mut plan = ChangePlanner::create(
+            "network_config".into(),
+            Some("edge-01".into()),
+            serde_json::json!({"commands": ["hostname edge-01"]}),
+            "Expiring plan".into(),
+        )
+        .unwrap();
+        let hash = plan.plan_hash.clone();
+        plan.expires_at = Some("2020-01-01T00:00:00Z".into());
+        assert!(plan.is_expired());
+        assert!(OperationGate::approve(&mut plan, &hash).is_err());
     }
 }
