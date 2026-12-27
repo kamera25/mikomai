@@ -1,6 +1,7 @@
 //! App-layer SNMP execution and SQLite MIB-DB integration.
 
 use crate::connections::ConnectionRecord;
+use crate::error::{AppError, AppResult};
 use crate::runtime_support::{portable_graph, portable_runtime};
 use mikomai_core::mib::{
     parse_mib_text, resolve_symbol_to_oid, translate_oid, MibModuleRecord, MibObjectRecord,
@@ -17,9 +18,10 @@ use zeroize::Zeroizing;
 pub fn target_from_connection_value(
     connection: &Value,
     timeout_secs: u64,
-) -> Result<SnmpTarget, String> {
-    let record: ConnectionRecord = serde_json::from_value(connection.clone())
-        .map_err(|e| format!("接続情報のデシリアライズに失敗しました: {e}"))?;
+) -> AppResult<SnmpTarget> {
+    let record: ConnectionRecord = serde_json::from_value(connection.clone()).map_err(|e| {
+        AppError::invalid_input(format!("接続情報のデシリアライズに失敗しました: {e}"))
+    })?;
     target_from_record(&record, None, None, None, timeout_secs)
 }
 
@@ -30,13 +32,15 @@ pub fn target_from_record(
     override_auth: Option<&str>,
     override_priv: Option<&str>,
     timeout_secs: u64,
-) -> Result<SnmpTarget, String> {
+) -> AppResult<SnmpTarget> {
     let snmp = record
         .snmp
         .as_ref()
-        .ok_or("この機器には SNMP 設定が登録されていません。")?;
+        .ok_or_else(|| AppError::invalid_input("この機器には SNMP 設定が登録されていません。"))?;
     if !snmp.enabled {
-        return Err("この機器の SNMP 設定は無効になっています。".into());
+        return Err(AppError::invalid_state(
+            "この機器の SNMP 設定は無効になっています。",
+        ));
     }
     let stored = mikomai_adapters::secrets::load_snmp(&record.id)?;
     let community = override_community
@@ -81,31 +85,35 @@ pub fn target_from_record(
 }
 
 /// Ensure built-in IETF/IANA standard MIBs are seeded into SQLite, and return all MIB objects.
-pub fn load_mib_objects() -> Result<Vec<MibObjectRecord>, String> {
-    let graph = portable_graph()?;
-    portable_runtime()?.block_on(async {
-        let _ = graph.seed_builtin_mibs().await;
-        graph.load_all_mib_objects().await
-    })
+pub fn load_mib_objects() -> AppResult<Vec<MibObjectRecord>> {
+    let graph = portable_graph().map_err(AppError::storage)?;
+    portable_runtime()
+        .map_err(AppError::internal)?
+        .block_on(async {
+            let _ = graph.seed_builtin_mibs().await;
+            graph.load_all_mib_objects().await
+        })
+        .map_err(AppError::storage)
 }
 
 /// List all MIB modules currently installed in SQLite (auto-seeding built-ins).
-pub fn list_mib_modules() -> Result<Vec<MibModuleRecord>, String> {
-    let graph = portable_graph()?;
-    portable_runtime()?.block_on(async {
-        let _ = graph.seed_builtin_mibs().await;
-        graph.list_mib_modules().await
-    })
+pub fn list_mib_modules() -> AppResult<Vec<MibModuleRecord>> {
+    let graph = portable_graph().map_err(AppError::storage)?;
+    portable_runtime()
+        .map_err(AppError::internal)?
+        .block_on(async {
+            let _ = graph.seed_builtin_mibs().await;
+            graph.list_mib_modules().await
+        })
+        .map_err(AppError::storage)
 }
 
 /// Parse and install a dropped MIB file into SQLite MIB-DB.
-pub fn install_mib_bytes(
-    filename: &str,
-    bytes: &[u8],
-    vendor: &str,
-) -> Result<MibModuleRecord, String> {
+pub fn install_mib_bytes(filename: &str, bytes: &[u8], vendor: &str) -> AppResult<MibModuleRecord> {
     let text = std::str::from_utf8(bytes).map_err(|_| {
-        format!("MIB ファイルは UTF-8/ASCII テキストである必要があります: {filename}")
+        AppError::invalid_input(format!(
+            "MIB ファイルは UTF-8/ASCII テキストである必要があります: {filename}"
+        ))
     })?;
     let fallback = std::path::Path::new(filename)
         .file_stem()
@@ -116,23 +124,30 @@ pub fn install_mib_bytes(
     } else {
         vendor.trim()
     };
-    let (module, objects) = parse_mib_text(text, fallback, vendor_label)?;
-    let graph = portable_graph()?;
-    portable_runtime()?.block_on(async {
-        let _ = graph.seed_builtin_mibs().await;
-        graph.install_mib_module(&module, &objects).await
-    })?;
+    let (module, objects) =
+        parse_mib_text(text, fallback, vendor_label).map_err(AppError::invalid_input)?;
+    let graph = portable_graph().map_err(AppError::storage)?;
+    portable_runtime()
+        .map_err(AppError::internal)?
+        .block_on(async {
+            let _ = graph.seed_builtin_mibs().await;
+            graph.install_mib_module(&module, &objects).await
+        })
+        .map_err(AppError::storage)?;
     Ok(module)
 }
 
 /// Delete a user-installed MIB module from SQLite.
-pub fn delete_mib_module(module_name: &str) -> Result<(), String> {
-    let graph = portable_graph()?;
-    portable_runtime()?.block_on(async { graph.delete_mib_module(module_name).await })
+pub fn delete_mib_module(module_name: &str) -> AppResult<()> {
+    let graph = portable_graph().map_err(AppError::storage)?;
+    portable_runtime()
+        .map_err(AppError::internal)?
+        .block_on(async { graph.delete_mib_module(module_name).await })
+        .map_err(AppError::storage)
 }
 
 /// Resolve an OID or symbol (e.g. `"sysDescr.0"`, `"IF-MIB::ifName"`) using SQLite MIB-DB.
-pub fn resolve_oid(input: &str) -> Result<String, String> {
+pub fn resolve_oid(input: &str) -> AppResult<String> {
     let objects = load_mib_objects().unwrap_or_else(|_| {
         mikomai_core::mib::builtin_mib_modules()
             .into_iter()
@@ -163,7 +178,7 @@ pub fn format_varbinds_with_mib(vbs: &[SnmpVarBind]) -> String {
 }
 
 /// Execute SNMP GET or WALK tool call against a registered connection.
-pub fn execute_snmp_tool(tool: &str, connection: &Value, args: &Value) -> Result<String, String> {
+pub fn execute_snmp_tool(tool: &str, connection: &Value, args: &Value) -> AppResult<String> {
     let timeout = args["timeout"].as_u64().unwrap_or(5);
     let target = target_from_connection_value(connection, timeout)?;
     let raw_oid = args["oid"]
@@ -177,7 +192,11 @@ pub fn execute_snmp_tool(tool: &str, connection: &Value, args: &Value) -> Result
             let max_items = args["max_items"].as_u64().unwrap_or(200).clamp(1, 2000) as usize;
             snmp_walk(&target, resolved.as_str(), max_items)?
         }
-        _ => return Err(format!("未対応の SNMP ツールです: {tool}")),
+        _ => {
+            return Err(AppError::invalid_input(format!(
+                "未対応の SNMP ツールです: {tool}"
+            )))
+        }
     };
     if vbs.is_empty() {
         return Ok(format!("SNMP 応答は空でした（OID: {resolved}）"));
@@ -216,7 +235,7 @@ pub fn test_snmp_connection(
         timeout_secs,
     ) {
         Ok(t) => t,
-        Err(e) => return (false, e),
+        Err(e) => return (false, e.user_message),
     };
     match snmp_get(&target, &["1.3.6.1.2.1.1.5.0"]) {
         Ok(vbs) => {

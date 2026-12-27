@@ -355,6 +355,7 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
                 &connection,
                 &serde_json::json!({"oid": oid, "timeout": timeout}),
             )
+            .map_err(String::from)
         }
         Some("snmp-walk") => {
             let target_name = args.get(1).ok_or("target required")?;
@@ -366,6 +367,7 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
                 &connection,
                 &serde_json::json!({"oid": oid, "max_items": max_items}),
             )
+            .map_err(String::from)
         }
         Some("mib-list") => {
             let modules = mikomai_app::snmp_service::list_mib_modules()?;

@@ -47,7 +47,8 @@ pub fn execute_tool(tool: &str, target: &Value, args: &Value) -> Result<String, 
         .ok_or("target missing")?;
     let connection = connection(name)?;
     if matches!(tool, "snmp_get" | "snmp_walk") {
-        return crate::snmp_service::execute_snmp_tool(tool, &connection, args);
+        return crate::snmp_service::execute_snmp_tool(tool, &connection, args)
+            .map_err(String::from);
     }
     let resource = args["resource"].as_str().unwrap_or("");
     let prefer_snmp = args["transport"]
@@ -60,7 +61,8 @@ pub fn execute_tool(tool: &str, target: &Value, args: &Value) -> Result<String, 
         if let Some(oid) = crate::snmp_service::resource_to_snmp_oid(resource) {
             let mut snmp_args = args.clone();
             snmp_args["oid"] = json!(oid);
-            return crate::snmp_service::execute_snmp_tool("snmp_walk", &connection, &snmp_args);
+            return crate::snmp_service::execute_snmp_tool("snmp_walk", &connection, &snmp_args)
+                .map_err(String::from);
         }
     }
     let command = match tool {
