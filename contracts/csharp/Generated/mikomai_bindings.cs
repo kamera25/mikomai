@@ -2429,6 +2429,40 @@ class FfiConverterTypeChatRequest: FfiConverterRustBuffer<ChatRequest> {
 
 
 
+internal record ChoicePrompt (
+    string TaskId,
+    string Text,
+    string[] Options
+) {
+}
+
+class FfiConverterTypeChoicePrompt: FfiConverterRustBuffer<ChoicePrompt> {
+    public static FfiConverterTypeChoicePrompt INSTANCE = new FfiConverterTypeChoicePrompt();
+
+    public override ChoicePrompt Read(BigEndianStream stream) {
+        return new ChoicePrompt(
+            TaskId: FfiConverterString.INSTANCE.Read(stream),
+            Text: FfiConverterString.INSTANCE.Read(stream),
+            Options: FfiConverterSequenceString.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(ChoicePrompt value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.TaskId)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Text)
+            + FfiConverterSequenceString.INSTANCE.AllocationSize(value.Options);
+    }
+
+    public override void Write(ChoicePrompt value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.TaskId, stream);
+            FfiConverterString.INSTANCE.Write(value.Text, stream);
+            FfiConverterSequenceString.INSTANCE.Write(value.Options, stream);
+    }
+}
+
+
+
 internal record ConnectionIssue (
     ConnectionIssueCode Code,
     string Message
@@ -8064,6 +8098,10 @@ internal record TaskEventPayload {
         ApprovalRequest Request
     ) : TaskEventPayload {}
 
+    public record Choice (
+        ChoicePrompt Prompt
+    ) : TaskEventPayload {}
+
     public record OperationExecution (
         OperationExecutionRecord Result
     ) : TaskEventPayload {}
@@ -8125,15 +8163,19 @@ class FfiConverterTypeTaskEventPayload : FfiConverterRustBuffer<TaskEventPayload
                     FfiConverterTypeApprovalRequest.INSTANCE.Read(stream)
                 );
             case 10:
+                return new TaskEventPayload.Choice(
+                    FfiConverterTypeChoicePrompt.INSTANCE.Read(stream)
+                );
+            case 11:
                 return new TaskEventPayload.OperationExecution(
                     FfiConverterTypeOperationExecutionRecord.INSTANCE.Read(stream)
                 );
-            case 11:
+            case 12:
                 return new TaskEventPayload.Response(
                     FfiConverterInt32.INSTANCE.Read(stream),
                     FfiConverterString.INSTANCE.Read(stream)
                 );
-            case 12:
+            case 13:
                 return new TaskEventPayload.Data(
                     FfiConverterTypeStructuredValue.INSTANCE.Read(stream)
                 );
@@ -8172,6 +8214,9 @@ class FfiConverterTypeTaskEventPayload : FfiConverterRustBuffer<TaskEventPayload
             case TaskEventPayload.Approval variant_value:
                 return 4
                     + FfiConverterTypeApprovalRequest.INSTANCE.AllocationSize(variant_value.Request);
+            case TaskEventPayload.Choice variant_value:
+                return 4
+                    + FfiConverterTypeChoicePrompt.INSTANCE.AllocationSize(variant_value.Prompt);
             case TaskEventPayload.OperationExecution variant_value:
                 return 4
                     + FfiConverterTypeOperationExecutionRecord.INSTANCE.AllocationSize(variant_value.Result);
@@ -8226,17 +8271,21 @@ class FfiConverterTypeTaskEventPayload : FfiConverterRustBuffer<TaskEventPayload
                 stream.WriteInt(9);
                 FfiConverterTypeApprovalRequest.INSTANCE.Write(variant_value.Request, stream);
                 break;
-            case TaskEventPayload.OperationExecution variant_value:
+            case TaskEventPayload.Choice variant_value:
                 stream.WriteInt(10);
+                FfiConverterTypeChoicePrompt.INSTANCE.Write(variant_value.Prompt, stream);
+                break;
+            case TaskEventPayload.OperationExecution variant_value:
+                stream.WriteInt(11);
                 FfiConverterTypeOperationExecutionRecord.INSTANCE.Write(variant_value.Result, stream);
                 break;
             case TaskEventPayload.Response variant_value:
-                stream.WriteInt(11);
+                stream.WriteInt(12);
                 FfiConverterInt32.INSTANCE.Write(variant_value.Status, stream);
                 FfiConverterString.INSTANCE.Write(variant_value.Text, stream);
                 break;
             case TaskEventPayload.Data variant_value:
-                stream.WriteInt(12);
+                stream.WriteInt(13);
                 FfiConverterTypeStructuredValue.INSTANCE.Write(variant_value.Value, stream);
                 break;
             default:

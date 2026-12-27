@@ -49,22 +49,37 @@ impl<W: Write> Trace<W> {
                         return;
                     }
                 };
-                let journal_payload = if event_kind == mikomai_app::api::TaskEventKind::Debug {
-                    json!({
-                        "text": format!(
-                            "__MIKOMAI_DEBUG__{}",
-                            json!({"timestamp": chrono::Utc::now(), "kind": kind, "payload": payload})
-                        ),
-                        "done": false
-                    })
-                    .to_string()
-                } else {
-                    payload.to_string()
+                let typed_payload = match event_kind {
+                    mikomai_app::api::TaskEventKind::Debug => {
+                        mikomai_app::event_payload::TaskEventPayload::Diagnostic {
+                            record: mikomai_app::event_payload::DiagnosticRecord {
+                                timestamp: Some(chrono::Utc::now().to_rfc3339()),
+                                kind: event_kind,
+                                data: payload.clone().into(),
+                                tool_result: None,
+                            },
+                        }
+                    }
+                    mikomai_app::api::TaskEventKind::Stream => {
+                        mikomai_app::event_payload::TaskEventPayload::Stream {
+                            text: payload["text"].as_str().unwrap_or("").to_owned(),
+                            done: payload["done"].as_bool().unwrap_or(false),
+                        }
+                    }
+                    mikomai_app::api::TaskEventKind::CoreResponse => {
+                        mikomai_app::event_payload::TaskEventPayload::Response {
+                            status: payload["status"].as_i64().unwrap_or(1) as i32,
+                            text: payload["text"].as_str().unwrap_or("").to_owned(),
+                        }
+                    }
+                    _ => mikomai_app::event_payload::TaskEventPayload::Data {
+                        value: payload.clone().into(),
+                    },
                 };
                 match mikomai_app::api::current_engine().trace_event(
                     &self.task_id,
                     event_kind,
-                    journal_payload,
+                    typed_payload,
                 ) {
                     Ok(event) => self.seq = event.seq,
                     Err(error) => {

@@ -100,6 +100,12 @@ extension DesktopModel {
                         )
                     }
                 },
+                onChoice: { prompt in
+                    DispatchQueue.main.async {
+                        guard self.chatResponse.acceptsChunk(for: requestID) else { return }
+                        self.pendingAgentTaskIDs[prepared.sessionID] = prompt.taskId
+                    }
+                },
                 onTaskProposal: { proposal in
                     DispatchQueue.main.async {
                         guard self.chatResponse.acceptsChunk(for: requestID) else { return }
@@ -398,19 +404,7 @@ extension DesktopModel {
               let mIdx = sessionStore.sessions[sIdx].messages.firstIndex(where: { $0.id == assistantID }) else {
             return
         }
-        var displayAnswer = finalAnswer
-        if !isCancelling, finalAnswer.hasPrefix("__MIKOMAI_CHOICE__"),
-           let payload = finalAnswer.dropFirst("__MIKOMAI_CHOICE__".count).data(using: .utf8),
-           let choice = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
-           let taskID = choice["task_id"] as? String,
-           let text = choice["text"] as? String {
-            pendingAgentTaskIDs[sessionID] = taskID
-            displayAnswer = text
-            if let options = choice["question"] as? [String: Any],
-               let values = options["options"] as? [String], !values.isEmpty {
-                displayAnswer += "\n\n" + values.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
-            }
-        }
+        let displayAnswer = finalAnswer
         if sessionStore.sessions[sIdx].messages[mIdx].agentProgress != nil {
             let phase: String
             let nextAction: String

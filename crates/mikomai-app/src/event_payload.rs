@@ -118,6 +118,13 @@ pub struct ApprovalRequest {
     pub message: String,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ChoicePrompt {
+    pub task_id: String,
+    pub text: String,
+    #[serde(default)]
+    pub options: Vec<String>,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum TaskEventPayload {
     WatchRun {
@@ -148,6 +155,9 @@ pub enum TaskEventPayload {
     Approval {
         request: ApprovalRequest,
     },
+    Choice {
+        prompt: ChoicePrompt,
+    },
     OperationExecution {
         result: crate::operation_result::OperationExecutionRecord,
     },
@@ -160,147 +170,12 @@ pub enum TaskEventPayload {
     },
 }
 impl TaskEventPayload {
-    pub(crate) fn from_legacy(kind: TaskEventKind, payload: String) -> Result<Self, String> {
-        use serde_json::Value as V;
-        use TaskEventKind as K;
-        let parse = |s: &str| {
-            serde_json::from_str::<V>(s).map_err(|e| format!("invalid event payload: {e}"))
-        };
-        let text = |v: &V, key: &str| {
-            v[key]
-                .as_str()
-                .map(str::to_owned)
-                .ok_or_else(|| format!("event {key} missing"))
-        };
-        if kind == K::WatchRun {
-            return Ok(Self::WatchRun {
-                result: serde_json::from_str(&payload)
-                    .map_err(|e| format!("invalid watch run: {e}"))?,
-            });
-        }
-        if kind == K::WatchChanged {
-            return Ok(Self::WatchChange {
-                change: serde_json::from_str(&payload)
-                    .map_err(|e| format!("invalid watch change: {e}"))?,
-            });
-        }
-        if kind == K::TaskProposal {
-            return Ok(Self::TaskProposal {
-                proposal: serde_json::from_str(&payload)
-                    .map_err(|e| format!("invalid task proposal: {e}"))?,
-            });
-        }
-        if kind == K::OperationExecution {
-            return Ok(Self::OperationExecution {
-                result: serde_json::from_str(&payload)
-                    .map_err(|e| format!("invalid operation result: {e}"))?,
-            });
-        }
-        if matches!(kind, K::Stream | K::Debug | K::OperationPlan) {
-            let v = parse(&payload)?;
-            let content = text(&v, "text")?;
-            let done = v["done"].as_bool().ok_or("event done missing")?;
-            if let Some(body) = content.strip_prefix("__MIKOMAI_AGENT_PROGRESS__") {
-                return Ok(Self::Progress {
-                    progress: serde_json::from_str(body)
-                        .map_err(|e| format!("invalid progress: {e}"))?,
-                });
-            }
-            if kind == K::Debug {
-                let body = content
-                    .strip_prefix("__MIKOMAI_DEBUG__")
-                    .ok_or("debug prefix missing")?;
-                let value = parse(body)?;
-                let category = TaskEventKind::from_wire(&text(&value, "kind")?)?;
-                let data = value["payload"].clone();
-                let tool_result = if category == K::ToolResponse {
-                    Some(ToolObservation {
-                        tool: text(&data, "tool")?,
-                        output: text(&data, "output")?,
-                        succeeded: data["success"].as_bool().ok_or("tool success missing")?,
-                    })
-                } else {
-                    None
-                };
-                return Ok(Self::Diagnostic {
-                    record: DiagnosticRecord {
-                        timestamp: value["timestamp"].as_str().map(str::to_owned),
-                        kind: category,
-                        data: data.into(),
-                        tool_result,
-                    },
-                });
-            }
-            if kind == K::OperationPlan {
-                let body = content
-                    .strip_prefix("__MIKOMAI_APPROVAL_PLAN__")
-                    .ok_or("approval prefix missing")?;
-                let mut decoder = serde_json::Deserializer::from_str(body).into_iter::<V>();
-                let plan = decoder
-                    .next()
-                    .ok_or("approval plan missing")?
-                    .map_err(|e| e.to_string())?;
-                let message = body[decoder.byte_offset()..].trim().into();
-                return Ok(Self::Approval {
-                    request: ApprovalRequest {
-                        id: text(&plan, "id")?,
-                        plan_hash: text(&plan, "planHash")?,
-                        tool_id: text(&plan, "toolId")?,
-                        target: plan["target"].as_str().map(str::to_owned),
-                        rationale: text(&plan, "rationale")?,
-                        status: serde_json::from_value(plan["status"].clone())
-                            .map_err(|e| format!("invalid operation status: {e}"))?,
-                        args: plan["args"].clone().into(),
-                        message,
-                    },
-                });
-            }
-            return Ok(Self::Stream {
-                text: content,
-                done,
-            });
-        }
-        if kind == K::CoreResponse {
-            let v = parse(&payload)?;
-            return Ok(Self::Response {
-                status: i32::try_from(v["status"].as_i64().ok_or("response status missing")?)
-                    .map_err(|e| e.to_string())?,
-                text: text(&v, "text")?,
-            });
-        }
-        if crate::api::TaskState::from_event(kind).is_some() {
-            if kind == K::AwaitingUser && payload.starts_with('{') {
-                if let Ok(v) = parse(&payload) {
-                    if v["reason"] == "device_lock_timeout" {
-                        return Ok(Self::LockWait {
-                            wait: DeviceLockWait {
-                                device: text(&v, "device")?,
-                                wait_seconds: v["wait_seconds"]
-                                    .as_u64()
-                                    .ok_or("wait seconds missing")?,
-                                message: text(&v, "message")?,
-                            },
-                        });
-                    }
-                }
-            }
-            return Ok(Self::Lifecycle { text: payload });
-        }
-        Ok(Self::Data {
-            value: if payload.is_empty() {
-                V::Null
-            } else {
-                parse(&payload)?
-            }
-            .into(),
-        })
-    }
     pub fn validates_kind(&self, kind: TaskEventKind) -> bool {
         use TaskEventKind as K;
         match self {
             Self::Lifecycle { .. } => crate::api::TaskState::from_event(kind).is_some(),
             Self::Stream { .. } | Self::Progress { .. } => kind == K::Stream,
-            Self::LockWait { .. } => kind == K::AwaitingUser,
+            Self::LockWait { .. } | Self::Choice { .. } => kind == K::AwaitingUser,
             Self::Diagnostic { .. } => kind == K::Debug,
             Self::Approval { .. } => kind == K::OperationPlan,
             Self::WatchRun { .. } => kind == K::WatchRun,
@@ -344,6 +219,9 @@ impl TaskEventPayload {
             Self::Approval { request } => {
                 json!({"id":request.id,"planHash":request.plan_hash,"toolId":request.tool_id,"target":request.target,"rationale":request.rationale,"status":request.status,"args":serde_json::Value::from(request.args.clone()),"message":request.message})
             }
+            Self::Choice { prompt } => {
+                json!({"task_id":prompt.task_id,"text":prompt.text,"options":prompt.options})
+            }
             Self::WatchRun { result } => serde_json::to_value(result).expect("typed watch run"),
             Self::WatchChange { change } => {
                 serde_json::to_value(change).expect("typed watch change")
@@ -372,40 +250,21 @@ mod tests {
         assert_eq!(serde_json::Value::from(restored), value);
     }
     #[test]
-    fn native_stream_progress_debug_and_approval_are_decoded_once_at_the_boundary() {
-        let stream = TaskEventPayload::from_legacy(
-            TaskEventKind::Stream,
-            serde_json::json!({"text":"回答","done":false}).to_string(),
-        )
-        .unwrap();
-        assert_eq!(
-            stream,
-            TaskEventPayload::Stream {
-                text: "回答".into(),
-                done: false
-            }
-        );
-        let progress=TaskEventPayload::from_legacy(TaskEventKind::Stream,serde_json::json!({"text":"__MIKOMAI_AGENT_PROGRESS__{\"phase\":\"調査\",\"nextAction\":\"整理\",\"detail\":\"観測\"}","done":false}).to_string()).unwrap();
-        assert!(matches!(progress, TaskEventPayload::Progress { .. }));
-        let diagnostic=TaskEventPayload::from_legacy(TaskEventKind::Debug,serde_json::json!({"text":"__MIKOMAI_DEBUG__{\"kind\":\"tool_response\",\"payload\":{\"tool\":\"get_state\",\"output\":\"観測\",\"success\":true}}","done":false}).to_string()).unwrap();
-        assert!(matches!(
-            diagnostic,
-            TaskEventPayload::Diagnostic {
-                record: DiagnosticRecord {
-                    tool_result: Some(ToolObservation {
-                        succeeded: true,
-                        ..
-                    }),
-                    ..
-                }
-            }
-        ));
-        let plan = serde_json::json!({"id":"id","planHash":"hash","toolId":"send_command","target":"router","rationale":"確認","status":"pending","args":{"commands":["show version"]}});
-        let approval=TaskEventPayload::from_legacy(TaskEventKind::OperationPlan,serde_json::json!({"text":format!("__MIKOMAI_APPROVAL_PLAN__{plan}\n承認してください"),"done":false}).to_string()).unwrap();
-        assert!(
-            matches!(approval,TaskEventPayload::Approval {request:ApprovalRequest {message,..}} if message=="承認してください")
-        );
-        assert!(TaskEventPayload::from_legacy(TaskEventKind::Stream, "bad json".into()).is_err());
+    fn typed_payloads_validate_matching_event_kinds() {
+        let stream = TaskEventPayload::Stream {
+            text: "回答".into(),
+            done: false,
+        };
+        assert!(stream.validates_kind(TaskEventKind::Stream));
         assert!(!stream.validates_kind(TaskEventKind::Debug));
+        let choice = TaskEventPayload::Choice {
+            prompt: ChoicePrompt {
+                task_id: "t-1".into(),
+                text: "選択".into(),
+                options: vec!["はい".into(), "いいえ".into()],
+            },
+        };
+        assert!(choice.validates_kind(TaskEventKind::AwaitingUser));
+        assert!(!choice.validates_kind(TaskEventKind::Stream));
     }
 }

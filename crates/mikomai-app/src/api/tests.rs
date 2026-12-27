@@ -27,14 +27,20 @@ fn engines_isolate_journals_listeners_and_legacy_model_state() {
         .trace_event(
             "one",
             TaskEventKind::CoreResponse,
-            json!({"status":0,"text":"first"}).to_string(),
+            crate::event_payload::TaskEventPayload::Response {
+                status: 0,
+                text: "first".into(),
+            },
         )
         .unwrap();
     second
         .trace_event(
             "two",
             TaskEventKind::CoreResponse,
-            json!({"status":0,"text":"second"}).to_string(),
+            crate::event_payload::TaskEventPayload::Response {
+                status: 0,
+                text: "second".into(),
+            },
         )
         .unwrap();
     let recovered = Engine::new(first.service.clone());

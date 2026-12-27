@@ -37,9 +37,9 @@
   - [x] ワークスペース全体を `cargo fmt --all` で整形、`cargo clippy --workspace --all-targets -- -D warnings` 通過
   - [x] 旧 `__MIKOMAI_RESUME__*` / `__MIKOMAI_RESUME_SAVED__*` 受信分岐を削除し、`ChatSink::stream` で通常ストリームを型付き直接送出
   - [x] `KnowledgeStore` を `doc-*.json` 群から SQLite `knowledge_docs` テーブルへ移行し、`chat.rs` の重複フォールバックを撤去
+  - [x] `__MIKOMAI_CHOICE__` を型付き `TaskEventPayload::Choice` イベントへ置換し、`TaskEventPayload::from_legacy` および `Engine::event(String)` を完全撤去
   - [ ] 残タスク（継続改善）:
-    - [ ] `Result<_, String>`（現在 386）の残りファイルを段階的に型付き化
+    - [ ] `Result<_, String>`（現在 384）の残りファイルを段階的に型付き化
     - [ ] `shared_service()`（現在 42）/ `implicit_context_lookups`（現在 61）の完全撤去
     - [ ] `mikomai-app` から `mikomai-adapters` 具象依存の分離
-    - [ ] `__MIKOMAI_CHOICE__` および `TaskEventPayload::from_legacy` の完全撤去
     - [ ] Windows 実機 / CI 項目および `DeviceLockManager` の最終仕上げ

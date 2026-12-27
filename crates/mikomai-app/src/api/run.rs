@@ -22,8 +22,14 @@ impl Engine {
                 .await
                 .map_err(AppError::from_legacy_message)?,
         );
-        self.event(id, TaskEventKind::Running, String::new())
-            .map_err(AppError::storage)?;
+        self.event_payload(
+            id,
+            TaskEventKind::Running,
+            TaskEventPayload::Lifecycle {
+                text: String::new(),
+            },
+        )
+        .map_err(AppError::storage)?;
         match command {
             Command::DeleteAgentTask { task_id } => {
                 crate::audit::delete_agent_audit_for(
@@ -151,10 +157,12 @@ impl Engine {
                         "awaiting_user" | "awaiting_approval" | "waiting_device"
                     ) {
                         permit.take();
-                        self.event(
+                        self.event_payload(
                             id,
                             TaskEventKind::from_wire(state).map_err(AppError::invalid_input)?,
-                            String::new(),
+                            TaskEventPayload::Lifecycle {
+                                text: String::new(),
+                            },
                         )
                         .map_err(AppError::storage)?;
                     } else if state == "running" {
@@ -166,10 +174,12 @@ impl Engine {
                                     .map_err(AppError::from_legacy_message)?,
                             );
                         }
-                        self.event(
+                        self.event_payload(
                             id,
                             TaskEventKind::from_wire(state).map_err(AppError::invalid_input)?,
-                            String::new(),
+                            TaskEventPayload::Lifecycle {
+                                text: String::new(),
+                            },
                         )
                         .map_err(AppError::storage)?;
                     } else {
@@ -200,8 +210,14 @@ impl Engine {
                 let connection = crate::native_execution::connection(&target)
                     .map_err(AppError::from_legacy_message)?;
                 permit.take();
-                self.event(id, TaskEventKind::WaitingDevice, String::new())
-                    .map_err(AppError::storage)?;
+                self.event_payload(
+                    id,
+                    TaskEventKind::WaitingDevice,
+                    TaskEventPayload::Lifecycle {
+                        text: String::new(),
+                    },
+                )
+                .map_err(AppError::storage)?;
                 let result = crate::native_execution::read_task(
                     id,
                     &connection,
@@ -223,8 +239,14 @@ impl Engine {
             }
             Command::TestConnection { request } => {
                 permit.take();
-                self.event(id, TaskEventKind::WaitingDevice, String::new())
-                    .map_err(AppError::storage)?;
+                self.event_payload(
+                    id,
+                    TaskEventKind::WaitingDevice,
+                    TaskEventPayload::Lifecycle {
+                        text: String::new(),
+                    },
+                )
+                .map_err(AppError::storage)?;
                 let (succeeded, message) = crate::native_execution::test_connection_task(
                     id,
                     request,
@@ -372,8 +394,14 @@ impl Engine {
             Command::ExecuteApproved { plan_id, plan_hash } => {
                 // Lock waiting never occupies a scheduler slot.
                 permit.take();
-                self.event(id, TaskEventKind::WaitingDevice, String::new())
-                    .map_err(AppError::storage)?;
+                self.event_payload(
+                    id,
+                    TaskEventKind::WaitingDevice,
+                    TaskEventPayload::Lifecycle {
+                        text: String::new(),
+                    },
+                )
+                .map_err(AppError::storage)?;
                 let task_cancel = cancel.clone();
                 let context = TaskContext::current()
                     .ok_or_else(|| AppError::internal("task context missing"))?;

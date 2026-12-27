@@ -559,6 +559,7 @@ final class DesktopModel: ObservableObject {
         onTaskState: @escaping (String) -> Void = { _ in },
         onTaskID: @escaping (String) -> Void = { _ in },
         onOperationPlan: @escaping (ApprovalRequest) -> Void,
+        onChoice: @escaping (ChoicePrompt) -> Void = { _ in },
         onTaskProposal: @escaping (TaskProposal) -> Void = { _ in },
         onProgress: @escaping (AgentProgress) -> Void = { _ in },
         onDebug: @escaping (String) -> Void,
@@ -630,6 +631,9 @@ final class DesktopModel: ObservableObject {
                 case let .approval(request):
                     flushBufferedChunk()
                     onOperationPlan(request)
+                case let .choice(prompt):
+                    flushBufferedChunk()
+                    onChoice(prompt)
                 case let .taskProposal(proposal):
                     flushBufferedChunk()
                     onTaskProposal(proposal)

@@ -82,7 +82,7 @@ impl Engine {
         &self,
         id: &str,
         kind: TaskEventKind,
-        payload: String,
+        payload: TaskEventPayload,
     ) -> Result<TaskEvent, String> {
         if !self
             .tasks
@@ -110,7 +110,7 @@ impl Engine {
                     },
                 );
         }
-        self.event(id, kind, payload)?;
+        self.event_payload(id, kind, payload)?;
         Ok(self
             .query(id)?
             .events
@@ -232,15 +232,6 @@ impl Engine {
             return Err(AppError::storage("event kind/body mismatch"));
         }
         Ok(snapshot)
-    }
-    pub(super) fn event(
-        &self,
-        id: &str,
-        kind: TaskEventKind,
-        payload: String,
-    ) -> Result<(), String> {
-        let payload = TaskEventPayload::from_legacy(kind, payload)?;
-        self.event_payload(id, kind, payload)
     }
     fn compact_snapshot_for_persistence(snapshot: &Snapshot) -> Snapshot {
         let stream_count = snapshot
@@ -478,7 +469,13 @@ impl Engine {
             Command::StartWatch | Command::StopWatch | Command::MutateWatch { .. }
         )
         .then(|| self.service.reserve_watch_control());
-        if let Err(error) = self.event(&id, TaskEventKind::Queued, String::new()) {
+        if let Err(error) = self.event_payload(
+            &id,
+            TaskEventKind::Queued,
+            TaskEventPayload::Lifecycle {
+                text: String::new(),
+            },
+        ) {
             crate::sync::lock_recover(&self.tasks).remove(&id);
             return Err(AppError::storage(error));
         }
@@ -523,7 +520,9 @@ impl Engine {
                     }
                 }
             };
-            if let Err(error) = engine.event(&task_id, state, text) {
+            if let Err(error) =
+                engine.event_payload(&task_id, state, TaskEventPayload::Lifecycle { text })
+            {
                 if let Some(task) = crate::sync::lock_recover(&engine.tasks).get_mut(&task_id) {
                     task.snapshot.state = TaskState::Failed;
                     task.snapshot.result = format!("task result could not be saved: {error}");
@@ -574,7 +573,13 @@ impl Engine {
         .filter(|n| *n > 0 && *n <= 3600)
         .unwrap_or(if write { 300 } else { 60 });
         loop {
-            self.event(id, TaskEventKind::WaitingDevice, String::new())?;
+            self.event_payload(
+                id,
+                TaskEventKind::WaitingDevice,
+                TaskEventPayload::Lifecycle {
+                    text: String::new(),
+                },
+            )?;
             let waiting = self
                 .service
                 .device_locks
@@ -595,7 +600,17 @@ impl Engine {
                 }
                 Err(_) => {
                     self.lock_audit(key, "lock_wait_timeout", timeout * 1000)?;
-                    self.event(id,TaskEventKind::AwaitingUser,json!({"reason":"device_lock_timeout","device":key,"wait_seconds":timeout,"message":"機器のロック待ちが続いています。待機を続けるか中止してください。"}).to_string())?;
+                    self.event_payload(
+                        id,
+                        TaskEventKind::AwaitingUser,
+                        TaskEventPayload::LockWait {
+                            wait: crate::event_payload::DeviceLockWait {
+                                device: key.into(),
+                                wait_seconds: timeout,
+                                message: "機器のロック待ちが続いています。待機を続けるか中止してください。".into(),
+                            },
+                        },
+                    )?;
                     if *cancel.borrow() {
                         return Err("cancelled".into());
                     }
@@ -638,33 +653,13 @@ pub(super) struct ChatSink {
 }
 impl crate::chat::ChatListener for ChatSink {
     fn stream(&self, text: &str, done: bool) {
-        if !text.starts_with("__MIKOMAI_") {
-            if self
-                .engine
-                .event_payload(
-                    &self.id,
-                    TaskEventKind::Stream,
-                    TaskEventPayload::Stream {
-                        text: text.to_owned(),
-                        done,
-                    },
-                )
-                .is_err()
-            {
-                let _ = self.engine.cancel(&self.id);
-            }
-            return;
-        }
-        let kind = if text.starts_with("__MIKOMAI_DEBUG__") {
-            TaskEventKind::Debug
-        } else if text.starts_with("__MIKOMAI_APPROVAL_PLAN__") {
-            TaskEventKind::OperationPlan
-        } else {
-            TaskEventKind::Stream
+        let payload = TaskEventPayload::Stream {
+            text: text.to_owned(),
+            done,
         };
         if self
             .engine
-            .event(&self.id, kind, json!({"text":text,"done":done}).to_string())
+            .event_payload(&self.id, TaskEventKind::Stream, payload)
             .is_err()
         {
             let _ = self.engine.cancel(&self.id);

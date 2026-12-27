@@ -1,8 +1,8 @@
 {
   "shared_service": 42,
   "implicit_context_lookups": 61,
-  "result_string": 386,
-  "serde_json_value": 272,
+  "result_string": 384,
+  "serde_json_value": 271,
   "thread_local": 0,
   "extern_c": 7,
   "swift_core_lines": 2491,

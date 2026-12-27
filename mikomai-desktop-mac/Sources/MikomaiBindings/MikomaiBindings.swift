@@ -1260,6 +1260,64 @@ public func FfiConverterTypeChatRequest_lower(_ value: ChatRequest) -> RustBuffe
 }
 
 
+public struct ChoicePrompt: Equatable, Hashable {
+    public var taskId: String
+    public var text: String
+    public var options: [String]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(taskId: String, text: String, options: [String]) {
+        self.taskId = taskId
+        self.text = text
+        self.options = options
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ChoicePrompt: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChoicePrompt: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChoicePrompt {
+        return
+            try ChoicePrompt(
+                taskId: FfiConverterString.read(from: &buf),
+                text: FfiConverterString.read(from: &buf),
+                options: FfiConverterSequenceString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ChoicePrompt, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.taskId, into: &buf)
+        FfiConverterString.write(value.text, into: &buf)
+        FfiConverterSequenceString.write(value.options, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChoicePrompt_lift(_ buf: RustBuffer) throws -> ChoicePrompt {
+    return try FfiConverterTypeChoicePrompt.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChoicePrompt_lower(_ value: ChoicePrompt) -> RustBuffer {
+    return FfiConverterTypeChoicePrompt.lower(value)
+}
+
+
 public struct ConnectionIssue: Equatable, Hashable {
     public var code: ConnectionIssueCode
     public var message: String
@@ -8095,6 +8153,8 @@ public enum TaskEventPayload: Equatable, Hashable {
     )
     case approval(request: ApprovalRequest
     )
+    case choice(prompt: ChoicePrompt
+    )
     case operationExecution(result: OperationExecutionRecord
     )
     case response(status: Int32, text: String
@@ -8149,13 +8209,16 @@ public struct FfiConverterTypeTaskEventPayload: FfiConverterRustBuffer {
         case 9: return .approval(request: try FfiConverterTypeApprovalRequest.read(from: &buf)
         )
 
-        case 10: return .operationExecution(result: try FfiConverterTypeOperationExecutionRecord.read(from: &buf)
+        case 10: return .choice(prompt: try FfiConverterTypeChoicePrompt.read(from: &buf)
         )
 
-        case 11: return .response(status: try FfiConverterInt32.read(from: &buf), text: try FfiConverterString.read(from: &buf)
+        case 11: return .operationExecution(result: try FfiConverterTypeOperationExecutionRecord.read(from: &buf)
         )
 
-        case 12: return .data(value: try FfiConverterTypeStructuredValue.read(from: &buf)
+        case 12: return .response(status: try FfiConverterInt32.read(from: &buf), text: try FfiConverterString.read(from: &buf)
+        )
+
+        case 13: return .data(value: try FfiConverterTypeStructuredValue.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -8212,19 +8275,24 @@ public struct FfiConverterTypeTaskEventPayload: FfiConverterRustBuffer {
             FfiConverterTypeApprovalRequest.write(request, into: &buf)
 
 
-        case let .operationExecution(result):
+        case let .choice(prompt):
             writeInt(&buf, Int32(10))
+            FfiConverterTypeChoicePrompt.write(prompt, into: &buf)
+
+
+        case let .operationExecution(result):
+            writeInt(&buf, Int32(11))
             FfiConverterTypeOperationExecutionRecord.write(result, into: &buf)
 
 
         case let .response(status,text):
-            writeInt(&buf, Int32(11))
+            writeInt(&buf, Int32(12))
             FfiConverterInt32.write(status, into: &buf)
             FfiConverterString.write(text, into: &buf)
 
 
         case let .data(value):
-            writeInt(&buf, Int32(12))
+            writeInt(&buf, Int32(13))
             FfiConverterTypeStructuredValue.write(value, into: &buf)
 
         }

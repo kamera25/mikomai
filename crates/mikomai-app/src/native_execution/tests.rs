@@ -213,7 +213,7 @@ fn classify_chat_response_state_distinguishes_prose_choice_and_approval() {
         TaskEventKind::Completed
     );
     assert_eq!(
-        crate::api::run::classify_chat_response_state("__MIKOMAI_CHOICE__{\"task_id\":\"1\"}"),
+        crate::api::run::classify_chat_response_state("__ASK_HUMAN__{\"question\":\"確認\"}"),
         TaskEventKind::AwaitingUser
     );
     assert_eq!(

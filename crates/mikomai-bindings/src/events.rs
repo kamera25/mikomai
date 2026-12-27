@@ -281,6 +281,21 @@ impl From<mikomai_app::operation_result::OperationExecutionRecord> for Operation
         }
     }
 }
+#[derive(uniffi::Record, Clone)]
+pub struct ChoicePrompt {
+    pub task_id: String,
+    pub text: String,
+    pub options: Vec<String>,
+}
+impl From<mikomai_app::event_payload::ChoicePrompt> for ChoicePrompt {
+    fn from(v: mikomai_app::event_payload::ChoicePrompt) -> Self {
+        Self {
+            task_id: v.task_id,
+            text: v.text,
+            options: v.options,
+        }
+    }
+}
 #[derive(uniffi::Enum, Clone)]
 pub enum TaskEventPayload {
     WatchRun { result: WatchRunResult },
@@ -292,6 +307,7 @@ pub enum TaskEventPayload {
     Progress { progress: AgentProgress },
     Diagnostic { record: DiagnosticRecord },
     Approval { request: ApprovalRequest },
+    Choice { prompt: ChoicePrompt },
     OperationExecution { result: OperationExecutionRecord },
     Response { status: i32, text: String },
     Data { value: StructuredValue },
@@ -311,6 +327,9 @@ impl From<mikomai_app::event_payload::TaskEventPayload> for TaskEventPayload {
             },
             P::Approval { request } => Self::Approval {
                 request: request.into(),
+            },
+            P::Choice { prompt } => Self::Choice {
+                prompt: prompt.into(),
             },
             P::WatchRun { result } => Self::WatchRun {
                 result: result.into(),

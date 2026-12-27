@@ -23,14 +23,11 @@ pub enum ChatOutcome {
 
 impl ChatOutcome {
     pub fn classify(response: &str) -> Self {
-        if response.starts_with("__MIKOMAI_CHOICE__")
-            || response.starts_with("### ❓")
-            || response.starts_with("__ASK_HUMAN__")
-        {
+        if response.starts_with("### ❓") || response.starts_with("__ASK_HUMAN__") {
             Self::AwaitingUser
-        } else if response.starts_with("__MIKOMAI_APPROVAL_PLAN__")
-            || response.starts_with("### ✅ 承認待ち")
+        } else if response.starts_with("### ✅ 承認待ち")
             || response.starts_with("### ✅")
+            || response.starts_with("__MIKOMAI_APPROVAL_PLAN__")
         {
             Self::AwaitingApproval
         } else {

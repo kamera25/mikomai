@@ -1,5 +1,5 @@
 use super::host::host_tool;
-use super::{connection, device, execute_stored_state, pool};
+use super::{connection_for, device, execute_stored_state};
 use serde_json::{json, Value};
 use tokio::sync::watch;
 
@@ -20,14 +20,18 @@ pub fn execute_tool(tool: &str, target: &Value, args: &Value) -> Result<String, 
         ));
     }
     if matches!(tool, "validate_cisco_config" | "convert_cisco_config") {
+        let service = crate::shared_service();
         let mut request = args.clone();
         request["op"] = json!(match tool {
             "validate_cisco_config" => "config_validate",
             _ => "config_convert",
         });
         request["timeout"] = json!(30);
-        let result =
-            crate::shared_service().run(pool()?.next().execute(request, &[], cancel))??;
+        let result = service.run(super::pool_for(&service)?.next().execute(
+            request,
+            &[],
+            cancel,
+        ))??;
         if result.status != "completed" {
             return Err(result.payload.to_string());
         }
@@ -45,7 +49,8 @@ pub fn execute_tool(tool: &str, target: &Value, args: &Value) -> Result<String, 
         .as_str()
         .or_else(|| target["hostname"].as_str())
         .ok_or("target missing")?;
-    let connection = connection(name)?;
+    let service = crate::shared_service();
+    let connection = connection_for(&service, name)?;
     if matches!(tool, "snmp_get" | "snmp_walk") {
         return crate::snmp_service::execute_snmp_tool(tool, &connection, args)
             .map_err(String::from);
@@ -76,7 +81,7 @@ pub fn execute_tool(tool: &str, target: &Value, args: &Value) -> Result<String, 
         "get_state" => resource_command(resource, &connection, args)?,
         _ => return Err("unsupported read-only tool".into()),
     };
-    let result = match crate::shared_service().run(device(
+    let result = match service.run(device(
         &connection,
         "show",
         json!([command]),

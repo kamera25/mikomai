@@ -2,11 +2,11 @@
 use crate::agent_executor::AgentExecutor;
 use crate::agent_planner::FfiAgentPlanner;
 use crate::agent_reporter::AgentReporter;
-use crate::audit::{persist_agent_audit, resume_saved_agent_task_for};
+use crate::audit::resume_saved_agent_task_for;
 use crate::chat::{chat_with_paths, prepare_typed_attachments_for, ChatListener};
 use crate::chat_input::ChatRequest;
 use crate::native_transport::{execute_fast_route, NativeReadOnlyTransport};
-use crate::runtime_support::{expand_tilde, portable_embedder, portable_graph, portable_runtime};
+use crate::runtime_support::{expand_tilde, portable_runtime};
 use crate::service::shared_service;
 use crate::{attachment_upload, debug_trace, llm_runtime};
 use mikomai_adapters::headless::JsonTaskRepository;
@@ -109,6 +109,7 @@ fn run_agent_chat_inner(
     explicit_resume: Option<ExplicitResume>,
 ) -> Result<String, String> {
     request.validate().map_err(|error| error.user_message)?;
+    let app_service = shared_service();
     debug_trace::with_listener(listener.clone(), || {
         let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let incoming = request.message.clone();
@@ -122,11 +123,27 @@ fn run_agent_chat_inner(
                     attachment_upload::Outcome::Plan(plan, answer) => {
                         let plan = *plan;
                         if let Some(listener) = &listener {
-                            let event = format!(
-                                "__MIKOMAI_APPROVAL_PLAN__{}",
-                                serde_json::to_string(&plan).map_err(|e| e.to_string())?
-                            );
-                            listener.stream(&event, false);
+                            let typed = crate::event_payload::TaskEventPayload::Approval {
+                                request: crate::event_payload::ApprovalRequest {
+                                    id: plan.id.to_string(),
+                                    plan_hash: plan.plan_hash.clone(),
+                                    tool_id: plan.tool_id.clone(),
+                                    target: plan.target.clone(),
+                                    rationale: plan.rationale.clone(),
+                                    status: plan.status,
+                                    args: plan.args.clone().into(),
+                                    message: answer.clone(),
+                                },
+                            };
+                            if !listener
+                                .emit_typed(crate::event_kind::TaskEventKind::OperationPlan, typed)
+                            {
+                                let event = format!(
+                                    "__MIKOMAI_APPROVAL_PLAN__{}",
+                                    serde_json::to_string(&plan).map_err(|e| e.to_string())?
+                                );
+                                listener.stream(&event, false);
+                            }
                         }
                         answer
                     }
@@ -340,10 +357,10 @@ fn run_agent_chat_inner(
                 reference_material,
                 proposal,
             };
-            let graph = portable_graph()?;
+            let graph = crate::runtime_support::portable_graph_for(&app_service)?;
             let rag = mikomai_adapters::portable_rag::PortableRag::new(
                 graph.clone(),
-                portable_embedder(),
+                crate::runtime_support::portable_embedder_for(&app_service),
             );
             let executor = AgentExecutor {
                 registry,
@@ -364,7 +381,7 @@ fn run_agent_chat_inner(
             let mut task = if let Some(id) = resume_id {
                 resume_pending_agent_task(id, selection.unwrap_or_default())?
             } else if let Some(id) = saved_resume_id {
-                resume_saved_agent_task_for(&shared_service(), id).map_err(String::from)?
+                resume_saved_agent_task_for(&app_service, id).map_err(String::from)?
             } else {
                 manager.start(goal).map_err(|error| error.to_string())?
             };
@@ -391,7 +408,8 @@ fn run_agent_chat_inner(
                         })
                     });
                     if let Some(snapshot) = failed {
-                        let _ = persist_agent_audit(
+                        let _ = crate::audit::persist_agent_audit_for(
+                            &app_service,
                             &snapshot,
                             serde_json::json!({"event_type":"finished","task_id":task_id,"error":error,"timestamp":chrono::Utc::now()}),
                         );
@@ -414,7 +432,8 @@ fn run_agent_chat_inner(
                 if let Ok(mut snapshots) = task_snapshots.lock() {
                     snapshots.insert(task_id, snapshot.clone());
                 }
-                let _ = persist_agent_audit(
+                let _ = crate::audit::persist_agent_audit_for(
+                    &app_service,
                     &snapshot,
                     serde_json::json!({"event_type":"state_updated","task_id":task_id,"status":snapshot.status,"timestamp":chrono::Utc::now()}),
                 );
@@ -435,13 +454,44 @@ fn run_agent_chat_inner(
                         .and_then(|item| item.content.strip_prefix("__ASK_HUMAN__"))
                         .and_then(|value| serde_json::from_str::<serde_json::Value>(value).ok())
                         .unwrap_or(serde_json::Value::Null);
-                    let display = if response.starts_with("### ❓") {
+                    let options = question
+                        .get("options")
+                        .and_then(|v| v.as_array())
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|v| v.as_str().map(str::to_owned))
+                                .collect::<Vec<_>>()
+                        })
+                        .unwrap_or_default();
+                    let mut display = if response.starts_with("### ❓") {
                         response
                     } else {
                         format!("### ❓ 確認要求\n{response}")
                     };
-                    let payload = serde_json::json!({"task_id": task_id, "text": display, "question": question});
-                    response = format!("__MIKOMAI_CHOICE__{}", payload);
+                    if !options.is_empty() {
+                        display.push_str("\n\n");
+                        display.push_str(
+                            &options
+                                .iter()
+                                .enumerate()
+                                .map(|(i, opt)| format!("{}. {opt}", i + 1))
+                                .collect::<Vec<_>>()
+                                .join("\n"),
+                        );
+                    }
+                    if let Some(listener) = &listener {
+                        listener.emit_typed(
+                            crate::event_kind::TaskEventKind::AwaitingUser,
+                            crate::event_payload::TaskEventPayload::Choice {
+                                prompt: crate::event_payload::ChoicePrompt {
+                                    task_id: task_id.to_string(),
+                                    text: display.clone(),
+                                    options,
+                                },
+                            },
+                        );
+                    }
+                    response = display;
                 }
             }
             if let Some(listener) = &listener {

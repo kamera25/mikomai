@@ -25,7 +25,7 @@ import MikomaiDesktopCore
                   let image = ChatDiagramImage(source: source), let svg = String(data: image.data, encoding: .utf8) else { fatalError("Natural-language Plotter did not render: \(generated)") }
             precondition(svg.contains("router01") && svg.contains("switch01") && svg.contains("192.168.1.0/24"))
             precondition(!svg.contains("192.168.1.1") && !svg.contains("192.168.1.2"), "unspecified node addresses must not be invented")
-            precondition(!generated.contains("__MIKOMAI_CHOICE__"), "complete topology must not request clarification")
+            precondition(!generated.contains("### ❓"), "complete topology must not request clarification")
             answer = generated
             print("PASS: configured LLM natural-language request → Plotter JSON → rendered SVG")
         }
