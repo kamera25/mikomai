@@ -148,6 +148,8 @@ pub struct RagChunkRecord {
     pub command_type: String,
     pub target_model: String,
     pub chunk_index: usize,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub content_hash: String,
     pub embedding: Vec<f32>,
 }
 

@@ -1,0 +1,103 @@
+---
+schema: mikomai-ir-v1
+doc_type: openconfig_index
+id: openconfig-index-platform
+domain: platform
+category: openconfig_index
+command_type: index
+openconfig_paths:
+- /components/component
+yang_modules:
+- platform/openconfig-platform-boot-loader.yang
+- platform/openconfig-platform-common.yang
+- platform/openconfig-platform-controller-card.yang
+- platform/openconfig-platform-cpu.yang
+- platform/openconfig-platform-ext.yang
+- platform/openconfig-platform-fabric.yang
+- platform/openconfig-platform-fan.yang
+- platform/openconfig-platform-healthz-fault.yang
+- platform/openconfig-platform-healthz.yang
+- platform/openconfig-platform-integrated-circuit.yang
+- platform/openconfig-platform-linecard.yang
+- platform/openconfig-platform-pipeline-counters.yang
+- platform/openconfig-platform-port.yang
+- platform/openconfig-platform-psu.yang
+- platform/openconfig-platform-software.yang
+- platform/openconfig-platform-storage.yang
+- platform/openconfig-platform-transceiver.yang
+- platform/openconfig-platform-types.yang
+- platform/openconfig-platform-usb-port.yang
+- platform/openconfig-platform.yang
+parent_index: openconfig/INDEX.md
+children:
+  cisco_ios:
+  - vendor/cisco_ios.md
+  yamaha:
+  - vendor/yamaha.md
+ingest_mode: repo
+copyright_safe: true
+keywords:
+- platform
+- component
+- chassis
+- linecard
+- fan
+- psu
+- power
+- cpu
+- memory
+- temperature
+- transceiver
+- sfp
+- hardware
+- serial
+- version
+- show version
+- 筐体
+- 電源
+- ファン
+- 温度
+- ハードウェア
+- メモリ
+---
+
+[Schema: mikomai-ir-v1 | DocType: openconfig_index | Brand: vendor_neutral | Domain: platform | Mode: repo]
+[OpenConfig: /components/component]
+[ParentIndex: openconfig/INDEX.md]
+[TreeLink: brand=cisco_ios path=vendor/cisco_ios.md]
+[TreeLink: brand=yamaha path=vendor/yamaha.md]
+
+# OpenConfig Index: Platform Hardware & Inventory (platform)
+
+## 共通概念
+- 領域概要: 筐体・ラインカード・電源・ファン・CPU・温度・トランシーバ
+- ルートYANGパス: `/components/component`
+- 網羅YANGモジュール数: 20
+
+## 対象 OpenConfig YANG モジュール
+- `platform/openconfig-platform-boot-loader.yang`
+- `platform/openconfig-platform-common.yang`
+- `platform/openconfig-platform-controller-card.yang`
+- `platform/openconfig-platform-cpu.yang`
+- `platform/openconfig-platform-ext.yang`
+- `platform/openconfig-platform-fabric.yang`
+- `platform/openconfig-platform-fan.yang`
+- `platform/openconfig-platform-healthz-fault.yang`
+- `platform/openconfig-platform-healthz.yang`
+- `platform/openconfig-platform-integrated-circuit.yang`
+- `platform/openconfig-platform-linecard.yang`
+- `platform/openconfig-platform-pipeline-counters.yang`
+- `platform/openconfig-platform-port.yang`
+- `platform/openconfig-platform-psu.yang`
+- `platform/openconfig-platform-software.yang`
+- `platform/openconfig-platform-storage.yang`
+- `platform/openconfig-platform-transceiver.yang`
+- `platform/openconfig-platform-types.yang`
+- `platform/openconfig-platform-usb-port.yang`
+- `platform/openconfig-platform.yang`
+
+## ベンダー別IRリンク
+- **cisco_ios**:
+  - `vendor/cisco_ios.md`
+- **yamaha**:
+  - `vendor/yamaha.md`

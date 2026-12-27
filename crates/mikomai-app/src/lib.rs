@@ -12,6 +12,7 @@ pub mod api;
 mod attachment_upload;
 mod audit;
 mod chat;
+mod chat_ingest;
 pub mod credentials;
 mod debug_trace;
 mod device;

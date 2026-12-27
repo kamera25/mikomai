@@ -448,7 +448,7 @@ extension DesktopModel {
     @discardableResult
     func attachFiles(at urls: [URL]) -> Bool {
         var loaded = pendingAttachments
-        var totalBytes = loaded.filter { $0.imageData == nil }.reduce(0) { $0 + $1.byteCount }
+        var totalBytes = loaded.filter { $0.imageData == nil && $0.fileData == nil }.reduce(0) { $0 + $1.byteCount }
         var anyAdded = false
         for url in urls {
             var isDir: ObjCBool = false
@@ -462,7 +462,8 @@ extension DesktopModel {
                 let handle = try FileHandle(forReadingFrom: url)
                 defer { try? handle.close() }
                 let isImage = ImageAttachmentPolicy.isImage(name: url.lastPathComponent)
-                let limit = isImage ? ImageAttachmentPolicy.maxFileBytes : TextAttachmentPolicy.maxFileBytes
+                let isDocument = DocumentAttachmentPolicy.isDocument(name: url.lastPathComponent)
+                let limit = isImage ? ImageAttachmentPolicy.maxFileBytes : (isDocument ? DocumentAttachmentPolicy.maxFileBytes : TextAttachmentPolicy.maxFileBytes)
                 let data = try handle.read(upToCount: limit + 1) ?? Data()
                 let attachment: PendingAttachment
                 if isImage {
@@ -471,6 +472,12 @@ extension DesktopModel {
                         data: data,
                         existing: loaded,
                         visionEnabled: settings.visionEnabled && !(settings.mmprojPath ?? "").isEmpty
+                    )
+                } else if isDocument {
+                    attachment = try DocumentAttachmentPolicy.prepare(
+                        name: url.lastPathComponent,
+                        data: data,
+                        existing: loaded
                     )
                 } else {
                     attachment = try TextAttachmentPolicy.prepare(
@@ -498,8 +505,10 @@ extension DesktopModel {
 
     func selectAttachments() {
         let allowedTypes: [UTType] = [
+            .pdf, .html,
             .plainText, .commaSeparatedText, .json, .yaml, .xml, .png, .jpeg,
             UTType(filenameExtension: "md") ?? .plainText,
+            UTType(filenameExtension: "htm") ?? .html,
             UTType(filenameExtension: "log") ?? .plainText
         ]
         FilePanelPresenter.openFiles(allowedContentTypes: allowedTypes, allowsMultipleSelection: true) { [weak self] urls in

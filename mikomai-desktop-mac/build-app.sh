@@ -30,6 +30,7 @@ fi
 
 mkdir -p "$DIST" "$SCRATCH" "$CLANG_CACHE" "$SWIFTPM_CACHE"
 sh "$ROOT/scripts/build-device-worker.sh"
+cargo build -p mikomai-rag-ingest --bin mikomai-rag-ingest --manifest-path "$ROOT/Cargo.toml"
 cargo build -p mikomai-bindings --manifest-path "$ROOT/Cargo.toml"
 build_swift() {
     # SwiftPM's Xcode backend can record the deployment target as the SDK
@@ -64,6 +65,8 @@ cp -R "$PRODUCTS/Mikomai_Mikomai.bundle" "$CONTENTS/Resources/"
 cp "$PRODUCTS/Mikomai" "$CONTENTS/MacOS/Mikomai"
 cp "$ROOT/target/debug/deps/libmikomai_bindings.dylib" "$CONTENTS/Frameworks/libmikomai_bindings.dylib"
 cp -R "$ROOT/nw-docs" "$CONTENTS/Resources/nw-docs"
+cp "$ROOT/target/debug/mikomai-rag-ingest" "$CONTENTS/Resources/mikomai-rag-ingest"
+chmod 755 "$CONTENTS/Resources/mikomai-rag-ingest"
 cp "$ROOT/target/debug/mikomai-device-worker-macos-arm64" "$CONTENTS/Resources/mikomai-device-worker-macos-arm64"
 chmod 755 "$CONTENTS/Resources/mikomai-device-worker-macos-arm64"
 touch "$CONTENTS/Resources/.mikomai-development-bundle"

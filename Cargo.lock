@@ -3566,6 +3566,7 @@ dependencies = [
  "futures-lite",
  "mikomai-adapters",
  "mikomai-core",
+ "mikomai-rag-ingest",
  "regex",
  "serde",
  "serde_json",
@@ -3593,6 +3594,7 @@ dependencies = [
  "mikomai-adapters",
  "mikomai-app",
  "mikomai-core",
+ "mikomai-rag-ingest",
  "serde_json",
  "tokio",
  "uuid",
@@ -3637,6 +3639,21 @@ dependencies = [
  "llama-cpp-sys-2",
  "mikomai-core",
  "mikomai-llm",
+]
+
+[[package]]
+name = "mikomai-rag-ingest"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "mikomai-adapters",
+ "regex",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2 0.11.3",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]

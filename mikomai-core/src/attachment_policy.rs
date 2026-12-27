@@ -4,6 +4,19 @@ pub const MAX_TEXT_ATTACHMENT_BYTES: u64 = 512 * 1024;
 pub const MAX_INLINE_ATTACHMENT_BYTES: usize = 512 * 1024;
 pub const MAX_IMAGE_ATTACHMENT_BYTES: u64 = 10 * 1024 * 1024;
 pub const MAX_NATIVE_TEXT_ATTACHMENT_BYTES: usize = 128 * 1024;
+pub const MAX_DOCUMENT_ATTACHMENTS: usize = 4;
+pub const MAX_DOCUMENT_ATTACHMENT_BYTES: usize = 20 * 1024 * 1024;
+pub const MAX_TOTAL_DOCUMENT_ATTACHMENT_BYTES: usize = 32 * 1024 * 1024;
+
+pub fn is_ingestible_document_extension(extension: &str) -> bool {
+    matches!(
+        extension
+            .trim_start_matches('.')
+            .to_ascii_lowercase()
+            .as_str(),
+        "pdf" | "html" | "htm" | "md" | "markdown" | "txt"
+    )
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AttachmentKind {

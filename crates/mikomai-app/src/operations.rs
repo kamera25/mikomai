@@ -149,12 +149,73 @@ pub(crate) fn create_config_plan(
     for command in &commands {
         validate_native_config_command(command)?;
     }
+    let ir_report = validate_commands_against_ir(&snapshot, &commands);
+    let mut final_rationale = rationale.to_owned();
+    if let Some(report) = ir_report {
+        if !report.valid {
+            return Err(format!(
+                "IR制約バリデーションにより変更計画をブロックしました:\n{}",
+                report.format_markdown()
+            ));
+        }
+        if report.warnings > 0 {
+            final_rationale = format!(
+                "{final_rationale}\n\n{}",
+                report.format_markdown().trim_end()
+            );
+        }
+    }
     persist_new_plan(ChangePlanner::create(
         "network_config".into(),
         Some(target.into()),
         serde_json::json!({"deviceName":target,"deviceSnapshot":snapshot,"commands":commands}),
-        rationale.into(),
+        final_rationale,
     )?)
+}
+
+fn validate_commands_against_ir(
+    snapshot: &serde_json::Value,
+    commands: &[String],
+) -> Option<mikomai_rag_ingest::types::ValidationReport> {
+    let device_type = snapshot
+        .get("deviceType")
+        .or_else(|| snapshot.get("device_type"))
+        .and_then(serde_json::Value::as_str)?;
+    let vendor = mikomai_rag_ingest::types::Vendor::parse(device_type)?;
+    let model = snapshot
+        .get("model")
+        .or_else(|| snapshot.get("name"))
+        .and_then(serde_json::Value::as_str);
+
+    let mut dirs = Vec::new();
+    if let Some(docs_env) = std::env::var_os("MIKOMAI_DOCS_DIR") {
+        let p = std::path::PathBuf::from(docs_env).join("openconfig");
+        if p.is_dir() {
+            dirs.push(p);
+        }
+    } else {
+        let p = std::path::PathBuf::from("nw-docs/openconfig");
+        if p.is_dir() {
+            dirs.push(p);
+        }
+    }
+    if let Some(k_env) = std::env::var_os("MIKOMAI_KNOWLEDGE_DIR") {
+        let p = std::path::PathBuf::from(k_env).join("ingested");
+        if p.is_dir() {
+            dirs.push(p);
+        }
+    }
+    if dirs.is_empty() {
+        return None;
+    }
+    let refs: Vec<&std::path::Path> = dirs.iter().map(|p| p.as_path()).collect();
+    let config_text = commands.join("\n");
+    Some(mikomai_rag_ingest::validate::validate_config_against_dirs(
+        &config_text,
+        vendor,
+        model,
+        &refs,
+    ))
 }
 
 /// The trusted device snapshot replaces any model-supplied identity or credential fields.

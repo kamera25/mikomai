@@ -142,4 +142,22 @@ impl PortableGraph {
             .take(0)
             .map_err(|e| format!("Failed to decode RAG document {path}: {e}"))
     }
+
+    /// Return the stored content hash of a previously ingested document if available.
+    pub async fn rag_document_hash(&self, path: &str) -> Result<Option<String>, String> {
+        #[cfg(unix)]
+        if let Some(socket) = &self.remote {
+            let _ = socket;
+            return Ok(None);
+        }
+
+        let mut response = self
+            .db
+            .query("SELECT VALUE content_hash FROM rag_chunk WHERE path = $path AND chunk_index = 0 LIMIT 1;")
+            .bind(("path", path.to_owned()))
+            .await
+            .map_err(|e| format!("Failed to check RAG hash for {path}: {e}"))?;
+        let values: Vec<Option<String>> = response.take(0).unwrap_or_default();
+        Ok(values.into_iter().flatten().find(|s| !s.is_empty()))
+    }
 }

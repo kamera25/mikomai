@@ -322,8 +322,96 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
             if request["op"]=="credential_update" {return Err("use credentials-stdin; secrets must not appear in argv".into());}
             Ok(mikomai_app::native_features::query(&request)?.to_string())
         }
-        Some("chat") => chat(args.into_iter().skip(1).collect::<Vec<_>>().join(" "), json, debug_jsonl),
-        Some("rag-ingest") => { let path = args.get(1).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("nw-docs")); let store = knowledge_store(); let chunks = store.ingest(path)?; Ok(if json { serde_json::json!({"ok": true, "data": {"chunks": chunks}}).to_string() } else { format!("Ingested {chunks} knowledge documents.") }) }
+        Some("chat") => {
+            let (attachments, goal_parts) = extract_attach_flags(&args[1..])?;
+            chat(goal_parts.join(" "), attachments, json, debug_jsonl)
+        }
+        Some("rag-ingest") => {
+            let path = args.get(1).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("nw-docs"));
+            let store = knowledge_store();
+            let chunks = if path.is_file()
+                && path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "pdf" | "html" | "htm"))
+            {
+                let out_dir = std::env::var_os("MIKOMAI_KNOWLEDGE_DIR")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| std::env::temp_dir().join("mikomai-knowledge"))
+                    .join("ingested");
+                let summary = mikomai_rag_ingest::pipeline::ingest_file_to_dir(
+                    &path,
+                    &out_dir,
+                    None,
+                    None,
+                    mikomai_rag_ingest::types::IngestMode::Local,
+                    None,
+                )?;
+                let mut total = 0usize;
+                for written in &summary.written_files {
+                    total += store.ingest(written)?;
+                }
+                total
+            } else {
+                store.ingest(path)?
+            };
+            Ok(if json {
+                serde_json::json!({"ok": true, "data": {"chunks": chunks}}).to_string()
+            } else {
+                format!("Ingested {chunks} knowledge documents.")
+            })
+        }
+        Some("rag-validate") => {
+            let vendor_str = args.get(1).ok_or("usage: rag-validate <cisco|fitelnet|yamaha> <config-file-or-text> [ir-dir]")?;
+            let vendor = mikomai_rag_ingest::types::Vendor::parse(vendor_str)
+                .ok_or_else(|| format!("unknown vendor: {vendor_str}"))?;
+            let target = args.get(2).ok_or("config file path or inline text required")?;
+            let config = if PathBuf::from(target).is_file() {
+                std::fs::read_to_string(target).map_err(|e| e.to_string())?
+            } else {
+                target.clone()
+            };
+            let ir_dir = args.get(3).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("nw-docs/openconfig"));
+            let report = mikomai_rag_ingest::validate::validate_config_against_dirs(
+                &config,
+                vendor,
+                None,
+                &[ir_dir.as_path()],
+            );
+            Ok(if json {
+                serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+            } else {
+                report.format_markdown()
+            })
+        }
+        Some("rag-lint") => {
+            let dir = args.get(1).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("nw-docs/openconfig"));
+            let copyright_safe = args.iter().any(|a| a == "--copyright-safe");
+            let report = mikomai_rag_ingest::lint::lint_directory(&dir, copyright_safe, &[])?;
+            Ok(if json {
+                serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+            } else {
+                format!(
+                    "IR lint: ok={}, checked={}, errors={}, warnings={}",
+                    report.ok, report.files_checked, report.errors, report.warnings
+                )
+            })
+        }
+        Some("rag-tree") => {
+            let domain = args.get(1).map(String::as_str);
+            let root = PathBuf::from("nw-docs/openconfig");
+            let nodes = mikomai_rag_ingest::openconfig::inspect_tree(
+                Some(root.as_path()),
+                domain,
+                None,
+                None,
+            );
+            Ok(if json {
+                serde_json::to_string_pretty(&nodes).map_err(|e| e.to_string())?
+            } else {
+                mikomai_rag_ingest::openconfig::format_tree_text(&nodes)
+            })
+        }
         Some("rag-search") => {
             let (limit, query) = parse_rag_search_args(&args[1..])?;
             let hits = futures_lite::future::block_on(knowledge_store().search(&query, limit))?;
@@ -370,12 +458,70 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
             let output = mikomai_app::native_execution::execute_tool("get_state", &serde_json::json!({"id":device}), &serde_json::json!({"resource":resource}))?;
             Ok(output)
         }
-        _ => Err("usage: mikomai-cli [--json] [--debug|-d] [--debug-jsonl] <chat|rag-ingest|rag-search|devices|resources|get-state|query-state|diff-state|device-register|operation-create|operation-approve|operation-reject|operation-execute> ...".into()),
+        _ => Err("usage: mikomai-cli [--json] [--debug|-d] [--debug-jsonl] <chat|rag-ingest|rag-search|rag-validate|rag-lint|rag-tree|devices|resources|get-state|query-state|diff-state|device-register|operation-create|operation-approve|operation-reject|operation-execute> ...".into()),
     }
 }
 
-fn chat(goal: String, json: bool, debug_jsonl: bool) -> Result<String, String> {
-    if goal.trim().is_empty() {
+fn extract_attach_flags(
+    args: &[String],
+) -> Result<(Vec<mikomai_app::chat_input::ChatAttachment>, Vec<String>), String> {
+    let mut attachments = Vec::new();
+    let mut rest = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        let path_str = if arg == "--attach" {
+            let val = args
+                .get(i + 1)
+                .ok_or_else(|| "--attach requires a file path".to_string())?;
+            i += 2;
+            Some(val.as_str())
+        } else if let Some(val) = arg.strip_prefix("--attach=") {
+            i += 1;
+            Some(val)
+        } else {
+            rest.push(args[i].clone());
+            i += 1;
+            None
+        };
+        if let Some(p) = path_str {
+            let path = PathBuf::from(p);
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .ok_or_else(|| format!("Invalid attachment path: {p}"))?
+                .to_owned();
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let data = std::fs::read(&path)
+                .map_err(|e| format!("Failed to read attachment {p}: {e}"))?;
+            let mime_type = match ext.as_str() {
+                "pdf" => "application/pdf",
+                "html" | "htm" => "text/html",
+                "md" | "markdown" => "text/markdown",
+                _ => "text/plain",
+            }
+            .to_owned();
+            attachments.push(mikomai_app::chat_input::ChatAttachment::File {
+                name,
+                mime_type,
+                data,
+            });
+        }
+    }
+    Ok((attachments, rest))
+}
+
+fn chat(
+    goal: String,
+    attachments: Vec<mikomai_app::chat_input::ChatAttachment>,
+    json: bool,
+    debug_jsonl: bool,
+) -> Result<String, String> {
+    if goal.trim().is_empty() && attachments.is_empty() {
         return Err("chat message is required".into());
     }
     let docs = std::env::var_os("MIKOMAI_DOCS_DIR")
@@ -435,7 +581,74 @@ fn chat(goal: String, json: bool, debug_jsonl: bool) -> Result<String, String> {
     let result = (|| {
         trace.check()?;
         model_configuration?;
-        let answer = if let Some(reply) = greeting_reply {
+        let answer = if !attachments.is_empty() {
+            if let Some(path) = model_path.as_deref() {
+                mikomai_app::load_local_model(path)?;
+            }
+            let rx = subscribe_events(&engine);
+            let id = engine.submit(mikomai_app::api::Command::Chat {
+                request: mikomai_app::chat_input::ChatRequest {
+                    version: 1,
+                    message: goal.clone(),
+                    history: vec![],
+                    documents_dir: docs.to_string_lossy().into(),
+                    knowledge_dir: knowledge.to_string_lossy().into(),
+                    attachments,
+                    devices: registered_devices,
+                    agent: use_agent,
+                },
+            })?;
+            let mut seq = 0;
+            let emit_event =
+                |trace: &mut debug_trace::Trace<_>, event: &mikomai_app::api::TaskEvent| {
+                    use mikomai_app::api::TaskEventPayload as P;
+                    match &event.payload {
+                        P::Stream { text, done } => trace.stream(text, *done),
+                        P::Diagnostic { record } => {
+                            trace.emit(record.kind.as_str(), record.data.clone().into())
+                        }
+                        P::Progress { .. } => {
+                            trace.emit("agent_event", event.payload.trace_value())
+                        }
+                        _ => trace.emit(event.kind.as_str(), event.payload.trace_value()),
+                    }
+                };
+            loop {
+                while let Ok(event) = rx.try_recv() {
+                    if event.task_id == id && event.seq > seq {
+                        emit_event(&mut trace, &event);
+                        seq = event.seq;
+                    }
+                }
+                let snapshot = engine.query(&id)?;
+                for event in snapshot.events.iter() {
+                    if event.seq > seq {
+                        emit_event(&mut trace, event);
+                        seq = event.seq;
+                    }
+                }
+                if snapshot.state.is_terminal()
+                    || matches!(
+                        snapshot.state,
+                        TaskState::AwaitingUser | TaskState::AwaitingApproval
+                    )
+                {
+                    if matches!(
+                        snapshot.state,
+                        TaskState::Failed | TaskState::Cancelled | TaskState::Unknown
+                    ) {
+                        return Err(snapshot.result);
+                    }
+                    break snapshot.result;
+                }
+                if let Ok(event) = rx.recv_timeout(std::time::Duration::from_millis(250)) {
+                    if event.task_id == id && event.seq > seq {
+                        emit_event(&mut trace, &event);
+                        seq = event.seq;
+                    }
+                }
+            }
+        } else if let Some(reply) = greeting_reply {
             trace.emit(
                 "deterministic_reply",
                 serde_json::json!({"reason":"greeting", "rag":false}),

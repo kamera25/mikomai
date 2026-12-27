@@ -26,6 +26,13 @@ pub enum ChatAttachment {
         mime_type: String,
         data: Vec<u8>,
     },
+    /// Document file (PDF, HTML, Markdown, or plain text) intended for
+    /// local-mode RAG ingestion into `knowledge_dir` and SurrealDB.
+    File {
+        name: String,
+        mime_type: String,
+        data: Vec<u8>,
+    },
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -61,6 +68,8 @@ impl ChatRequest {
         strings.extend(self.history.iter().map(|h| h.text.as_str()));
         let mut images = 0;
         let mut total = 0;
+        let mut doc_files = 0;
+        let mut doc_total = 0;
         for attachment in &self.attachments {
             match attachment {
                 ChatAttachment::Text { name, text } => {
@@ -82,7 +91,46 @@ impl ChatRequest {
                     .validate()
                     .map_err(invalid)?;
                 }
+                ChatAttachment::File {
+                    name,
+                    mime_type,
+                    data,
+                } => {
+                    strings.extend([name.as_str(), mime_type.as_str()]);
+                    if name.trim().is_empty()
+                        || name.contains(['/', '\\'])
+                        || name.chars().any(char::is_control)
+                    {
+                        return Err(invalid("添付ファイル名が不正です".into()));
+                    }
+                    let ext = std::path::Path::new(name)
+                        .extension()
+                        .and_then(|v| v.to_str())
+                        .unwrap_or("");
+                    if !mikomai_core::attachment_policy::is_ingestible_document_extension(ext) {
+                        return Err(invalid(format!(
+                            "未対応のドキュメント形式です: {name}（対応: PDF, HTML, MD, TXT）"
+                        )));
+                    }
+                    if data.is_empty() {
+                        return Err(invalid(format!("添付ファイルが空です: {name}")));
+                    }
+                    if data.len() > mikomai_core::attachment_policy::MAX_DOCUMENT_ATTACHMENT_BYTES {
+                        return Err(invalid(format!(
+                            "ドキュメントは1ファイル20 MiB以下にしてください: {name}"
+                        )));
+                    }
+                    doc_files += 1;
+                    doc_total += data.len();
+                }
             }
+        }
+        if doc_files > mikomai_core::attachment_policy::MAX_DOCUMENT_ATTACHMENTS
+            || doc_total > mikomai_core::attachment_policy::MAX_TOTAL_DOCUMENT_ATTACHMENT_BYTES
+        {
+            return Err(invalid(
+                "ドキュメント添付は4ファイル以下、合計32 MiB以下にしてください".into(),
+            ));
         }
         for device in &self.devices {
             strings.extend([

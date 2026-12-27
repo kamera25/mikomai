@@ -4569,6 +4569,8 @@ public enum ChatAttachment: Equatable, Hashable {
     )
     case image(name: String, mimeType: String, data: Data
     )
+    case file(name: String, mimeType: String, data: Data
+    )
 
 
 
@@ -4596,6 +4598,9 @@ public struct FfiConverterTypeChatAttachment: FfiConverterRustBuffer {
         case 2: return .image(name: try FfiConverterString.read(from: &buf), mimeType: try FfiConverterString.read(from: &buf), data: try FfiConverterData.read(from: &buf)
         )
 
+        case 3: return .file(name: try FfiConverterString.read(from: &buf), mimeType: try FfiConverterString.read(from: &buf), data: try FfiConverterData.read(from: &buf)
+        )
+
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -4612,6 +4617,13 @@ public struct FfiConverterTypeChatAttachment: FfiConverterRustBuffer {
 
         case let .image(name,mimeType,data):
             writeInt(&buf, Int32(2))
+            FfiConverterString.write(name, into: &buf)
+            FfiConverterString.write(mimeType, into: &buf)
+            FfiConverterData.write(data, into: &buf)
+
+
+        case let .file(name,mimeType,data):
+            writeInt(&buf, Int32(3))
             FfiConverterString.write(name, into: &buf)
             FfiConverterString.write(mimeType, into: &buf)
             FfiConverterData.write(data, into: &buf)

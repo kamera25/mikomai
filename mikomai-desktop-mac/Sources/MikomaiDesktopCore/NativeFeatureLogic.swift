@@ -113,14 +113,16 @@ public struct PendingAttachment: Identifiable, Equatable {
     public let name: String
     public let text: String
     public let imageData: Data?
+    public let fileData: Data?
     public let mimeType: String?
-    public var byteCount: Int { imageData?.count ?? text.utf8.count }
+    public var byteCount: Int { imageData?.count ?? fileData?.count ?? text.utf8.count }
 
-    public init(id: UUID = UUID(), name: String, text: String, imageData: Data? = nil, mimeType: String? = nil) {
+    public init(id: UUID = UUID(), name: String, text: String, imageData: Data? = nil, fileData: Data? = nil, mimeType: String? = nil) {
         self.id = id
         self.name = name
         self.text = text
         self.imageData = imageData
+        self.fileData = fileData
         self.mimeType = mimeType
     }
 }
@@ -394,11 +396,37 @@ public enum ImageAttachmentPolicy {
         return PendingAttachment(name: name, text: "", imageData: data, mimeType: mime)
     }
 }
+public enum DocumentAttachmentPolicy {
+    public static let maxFileBytes = 20 * 1024 * 1024
+    public static let maxTotalBytes = 32 * 1024 * 1024
+    public static let maxFiles = 4
+    private static let supportedExtensions: Set<String> = ["pdf", "html", "htm"]
+
+    public static func isDocument(name: String) -> Bool {
+        supportedExtensions.contains(URL(fileURLWithPath: name).pathExtension.lowercased())
+    }
+
+    public static func prepare(name: String, data: Data, existing: [PendingAttachment]) throws -> PendingAttachment {
+        guard isDocument(name: name) else { throw AttachmentReadError.unsupportedType }
+        guard !existing.contains(where: { $0.name == name }) else { throw AttachmentReadError.duplicate }
+        guard data.count <= maxFileBytes else { throw AttachmentReadError.tooLarge }
+        let docs = existing.filter { $0.fileData != nil }
+        guard docs.count < maxFiles else { throw AttachmentReadError.tooLarge }
+        guard docs.reduce(0, { $0 + $1.byteCount }) + data.count <= maxTotalBytes else { throw AttachmentReadError.totalTooLarge }
+        let ext = URL(fileURLWithPath: name).pathExtension.lowercased()
+        let mime = ext == "pdf" ? "application/pdf" : "text/html"
+        return PendingAttachment(name: name, text: "", fileData: data, mimeType: mime)
+    }
+}
+
 public enum NativeAttachmentRecords {
     public static func prepare(_ attachments: [PendingAttachment]) -> [ChatAttachment] {
         attachments.map { attachment in
             if let data = attachment.imageData {
                 return .image(name: attachment.name, mimeType: attachment.mimeType ?? "", data: data)
+            }
+            if let data = attachment.fileData {
+                return .file(name: attachment.name, mimeType: attachment.mimeType ?? "application/octet-stream", data: data)
             }
             return .text(name: attachment.name, text: attachment.text)
         }

@@ -20,6 +20,11 @@ pub enum ChatAttachment {
         mime_type: String,
         data: Vec<u8>,
     },
+    File {
+        name: String,
+        mime_type: String,
+        data: Vec<u8>,
+    },
 }
 #[derive(uniffi::Record)]
 pub struct RegisteredDevice {
@@ -70,6 +75,15 @@ impl From<ChatRequest> for mikomai_app::chat_input::ChatRequest {
                         mime_type,
                         data,
                     } => input::ChatAttachment::Image {
+                        name,
+                        mime_type,
+                        data,
+                    },
+                    ChatAttachment::File {
+                        name,
+                        mime_type,
+                        data,
+                    } => input::ChatAttachment::File {
                         name,
                         mime_type,
                         data,

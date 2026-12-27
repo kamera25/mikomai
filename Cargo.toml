@@ -11,6 +11,7 @@ members = [
   "crates/mikomai-bindings",
   "crates/mikomai-llm",
   "crates/mikomai-llm-llamacpp",
+  "crates/mikomai-rag-ingest",
 ]
 # Enter the build graph only through macOS target dependencies. In particular,
 # --workspace on Linux/Windows must not build even an empty Apple crate.

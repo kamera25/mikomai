@@ -1,0 +1,1767 @@
+{
+  "source": "openconfig/public/release/models",
+  "total_domains": 51,
+  "total_modules": 220,
+  "domains": [
+    {
+      "id": "_root",
+      "title": "OpenConfig Core Extensions",
+      "summary_ja": "OpenConfigルート拡張定義",
+      "root_path": "/",
+      "keywords": [
+        "extension",
+        "yang",
+        "openconfig",
+        "拡張"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-extensions",
+          "yang_file": "openconfig-extensions.yang"
+        }
+      ]
+    },
+    {
+      "id": "acl",
+      "title": "Access Control Lists (ACL)",
+      "summary_ja": "アクセス制御リスト・パケットフィルタ",
+      "root_path": "/acl",
+      "keywords": [
+        "acl",
+        "access-list",
+        "filter",
+        "permit",
+        "deny",
+        "firewall",
+        "アクセスリスト",
+        "フィルタ",
+        "パケットフィルタ"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-acl",
+          "yang_file": "acl/openconfig-acl.yang"
+        },
+        {
+          "name": "openconfig-icmpv4-types",
+          "yang_file": "acl/openconfig-icmpv4-types.yang"
+        },
+        {
+          "name": "openconfig-icmpv6-types",
+          "yang_file": "acl/openconfig-icmpv6-types.yang"
+        },
+        {
+          "name": "openconfig-packet-match-types",
+          "yang_file": "acl/openconfig-packet-match-types.yang"
+        },
+        {
+          "name": "openconfig-packet-match",
+          "yang_file": "acl/openconfig-packet-match.yang"
+        }
+      ]
+    },
+    {
+      "id": "aft",
+      "title": "Abstract Forwarding Table (AFT)",
+      "summary_ja": "抽象転送テーブル（FIB）",
+      "root_path": "/network-instances/network-instance/afts",
+      "keywords": [
+        "aft",
+        "fib",
+        "forwarding table",
+        "next-hop",
+        "転送テーブル"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-aft-common",
+          "yang_file": "aft/openconfig-aft-common.yang"
+        },
+        {
+          "name": "openconfig-aft-counters",
+          "yang_file": "aft/openconfig-aft-counters.yang"
+        },
+        {
+          "name": "openconfig-aft-ethernet",
+          "yang_file": "aft/openconfig-aft-ethernet.yang"
+        },
+        {
+          "name": "openconfig-aft-global-filter",
+          "yang_file": "aft/openconfig-aft-global-filter.yang"
+        },
+        {
+          "name": "openconfig-aft-ipv4",
+          "yang_file": "aft/openconfig-aft-ipv4.yang"
+        },
+        {
+          "name": "openconfig-aft-ipv6",
+          "yang_file": "aft/openconfig-aft-ipv6.yang"
+        },
+        {
+          "name": "openconfig-aft-mpls",
+          "yang_file": "aft/openconfig-aft-mpls.yang"
+        },
+        {
+          "name": "openconfig-aft-network-instance",
+          "yang_file": "aft/openconfig-aft-network-instance.yang"
+        },
+        {
+          "name": "openconfig-aft-pf",
+          "yang_file": "aft/openconfig-aft-pf.yang"
+        },
+        {
+          "name": "openconfig-aft-state-synced",
+          "yang_file": "aft/openconfig-aft-state-synced.yang"
+        },
+        {
+          "name": "openconfig-aft-summary",
+          "yang_file": "aft/openconfig-aft-summary.yang"
+        },
+        {
+          "name": "openconfig-aft-types",
+          "yang_file": "aft/openconfig-aft-types.yang"
+        },
+        {
+          "name": "openconfig-aft",
+          "yang_file": "aft/openconfig-aft.yang"
+        }
+      ]
+    },
+    {
+      "id": "ate",
+      "title": "Automated Test Equipment (ATE)",
+      "summary_ja": "自動テスト・フロー生成",
+      "root_path": "/flows",
+      "keywords": [
+        "ate",
+        "flow",
+        "traffic generator",
+        "テスト"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-ate-flow",
+          "yang_file": "ate/openconfig-ate-flow.yang"
+        },
+        {
+          "name": "openconfig-ate-intf",
+          "yang_file": "ate/openconfig-ate-intf.yang"
+        }
+      ]
+    },
+    {
+      "id": "bfd",
+      "title": "Bidirectional Forwarding Detection (BFD)",
+      "summary_ja": "BFD高速障害検知",
+      "root_path": "/network-instances/network-instance/protocols/protocol/bfd",
+      "keywords": [
+        "bfd",
+        "bidirectional forwarding",
+        "障害検知",
+        "高速検知"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-bfd",
+          "yang_file": "bfd/openconfig-bfd.yang"
+        }
+      ]
+    },
+    {
+      "id": "bgp",
+      "title": "Border Gateway Protocol (BGP)",
+      "summary_ja": "BGP経路制御・ネイバー・ピアグループ",
+      "root_path": "/network-instances/network-instance/protocols/protocol/bgp",
+      "keywords": [
+        "bgp",
+        "neighbor",
+        "peer-group",
+        "as-number",
+        "route-reflector",
+        "ebgp",
+        "ibgp",
+        "asn",
+        "自律システム"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-bgp-common-multiprotocol",
+          "yang_file": "bgp/openconfig-bgp-common-multiprotocol.yang"
+        },
+        {
+          "name": "openconfig-bgp-common-structure",
+          "yang_file": "bgp/openconfig-bgp-common-structure.yang"
+        },
+        {
+          "name": "openconfig-bgp-common",
+          "yang_file": "bgp/openconfig-bgp-common.yang"
+        },
+        {
+          "name": "openconfig-bgp-errors",
+          "yang_file": "bgp/openconfig-bgp-errors.yang"
+        },
+        {
+          "name": "openconfig-bgp-global",
+          "yang_file": "bgp/openconfig-bgp-global.yang"
+        },
+        {
+          "name": "openconfig-bgp-neighbor",
+          "yang_file": "bgp/openconfig-bgp-neighbor.yang"
+        },
+        {
+          "name": "openconfig-bgp-peer-group",
+          "yang_file": "bgp/openconfig-bgp-peer-group.yang"
+        },
+        {
+          "name": "openconfig-bgp-policy",
+          "yang_file": "bgp/openconfig-bgp-policy.yang"
+        },
+        {
+          "name": "openconfig-bgp-types",
+          "yang_file": "bgp/openconfig-bgp-types.yang"
+        },
+        {
+          "name": "openconfig-bgp",
+          "yang_file": "bgp/openconfig-bgp.yang"
+        }
+      ]
+    },
+    {
+      "id": "catalog",
+      "title": "Module Catalog",
+      "summary_ja": "YANGモジュールカタログ",
+      "root_path": "/meta/catalog",
+      "keywords": [
+        "catalog",
+        "module",
+        "yang",
+        "カタログ"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-catalog-types",
+          "yang_file": "catalog/openconfig-catalog-types.yang"
+        },
+        {
+          "name": "openconfig-module-catalog",
+          "yang_file": "catalog/openconfig-module-catalog.yang"
+        }
+      ]
+    },
+    {
+      "id": "defined-sets",
+      "title": "Defined Sets",
+      "summary_ja": "ポリシー定義セット（prefix/community等）",
+      "root_path": "/defined-sets",
+      "keywords": [
+        "defined-set",
+        "prefix-set",
+        "tag-set",
+        "定義セット"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-defined-sets",
+          "yang_file": "defined-sets/openconfig-defined-sets.yang"
+        }
+      ]
+    },
+    {
+      "id": "devices-manifest",
+      "title": "Terminal Device Properties",
+      "summary_ja": "光伝送装置マニフェスト",
+      "root_path": "/terminal-device-properties",
+      "keywords": [
+        "manifest",
+        "optical",
+        "terminal-device",
+        "光伝送"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-terminal-device-properties",
+          "yang_file": "devices-manifest/openconfig-terminal-device-properties.yang"
+        },
+        {
+          "name": "openconfig-terminal-device-property-types",
+          "yang_file": "devices-manifest/openconfig-terminal-device-property-types.yang"
+        }
+      ]
+    },
+    {
+      "id": "ethernet-segments",
+      "title": "Ethernet Segments (EVPN)",
+      "summary_ja": "Ethernetセグメント・マルチホーム",
+      "root_path": "/network-instances/network-instance/evpn",
+      "keywords": [
+        "ethernet-segment",
+        "esi",
+        "evpn",
+        "マルチホーム"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-ethernet-segments",
+          "yang_file": "ethernet-segments/openconfig-ethernet-segments.yang"
+        }
+      ]
+    },
+    {
+      "id": "extensions",
+      "title": "YANG Extensions & Metadata",
+      "summary_ja": "コード生成拡張・メタデータ",
+      "root_path": "/extensions",
+      "keywords": [
+        "metadata",
+        "codegen",
+        "extension",
+        "メタデータ"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-codegen-extensions",
+          "yang_file": "extensions/openconfig-codegen-extensions.yang"
+        },
+        {
+          "name": "openconfig-metadata",
+          "yang_file": "extensions/openconfig-metadata.yang"
+        }
+      ]
+    },
+    {
+      "id": "firewall",
+      "title": "Firewall HA & Link Monitoring",
+      "summary_ja": "ファイアウォール冗長化・リンク監視",
+      "root_path": "/firewall",
+      "keywords": [
+        "firewall",
+        "high-availability",
+        "ha",
+        "link-monitoring",
+        "ファイアウォール",
+        "冗長"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-fw-high-availability",
+          "yang_file": "firewall/openconfig-fw-high-availability.yang"
+        },
+        {
+          "name": "openconfig-fw-link-monitoring",
+          "yang_file": "firewall/openconfig-fw-link-monitoring.yang"
+        }
+      ]
+    },
+    {
+      "id": "flex-algo",
+      "title": "Flexible Algorithm (Flex-Algo)",
+      "summary_ja": "IGP Flex-Algo",
+      "root_path": "/network-instances/network-instance/protocols/protocol/flex-algo",
+      "keywords": [
+        "flex-algo",
+        "fad",
+        "segment-routing"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-flexalgo",
+          "yang_file": "flex-algo/openconfig-flexalgo.yang"
+        }
+      ]
+    },
+    {
+      "id": "gnpsi",
+      "title": "gNPSI",
+      "summary_ja": "gNPSIパケットサンプリング型定義",
+      "root_path": "/gnpsi",
+      "keywords": [
+        "gnpsi",
+        "packet sampling"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-gnpsi-types",
+          "yang_file": "gnpsi/openconfig-gnpsi-types.yang"
+        }
+      ]
+    },
+    {
+      "id": "gnsi",
+      "title": "gNSI Security Interfaces",
+      "summary_ja": "gNSI認証・認可・証明書・監査",
+      "root_path": "/gnsi",
+      "keywords": [
+        "gnsi",
+        "authz",
+        "certz",
+        "acctz",
+        "credentialz",
+        "pathz",
+        "auditz",
+        "証明書",
+        "認可"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-gnsi-acctz",
+          "yang_file": "gnsi/openconfig-gnsi-acctz.yang"
+        },
+        {
+          "name": "openconfig-gnsi-auditz",
+          "yang_file": "gnsi/openconfig-gnsi-auditz.yang"
+        },
+        {
+          "name": "openconfig-gnsi-authz",
+          "yang_file": "gnsi/openconfig-gnsi-authz.yang"
+        },
+        {
+          "name": "openconfig-gnsi-certz",
+          "yang_file": "gnsi/openconfig-gnsi-certz.yang"
+        },
+        {
+          "name": "openconfig-gnsi-credentialz",
+          "yang_file": "gnsi/openconfig-gnsi-credentialz.yang"
+        },
+        {
+          "name": "openconfig-gnsi-pathz",
+          "yang_file": "gnsi/openconfig-gnsi-pathz.yang"
+        },
+        {
+          "name": "openconfig-gnsi",
+          "yang_file": "gnsi/openconfig-gnsi.yang"
+        }
+      ]
+    },
+    {
+      "id": "gribi",
+      "title": "gRIBI",
+      "summary_ja": "gRIBI経路注入インタフェース",
+      "root_path": "/gribi",
+      "keywords": [
+        "gribi",
+        "route injection",
+        "経路注入"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-gribi",
+          "yang_file": "gribi/openconfig-gribi.yang"
+        }
+      ]
+    },
+    {
+      "id": "grpc",
+      "title": "gRPC Types",
+      "summary_ja": "gRPC共通型定義",
+      "root_path": "/grpc",
+      "keywords": [
+        "grpc",
+        "gnmi"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-grpc-types",
+          "yang_file": "grpc/openconfig-grpc-types.yang"
+        }
+      ]
+    },
+    {
+      "id": "interfaces",
+      "title": "Interfaces & IP Addressing",
+      "summary_ja": "物理/論理インターフェース・IPv4/IPv6・L2/LAG/トンネル",
+      "root_path": "/interfaces/interface",
+      "keywords": [
+        "interface",
+        "ip address",
+        "ipv4",
+        "ipv6",
+        "mtu",
+        "shutdown",
+        "no shutdown",
+        "subinterface",
+        "description",
+        "ethernet",
+        "loopback",
+        "tunnel",
+        "gre",
+        "poe",
+        "802.1x",
+        "lan1",
+        "lan2",
+        "gigaethernet",
+        "fastethernet",
+        "インターフェース",
+        "ipアドレス",
+        "サブネットマスク",
+        "回線",
+        "有効化",
+        "リンク",
+        "ポート",
+        "mtu",
+        "トンネル"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-if-8021x",
+          "yang_file": "interfaces/openconfig-if-8021x.yang"
+        },
+        {
+          "name": "openconfig-if-aggregate",
+          "yang_file": "interfaces/openconfig-if-aggregate.yang"
+        },
+        {
+          "name": "openconfig-if-ethernet-ext",
+          "yang_file": "interfaces/openconfig-if-ethernet-ext.yang"
+        },
+        {
+          "name": "openconfig-if-ethernet",
+          "yang_file": "interfaces/openconfig-if-ethernet.yang"
+        },
+        {
+          "name": "openconfig-if-ip-ext",
+          "yang_file": "interfaces/openconfig-if-ip-ext.yang"
+        },
+        {
+          "name": "openconfig-if-ip",
+          "yang_file": "interfaces/openconfig-if-ip.yang"
+        },
+        {
+          "name": "openconfig-if-poe",
+          "yang_file": "interfaces/openconfig-if-poe.yang"
+        },
+        {
+          "name": "openconfig-if-rates",
+          "yang_file": "interfaces/openconfig-if-rates.yang"
+        },
+        {
+          "name": "openconfig-if-sdn-ext",
+          "yang_file": "interfaces/openconfig-if-sdn-ext.yang"
+        },
+        {
+          "name": "openconfig-if-tunnel",
+          "yang_file": "interfaces/openconfig-if-tunnel.yang"
+        },
+        {
+          "name": "openconfig-interfaces",
+          "yang_file": "interfaces/openconfig-interfaces.yang"
+        }
+      ]
+    },
+    {
+      "id": "isis",
+      "title": "IS-IS",
+      "summary_ja": "IS-ISルーティングプロトコル",
+      "root_path": "/network-instances/network-instance/protocols/protocol/isis",
+      "keywords": [
+        "isis",
+        "is-is",
+        "net",
+        "lsp",
+        "level-1",
+        "level-2"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-isis-lsdb-types",
+          "yang_file": "isis/openconfig-isis-lsdb-types.yang"
+        },
+        {
+          "name": "openconfig-isis-lsp",
+          "yang_file": "isis/openconfig-isis-lsp.yang"
+        },
+        {
+          "name": "openconfig-isis-policy",
+          "yang_file": "isis/openconfig-isis-policy.yang"
+        },
+        {
+          "name": "openconfig-isis-routing",
+          "yang_file": "isis/openconfig-isis-routing.yang"
+        },
+        {
+          "name": "openconfig-isis-types",
+          "yang_file": "isis/openconfig-isis-types.yang"
+        },
+        {
+          "name": "openconfig-isis",
+          "yang_file": "isis/openconfig-isis.yang"
+        }
+      ]
+    },
+    {
+      "id": "keychain",
+      "title": "Keychain",
+      "summary_ja": "認証キーチェーン管理",
+      "root_path": "/keychains/keychain",
+      "keywords": [
+        "keychain",
+        "key-chain",
+        "md5",
+        "sha",
+        "認証鍵"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-keychain-types",
+          "yang_file": "keychain/openconfig-keychain-types.yang"
+        },
+        {
+          "name": "openconfig-keychain",
+          "yang_file": "keychain/openconfig-keychain.yang"
+        }
+      ]
+    },
+    {
+      "id": "lacp",
+      "title": "Link Aggregation Control Protocol (LACP)",
+      "summary_ja": "リンクアグリゲーション・LAG/LACP",
+      "root_path": "/lacp",
+      "keywords": [
+        "lacp",
+        "lag",
+        "port-channel",
+        "etherchannel",
+        "bundle",
+        "link aggregation",
+        "チャネルグループ",
+        "束ね",
+        "リンクアグリゲーション"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-lacp",
+          "yang_file": "lacp/openconfig-lacp.yang"
+        }
+      ]
+    },
+    {
+      "id": "lldp",
+      "title": "Link Layer Discovery Protocol (LLDP)",
+      "summary_ja": "LLDP隣接機器探索",
+      "root_path": "/lldp",
+      "keywords": [
+        "lldp",
+        "cdp",
+        "neighbor",
+        "隣接",
+        "探索"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-lldp-types",
+          "yang_file": "lldp/openconfig-lldp-types.yang"
+        },
+        {
+          "name": "openconfig-lldp",
+          "yang_file": "lldp/openconfig-lldp.yang"
+        }
+      ]
+    },
+    {
+      "id": "local-routing",
+      "title": "Local & Static Routing",
+      "summary_ja": "スタティックルート・ローカル経路・アグリゲート経路",
+      "root_path": "/network-instances/network-instance/protocols/protocol/static-routes",
+      "keywords": [
+        "static route",
+        "ip route",
+        "default route",
+        "next-hop",
+        "gateway",
+        "aggregate",
+        "local-routing",
+        "スタティックルート",
+        "静的経路",
+        "デフォルトルート",
+        "ゲートウェイ",
+        "経路"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-local-routing-network-instance",
+          "yang_file": "local-routing/openconfig-local-routing-network-instance.yang"
+        },
+        {
+          "name": "openconfig-local-routing",
+          "yang_file": "local-routing/openconfig-local-routing.yang"
+        }
+      ]
+    },
+    {
+      "id": "macsec",
+      "title": "MACsec",
+      "summary_ja": "MACsec L2暗号化",
+      "root_path": "/macsec",
+      "keywords": [
+        "macsec",
+        "mka",
+        "802.1ae",
+        "l2暗号化"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-macsec-types",
+          "yang_file": "macsec/openconfig-macsec-types.yang"
+        },
+        {
+          "name": "openconfig-macsec",
+          "yang_file": "macsec/openconfig-macsec.yang"
+        }
+      ]
+    },
+    {
+      "id": "mpls",
+      "title": "MPLS",
+      "summary_ja": "MPLSラベルスイッチング・LDP・RSVP・TE",
+      "root_path": "/network-instances/network-instance/mpls",
+      "keywords": [
+        "mpls",
+        "ldp",
+        "rsvp",
+        "lsp",
+        "label",
+        "traffic-engineering"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-mpls-igp",
+          "yang_file": "mpls/openconfig-mpls-igp.yang"
+        },
+        {
+          "name": "openconfig-mpls-ldp",
+          "yang_file": "mpls/openconfig-mpls-ldp.yang"
+        },
+        {
+          "name": "openconfig-mpls-rsvp",
+          "yang_file": "mpls/openconfig-mpls-rsvp.yang"
+        },
+        {
+          "name": "openconfig-mpls-sr",
+          "yang_file": "mpls/openconfig-mpls-sr.yang"
+        },
+        {
+          "name": "openconfig-mpls-static",
+          "yang_file": "mpls/openconfig-mpls-static.yang"
+        },
+        {
+          "name": "openconfig-mpls-te",
+          "yang_file": "mpls/openconfig-mpls-te.yang"
+        },
+        {
+          "name": "openconfig-mpls-types",
+          "yang_file": "mpls/openconfig-mpls-types.yang"
+        },
+        {
+          "name": "openconfig-mpls",
+          "yang_file": "mpls/openconfig-mpls.yang"
+        }
+      ]
+    },
+    {
+      "id": "multicast",
+      "title": "Multicast (PIM / IGMP)",
+      "summary_ja": "マルチキャスト（PIM・IGMP）",
+      "root_path": "/network-instances/network-instance/protocols/protocol/pim",
+      "keywords": [
+        "multicast",
+        "pim",
+        "igmp",
+        "rendezvous-point",
+        "マルチキャスト"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-igmp-types",
+          "yang_file": "multicast/openconfig-igmp-types.yang"
+        },
+        {
+          "name": "openconfig-igmp",
+          "yang_file": "multicast/openconfig-igmp.yang"
+        },
+        {
+          "name": "openconfig-pim-types",
+          "yang_file": "multicast/openconfig-pim-types.yang"
+        },
+        {
+          "name": "openconfig-pim",
+          "yang_file": "multicast/openconfig-pim.yang"
+        }
+      ]
+    },
+    {
+      "id": "nat",
+      "title": "Network Address Translation (NAT)",
+      "summary_ja": "NAT/NAPT・アドレス変換・マスカレード",
+      "root_path": "/nat",
+      "keywords": [
+        "nat",
+        "napt",
+        "pat",
+        "masquerade",
+        "ip nat",
+        "translation",
+        "pool",
+        "マスカレード",
+        "アドレス変換",
+        "ポートフォワード"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-nat",
+          "yang_file": "nat/openconfig-nat.yang"
+        }
+      ]
+    },
+    {
+      "id": "network-instance",
+      "title": "Network Instances (VRF / L2 / L3 / EVPN)",
+      "summary_ja": "VRF・ネットワークインスタンス・L2/L3ブリッジ・MAC/ARP",
+      "root_path": "/network-instances/network-instance",
+      "keywords": [
+        "vrf",
+        "network-instance",
+        "evpn",
+        "vxlan",
+        "bridge",
+        "fdb",
+        "mac-address-table",
+        "mac table",
+        "l2vpn",
+        "l3vpn",
+        "route-distinguisher",
+        "route-target",
+        "macアドレス",
+        "ルーティングテーブル",
+        "show ip route",
+        "show arp",
+        "arp"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-evpn-types",
+          "yang_file": "network-instance/openconfig-evpn-types.yang"
+        },
+        {
+          "name": "openconfig-evpn",
+          "yang_file": "network-instance/openconfig-evpn.yang"
+        },
+        {
+          "name": "openconfig-network-instance-l2",
+          "yang_file": "network-instance/openconfig-network-instance-l2.yang"
+        },
+        {
+          "name": "openconfig-network-instance-l3",
+          "yang_file": "network-instance/openconfig-network-instance-l3.yang"
+        },
+        {
+          "name": "openconfig-network-instance-policy",
+          "yang_file": "network-instance/openconfig-network-instance-policy.yang"
+        },
+        {
+          "name": "openconfig-network-instance-static",
+          "yang_file": "network-instance/openconfig-network-instance-static.yang"
+        },
+        {
+          "name": "openconfig-network-instance-types",
+          "yang_file": "network-instance/openconfig-network-instance-types.yang"
+        },
+        {
+          "name": "openconfig-network-instance",
+          "yang_file": "network-instance/openconfig-network-instance.yang"
+        },
+        {
+          "name": "openconfig-programming-errors",
+          "yang_file": "network-instance/openconfig-programming-errors.yang"
+        },
+        {
+          "name": "openconfig-sockets",
+          "yang_file": "network-instance/openconfig-sockets.yang"
+        }
+      ]
+    },
+    {
+      "id": "oam",
+      "title": "OAM & CFM",
+      "summary_ja": "Ethernet OAM・CFM監視",
+      "root_path": "/oam",
+      "keywords": [
+        "oam",
+        "cfm",
+        "802.1ag",
+        "y.1731"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-cfm-types",
+          "yang_file": "oam/openconfig-cfm-types.yang"
+        },
+        {
+          "name": "openconfig-oam-cfm",
+          "yang_file": "oam/openconfig-oam-cfm.yang"
+        },
+        {
+          "name": "openconfig-oam",
+          "yang_file": "oam/openconfig-oam.yang"
+        }
+      ]
+    },
+    {
+      "id": "openflow",
+      "title": "OpenFlow",
+      "summary_ja": "OpenFlowエージェント",
+      "root_path": "/openflow",
+      "keywords": [
+        "openflow",
+        "sdn"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-openflow-types",
+          "yang_file": "openflow/openconfig-openflow-types.yang"
+        },
+        {
+          "name": "openconfig-openflow",
+          "yang_file": "openflow/openconfig-openflow.yang"
+        }
+      ]
+    },
+    {
+      "id": "optical-transport",
+      "title": "Optical Transport",
+      "summary_ja": "光伝送・アンプ・アッテネータ・波長ルータ",
+      "root_path": "/optical-amplifier",
+      "keywords": [
+        "optical",
+        "amplifier",
+        "attenuator",
+        "wavelength",
+        "wdm",
+        "光伝送",
+        "光増幅"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-channel-monitor",
+          "yang_file": "optical-transport/openconfig-channel-monitor.yang"
+        },
+        {
+          "name": "openconfig-optical-amplifier",
+          "yang_file": "optical-transport/openconfig-optical-amplifier.yang"
+        },
+        {
+          "name": "openconfig-optical-attenuator",
+          "yang_file": "optical-transport/openconfig-optical-attenuator.yang"
+        },
+        {
+          "name": "openconfig-terminal-device",
+          "yang_file": "optical-transport/openconfig-terminal-device.yang"
+        },
+        {
+          "name": "openconfig-transport-line-common",
+          "yang_file": "optical-transport/openconfig-transport-line-common.yang"
+        },
+        {
+          "name": "openconfig-transport-line-connectivity",
+          "yang_file": "optical-transport/openconfig-transport-line-connectivity.yang"
+        },
+        {
+          "name": "openconfig-transport-line-protection",
+          "yang_file": "optical-transport/openconfig-transport-line-protection.yang"
+        },
+        {
+          "name": "openconfig-transport-types",
+          "yang_file": "optical-transport/openconfig-transport-types.yang"
+        },
+        {
+          "name": "openconfig-wavelength-router",
+          "yang_file": "optical-transport/openconfig-wavelength-router.yang"
+        }
+      ]
+    },
+    {
+      "id": "ospf",
+      "title": "OSPFv2 / OSPFv3",
+      "summary_ja": "OSPFルーティング・エリア・ネイバー・LSDB",
+      "root_path": "/network-instances/network-instance/protocols/protocol/ospfv2",
+      "keywords": [
+        "ospf",
+        "ospfv2",
+        "ospfv3",
+        "area",
+        "router-id",
+        "lsa",
+        "lsdb",
+        "エリア",
+        "ネイバー"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-ospf-area-interface",
+          "yang_file": "ospf/openconfig-ospf-area-interface.yang"
+        },
+        {
+          "name": "openconfig-ospf-area",
+          "yang_file": "ospf/openconfig-ospf-area.yang"
+        },
+        {
+          "name": "openconfig-ospf-common",
+          "yang_file": "ospf/openconfig-ospf-common.yang"
+        },
+        {
+          "name": "openconfig-ospf-global",
+          "yang_file": "ospf/openconfig-ospf-global.yang"
+        },
+        {
+          "name": "openconfig-ospf-policy",
+          "yang_file": "ospf/openconfig-ospf-policy.yang"
+        },
+        {
+          "name": "openconfig-ospf-types",
+          "yang_file": "ospf/openconfig-ospf-types.yang"
+        },
+        {
+          "name": "openconfig-ospf",
+          "yang_file": "ospf/openconfig-ospf.yang"
+        },
+        {
+          "name": "openconfig-ospfv2-area-interface",
+          "yang_file": "ospf/openconfig-ospfv2-area-interface.yang"
+        },
+        {
+          "name": "openconfig-ospfv2-area",
+          "yang_file": "ospf/openconfig-ospfv2-area.yang"
+        },
+        {
+          "name": "openconfig-ospfv2-common",
+          "yang_file": "ospf/openconfig-ospfv2-common.yang"
+        },
+        {
+          "name": "openconfig-ospfv2-global",
+          "yang_file": "ospf/openconfig-ospfv2-global.yang"
+        },
+        {
+          "name": "openconfig-ospfv2-lsdb",
+          "yang_file": "ospf/openconfig-ospfv2-lsdb.yang"
+        },
+        {
+          "name": "openconfig-ospfv2",
+          "yang_file": "ospf/openconfig-ospfv2.yang"
+        },
+        {
+          "name": "openconfig-ospfv3-area-interface",
+          "yang_file": "ospf/openconfig-ospfv3-area-interface.yang"
+        }
+      ]
+    },
+    {
+      "id": "p4rt",
+      "title": "P4 Runtime",
+      "summary_ja": "P4 Runtime制御",
+      "root_path": "/p4rt",
+      "keywords": [
+        "p4rt",
+        "p4",
+        "p4runtime"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-p4rt",
+          "yang_file": "p4rt/openconfig-p4rt.yang"
+        }
+      ]
+    },
+    {
+      "id": "pcep",
+      "title": "PCEP",
+      "summary_ja": "Path Computation Element Protocol",
+      "root_path": "/pcep",
+      "keywords": [
+        "pcep",
+        "pce"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-pcep",
+          "yang_file": "pcep/openconfig-pcep.yang"
+        }
+      ]
+    },
+    {
+      "id": "platform",
+      "title": "Platform Hardware & Inventory",
+      "summary_ja": "筐体・ラインカード・電源・ファン・CPU・温度・トランシーバ",
+      "root_path": "/components/component",
+      "keywords": [
+        "platform",
+        "component",
+        "chassis",
+        "linecard",
+        "fan",
+        "psu",
+        "power",
+        "cpu",
+        "memory",
+        "temperature",
+        "transceiver",
+        "sfp",
+        "hardware",
+        "serial",
+        "version",
+        "show version",
+        "筐体",
+        "電源",
+        "ファン",
+        "温度",
+        "ハードウェア",
+        "メモリ"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-platform-boot-loader",
+          "yang_file": "platform/openconfig-platform-boot-loader.yang"
+        },
+        {
+          "name": "openconfig-platform-common",
+          "yang_file": "platform/openconfig-platform-common.yang"
+        },
+        {
+          "name": "openconfig-platform-controller-card",
+          "yang_file": "platform/openconfig-platform-controller-card.yang"
+        },
+        {
+          "name": "openconfig-platform-cpu",
+          "yang_file": "platform/openconfig-platform-cpu.yang"
+        },
+        {
+          "name": "openconfig-platform-ext",
+          "yang_file": "platform/openconfig-platform-ext.yang"
+        },
+        {
+          "name": "openconfig-platform-fabric",
+          "yang_file": "platform/openconfig-platform-fabric.yang"
+        },
+        {
+          "name": "openconfig-platform-fan",
+          "yang_file": "platform/openconfig-platform-fan.yang"
+        },
+        {
+          "name": "openconfig-platform-healthz-fault",
+          "yang_file": "platform/openconfig-platform-healthz-fault.yang"
+        },
+        {
+          "name": "openconfig-platform-healthz",
+          "yang_file": "platform/openconfig-platform-healthz.yang"
+        },
+        {
+          "name": "openconfig-platform-integrated-circuit",
+          "yang_file": "platform/openconfig-platform-integrated-circuit.yang"
+        },
+        {
+          "name": "openconfig-platform-linecard",
+          "yang_file": "platform/openconfig-platform-linecard.yang"
+        },
+        {
+          "name": "openconfig-platform-pipeline-counters",
+          "yang_file": "platform/openconfig-platform-pipeline-counters.yang"
+        },
+        {
+          "name": "openconfig-platform-port",
+          "yang_file": "platform/openconfig-platform-port.yang"
+        },
+        {
+          "name": "openconfig-platform-psu",
+          "yang_file": "platform/openconfig-platform-psu.yang"
+        },
+        {
+          "name": "openconfig-platform-software",
+          "yang_file": "platform/openconfig-platform-software.yang"
+        },
+        {
+          "name": "openconfig-platform-storage",
+          "yang_file": "platform/openconfig-platform-storage.yang"
+        },
+        {
+          "name": "openconfig-platform-transceiver",
+          "yang_file": "platform/openconfig-platform-transceiver.yang"
+        },
+        {
+          "name": "openconfig-platform-types",
+          "yang_file": "platform/openconfig-platform-types.yang"
+        },
+        {
+          "name": "openconfig-platform-usb-port",
+          "yang_file": "platform/openconfig-platform-usb-port.yang"
+        },
+        {
+          "name": "openconfig-platform",
+          "yang_file": "platform/openconfig-platform.yang"
+        }
+      ]
+    },
+    {
+      "id": "policy",
+      "title": "Routing Policy",
+      "summary_ja": "経路ポリシー・route-map・prefix-list",
+      "root_path": "/routing-policy",
+      "keywords": [
+        "routing-policy",
+        "route-map",
+        "prefix-list",
+        "prefix-set",
+        "community",
+        "policy",
+        "ポリシー",
+        "経路フィルタ"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-policy-types",
+          "yang_file": "policy/openconfig-policy-types.yang"
+        },
+        {
+          "name": "openconfig-routing-policy",
+          "yang_file": "policy/openconfig-routing-policy.yang"
+        }
+      ]
+    },
+    {
+      "id": "policy-forwarding",
+      "title": "Policy-Based Forwarding (PBR)",
+      "summary_ja": "ポリシーベースルーティング・SR-TE",
+      "root_path": "/network-instances/network-instance/policy-forwarding",
+      "keywords": [
+        "policy-forwarding",
+        "pbr",
+        "policy-based routing",
+        "srte",
+        "ポリシーベース"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-pf-forwarding-policies",
+          "yang_file": "policy-forwarding/openconfig-pf-forwarding-policies.yang"
+        },
+        {
+          "name": "openconfig-pf-interfaces",
+          "yang_file": "policy-forwarding/openconfig-pf-interfaces.yang"
+        },
+        {
+          "name": "openconfig-pf-path-groups",
+          "yang_file": "policy-forwarding/openconfig-pf-path-groups.yang"
+        },
+        {
+          "name": "openconfig-pf-srte",
+          "yang_file": "policy-forwarding/openconfig-pf-srte.yang"
+        },
+        {
+          "name": "openconfig-policy-forwarding",
+          "yang_file": "policy-forwarding/openconfig-policy-forwarding.yang"
+        }
+      ]
+    },
+    {
+      "id": "probes",
+      "title": "Active Probes (Ping / Traceroute)",
+      "summary_ja": "能動疎通試験（Ping/Traceroute）",
+      "root_path": "/probes",
+      "keywords": [
+        "probe",
+        "ping",
+        "traceroute",
+        "sla",
+        "疎通確認",
+        "疎通試験"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-probes-types",
+          "yang_file": "probes/openconfig-probes-types.yang"
+        },
+        {
+          "name": "openconfig-probes",
+          "yang_file": "probes/openconfig-probes.yang"
+        }
+      ]
+    },
+    {
+      "id": "ptp",
+      "title": "Precision Time Protocol (PTP)",
+      "summary_ja": "PTP/IEEE 1588高精度時刻同期",
+      "root_path": "/ptp",
+      "keywords": [
+        "ptp",
+        "1588",
+        "時刻同期"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-ptp-types",
+          "yang_file": "ptp/openconfig-ptp-types.yang"
+        },
+        {
+          "name": "openconfig-ptp",
+          "yang_file": "ptp/openconfig-ptp.yang"
+        }
+      ]
+    },
+    {
+      "id": "qos",
+      "title": "Quality of Service (QoS)",
+      "summary_ja": "QoS・帯域制御・キュー・スケジューラ・クラシファイア",
+      "root_path": "/qos",
+      "keywords": [
+        "qos",
+        "classifier",
+        "queue",
+        "scheduler",
+        "policer",
+        "shaper",
+        "dscp",
+        "cos",
+        "bandwidth",
+        "帯域制御",
+        "優先制御",
+        "キュー"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-qos-elements",
+          "yang_file": "qos/openconfig-qos-elements.yang"
+        },
+        {
+          "name": "openconfig-qos-interfaces",
+          "yang_file": "qos/openconfig-qos-interfaces.yang"
+        },
+        {
+          "name": "openconfig-qos-mem-mgmt",
+          "yang_file": "qos/openconfig-qos-mem-mgmt.yang"
+        },
+        {
+          "name": "openconfig-qos-types",
+          "yang_file": "qos/openconfig-qos-types.yang"
+        },
+        {
+          "name": "openconfig-qos",
+          "yang_file": "qos/openconfig-qos.yang"
+        }
+      ]
+    },
+    {
+      "id": "relay-agent",
+      "title": "DHCP Relay Agent",
+      "summary_ja": "DHCPv4/v6リレーエージェント",
+      "root_path": "/relay-agent",
+      "keywords": [
+        "dhcp",
+        "relay",
+        "ip helper-address",
+        "helper-address",
+        "dhcprelay",
+        "リレー"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-relay-agent",
+          "yang_file": "relay-agent/openconfig-relay-agent.yang"
+        }
+      ]
+    },
+    {
+      "id": "rib",
+      "title": "Routing Information Base (RIB)",
+      "summary_ja": "BGP RIB・経路情報ベース",
+      "root_path": "/network-instances/network-instance/protocols/protocol/bgp/rib",
+      "keywords": [
+        "rib",
+        "adj-rib",
+        "loc-rib"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-rib-bgp-attributes",
+          "yang_file": "rib/openconfig-rib-bgp-attributes.yang"
+        },
+        {
+          "name": "openconfig-rib-bgp-ext",
+          "yang_file": "rib/openconfig-rib-bgp-ext.yang"
+        },
+        {
+          "name": "openconfig-rib-bgp-shared-attributes",
+          "yang_file": "rib/openconfig-rib-bgp-shared-attributes.yang"
+        },
+        {
+          "name": "openconfig-rib-bgp-table-attributes",
+          "yang_file": "rib/openconfig-rib-bgp-table-attributes.yang"
+        },
+        {
+          "name": "openconfig-rib-bgp-tables",
+          "yang_file": "rib/openconfig-rib-bgp-tables.yang"
+        },
+        {
+          "name": "openconfig-rib-bgp-types",
+          "yang_file": "rib/openconfig-rib-bgp-types.yang"
+        },
+        {
+          "name": "openconfig-rib-bgp",
+          "yang_file": "rib/openconfig-rib-bgp.yang"
+        }
+      ]
+    },
+    {
+      "id": "sampling",
+      "title": "Traffic Sampling (sFlow)",
+      "summary_ja": "トラフィックサンプリング・sFlow",
+      "root_path": "/sampling",
+      "keywords": [
+        "sampling",
+        "sflow",
+        "netflow",
+        "サンプリング"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-sampling-sflow",
+          "yang_file": "sampling/openconfig-sampling-sflow.yang"
+        },
+        {
+          "name": "openconfig-sampling",
+          "yang_file": "sampling/openconfig-sampling.yang"
+        }
+      ]
+    },
+    {
+      "id": "security",
+      "title": "Security (IKE / IPsec)",
+      "summary_ja": "IPsec VPN・IKE SA・暗号化トンネル",
+      "root_path": "/security",
+      "keywords": [
+        "ipsec",
+        "ike",
+        "ikev2",
+        "vpn",
+        "sa",
+        "tunnel",
+        "esp",
+        "pre-shared-key",
+        "暗号化",
+        "vpn"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-security-ike",
+          "yang_file": "security/openconfig-security-ike.yang"
+        },
+        {
+          "name": "openconfig-security-ipsec",
+          "yang_file": "security/openconfig-security-ipsec.yang"
+        },
+        {
+          "name": "openconfig-security-types",
+          "yang_file": "security/openconfig-security-types.yang"
+        },
+        {
+          "name": "openconfig-security",
+          "yang_file": "security/openconfig-security.yang"
+        }
+      ]
+    },
+    {
+      "id": "segment-routing",
+      "title": "Segment Routing (SR / SR-TE)",
+      "summary_ja": "セグメントルーティング・SR-MPLS・SRv6・SR-TE",
+      "root_path": "/network-instances/network-instance/segment-routing",
+      "keywords": [
+        "segment-routing",
+        "sr-mpls",
+        "srv6",
+        "sr-te",
+        "sid",
+        "srgb"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-rsvp-sr-ext",
+          "yang_file": "segment-routing/openconfig-rsvp-sr-ext.yang"
+        },
+        {
+          "name": "openconfig-segment-routing-types",
+          "yang_file": "segment-routing/openconfig-segment-routing-types.yang"
+        },
+        {
+          "name": "openconfig-segment-routing",
+          "yang_file": "segment-routing/openconfig-segment-routing.yang"
+        },
+        {
+          "name": "openconfig-srte-policy",
+          "yang_file": "segment-routing/openconfig-srte-policy.yang"
+        }
+      ]
+    },
+    {
+      "id": "stp",
+      "title": "Spanning Tree Protocol (STP)",
+      "summary_ja": "STP/RSTP/MSTPループ防止",
+      "root_path": "/stp",
+      "keywords": [
+        "stp",
+        "rstp",
+        "mstp",
+        "spanning-tree",
+        "bpdu",
+        "root bridge",
+        "スパニングツリー",
+        "ループ防止"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-spanning-tree-types",
+          "yang_file": "stp/openconfig-spanning-tree-types.yang"
+        },
+        {
+          "name": "openconfig-spanning-tree",
+          "yang_file": "stp/openconfig-spanning-tree.yang"
+        }
+      ]
+    },
+    {
+      "id": "system",
+      "title": "System Configuration & Operations",
+      "summary_ja": "ホスト名・DNS・NTP・Syslog・AAA・SNMP・SSH・保存・ログ",
+      "root_path": "/system",
+      "keywords": [
+        "system",
+        "hostname",
+        "domain-name",
+        "dns",
+        "ntp",
+        "clock",
+        "timezone",
+        "syslog",
+        "logging",
+        "aaa",
+        "radius",
+        "tacacs",
+        "snmp",
+        "ssh",
+        "telnet",
+        "grpc",
+        "gnmi",
+        "alarm",
+        "license",
+        "copy running-config startup-config",
+        "save",
+        "write memory",
+        "show running-config",
+        "show config",
+        "show logging",
+        "ホスト名",
+        "時刻",
+        "ログ",
+        "保存",
+        "設定保存",
+        "認証",
+        "管理",
+        "コンフィグ"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-aaa-radius",
+          "yang_file": "system/openconfig-aaa-radius.yang"
+        },
+        {
+          "name": "openconfig-aaa-tacacs",
+          "yang_file": "system/openconfig-aaa-tacacs.yang"
+        },
+        {
+          "name": "openconfig-aaa-types",
+          "yang_file": "system/openconfig-aaa-types.yang"
+        },
+        {
+          "name": "openconfig-aaa",
+          "yang_file": "system/openconfig-aaa.yang"
+        },
+        {
+          "name": "openconfig-alarm-types",
+          "yang_file": "system/openconfig-alarm-types.yang"
+        },
+        {
+          "name": "openconfig-alarms",
+          "yang_file": "system/openconfig-alarms.yang"
+        },
+        {
+          "name": "openconfig-fs-types",
+          "yang_file": "system/openconfig-fs-types.yang"
+        },
+        {
+          "name": "openconfig-hashing",
+          "yang_file": "system/openconfig-hashing.yang"
+        },
+        {
+          "name": "openconfig-license",
+          "yang_file": "system/openconfig-license.yang"
+        },
+        {
+          "name": "openconfig-messages",
+          "yang_file": "system/openconfig-messages.yang"
+        },
+        {
+          "name": "openconfig-procmon",
+          "yang_file": "system/openconfig-procmon.yang"
+        },
+        {
+          "name": "openconfig-snmp",
+          "yang_file": "system/openconfig-snmp.yang"
+        },
+        {
+          "name": "openconfig-system-bootz",
+          "yang_file": "system/openconfig-system-bootz.yang"
+        },
+        {
+          "name": "openconfig-system-controlplane",
+          "yang_file": "system/openconfig-system-controlplane.yang"
+        },
+        {
+          "name": "openconfig-system-grpc",
+          "yang_file": "system/openconfig-system-grpc.yang"
+        },
+        {
+          "name": "openconfig-system-logging",
+          "yang_file": "system/openconfig-system-logging.yang"
+        },
+        {
+          "name": "openconfig-system-terminal",
+          "yang_file": "system/openconfig-system-terminal.yang"
+        },
+        {
+          "name": "openconfig-system-utilization",
+          "yang_file": "system/openconfig-system-utilization.yang"
+        },
+        {
+          "name": "openconfig-system",
+          "yang_file": "system/openconfig-system.yang"
+        }
+      ]
+    },
+    {
+      "id": "telemetry",
+      "title": "Streaming Telemetry",
+      "summary_ja": "ストリーミングテレメトリ・サブスクリプション",
+      "root_path": "/telemetry-system",
+      "keywords": [
+        "telemetry",
+        "subscription",
+        "sensor-path",
+        "gnmi",
+        "テレメトリ"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-telemetry-types",
+          "yang_file": "telemetry/openconfig-telemetry-types.yang"
+        },
+        {
+          "name": "openconfig-telemetry",
+          "yang_file": "telemetry/openconfig-telemetry.yang"
+        }
+      ]
+    },
+    {
+      "id": "types",
+      "title": "Common Types & Typedefs",
+      "summary_ja": "OpenConfig共通型・INET型・YANG型",
+      "root_path": "/types",
+      "keywords": [
+        "inet-types",
+        "yang-types",
+        "typedef",
+        "共通型"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-inet-types",
+          "yang_file": "types/openconfig-inet-types.yang"
+        },
+        {
+          "name": "openconfig-types",
+          "yang_file": "types/openconfig-types.yang"
+        },
+        {
+          "name": "openconfig-yang-types",
+          "yang_file": "types/openconfig-yang-types.yang"
+        }
+      ]
+    },
+    {
+      "id": "vlan",
+      "title": "VLAN Switching (Access / Trunk)",
+      "summary_ja": "VLAN作成・Access/Trunkポート・ネイティブVLAN・タグ制御",
+      "root_path": "/network-instances/network-instance/vlans/vlan",
+      "keywords": [
+        "vlan",
+        "trunk",
+        "access",
+        "switchport",
+        "native vlan",
+        "vlan-id",
+        "802.1q",
+        "dot1q",
+        "tagged",
+        "untagged",
+        "channel-group",
+        "トランク",
+        "アクセスポート",
+        "タグ",
+        "スイッチポート"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-vlan-types",
+          "yang_file": "vlan/openconfig-vlan-types.yang"
+        },
+        {
+          "name": "openconfig-vlan",
+          "yang_file": "vlan/openconfig-vlan.yang"
+        }
+      ]
+    },
+    {
+      "id": "wifi",
+      "title": "Wi-Fi / Wireless Access Points",
+      "summary_ja": "無線LAN・アクセスポイント・SSID",
+      "root_path": "/access-points",
+      "keywords": [
+        "wifi",
+        "wireless",
+        "ssid",
+        "access-point",
+        "wlan",
+        "無線"
+      ],
+      "modules": [
+        {
+          "name": "openconfig-access-points",
+          "yang_file": "wifi/openconfig-access-points.yang"
+        },
+        {
+          "name": "openconfig-ap-interfaces",
+          "yang_file": "wifi/openconfig-ap-interfaces.yang"
+        },
+        {
+          "name": "openconfig-ap-manager",
+          "yang_file": "wifi/openconfig-ap-manager.yang"
+        },
+        {
+          "name": "openconfig-wifi-mac",
+          "yang_file": "wifi/openconfig-wifi-mac.yang"
+        },
+        {
+          "name": "openconfig-wifi-phy",
+          "yang_file": "wifi/openconfig-wifi-phy.yang"
+        },
+        {
+          "name": "openconfig-wifi-types",
+          "yang_file": "wifi/openconfig-wifi-types.yang"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,60 @@
+---
+schema: mikomai-ir-v1
+doc_type: openconfig_index
+id: openconfig-index-acl
+domain: acl
+category: openconfig_index
+command_type: index
+openconfig_paths:
+- /acl
+yang_modules:
+- acl/openconfig-acl.yang
+- acl/openconfig-icmpv4-types.yang
+- acl/openconfig-icmpv6-types.yang
+- acl/openconfig-packet-match-types.yang
+- acl/openconfig-packet-match.yang
+parent_index: openconfig/INDEX.md
+children:
+  cisco_ios:
+  - vendor/cisco_ios.md
+  yamaha:
+  - vendor/yamaha.md
+ingest_mode: repo
+copyright_safe: true
+keywords:
+- acl
+- access-list
+- filter
+- permit
+- deny
+- firewall
+- アクセスリスト
+- フィルタ
+- パケットフィルタ
+---
+
+[Schema: mikomai-ir-v1 | DocType: openconfig_index | Brand: vendor_neutral | Domain: acl | Mode: repo]
+[OpenConfig: /acl]
+[ParentIndex: openconfig/INDEX.md]
+[TreeLink: brand=cisco_ios path=vendor/cisco_ios.md]
+[TreeLink: brand=yamaha path=vendor/yamaha.md]
+
+# OpenConfig Index: Access Control Lists (ACL) (acl)
+
+## 共通概念
+- 領域概要: アクセス制御リスト・パケットフィルタ
+- ルートYANGパス: `/acl`
+- 網羅YANGモジュール数: 5
+
+## 対象 OpenConfig YANG モジュール
+- `acl/openconfig-acl.yang`
+- `acl/openconfig-icmpv4-types.yang`
+- `acl/openconfig-icmpv6-types.yang`
+- `acl/openconfig-packet-match-types.yang`
+- `acl/openconfig-packet-match.yang`
+
+## ベンダー別IRリンク
+- **cisco_ios**:
+  - `vendor/cisco_ios.md`
+- **yamaha**:
+  - `vendor/yamaha.md`

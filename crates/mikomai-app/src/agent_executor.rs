@@ -407,6 +407,30 @@ impl ToolExecutorPort for AgentExecutor {
                     output: serde_json::to_string(&output).map_err(|e| e.to_string())?,
                 });
             }
+            if tool == "query_openconfig_tree" {
+                let domain = args.get("domain").and_then(serde_json::Value::as_str);
+                let query = args.get("query").and_then(serde_json::Value::as_str);
+                let vendor = args
+                    .get("vendor")
+                    .or_else(|| args.get("brand"))
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(mikomai_rag_ingest::types::Vendor::parse);
+                let root = self
+                    .rag_sources
+                    .iter()
+                    .map(|p| p.join("openconfig"))
+                    .find(|p| p.is_dir());
+                let nodes = mikomai_rag_ingest::openconfig::inspect_tree(
+                    root.as_deref(),
+                    domain,
+                    vendor,
+                    query,
+                );
+                return Ok(ToolResult {
+                    success: true,
+                    output: serde_json::to_string(&nodes).map_err(|e| e.to_string())?,
+                });
+            }
             if matches!(tool, "query_nw_db" | "network_query_nw_db" | "query_rag") {
                 let query = args
                     .get("query")
@@ -457,7 +481,10 @@ impl ToolExecutorPort for AgentExecutor {
                         .take(3)
                         .map(|citation| citation.source_path.clone())
                         .collect::<Vec<_>>();
-                    let documents = self.rag.expand_selected_documents(&paths).await?;
+                    let documents = self
+                        .rag
+                        .expand_selected_documents_for_brand(&paths, brand)
+                        .await?;
                     mikomai_core::reference_context::deduplicate_selected_references(&documents)
                 } else {
                     hits.output

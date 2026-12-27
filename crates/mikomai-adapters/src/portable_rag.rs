@@ -73,6 +73,19 @@ impl PortableRag {
         for file in files {
             let raw = fs::read_to_string(&file)
                 .map_err(|e| format!("Failed to read {}: {e}", file.display()))?;
+            let source_path = file.to_string_lossy().to_string();
+            let content_hash = content_sha256(&raw);
+            if self
+                .graph
+                .rag_document_hash(&source_path)
+                .await
+                .ok()
+                .flatten()
+                .as_deref()
+                == Some(content_hash.as_str())
+            {
+                continue;
+            }
             let (metadata, content) = parse_frontmatter(&raw);
             let document = replace_metadata_placeholders(content, &metadata);
             let title = document_title(&document, &file);
@@ -90,11 +103,17 @@ impl PortableRag {
                     .map_err(|e| format!("Embedding {} failed: {e}", file.display()))?
             };
             validate_embedding_batch(&inputs, &embeddings, &file.display().to_string())?;
-            let source_path = file.to_string_lossy().to_string();
-            let brand = metadata
-                .get("brand")
-                .map(|value| normalize_brand(value).unwrap_or_else(|| value.trim().to_owned()))
-                .unwrap_or_default();
+            let is_openconfig_index = metadata
+                .get("doc_type")
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case("openconfig_index"));
+            let brand = if is_openconfig_index {
+                "openconfig".to_owned()
+            } else {
+                metadata
+                    .get("brand")
+                    .map(|value| normalize_brand(value).unwrap_or_else(|| value.trim().to_owned()))
+                    .unwrap_or_default()
+            };
             let records: Vec<_> = chunks
                 .into_iter()
                 .zip(embeddings)
@@ -110,6 +129,7 @@ impl PortableRag {
                     command_type: metadata.get("command_type").cloned().unwrap_or_default(),
                     target_model: metadata.get("target_model").cloned().unwrap_or_default(),
                     chunk_index,
+                    content_hash: content_hash.clone(),
                     embedding,
                 })
                 .collect();
@@ -149,12 +169,37 @@ impl PortableRag {
             .graph
             .search_rag_vectors(&embedding, brand.as_deref())
             .await?;
+        if brand.is_some() {
+            // Also include vendor-neutral OpenConfig index nodes so the 2-stage
+            // OpenConfig -> vendor IR tree traversal works for vendor-scoped queries.
+            let index_vectors = self
+                .graph
+                .search_rag_vectors(&embedding, Some("openconfig"))
+                .await
+                .unwrap_or_default();
+            let mut seen_idx: HashSet<_> = candidates
+                .iter()
+                .map(|candidate| (candidate.path.clone(), candidate.chunk_index))
+                .collect();
+            candidates.extend(index_vectors.into_iter().filter(|candidate| {
+                seen_idx.insert((candidate.path.clone(), candidate.chunk_index))
+            }));
+        }
         let terms = lexical_terms(query).join(" ");
         if !terms.is_empty() {
-            let lexical = self
+            let mut lexical = self
                 .graph
                 .search_rag_lexical(&terms, brand.as_deref())
                 .await?;
+            if brand.is_some() {
+                if let Ok(index_lex) = self
+                    .graph
+                    .search_rag_lexical(&terms, Some("openconfig"))
+                    .await
+                {
+                    lexical.extend(index_lex);
+                }
+            }
             let mut seen: HashSet<_> = candidates
                 .iter()
                 .map(|candidate| (candidate.path.clone(), candidate.chunk_index))
@@ -204,15 +249,119 @@ impl PortableRag {
 
     /// Expand at most three selected sources and cap the total context at
     /// 18,000 Unicode characters, matching the prior manual-selection flow.
+    /// Automatically follows `[TreeLink: brand=... path=...]` links on
+    /// OpenConfig index nodes to pull matching vendor IR documents.
     pub async fn expand_selected_documents(&self, paths: &[String]) -> Result<String, String> {
+        self.expand_selected_documents_for_brand(paths, None).await
+    }
+
+    /// Two-stage OpenConfig tree expansion: when a selected path is an
+    /// `openconfig_index`, deterministically follow its `[TreeLink: ...]`
+    /// entries filtered by `brand_filter` (falling back to all linked vendors
+    /// if no vendor-specific link matches).
+    pub async fn expand_selected_documents_for_brand(
+        &self,
+        paths: &[String],
+        brand_filter: Option<&str>,
+    ) -> Result<String, String> {
         const MAX_DOCUMENTS: usize = 3;
         const MAX_CONTEXT_CHARS: usize = 18_000;
+        let normalized_brand = brand_filter
+            .filter(|v| !v.trim().is_empty())
+            .and_then(normalize_brand);
         let mut expanded = String::new();
-        for path in paths.iter().take(MAX_DOCUMENTS) {
+        let mut visited: HashSet<String> = HashSet::new();
+        let mut docs_added = 0usize;
+
+        for path in paths {
+            if docs_added >= MAX_DOCUMENTS || expanded.chars().count() >= MAX_CONTEXT_CHARS {
+                break;
+            }
+            if !visited.insert(path.clone()) {
+                continue;
+            }
             let rows = self.graph.rag_document_chunks(path).await?;
             if rows.is_empty() {
                 continue;
             }
+            let full_index_text = rows
+                .iter()
+                .map(|r| r.text.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let tree_links = extract_tree_links(&full_index_text);
+            let is_openconfig_index = full_index_text.contains("DocType: openconfig_index");
+
+            if is_openconfig_index && !tree_links.is_empty() {
+                // Keep a compact index header for LLM orientation.
+                expanded.push_str(&format!(
+                    "\n\n=== OpenConfig索引: {} ({}) ===\n",
+                    rows[0].title, path
+                ));
+                let filtered: Vec<_> = match &normalized_brand {
+                    Some(target) => {
+                        let matched: Vec<_> = tree_links
+                            .iter()
+                            .filter(|(b, _)| normalize_brand(b).as_deref() == Some(target.as_str()))
+                            .cloned()
+                            .collect();
+                        if matched.is_empty() {
+                            tree_links
+                        } else {
+                            matched
+                        }
+                    }
+                    None => tree_links,
+                };
+                let index_parent = Path::new(path).parent().unwrap_or_else(|| Path::new("."));
+                let mut child_added = false;
+                for (link_brand, rel_link) in filtered.into_iter().take(MAX_DOCUMENTS) {
+                    if docs_added >= MAX_DOCUMENTS || expanded.chars().count() >= MAX_CONTEXT_CHARS
+                    {
+                        break;
+                    }
+                    // Skip traversing root -> 51 domain indexes indiscriminately.
+                    if link_brand == "generic" && rel_link.ends_with("/INDEX.md") {
+                        continue;
+                    }
+                    let resolved = index_parent
+                        .join(rel_link.trim_start_matches("./"))
+                        .to_string_lossy()
+                        .to_string();
+                    if !visited.insert(resolved.clone()) {
+                        continue;
+                    }
+                    let child_rows = self.graph.rag_document_chunks(&resolved).await?;
+                    if child_rows.is_empty() {
+                        continue;
+                    }
+                    expanded.push_str(&format!(
+                        "\n\n=== 選択資料: {} ({}) ===\n",
+                        child_rows[0].title, resolved
+                    ));
+                    for row in child_rows {
+                        if expanded.chars().count() >= MAX_CONTEXT_CHARS {
+                            break;
+                        }
+                        expanded.push_str(&row.text);
+                        expanded.push('\n');
+                    }
+                    docs_added += 1;
+                    child_added = true;
+                }
+                if !child_added {
+                    for row in rows {
+                        if expanded.chars().count() >= MAX_CONTEXT_CHARS {
+                            break;
+                        }
+                        expanded.push_str(&row.text);
+                        expanded.push('\n');
+                    }
+                    docs_added += 1;
+                }
+                continue;
+            }
+
             expanded.push_str(&format!(
                 "\n\n=== 選択資料: {} ({}) ===\n",
                 rows[0].title, path
@@ -224,9 +373,7 @@ impl PortableRag {
                 expanded.push_str(&row.text);
                 expanded.push('\n');
             }
-            if expanded.chars().count() >= MAX_CONTEXT_CHARS {
-                break;
-            }
+            docs_added += 1;
         }
         if expanded.chars().count() > MAX_CONTEXT_CHARS {
             expanded = expanded.chars().take(MAX_CONTEXT_CHARS).collect();
@@ -381,6 +528,31 @@ fn lexical_overlap(query: &str, text: &str) -> f32 {
         / terms.len() as f32
 }
 
+fn extract_tree_links(text: &str) -> Vec<(String, String)> {
+    let mut links = Vec::new();
+    for line in text.lines() {
+        let Some(rest) = line.trim().strip_prefix("[TreeLink:") else {
+            continue;
+        };
+        let Some(inner) = rest.strip_suffix(']') else {
+            continue;
+        };
+        let mut brand = None;
+        let mut path = None;
+        for part in inner.split_whitespace() {
+            if let Some(v) = part.strip_prefix("brand=") {
+                brand = Some(v.to_owned());
+            } else if let Some(v) = part.strip_prefix("path=") {
+                path = Some(v.to_owned());
+            }
+        }
+        if let (Some(b), Some(p)) = (brand, path) {
+            links.push((b, p));
+        }
+    }
+    links
+}
+
 fn collect_markdown_files(path: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
     if path.is_file() {
         if path
@@ -445,9 +617,27 @@ fn summarize_text(text: &str) -> String {
         .collect()
 }
 
+fn content_sha256(raw: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(raw.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 fn split_chunks(content: &str, chunk_size: usize, overlap: usize) -> Result<Vec<String>, String> {
     if chunk_size == 0 || overlap >= chunk_size {
         return Err("Invalid RAG chunk size configuration".to_owned());
+    }
+    // Keep concise documents (including OpenConfig index nodes and compressed IR docs)
+    // as a single chunk so TreeLink markers, OpenConfig paths, parameters, and constraints
+    // remain colocated in one embedding vector.
+    let trimmed = content.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    if trimmed.len() <= chunk_size {
+        return Ok(vec![trimmed.to_owned()]);
     }
     let mut chunks = Vec::new();
     for section in content
@@ -635,5 +825,55 @@ mod tests {
         );
         assert!(validate_embedding_batch(&["x".into()], &[vec![0.0; 3]], "test").is_err());
         assert!(validate_embedding_batch(&["x".into()], &[], "test").is_err());
+    }
+
+    #[tokio::test]
+    async fn openconfig_index_expands_matching_vendor_ir_child() {
+        let db_path =
+            std::env::temp_dir().join(format!("mikomai-rag-tree-{}", uuid::Uuid::new_v4()));
+        let graph = PortableGraph::initialize_at(&db_path).await.unwrap();
+        let rag = PortableRag::new(graph, Arc::new(TestEmbedder));
+        let vlan_dir = db_path.join("openconfig/vlan");
+        let vendor_dir = vlan_dir.join("vendor");
+        fs::create_dir_all(&vendor_dir).unwrap();
+        let index_path = vlan_dir.join("INDEX.md");
+        fs::write(
+            &index_path,
+            "---\nschema: mikomai-ir-v1\ndoc_type: openconfig_index\ndomain: vlan\n---\n\n[Schema: mikomai-ir-v1 | DocType: openconfig_index | Brand: vendor_neutral | Domain: vlan | Mode: repo]\n[OpenConfig: /network-instances/network-instance/vlans/vlan]\n[TreeLink: brand=cisco_ios path=vendor/cisco_ios.md]\n[TreeLink: brand=yamaha path=vendor/yamaha.md]\n\n# OpenConfig Index: VLAN\nVLAN switching access trunk\n",
+        )
+        .unwrap();
+        fs::write(
+            vendor_dir.join("cisco_ios.md"),
+            "---\nschema: mikomai-ir-v1\ndoc_type: vendor_ir\nbrand: cisco_ios\ndomain: vlan\n---\n\n[Schema: mikomai-ir-v1 | DocType: vendor_ir | Brand: cisco_ios | Domain: vlan | Mode: repo]\n# Cisco VLAN IR\nswitchport mode access\n",
+        )
+        .unwrap();
+        fs::write(
+            vendor_dir.join("yamaha.md"),
+            "---\nschema: mikomai-ir-v1\ndoc_type: vendor_ir\nbrand: yamaha\ndomain: vlan\n---\n\n[Schema: mikomai-ir-v1 | DocType: vendor_ir | Brand: yamaha | Domain: vlan | Mode: repo]\n# Yamaha VLAN IR\nvlan lan1/1 802.1q vid=10\n",
+        )
+        .unwrap();
+
+        assert!(rag.ingest_path(&vlan_dir).await.unwrap() >= 3);
+        let expanded_cisco = rag
+            .expand_selected_documents_for_brand(
+                &[index_path.to_string_lossy().into_owned()],
+                Some("cisco_ios"),
+            )
+            .await
+            .unwrap();
+        assert!(expanded_cisco.contains("switchport mode access"));
+        assert!(!expanded_cisco.contains("802.1q vid=10"));
+
+        let expanded_yamaha = rag
+            .expand_selected_documents_for_brand(
+                &[index_path.to_string_lossy().into_owned()],
+                Some("yamaha"),
+            )
+            .await
+            .unwrap();
+        assert!(expanded_yamaha.contains("802.1q vid=10"));
+        assert!(!expanded_yamaha.contains("switchport mode access"));
+
+        let _ = fs::remove_dir_all(db_path);
     }
 }

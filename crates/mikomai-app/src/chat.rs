@@ -28,6 +28,16 @@ pub(crate) fn assistant_chat(
         let history = request.history_text();
         let docs = expand_tilde(&PathBuf::from(&request.documents_dir));
         let index = expand_tilde(&PathBuf::from(&request.knowledge_dir));
+        let ingest_outcome = crate::chat_ingest::ingest_attached_documents(request)?;
+        if let Some(outcome) = &ingest_outcome {
+            if outcome.ingest_only {
+                if let Some(listener) = &listener {
+                    listener.stream(&outcome.summary_markdown, false);
+                    listener.stream("", true);
+                }
+                return Ok(outcome.summary_markdown.clone());
+            }
+        }
         let attachments = prepare_typed_attachments(request)?;
         if attachments.is_empty() {
             if let Some(reply) =
@@ -64,10 +74,14 @@ pub(crate) fn assistant_chat(
             references: &evidence,
             attachments: &attachments,
         };
-        llm_runtime::answer_streaming(&response, &mut |chunk, done| {
+        let answer = llm_runtime::answer_streaming(&response, &mut |chunk, done| {
             if let Some(listener) = &listener {
                 listener.stream(chunk, done);
             }
+        })?;
+        Ok(match ingest_outcome {
+            Some(outcome) => format!("{}\n\n{answer}", outcome.summary_markdown.trim_end()),
+            None => answer,
         })
     })
 }
@@ -95,7 +109,7 @@ pub(crate) fn prepare_typed_attachments_for(
                 mime_type: mime_type.clone(),
                 data: data.clone(),
             }),
-            ChatAttachment::Text { .. } => None,
+            ChatAttachment::Text { .. } | ChatAttachment::File { .. } => None,
         })
         .collect::<Vec<_>>();
     if llm_runtime::apple_selected() && !images.is_empty() {
@@ -156,7 +170,8 @@ pub(super) fn chat_with_paths(
                 }
             }
         }
-        let result = rag.search(goal, infer_rag_brand(goal)).await?;
+        let brand = infer_rag_brand(goal);
+        let result = rag.search(goal, brand).await?;
         let paths = result
             .citations
             .iter()
@@ -166,7 +181,9 @@ pub(super) fn chat_with_paths(
         if paths.is_empty() {
             Ok(None)
         } else {
-            rag.expand_selected_documents(&paths).await.map(Some)
+            rag.expand_selected_documents_for_brand(&paths, brand)
+                .await
+                .map(Some)
         }
     });
     match retrieval {

@@ -4750,6 +4750,12 @@ internal record ChatAttachment {
         byte[] Data
     ) : ChatAttachment {}
 
+    public record File (
+        string Name,
+        string MimeType,
+        byte[] Data
+    ) : ChatAttachment {}
+
 
 
 }
@@ -4771,6 +4777,12 @@ class FfiConverterTypeChatAttachment : FfiConverterRustBuffer<ChatAttachment>{
                     FfiConverterString.INSTANCE.Read(stream),
                     FfiConverterByteArray.INSTANCE.Read(stream)
                 );
+            case 3:
+                return new ChatAttachment.File(
+                    FfiConverterString.INSTANCE.Read(stream),
+                    FfiConverterString.INSTANCE.Read(stream),
+                    FfiConverterByteArray.INSTANCE.Read(stream)
+                );
             default:
                 throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeChatAttachment.Read()", value));
         }
@@ -4783,6 +4795,11 @@ class FfiConverterTypeChatAttachment : FfiConverterRustBuffer<ChatAttachment>{
                     + FfiConverterString.INSTANCE.AllocationSize(variant_value.Name)
                     + FfiConverterString.INSTANCE.AllocationSize(variant_value.TextValue);
             case ChatAttachment.Image variant_value:
+                return 4
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.Name)
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.MimeType)
+                    + FfiConverterByteArray.INSTANCE.AllocationSize(variant_value.Data);
+            case ChatAttachment.File variant_value:
                 return 4
                     + FfiConverterString.INSTANCE.AllocationSize(variant_value.Name)
                     + FfiConverterString.INSTANCE.AllocationSize(variant_value.MimeType)
@@ -4801,6 +4818,12 @@ class FfiConverterTypeChatAttachment : FfiConverterRustBuffer<ChatAttachment>{
                 break;
             case ChatAttachment.Image variant_value:
                 stream.WriteInt(2);
+                FfiConverterString.INSTANCE.Write(variant_value.Name, stream);
+                FfiConverterString.INSTANCE.Write(variant_value.MimeType, stream);
+                FfiConverterByteArray.INSTANCE.Write(variant_value.Data, stream);
+                break;
+            case ChatAttachment.File variant_value:
+                stream.WriteInt(3);
                 FfiConverterString.INSTANCE.Write(variant_value.Name, stream);
                 FfiConverterString.INSTANCE.Write(variant_value.MimeType, stream);
                 FfiConverterByteArray.INSTANCE.Write(variant_value.Data, stream);

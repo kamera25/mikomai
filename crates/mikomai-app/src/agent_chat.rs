@@ -218,6 +218,16 @@ pub(crate) fn run_agent_chat(
             let history = request.history_text();
             let documents = expand_tilde(&PathBuf::from(&request.documents_dir));
             let knowledge = expand_tilde(&PathBuf::from(&request.knowledge_dir));
+            let ingest_outcome = crate::chat_ingest::ingest_attached_documents(request)?;
+            if let Some(outcome) = &ingest_outcome {
+                if outcome.ingest_only {
+                    if let Some(listener) = &listener {
+                        listener.stream(&outcome.summary_markdown, false);
+                        listener.stream("", true);
+                    }
+                    return Ok(outcome.summary_markdown.clone());
+                }
+            }
             let attachments = prepare_typed_attachments_for(&goal, request)?;
             let registry = ReadOnlyToolRegistry::new(request.registered_devices())?;
             // Plotter uses supplied topology, history and attachments, rather than
@@ -263,6 +273,7 @@ pub(crate) fn run_agent_chat(
                 .map(|tool| tool.id)
                 .chain([
                     "query_network_graph".to_string(),
+                    "query_openconfig_tree".to_string(),
                     "get_subgraph".to_string(),
                     "find_ip_by_mac".to_string(),
                     "find_mac_by_ip".to_string(),

@@ -40,6 +40,9 @@ pub(super) fn prepare(
             crate::chat_input::ChatAttachment::Text { name, text } => {
                 (name.clone(), text.as_bytes().to_vec())
             }
+            crate::chat_input::ChatAttachment::File { name, data, .. } => {
+                (name.clone(), data.clone())
+            }
         })
         .collect();
     let selected = if files.len() == 1 {

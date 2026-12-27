@@ -1,0 +1,31 @@
+[package]
+name = "mikomai-rag-ingest"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+
+[features]
+default = ["store"]
+store = ["dep:mikomai-adapters", "dep:tokio"]
+
+[lib]
+name = "mikomai_rag_ingest"
+path = "src/lib.rs"
+
+[[bin]]
+name = "mikomai-rag-ingest"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+regex = "1"
+flate2 = "1.1"
+sha2 = "0.11"
+
+mikomai-adapters = { path = "../mikomai-adapters", optional = true }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros"], optional = true }
+
+[dev-dependencies]
+uuid = { version = "1", features = ["v4"] }
