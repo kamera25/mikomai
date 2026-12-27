@@ -9,6 +9,7 @@ use serde_json::Value;
 use std::fmt;
 use zeroize::Zeroize;
 
+pub use crate::error::{AdapterError, AdapterResult};
 pub use mikomai_core::agent::RegisteredDevice;
 
 /// Credentials are deliberately neither serializable nor cloneable. Keep the
@@ -107,7 +108,7 @@ impl ReadOnlyDeviceTool {
         }
     }
 
-    pub fn parse(tool: &str) -> Result<Self, String> {
+    pub fn parse(tool: &str) -> AdapterResult<Self> {
         match tool {
             "get_state" => Ok(Self::GetState),
             "fetch_config" => Ok(Self::FetchConfig),
@@ -129,9 +130,9 @@ impl ReadOnlyDeviceTool {
             "self_network_nwdiag" => Ok(Self::SelfNetworkNwdiag),
             "validate_cisco_config" => Ok(Self::ValidateCiscoConfig),
             "convert_cisco_config" => Ok(Self::ConvertCiscoConfig),
-            _ => Err(format!(
+            _ => Err(AdapterError::not_found(format!(
                 "tool is not available in the portable read-only registry: {tool}"
-            )),
+            ))),
         }
     }
 }
@@ -176,19 +177,22 @@ pub struct ReadOnlyToolRegistry {
 }
 
 impl ReadOnlyToolRegistry {
-    pub fn new(devices: Vec<RegisteredDevice>) -> Result<Self, String> {
+    pub fn new(devices: Vec<RegisteredDevice>) -> AdapterResult<Self> {
         if devices
             .iter()
             .any(|device| device.hostname.trim().is_empty())
         {
-            return Err("registered device hostname cannot be empty".into());
+            return Err(AdapterError::invalid_input(
+                "registered device hostname cannot be empty",
+            ));
         }
         Ok(Self { devices })
     }
 
-    pub fn from_json(json: &str) -> Result<Self, String> {
-        let devices: Vec<RegisteredDevice> = serde_json::from_str(json)
-            .map_err(|error| format!("invalid device registry: {error}"))?;
+    pub fn from_json(json: &str) -> AdapterResult<Self> {
+        let devices: Vec<RegisteredDevice> = serde_json::from_str(json).map_err(|error| {
+            AdapterError::invalid_input(format!("invalid device registry: {error}"))
+        })?;
         Self::new(devices)
     }
 
@@ -249,7 +253,7 @@ impl ReadOnlyToolRegistry {
         target_id: &str,
         args: &Value,
         credentials: &DeviceCredentials,
-    ) -> Result<ToolResult, String> {
+    ) -> AdapterResult<ToolResult> {
         let tool = ReadOnlyDeviceTool::parse(tool_id)?;
         let mut resolved_args = args.clone();
         if matches!(
@@ -268,16 +272,25 @@ impl ReadOnlyToolRegistry {
                     })
                     .collect::<Vec<_>>();
                 if matches.len() > 1 {
-                    return Err("registered diagnostic target is ambiguous".into());
+                    return Err(AdapterError::invalid_input(
+                        "registered diagnostic target is ambiguous",
+                    ));
                 }
                 if let Some(device) = matches.first() {
                     let ip = device
                         .ip
                         .as_deref()
                         .filter(|ip| !ip.trim().is_empty())
-                        .ok_or("registered diagnostic target has no IP address")?;
-                    let ip = ip.trim().parse::<std::net::IpAddr>()
-                        .map_err(|_| "registered diagnostic target has an invalid IP address; DNS lookup is disabled for registered devices")?;
+                        .ok_or_else(|| {
+                            AdapterError::invalid_input(
+                                "registered diagnostic target has no IP address",
+                            )
+                        })?;
+                    let ip = ip.trim().parse::<std::net::IpAddr>().map_err(|_| {
+                        AdapterError::invalid_input(
+                            "registered diagnostic target has an invalid IP address; DNS lookup is disabled for registered devices",
+                        )
+                    })?;
                     resolved_args["host"] = ip.to_string().into();
                 }
             }
@@ -289,7 +302,9 @@ impl ReadOnlyToolRegistry {
             && args["device"] == "localhost"
             && target_id != "localhost"
         {
-            return Err("NDP target does not match requested localhost".into());
+            return Err(AdapterError::invalid_input(
+                "NDP target does not match requested localhost",
+            ));
         }
         let local_ndp = tool == ReadOnlyDeviceTool::GetState
             && args["resource"] == "ndp"
@@ -300,7 +315,9 @@ impl ReadOnlyToolRegistry {
                     .as_str()
                     .is_some_and(|device| device != "localhost"))
         {
-            return Err("NDP observation is supported only on localhost".into());
+            return Err(AdapterError::invalid_input(
+                "NDP observation is supported only on localhost",
+            ));
         }
         let target = if is_local_tool_id(tool_id) || local_ndp {
             RegisteredDevice {
@@ -318,9 +335,11 @@ impl ReadOnlyToolRegistry {
                         || device.ip.as_deref() == Some(target_id)
                 })
                 .cloned()
-                .ok_or_else(|| "device target is not registered".to_string())?
+                .ok_or_else(|| AdapterError::not_found("device target is not registered"))?
         };
-        let output = transport.execute_read_only(&target, credentials, tool, args)?;
+        let output = transport
+            .execute_read_only(&target, credentials, tool, args)
+            .map_err(AdapterError::device)?;
         Ok(ToolResult {
             success: true,
             output,
@@ -328,9 +347,11 @@ impl ReadOnlyToolRegistry {
     }
 }
 
-fn validate_tool_args(tool: ReadOnlyDeviceTool, args: &Value) -> Result<(), String> {
+fn validate_tool_args(tool: ReadOnlyDeviceTool, args: &Value) -> AdapterResult<()> {
     if !args.is_object() {
-        return Err("tool arguments must be a JSON object".into());
+        return Err(AdapterError::invalid_input(
+            "tool arguments must be a JSON object",
+        ));
     }
     if matches!(
         tool,
@@ -341,7 +362,7 @@ fn validate_tool_args(tool: ReadOnlyDeviceTool, args: &Value) -> Result<(), Stri
         let host = args
             .get("host")
             .and_then(Value::as_str)
-            .ok_or_else(|| "network diagnostic requires a host".to_string())?;
+            .ok_or_else(|| AdapterError::invalid_input("network diagnostic requires a host"))?;
         if host.is_empty()
             || host.len() > 255
             || host.starts_with('-')
@@ -349,28 +370,32 @@ fn validate_tool_args(tool: ReadOnlyDeviceTool, args: &Value) -> Result<(), Stri
                 .chars()
                 .all(|ch| ch.is_ascii_alphanumeric() || ".-:%".contains(ch))
         {
-            return Err("host must be a DNS name or IP address".into());
+            return Err(AdapterError::invalid_input(
+                "host must be a DNS name or IP address",
+            ));
         }
         if tool == ReadOnlyDeviceTool::SelfNetworkTestConnection {
             if args
                 .get("protocol")
                 .is_some_and(|p| p.as_str().is_none_or(|p| !p.eq_ignore_ascii_case("tcp")))
             {
-                return Err("port check supports TCP only".into());
+                return Err(AdapterError::invalid_input("port check supports TCP only"));
             }
             let port = args
                 .get("port")
                 .and_then(Value::as_u64)
-                .ok_or_else(|| "connection test requires a port".to_string())?;
+                .ok_or_else(|| AdapterError::invalid_input("connection test requires a port"))?;
             if !(1..=65535).contains(&port) {
-                return Err("port must be between 1 and 65535".into());
+                return Err(AdapterError::invalid_input(
+                    "port must be between 1 and 65535",
+                ));
             }
         }
     } else if tool == ReadOnlyDeviceTool::NetworkShow {
         let command = args
             .get("command")
             .and_then(Value::as_str)
-            .ok_or_else(|| "network_show requires a command".to_string())?;
+            .ok_or_else(|| AdapterError::invalid_input("network_show requires a command"))?;
         let normalized = command.trim();
         let lower = normalized.to_ascii_lowercase();
         if !lower.starts_with("show ")
@@ -379,23 +404,31 @@ fn validate_tool_args(tool: ReadOnlyDeviceTool, args: &Value) -> Result<(), Stri
                 .chars()
                 .any(|ch| ch.is_control() || ";|&$`()<>\\\"'".contains(ch))
         {
-            return Err("network_show accepts one bounded read-only show command".into());
+            return Err(AdapterError::invalid_input(
+                "network_show accepts one bounded read-only show command",
+            ));
         }
     } else if tool == ReadOnlyDeviceTool::NetworkPacketAnalyze {
         let frame = args
             .get("frame_hex")
             .or_else(|| args.get("frameHex"))
             .and_then(Value::as_str)
-            .ok_or_else(|| "network_packet_analyze requires frame_hex".to_string())?;
+            .ok_or_else(|| {
+                AdapterError::invalid_input("network_packet_analyze requires frame_hex")
+            })?;
         if frame.len() > 3_072 {
-            return Err("frame_hex exceeds the portable packet-analysis limit".into());
+            return Err(AdapterError::invalid_input(
+                "frame_hex exceeds the portable packet-analysis limit",
+            ));
         }
     } else if matches!(
         tool,
         ReadOnlyDeviceTool::NetworkPacketPrepare | ReadOnlyDeviceTool::NetworkPacketSafety
     ) {
         if serde_json::to_vec(args).map_or(usize::MAX, |encoded| encoded.len()) > 8_192 {
-            return Err("packet request exceeds the portable packet-worker limit".into());
+            return Err(AdapterError::invalid_input(
+                "packet request exceeds the portable packet-worker limit",
+            ));
         }
     } else if tool == ReadOnlyDeviceTool::SelfNetworkNwdiag {
         if args
@@ -404,7 +437,9 @@ fn validate_tool_args(tool: ReadOnlyDeviceTool, args: &Value) -> Result<(), Stri
             .and_then(Value::as_str)
             .is_none_or(|schema| schema.is_empty() || schema.len() > 128 * 1024)
         {
-            return Err("nwdiag schema must contain 1–131,072 characters".into());
+            return Err(AdapterError::invalid_input(
+                "nwdiag schema must contain 1–131,072 characters",
+            ));
         }
     } else if matches!(
         tool,
@@ -415,7 +450,9 @@ fn validate_tool_args(tool: ReadOnlyDeviceTool, args: &Value) -> Result<(), Stri
             .and_then(Value::as_str)
             .is_none_or(|config| config.is_empty() || config.len() > 512 * 1024)
         {
-            return Err("config must contain 1–524,288 characters".into());
+            return Err(AdapterError::invalid_input(
+                "config must contain 1–524,288 characters",
+            ));
         }
         if tool == ReadOnlyDeviceTool::ConvertCiscoConfig {
             let vendor = args
@@ -424,11 +461,15 @@ fn validate_tool_args(tool: ReadOnlyDeviceTool, args: &Value) -> Result<(), Stri
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             if !matches!(vendor, "arista" | "juniper") {
-                return Err("target_vendor must be arista or juniper".into());
+                return Err(AdapterError::invalid_input(
+                    "target_vendor must be arista or juniper",
+                ));
             }
         }
     } else if args.get("command").is_some() {
-        return Err("command override is not accepted for this tool".into());
+        return Err(AdapterError::invalid_input(
+            "command override is not accepted for this tool",
+        ));
     }
     Ok(())
 }

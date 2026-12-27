@@ -2,6 +2,7 @@
 //!
 //! No external `snmpwalk` / `net-snmp` binary is required.
 
+use crate::error::{CoreError, CoreResult};
 use crate::snmp_crypto::{aes128_cfb_decrypt, aes128_cfb_encrypt, AuthAlg};
 use serde::{Deserialize, Serialize};
 use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
@@ -38,12 +39,14 @@ pub enum SnmpVersion {
 }
 
 impl SnmpVersion {
-    pub fn parse(s: &str) -> Result<Self, String> {
+    pub fn parse(s: &str) -> CoreResult<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
             "v1" | "1" => Ok(Self::V1),
             "v2c" | "2c" | "2" => Ok(Self::V2c),
             "v3" | "3" => Ok(Self::V3),
-            other => Err(format!("未対応の SNMP バージョンです: {other}")),
+            other => Err(CoreError::invalid_input(format!(
+                "未対応の SNMP バージョンです: {other}"
+            ))),
         }
     }
     fn wire_version(self) -> i64 {
@@ -66,12 +69,14 @@ pub enum SnmpSecurityLevel {
 }
 
 impl SnmpSecurityLevel {
-    pub fn parse(s: &str) -> Result<Self, String> {
+    pub fn parse(s: &str) -> CoreResult<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
             "noauthnopriv" | "none" => Ok(Self::NoAuthNoPriv),
             "authnopriv" | "auth" => Ok(Self::AuthNoPriv),
             "authpriv" | "priv" => Ok(Self::AuthPriv),
-            other => Err(format!("未対応の SNMPv3 セキュリティレベルです: {other}")),
+            other => Err(CoreError::invalid_input(format!(
+                "未対応の SNMPv3 セキュリティレベルです: {other}"
+            ))),
         }
     }
 }
@@ -87,12 +92,14 @@ pub enum SnmpAuthProtocol {
 }
 
 impl SnmpAuthProtocol {
-    pub fn parse(s: &str) -> Result<Self, String> {
+    pub fn parse(s: &str) -> CoreResult<Self> {
         match s.trim().to_ascii_uppercase().as_str() {
             "MD5" => Ok(Self::Md5),
             "SHA1" | "SHA" | "SHA-1" => Ok(Self::Sha1),
             "SHA256" | "SHA-256" => Ok(Self::Sha256),
-            other => Err(format!("未対応の SNMPv3 認証プロトコルです: {other}")),
+            other => Err(CoreError::invalid_input(format!(
+                "未対応の SNMPv3 認証プロトコルです: {other}"
+            ))),
         }
     }
     fn alg(self) -> AuthAlg {
@@ -113,11 +120,13 @@ pub enum SnmpPrivProtocol {
 }
 
 impl SnmpPrivProtocol {
-    pub fn parse(s: &str) -> Result<Self, String> {
+    pub fn parse(s: &str) -> CoreResult<Self> {
         match s.trim().to_ascii_uppercase().as_str() {
             "DES" => Ok(Self::Des),
             "AES128" | "AES" | "AES-128" => Ok(Self::Aes128),
-            other => Err(format!("未対応の SNMPv3 暗号化プロトコルです: {other}")),
+            other => Err(CoreError::invalid_input(format!(
+                "未対応の SNMPv3 暗号化プロトコルです: {other}"
+            ))),
         }
     }
 }
@@ -249,25 +258,27 @@ impl SnmpVarBind {
 // OID helpers
 // ---------------------------------------------------------------------------
 
-pub fn parse_oid(input: &str) -> Result<Vec<u32>, String> {
+pub fn parse_oid(input: &str) -> CoreResult<Vec<u32>> {
     let trimmed = input.trim().trim_start_matches('.');
     if trimmed.is_empty() {
-        return Err("OID が空です".into());
+        return Err(CoreError::invalid_input("OID が空です"));
     }
     let mut parts = Vec::new();
     for seg in trimmed.split('.') {
         let num = seg
             .parse::<u32>()
-            .map_err(|_| format!("OID の数値が不正です: {input}"))?;
+            .map_err(|_| CoreError::invalid_input(format!("OID の数値が不正です: {input}")))?;
         parts.push(num);
     }
     if parts.len() < 2 {
-        return Err(format!(
+        return Err(CoreError::invalid_input(format!(
             "OID は少なくとも2つの数値を含めてください: {input}"
-        ));
+        )));
     }
     if parts[0] > 2 || (parts[0] < 2 && parts[1] >= 40) {
-        return Err(format!("OID の先頭アークが不正です: {input}"));
+        return Err(CoreError::invalid_input(format!(
+            "OID の先頭アークが不正です: {input}"
+        )));
     }
     Ok(parts)
 }
@@ -405,9 +416,9 @@ fn ber_seq(items: &[Vec<u8>]) -> Vec<u8> {
     ber_tlv(TAG_SEQ, &body)
 }
 
-fn decode_tlv(input: &[u8]) -> Result<(u8, &[u8], &[u8]), String> {
+fn decode_tlv(input: &[u8]) -> CoreResult<(u8, &[u8], &[u8])> {
     if input.len() < 2 {
-        return Err("ASN.1 BER データが短すぎます".into());
+        return Err(CoreError::protocol("ASN.1 BER データが短すぎます"));
     }
     let tag = input[0];
     let first_len = input[1];
@@ -416,7 +427,7 @@ fn decode_tlv(input: &[u8]) -> Result<(u8, &[u8], &[u8]), String> {
     } else {
         let count = (first_len & 0x7f) as usize;
         if count == 0 || count > 4 || input.len() < 2 + count {
-            return Err("ASN.1 BER 長さフィールドが不正です".into());
+            return Err(CoreError::protocol("ASN.1 BER 長さフィールドが不正です"));
         }
         let mut len = 0usize;
         for &b in &input[2..2 + count] {
@@ -425,14 +436,16 @@ fn decode_tlv(input: &[u8]) -> Result<(u8, &[u8], &[u8]), String> {
         (len, 2 + count)
     };
     if input.len() < header + len {
-        return Err("ASN.1 BER ペイロードが途中で切れています".into());
+        return Err(CoreError::protocol(
+            "ASN.1 BER ペイロードが途中で切れています",
+        ));
     }
     Ok((tag, &input[header..header + len], &input[header + len..]))
 }
 
-fn decode_int(payload: &[u8]) -> Result<i64, String> {
+fn decode_int(payload: &[u8]) -> CoreResult<i64> {
     if payload.is_empty() || payload.len() > 8 {
-        return Err("BER INTEGER 長が不正です".into());
+        return Err(CoreError::protocol("BER INTEGER 長が不正です"));
     }
     let mut val = if payload[0] & 0x80 != 0 { -1i64 } else { 0i64 };
     for &b in payload {
@@ -441,9 +454,9 @@ fn decode_int(payload: &[u8]) -> Result<i64, String> {
     Ok(val)
 }
 
-fn decode_uint(payload: &[u8]) -> Result<u64, String> {
+fn decode_uint(payload: &[u8]) -> CoreResult<u64> {
     if payload.is_empty() || payload.len() > 9 {
-        return Err("BER unsigned integer 長が不正です".into());
+        return Err(CoreError::protocol("BER unsigned integer 長が不正です"));
     }
     let mut val = 0u64;
     for &b in payload {
@@ -452,9 +465,9 @@ fn decode_uint(payload: &[u8]) -> Result<u64, String> {
     Ok(val)
 }
 
-fn decode_oid(payload: &[u8]) -> Result<Vec<u32>, String> {
+fn decode_oid(payload: &[u8]) -> CoreResult<Vec<u32>> {
     if payload.is_empty() {
-        return Err("BER OID が空です".into());
+        return Err(CoreError::protocol("BER OID が空です"));
     }
     let first = payload[0] as u32;
     let mut parts = if first < 40 {
@@ -471,11 +484,14 @@ fn decode_oid(payload: &[u8]) -> Result<Vec<u32>, String> {
         let mut steps = 0;
         while cont {
             if i >= payload.len() || steps >= 5 {
-                return Err("BER OID サブ識別子が不正です".into());
+                return Err(CoreError::protocol("BER OID サブ識別子が不正です"));
             }
             let b = payload[i];
             i += 1;
-            arc = arc.checked_shl(7).ok_or("BER OID オーバーフロー")? | ((b & 0x7f) as u32);
+            arc = arc
+                .checked_shl(7)
+                .ok_or_else(|| CoreError::protocol("BER OID オーバーフロー"))?
+                | ((b & 0x7f) as u32);
             cont = b & 0x80 != 0;
             steps += 1;
         }
@@ -484,7 +500,7 @@ fn decode_oid(payload: &[u8]) -> Result<Vec<u32>, String> {
     Ok(parts)
 }
 
-fn decode_value(tag: u8, payload: &[u8]) -> Result<SnmpValue, String> {
+fn decode_value(tag: u8, payload: &[u8]) -> CoreResult<SnmpValue> {
     Ok(match tag {
         TAG_INT => SnmpValue::Integer(decode_int(payload)?),
         TAG_OCTET => SnmpValue::OctetString(payload.to_vec()),
@@ -530,49 +546,51 @@ fn encode_pdu(
 fn decode_pdu_with_allowed(
     bytes: &[u8],
     allow_requests: bool,
-) -> Result<(u8, i32, i64, i64, Vec<SnmpVarBind>), String> {
+) -> CoreResult<(u8, i32, i64, i64, Vec<SnmpVarBind>)> {
     let (pdu_tag, mut rest, _) = decode_tlv(bytes)?;
     let valid_response = pdu_tag == PDU_GET_RESPONSE || pdu_tag == PDU_REPORT;
     let valid_request = allow_requests
         && (pdu_tag == PDU_GET || pdu_tag == PDU_GET_NEXT || pdu_tag == PDU_GET_BULK);
     if !valid_response && !valid_request {
-        return Err(format!("予期しない SNMP PDU タグです: 0x{pdu_tag:02x}"));
+        return Err(CoreError::protocol(format!(
+            "予期しない SNMP PDU タグです: 0x{pdu_tag:02x}"
+        )));
     }
     let (t, req_b, r) = decode_tlv(rest)?;
     if t != TAG_INT {
-        return Err("PDU request-id が不正です".into());
+        return Err(CoreError::protocol("PDU request-id が不正です"));
     }
     let request_id = decode_int(req_b)? as i32;
     rest = r;
 
     let (t, err_b, r) = decode_tlv(rest)?;
     if t != TAG_INT {
-        return Err("PDU error-status が不正です".into());
+        return Err(CoreError::protocol("PDU error-status が不正です"));
     }
     let error_status = decode_int(err_b)?;
     rest = r;
 
     let (t, idx_b, r) = decode_tlv(rest)?;
     if t != TAG_INT {
-        return Err("PDU error-index が不正です".into());
+        return Err(CoreError::protocol("PDU error-index が不正です"));
     }
     let error_index = decode_int(idx_b)?;
     rest = r;
 
     let (t, mut vb_list, _) = decode_tlv(rest)?;
     if t != TAG_SEQ {
-        return Err("PDU varbind list が不正です".into());
+        return Err(CoreError::protocol("PDU varbind list が不正です"));
     }
     let mut out = Vec::new();
     while !vb_list.is_empty() {
         let (t, vb, r) = decode_tlv(vb_list)?;
         if t != TAG_SEQ {
-            return Err("PDU varbind が不正です".into());
+            return Err(CoreError::protocol("PDU varbind が不正です"));
         }
         vb_list = r;
         let (ot, ob, vr) = decode_tlv(vb)?;
         if ot != TAG_OID {
-            return Err("varbind OID が不正です".into());
+            return Err(CoreError::protocol("varbind OID が不正です"));
         }
         let oid = decode_oid(ob)?;
         let (vt, vbytes, _) = decode_tlv(vr)?;
@@ -582,7 +600,7 @@ fn decode_pdu_with_allowed(
     Ok((pdu_tag, request_id, error_status, error_index, out))
 }
 
-fn decode_pdu(bytes: &[u8]) -> Result<(u8, i32, i64, i64, Vec<SnmpVarBind>), String> {
+fn decode_pdu(bytes: &[u8]) -> CoreResult<(u8, i32, i64, i64, Vec<SnmpVarBind>)> {
     decode_pdu_with_allowed(bytes, false)
 }
 
@@ -598,10 +616,10 @@ fn encode_v1_v2c_message(version: SnmpVersion, community: &str, pdu: Vec<u8>) ->
     ])
 }
 
-fn decode_v1_v2c_message(packet: &[u8]) -> Result<(i32, i64, i64, Vec<SnmpVarBind>), String> {
+fn decode_v1_v2c_message(packet: &[u8]) -> CoreResult<(i32, i64, i64, Vec<SnmpVarBind>)> {
     let (tag, body, _) = decode_tlv(packet)?;
     if tag != TAG_SEQ {
-        return Err("SNMP メッセージの SEQUENCE が不正です".into());
+        return Err(CoreError::protocol("SNMP メッセージの SEQUENCE が不正です"));
     }
     let (_, _ver, rest) = decode_tlv(body)?;
     let (_, _comm, rest) = decode_tlv(rest)?;
@@ -637,10 +655,10 @@ fn encode_usm_params(
     ])
 }
 
-fn decode_usm_params(bytes: &[u8]) -> Result<(V3EngineState, Vec<u8>, Vec<u8>), String> {
+fn decode_usm_params(bytes: &[u8]) -> CoreResult<(V3EngineState, Vec<u8>, Vec<u8>)> {
     let (t, mut rest, _) = decode_tlv(bytes)?;
     if t != TAG_SEQ {
-        return Err("USM parameters SEQUENCE が不正です".into());
+        return Err(CoreError::protocol("USM parameters SEQUENCE が不正です"));
     }
     let (_, eng_id, r) = decode_tlv(rest)?;
     rest = r;
@@ -681,7 +699,7 @@ fn build_v3_packet(
     pdu: Vec<u8>,
     reportable: bool,
     discovery: bool,
-) -> Result<Vec<u8>, String> {
+) -> CoreResult<Vec<u8>> {
     let (flags, auth_len, use_auth, use_priv) = if discovery {
         (0x04u8, 0usize, false, false)
     } else {
@@ -719,7 +737,9 @@ fn build_v3_packet(
 
     let (msg_data, priv_params) = if use_priv {
         if target.v3_priv_protocol != SnmpPrivProtocol::Aes128 {
-            return Err("SNMPv3 暗号化は現在 AES128 のみネイティブ対応しています".into());
+            return Err(CoreError::unsupported(
+                "SNMPv3 暗号化は現在 AES128 のみネイティブ対応しています",
+            ));
         }
         state.salt = state.salt.wrapping_add(1);
         let (iv, pp) = aes128_iv(state.engine_boots, state.engine_time, state.salt);
@@ -759,7 +779,9 @@ fn build_v3_packet(
         {
             packet[pos..pos + auth_len].copy_from_slice(&mac);
         } else {
-            return Err("SNMPv3 認証パラメータの埋め込み位置が見つかりません".into());
+            return Err(CoreError::protocol(
+                "SNMPv3 認証パラメータの埋め込み位置が見つかりません",
+            ));
         }
     }
 
@@ -772,10 +794,10 @@ fn decode_v3_packet_inner(
     target: &SnmpTarget,
     packet: &[u8],
     allow_requests: bool,
-) -> Result<DecodedV3Packet, String> {
+) -> CoreResult<DecodedV3Packet> {
     let (tag, body, _) = decode_tlv(packet)?;
     if tag != TAG_SEQ {
-        return Err("SNMPv3 メッセージが不正です".into());
+        return Err(CoreError::protocol("SNMPv3 メッセージが不正です"));
     }
     let (_, _ver, rest) = decode_tlv(body)?;
     let (_, global, rest) = decode_tlv(rest)?;
@@ -790,14 +812,16 @@ fn decode_v3_packet_inner(
 
     let scoped_bytes = if is_priv {
         if target.v3_priv_protocol != SnmpPrivProtocol::Aes128 {
-            return Err("SNMPv3 AES128 復号に失敗しました".into());
+            return Err(CoreError::protocol("SNMPv3 AES128 復号に失敗しました"));
         }
         let (vt, ciphertext, _) = decode_tlv(rest)?;
         if vt != TAG_OCTET {
-            return Err("SNMPv3 暗号化データが OCTET STRING ではありません".into());
+            return Err(CoreError::protocol(
+                "SNMPv3 暗号化データが OCTET STRING ではありません",
+            ));
         }
         if priv_params.len() != 8 {
-            return Err("SNMPv3 AES privParams 長が不正です".into());
+            return Err(CoreError::protocol("SNMPv3 AES privParams 長が不正です"));
         }
         let mut salt_b = [0u8; 8];
         salt_b.copy_from_slice(&priv_params);
@@ -819,7 +843,9 @@ fn decode_v3_packet_inner(
 
     let (st, sbody, _) = decode_tlv(&scoped_bytes)?;
     if st != TAG_SEQ {
-        return Err("SNMPv3 scopedPDU SEQUENCE が不正です（鍵不一致の可能性）".into());
+        return Err(CoreError::protocol(
+            "SNMPv3 scopedPDU SEQUENCE が不正です（鍵不一致の可能性）",
+        ));
     }
     let (_, _ctx_engine, srest) = decode_tlv(sbody)?;
     let (_, _ctx_name, srest) = decode_tlv(srest)?;
@@ -828,7 +854,7 @@ fn decode_v3_packet_inner(
     Ok((state, pdu_tag, req_id, err_status, err_index, vbs))
 }
 
-fn decode_v3_packet(target: &SnmpTarget, packet: &[u8]) -> Result<DecodedV3Packet, String> {
+fn decode_v3_packet(target: &SnmpTarget, packet: &[u8]) -> CoreResult<DecodedV3Packet> {
     decode_v3_packet_inner(target, packet, false)
 }
 
@@ -836,21 +862,30 @@ fn decode_v3_packet(target: &SnmpTarget, packet: &[u8]) -> Result<DecodedV3Packe
 // UDP transport & Public API
 // ---------------------------------------------------------------------------
 
-fn resolve_addr(host: &str, port: u16) -> Result<SocketAddr, String> {
+fn resolve_addr(host: &str, port: u16) -> CoreResult<SocketAddr> {
     (host, port)
         .to_socket_addrs()
-        .map_err(|e| format!("SNMP ホスト解決に失敗しました ({host}:{port}): {e}"))?
+        .map_err(|e| {
+            CoreError::protocol(format!(
+                "SNMP ホスト解決に失敗しました ({host}:{port}): {e}"
+            ))
+        })?
         .next()
-        .ok_or_else(|| format!("SNMP ホストのアドレスが見つかりません: {host}:{port}"))
+        .ok_or_else(|| {
+            CoreError::protocol(format!(
+                "SNMP ホストのアドレスが見つかりません: {host}:{port}"
+            ))
+        })
 }
 
-fn bind_for(remote: &SocketAddr) -> Result<UdpSocket, String> {
+fn bind_for(remote: &SocketAddr) -> CoreResult<UdpSocket> {
     let local = if remote.is_ipv6() {
         "[::]:0"
     } else {
         "0.0.0.0:0"
     };
-    UdpSocket::bind(local).map_err(|e| format!("SNMP UDP ソケット作成に失敗しました: {e}"))
+    UdpSocket::bind(local)
+        .map_err(|e| CoreError::protocol(format!("SNMP UDP ソケット作成に失敗しました: {e}")))
 }
 
 fn send_and_recv(
@@ -859,9 +894,9 @@ fn send_and_recv(
     payload: &[u8],
     timeout: Duration,
     retries: u8,
-) -> Result<Vec<u8>, String> {
+) -> CoreResult<Vec<u8>> {
     sock.set_read_timeout(Some(timeout))
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| CoreError::protocol(e.to_string()))?;
     let mut buf = vec![0u8; 65_535];
     let mut last_err = String::new();
     for _ in 0..=retries {
@@ -879,21 +914,21 @@ fn send_and_recv(
             }
         }
     }
-    Err(last_err)
+    Err(CoreError::protocol(last_err))
 }
 
 fn discover_v3_engine_with_transport(
     transport: &dyn crate::port::SnmpTransportPort,
     remote: SocketAddr,
     target: &SnmpTarget,
-) -> Result<V3EngineState, String> {
+) -> CoreResult<V3EngineState> {
     let mut state = V3EngineState::default();
     let pdu = encode_pdu(PDU_GET, 1, 0, 0, &[]);
     let packet = build_v3_packet(target, &mut state, 1, pdu, true, true)?;
     let resp = transport.exchange(remote, &packet, target.timeout, target.retries)?;
     let (discovered, _, _, _, _, _) = decode_v3_packet(target, &resp)?;
     if discovered.engine_id.is_empty() {
-        return Err("SNMPv3 engineID の取得に失敗しました".into());
+        return Err(CoreError::protocol("SNMPv3 engineID の取得に失敗しました"));
     }
     Ok(discovered)
 }
@@ -909,7 +944,6 @@ impl crate::port::SnmpTransportPort for SocketTransport<'_> {
         retries: u8,
     ) -> crate::error::CoreResult<Vec<u8>> {
         send_and_recv(self.0, remote, payload, timeout, retries)
-            .map_err(crate::error::CoreError::protocol)
     }
 }
 
@@ -938,7 +972,7 @@ fn execute_pdu_with_transport(
     err_status: i64,
     err_index: i64,
     oids: &[Vec<u32>],
-) -> Result<Vec<SnmpVarBind>, String> {
+) -> CoreResult<Vec<SnmpVarBind>> {
     let pdu = encode_pdu(pdu_tag, req_id, err_status, err_index, oids);
     match target.version {
         SnmpVersion::V1 | SnmpVersion::V2c => {
@@ -946,7 +980,7 @@ fn execute_pdu_with_transport(
             let resp = transport.exchange(remote, &msg, target.timeout, target.retries)?;
             let (_id, es, ei, vbs) = decode_v1_v2c_message(&resp)?;
             if es != 0 {
-                return Err(error_status_message(es, ei));
+                return Err(CoreError::protocol(error_status_message(es, ei)));
             }
             Ok(vbs)
         }
@@ -964,10 +998,12 @@ fn execute_pdu_with_transport(
             st.engine_time = new_st.engine_time;
             if rpdu_tag == PDU_REPORT {
                 let first_oid = vbs.first().map(|v| v.oid.as_str()).unwrap_or("unknown");
-                return Err(format!("SNMPv3 Report 応答を受信しました ({first_oid})"));
+                return Err(CoreError::protocol(format!(
+                    "SNMPv3 Report 応答を受信しました ({first_oid})"
+                )));
             }
             if es != 0 {
-                return Err(error_status_message(es, ei));
+                return Err(CoreError::protocol(error_status_message(es, ei)));
             }
             Ok(vbs)
         }
@@ -985,7 +1021,7 @@ fn execute_pdu(
     err_status: i64,
     err_index: i64,
     oids: &[Vec<u32>],
-) -> Result<Vec<SnmpVarBind>, String> {
+) -> CoreResult<Vec<SnmpVarBind>> {
     execute_pdu_with_transport(
         &SocketTransport(sock),
         remote,
@@ -1005,33 +1041,33 @@ pub fn snmp_get_with(
     remote: SocketAddr,
     target: &SnmpTarget,
     oids: &[&str],
-) -> Result<Vec<SnmpVarBind>, String> {
+) -> CoreResult<Vec<SnmpVarBind>> {
     let parsed: Vec<Vec<u32>> = oids
         .iter()
         .map(|s| parse_oid(s))
-        .collect::<Result<_, _>>()?;
+        .collect::<CoreResult<_>>()?;
     let mut v3 = None;
     execute_pdu_with_transport(
         transport, remote, target, &mut v3, 1, PDU_GET, 0, 0, &parsed,
     )
 }
 
-pub fn snmp_get(target: &SnmpTarget, oids: &[&str]) -> Result<Vec<SnmpVarBind>, String> {
+pub fn snmp_get(target: &SnmpTarget, oids: &[&str]) -> CoreResult<Vec<SnmpVarBind>> {
     let parsed: Vec<Vec<u32>> = oids
         .iter()
         .map(|s| parse_oid(s))
-        .collect::<Result<_, _>>()?;
+        .collect::<CoreResult<_>>()?;
     let remote = resolve_addr(&target.host, target.port)?;
     let sock = bind_for(&remote)?;
     let mut v3 = None;
     execute_pdu(&sock, remote, target, &mut v3, 1, PDU_GET, 0, 0, &parsed)
 }
 
-pub fn snmp_get_next(target: &SnmpTarget, oids: &[&str]) -> Result<Vec<SnmpVarBind>, String> {
+pub fn snmp_get_next(target: &SnmpTarget, oids: &[&str]) -> CoreResult<Vec<SnmpVarBind>> {
     let parsed: Vec<Vec<u32>> = oids
         .iter()
         .map(|s| parse_oid(s))
-        .collect::<Result<_, _>>()?;
+        .collect::<CoreResult<_>>()?;
     let remote = resolve_addr(&target.host, target.port)?;
     let sock = bind_for(&remote)?;
     let mut v3 = None;
@@ -1052,14 +1088,16 @@ pub fn snmp_get_bulk(
     target: &SnmpTarget,
     oids: &[&str],
     max_repetitions: u32,
-) -> Result<Vec<SnmpVarBind>, String> {
+) -> CoreResult<Vec<SnmpVarBind>> {
     if target.version == SnmpVersion::V1 {
-        return Err("SNMPv1 は GetBulk に対応していません".into());
+        return Err(CoreError::unsupported(
+            "SNMPv1 は GetBulk に対応していません",
+        ));
     }
     let parsed: Vec<Vec<u32>> = oids
         .iter()
         .map(|s| parse_oid(s))
-        .collect::<Result<_, _>>()?;
+        .collect::<CoreResult<_>>()?;
     let remote = resolve_addr(&target.host, target.port)?;
     let sock = bind_for(&remote)?;
     let mut v3 = None;
@@ -1080,7 +1118,7 @@ pub fn snmp_walk(
     target: &SnmpTarget,
     root_oid: &str,
     max_varbinds: usize,
-) -> Result<Vec<SnmpVarBind>, String> {
+) -> CoreResult<Vec<SnmpVarBind>> {
     let root = parse_oid(root_oid)?;
     let remote = resolve_addr(&target.host, target.port)?;
     let sock = bind_for(&remote)?;
@@ -1114,7 +1152,7 @@ pub fn snmp_walk(
                 use_bulk = false;
                 continue;
             }
-            Err(e) if target.version == SnmpVersion::V1 && e.contains("noSuchName") => {
+            Err(e) if target.version == SnmpVersion::V1 && e.message.contains("noSuchName") => {
                 break;
             }
             Err(e) => return Err(e),

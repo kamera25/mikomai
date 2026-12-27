@@ -517,10 +517,10 @@ impl ToolExecutorPort for AgentExecutor {
                     Err(error) if tool == "self_network_nwdiag" => {
                         return Ok(ToolResult {
                             success: false,
-                            output: error,
+                            output: error.to_string(),
                         })
                     }
-                    Err(error) => return Err(error),
+                    Err(error) => return Err(error.to_string()),
                 };
             let decoded =
                 serde_json::from_str::<ToolResult>(&result.output).unwrap_or(ToolResult {
