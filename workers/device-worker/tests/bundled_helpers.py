@@ -24,7 +24,6 @@ WORKER = os.environ.get('MIKOMAI_DEVICE_WORKER', str(ROOT / 'target/debug' / DEF
 CONFIG = 'hostname fixture\ninterface GigabitEthernet0/1\n description test\n'
 requests = [
     dict(op='config_validate', config=CONFIG),
-    dict(op='config_convert', config=CONFIG, target_vendor='juniper'),
     dict(op='nwdiag_render', schema='nwdiag { network "検証ネットワーク" { a [label="ルータ"]; } }'),
 ]
 worker = subprocess.Popen([WORKER], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)

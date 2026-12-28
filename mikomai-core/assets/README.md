@@ -7,9 +7,8 @@
 ```text
 assets/
 ├── network/             # Python 製ネットワーク支援スクリプト群
-│   ├── config_helper.py    # Cisco 設定の構文検証およびベンダー間変換
+│   ├── config_helper.py    # Cisco 設定の構文検証
 │   └── netmiko_patches.py  # Telnet/暗号化等の互換性パッチ
-├── templates/           # 設定変換用 Jinja2 テンプレート (Juniper, Arista 等)
 └── system_prompt.txt    # LLM 推論用の標準システムプロンプト
 ```
 
@@ -17,7 +16,7 @@ assets/
 
 ## 主要スクリプトの仕様と利用方法
 
-### 1. `network/config_helper.py` (設定の検証と変換)
+### 1. `network/config_helper.py` (設定の検証)
 
 標準入力から JSON を受け取り、標準出力に結果 JSON を返します。
 
@@ -31,17 +30,7 @@ python3 mikomai-core/assets/network/config_helper.py << 'EOF'
 EOF
 ```
 
-#### ベンダー間変換 (`convert`)
-`templates/` 配下の Jinja2 テンプレートを参照して、Cisco 形式の設定を Juniper や Arista 形式へ変換します。
-```bash
-python3 mikomai-core/assets/network/config_helper.py << 'EOF'
-{
-  "action": "convert",
-  "target_vendor": "juniper",
-  "config": "hostname RouterA\ninterface GigabitEthernet0/0\n ip address 192.168.1.1 255.255.255.0"
-}
-EOF
-```
+> ベンダー間変換（`convert_cisco_config` / Jinja2 テンプレート）は廃止しました。OpenConfig 指向のモック変換は Rust 側の `crates/mikomai-rag-ingest/src/openconfig_convert.rs` へ移植されています。
 
 ---
 

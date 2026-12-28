@@ -19,13 +19,10 @@ pub fn execute_tool(tool: &str, target: &Value, args: &Value) -> Result<String, 
             base64::engine::general_purpose::STANDARD.encode(svg)
         ));
     }
-    if matches!(tool, "validate_cisco_config" | "convert_cisco_config") {
+    if tool == "validate_cisco_config" {
         let service = crate::shared_service();
         let mut request = args.clone();
-        request["op"] = json!(match tool {
-            "validate_cisco_config" => "config_validate",
-            _ => "config_convert",
-        });
+        request["op"] = json!("config_validate");
         request["timeout"] = json!(30);
         let result = service.run(super::pool_for(&service)?.next().execute(
             request,

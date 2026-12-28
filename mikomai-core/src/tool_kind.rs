@@ -34,7 +34,6 @@ pub enum ToolKind {
     RequireHostRegistered,
     SelfNetworkNwdiag,
     ValidateCiscoConfig,
-    ConvertCiscoConfig,
     GetOperationPlan,
     AskUserChoice,
     AskInterfaceChoice,
@@ -78,7 +77,6 @@ impl ToolKind {
             Self::RequireHostRegistered => "require_host_registered",
             Self::SelfNetworkNwdiag => "self_network_nwdiag",
             Self::ValidateCiscoConfig => "validate_cisco_config",
-            Self::ConvertCiscoConfig => "convert_cisco_config",
             Self::GetOperationPlan => "get_operation_plan",
             Self::AskUserChoice => "ask_user_choice",
             Self::AskInterfaceChoice => "ask_interface_choice",
@@ -121,7 +119,6 @@ impl ToolKind {
             Self::RequireHostRegistered => "ホスト登録要求",
             Self::SelfNetworkNwdiag => "ネットワーク図生成",
             Self::ValidateCiscoConfig => "Cisco設定検証",
-            Self::ConvertCiscoConfig => "Cisco設定変換",
             Self::GetOperationPlan => "変更計画照会",
             Self::AskUserChoice => "ユーザ選択",
             Self::AskInterfaceChoice => "インターフェース選択",
@@ -173,7 +170,6 @@ impl ToolKind {
                 | Self::RequireHostRegistered
                 | Self::SelfNetworkNwdiag
                 | Self::ValidateCiscoConfig
-                | Self::ConvertCiscoConfig
                 | Self::AskUserChoice
                 | Self::AskInterfaceChoice
                 | Self::AskIpaddressChoice
@@ -216,7 +212,6 @@ impl std::str::FromStr for ToolKind {
             "require_host_registered" => Ok(Self::RequireHostRegistered),
             "self_network_nwdiag" => Ok(Self::SelfNetworkNwdiag),
             "validate_cisco_config" => Ok(Self::ValidateCiscoConfig),
-            "convert_cisco_config" => Ok(Self::ConvertCiscoConfig),
             "get_operation_plan" => Ok(Self::GetOperationPlan),
             "ask_user_choice" => Ok(Self::AskUserChoice),
             "ask_interface_choice" => Ok(Self::AskInterfaceChoice),

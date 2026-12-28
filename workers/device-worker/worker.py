@@ -3,7 +3,7 @@
 
 Never accept credentials via argv/env. Topology SVG rendering is now handled
 natively in Rust (`mikomai-topology`) — this worker is focused purely on device
-transport (SSH / Telnet / Serial) and Jinja2 config conversion helpers.
+transport (SSH / Telnet / Serial) and Cisco config validation helpers.
 """
 import contextlib
 import hashlib
@@ -198,11 +198,9 @@ def execute(req):
         commands = req.get('commands', [])
         results = [{'command': c, 'ok': bool(c.strip()) and '\n' not in c and '\r' not in c and '\x00' not in c} for c in commands]
         return {'results': results, 'success': bool(results) and all(r['ok'] for r in results)}
-    if op in ('config_validate', 'config_convert'):
-        from config_helper import validate_config, convert_config
-        if op == 'config_validate':
-            return validate_config(req.get('config', ''))
-        return convert_config(req.get('config', ''), req.get('target_vendor', 'juniper'), ROOT / 'templates')
+    if op == 'config_validate':
+        from config_helper import validate_config
+        return validate_config(req.get('config', ''))
     if op == 'nwdiag_render':
         raise WorkerError(
             'NotImplementedError',

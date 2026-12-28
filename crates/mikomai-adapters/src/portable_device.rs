@@ -81,7 +81,6 @@ pub enum ReadOnlyDeviceTool {
     NetworkPacketSafety,
     SelfNetworkNwdiag,
     ValidateCiscoConfig,
-    ConvertCiscoConfig,
 }
 
 impl ReadOnlyDeviceTool {
@@ -104,7 +103,6 @@ impl ReadOnlyDeviceTool {
             Self::NetworkPacketSafety => "network_packet_safety",
             Self::SelfNetworkNwdiag => "self_network_nwdiag",
             Self::ValidateCiscoConfig => "validate_cisco_config",
-            Self::ConvertCiscoConfig => "convert_cisco_config",
         }
     }
 
@@ -129,7 +127,6 @@ impl ReadOnlyDeviceTool {
             "network_packet_safety" => Ok(Self::NetworkPacketSafety),
             "self_network_nwdiag" => Ok(Self::SelfNetworkNwdiag),
             "validate_cisco_config" => Ok(Self::ValidateCiscoConfig),
-            "convert_cisco_config" => Ok(Self::ConvertCiscoConfig),
             _ => Err(AdapterError::not_found(format!(
                 "tool is not available in the portable read-only registry: {tool}"
             ))),
@@ -219,7 +216,6 @@ impl ReadOnlyToolRegistry {
             ReadOnlyDeviceTool::NetworkPacketSafety,
             ReadOnlyDeviceTool::SelfNetworkNwdiag,
             ReadOnlyDeviceTool::ValidateCiscoConfig,
-            ReadOnlyDeviceTool::ConvertCiscoConfig,
         ]
         .into_iter()
         .map(|tool| ReadOnlyToolDescriptor {
@@ -441,10 +437,7 @@ fn validate_tool_args(tool: ReadOnlyDeviceTool, args: &Value) -> AdapterResult<(
                 "nwdiag schema must contain 1–131,072 characters",
             ));
         }
-    } else if matches!(
-        tool,
-        ReadOnlyDeviceTool::ValidateCiscoConfig | ReadOnlyDeviceTool::ConvertCiscoConfig
-    ) {
+    } else if tool == ReadOnlyDeviceTool::ValidateCiscoConfig {
         if args
             .get("config")
             .and_then(Value::as_str)
@@ -453,18 +446,6 @@ fn validate_tool_args(tool: ReadOnlyDeviceTool, args: &Value) -> AdapterResult<(
             return Err(AdapterError::invalid_input(
                 "config must contain 1–524,288 characters",
             ));
-        }
-        if tool == ReadOnlyDeviceTool::ConvertCiscoConfig {
-            let vendor = args
-                .get("target_vendor")
-                .or_else(|| args.get("targetVendor"))
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            if !matches!(vendor, "arista" | "juniper") {
-                return Err(AdapterError::invalid_input(
-                    "target_vendor must be arista or juniper",
-                ));
-            }
         }
     } else if args.get("command").is_some() {
         return Err(AdapterError::invalid_input(
@@ -492,7 +473,6 @@ pub fn is_local_tool_id(tool_id: &str) -> bool {
             | ReadOnlyDeviceTool::NetworkPacketSafety
             | ReadOnlyDeviceTool::SelfNetworkNwdiag
             | ReadOnlyDeviceTool::ValidateCiscoConfig
-            | ReadOnlyDeviceTool::ConvertCiscoConfig
     )
 }
 

@@ -24,7 +24,7 @@ target_arch = os.environ.get("MIKOMAI_WORKER_TARGET_ARCH") or (
 a = Analysis(
     [str(Path(SPECPATH) / "worker.py")],
     pathex=[str(assets / "network")],
-    datas=[(str(assets / "templates"), "templates")],
+    datas=[],
     hiddenimports=[
         "netmiko_patches",
         "config_helper",
@@ -32,7 +32,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["nwdiag", "blockdiag", "fontTools", "PIL"],
+    excludes=["nwdiag", "blockdiag", "fontTools", "PIL", "jinja2"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)
