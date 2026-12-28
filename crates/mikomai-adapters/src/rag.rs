@@ -5,7 +5,7 @@
 //! document-expansion behavior.
 
 use crate::error::{AdapterError, AdapterResult};
-use crate::portable_graph::{PortableGraph, RagChunkCandidate, RagChunkRecord};
+use crate::graph::{PortableGraph, RagChunkCandidate, RagChunkRecord};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},

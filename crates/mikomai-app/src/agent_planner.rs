@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 
 pub(super) struct FfiAgentPlanner {
     pub(super) service: std::sync::Arc<crate::MikomaiService>,
-    pub(super) inventory: Vec<mikomai_adapters::portable_device::RegisteredDevice>,
+    pub(super) inventory: Vec<mikomai_adapters::device::RegisteredDevice>,
     pub(super) devices: Vec<String>,
     pub(super) tools: Vec<String>,
     pub(super) history: String,

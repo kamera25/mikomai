@@ -1,7 +1,7 @@
 //! ARP-style graph read-through for all catalogued native router resources.
 use crate::error::{AdapterError, AdapterResult};
 use crate::{
-    portable_graph::{GraphDataKind, GraphIngestInput, PortableGraph, GRAPH_TTL_MINUTES},
+    graph::{GraphDataKind, GraphIngestInput, PortableGraph, GRAPH_TTL_MINUTES},
     router_canonicalization as canonical, router_schema,
 };
 use chrono::{DateTime, Duration, Utc};

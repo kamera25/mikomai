@@ -31,8 +31,7 @@ pub struct MikomaiService {
     pub(crate) pending_agent_tasks:
         OnceLock<std::sync::Arc<Mutex<HashMap<uuid::Uuid, TaskSnapshot>>>>,
     pub(crate) rag_ingested_paths: OnceLock<std::sync::Arc<Mutex<HashSet<PathBuf>>>>,
-    pub(crate) portable_graph:
-        OnceLock<Mutex<Option<mikomai_adapters::portable_graph::PortableGraph>>>,
+    pub(crate) portable_graph: OnceLock<Mutex<Option<mikomai_adapters::graph::PortableGraph>>>,
     pub(crate) embedder: std::sync::Arc<dyn mikomai_llm::TextEmbedder>,
     pub(crate) device_workers:
         OnceLock<AppResult<std::sync::Arc<mikomai_adapters::device_worker::WorkerPool>>>,
@@ -185,7 +184,7 @@ impl MikomaiService {
         self.data_dir.as_deref()
     }
 
-    pub(crate) fn graph(&self) -> AppResult<mikomai_adapters::portable_graph::PortableGraph> {
+    pub(crate) fn graph(&self) -> AppResult<mikomai_adapters::graph::PortableGraph> {
         let mut graph = self
             .portable_graph
             .get_or_init(|| Mutex::new(None))
@@ -197,9 +196,7 @@ impl MikomaiService {
                 .clone()
                 .map(Ok)
                 .unwrap_or_else(crate::runtime_support::resolve_portable_graph_path)?;
-            *graph = Some(
-                self.run(mikomai_adapters::portable_graph::PortableGraph::initialize_at(&path))??,
-            );
+            *graph = Some(self.run(mikomai_adapters::graph::PortableGraph::initialize_at(&path))??);
         }
         graph
             .as_ref()

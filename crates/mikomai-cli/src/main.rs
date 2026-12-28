@@ -86,7 +86,7 @@ mod graph_path_tests {
 
     #[tokio::test]
     async fn cli_shares_the_canonical_store_while_desktop_owns_it() {
-        use mikomai_adapters::portable_graph::PortableGraph;
+        use mikomai_adapters::graph::PortableGraph;
         let home =
             std::env::temp_dir().join(format!("mikomai-cli-lock-test-{}", uuid::Uuid::new_v4()));
         let path = cli_graph_path(None, Some(home.into_os_string())).unwrap();

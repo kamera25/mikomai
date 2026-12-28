@@ -1,5 +1,5 @@
 //! Graph storage and infrastructure inference for portable interface state.
-use crate::portable_graph::{GraphDataKind, GraphIngestInput, PortableGraph};
+use crate::graph::{GraphDataKind, GraphIngestInput, PortableGraph};
 use mikomai_core::{
     error::CoreResult,
     network::{

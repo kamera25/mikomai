@@ -5,7 +5,7 @@ mod executors;
 mod operations;
 
 use crate::*;
-use mikomai_adapters::portable_device::{
+use mikomai_adapters::device::{
     CredentialedReadOnlyTransport, DeviceCredentials, ReadOnlyDeviceTool,
     RegisteredDevice as AdapterDevice,
 };
@@ -119,12 +119,10 @@ pub(crate) fn assistant_request(
     }
 }
 
-pub(super) fn arp_inventory(
-    names: &[&str],
-) -> Vec<mikomai_adapters::portable_device::RegisteredDevice> {
+pub(super) fn arp_inventory(names: &[&str]) -> Vec<mikomai_adapters::device::RegisteredDevice> {
     names
         .iter()
-        .map(|name| mikomai_adapters::portable_device::RegisteredDevice {
+        .map(|name| mikomai_adapters::device::RegisteredDevice {
             id: None,
             hostname: (*name).into(),
             ip: Some("192.0.2.1".into()),

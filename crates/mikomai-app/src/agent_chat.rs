@@ -9,8 +9,8 @@ use crate::error::{AppError, AppResult};
 use crate::native_transport::{execute_fast_route, NativeReadOnlyTransport};
 use crate::runtime_support::{expand_tilde, portable_runtime};
 use crate::{attachment_upload, debug_trace, llm_runtime};
+use mikomai_adapters::device::{CredentialedReadOnlyTransport, ReadOnlyToolRegistry};
 use mikomai_adapters::headless::JsonTaskRepository;
-use mikomai_adapters::portable_device::{CredentialedReadOnlyTransport, ReadOnlyToolRegistry};
 use mikomai_core::application::{ChatService, TaskManager};
 use mikomai_core::port::{OperationProposalPort, ToolResult};
 use mikomai_core::{DispatchMode, TaskSnapshot};
@@ -374,7 +374,7 @@ fn run_agent_chat_inner(
                 proposal,
             };
             let graph = crate::runtime_support::portable_graph_for(&app_service)?;
-            let rag = mikomai_adapters::portable_rag::PortableRag::new(
+            let rag = mikomai_adapters::rag::PortableRag::new(
                 graph.clone(),
                 crate::runtime_support::portable_embedder_for(&app_service),
             );

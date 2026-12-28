@@ -157,7 +157,7 @@ pub(super) fn chat_with_paths(
     }
 
     let graph = portable_graph()?;
-    let rag = mikomai_adapters::portable_rag::PortableRag::new(graph, portable_embedder());
+    let rag = mikomai_adapters::rag::PortableRag::new(graph, portable_embedder());
     let retrieval = portable_runtime()?.block_on(async {
         for source in [&documents, &knowledge_root] {
             if !source.is_dir() {

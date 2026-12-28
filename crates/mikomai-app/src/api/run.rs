@@ -16,12 +16,7 @@ impl Engine {
         command: Command,
         mut cancel: watch::Receiver<bool>,
     ) -> Result<(TaskEventKind, String), AppError> {
-        let mut permit = Some(
-            self.scheduler
-                .acquire(&mut cancel)
-                .await
-                .map_err(AppError::from_legacy_message)?,
-        );
+        let mut permit = Some(self.scheduler.acquire(&mut cancel).await?);
         self.event_payload(
             id,
             TaskEventKind::Running,
@@ -50,8 +45,7 @@ impl Engine {
                     .map_err(|e| AppError::invalid_input(e.to_string()))?;
                 let report =
                     crate::watch::rerun_agent_task_deterministic(&self.service, parsed, &cancel)
-                        .await
-                        .map_err(AppError::from_legacy_message)?;
+                        .await?;
                 self.event_payload(
                     id,
                     TaskEventKind::Stream,
@@ -87,8 +81,7 @@ impl Engine {
                     })
                 })
                 .await
-                .map_err(|_| AppError::internal("register task worker failed"))?
-                .map_err(AppError::from_legacy_message)?;
+                .map_err(|_| AppError::internal("register task worker failed"))??;
                 self.event_payload(
                     id,
                     TaskEventKind::WatchChanged,
@@ -105,8 +98,7 @@ impl Engine {
                     context.scope_sync(|| crate::model::configure(&service, configuration))
                 })
                 .await
-                .map_err(|_| AppError::internal("model configuration worker failed"))?
-                .map_err(AppError::from_legacy_message)?;
+                .map_err(|_| AppError::internal("model configuration worker failed"))??;
                 if *cancel.borrow() {
                     return Err(AppError::cancelled("cancelled"));
                 }
@@ -167,12 +159,7 @@ impl Engine {
                         .map_err(AppError::storage)?;
                     } else if state == "running" {
                         if permit.is_none() {
-                            permit = Some(
-                                self.scheduler
-                                    .acquire(&mut cancel)
-                                    .await
-                                    .map_err(AppError::from_legacy_message)?,
-                            );
+                            permit = Some(self.scheduler.acquire(&mut cancel).await?);
                         }
                         self.event_payload(
                             id,
@@ -207,8 +194,7 @@ impl Engine {
                 commands,
                 timeout_seconds,
             } => {
-                let connection = crate::native_execution::connection(&target)
-                    .map_err(AppError::from_legacy_message)?;
+                let connection = crate::native_execution::connection(&target)?;
                 permit.take();
                 self.event_payload(
                     id,
@@ -226,8 +212,7 @@ impl Engine {
                     &mut cancel,
                     &self.scheduler,
                 )
-                .await
-                .map_err(AppError::from_legacy_message)?;
+                .await?;
                 if result.status == "completed" {
                     Ok((TaskEventKind::Completed, result.payload.to_string()))
                 } else {
@@ -253,8 +238,7 @@ impl Engine {
                     &mut cancel,
                     &self.scheduler,
                 )
-                .await
-                .map_err(AppError::from_legacy_message)?;
+                .await?;
                 if succeeded {
                     Ok((TaskEventKind::Completed, message))
                 } else {
@@ -269,23 +253,18 @@ impl Engine {
                     context.scope_sync(|| crate::watch::start(&engine))
                 })
                 .await
-                .map_err(|_| AppError::internal("watch start worker failed"))?
-                .map_err(AppError::from_legacy_message)?;
+                .map_err(|_| AppError::internal("watch start worker failed"))??;
                 Ok((TaskEventKind::Completed, String::new()))
             }
             Command::StopWatch => {
                 permit.take();
-                crate::watch::stop(self)
-                    .await
-                    .map_err(AppError::from_legacy_message)?;
+                crate::watch::stop(self).await?;
                 Ok((TaskEventKind::Completed, String::new()))
             }
             Command::RunWatch { watch_id } => {
                 permit.take();
                 let (result, _watch_guard) =
-                    crate::watch::run(self.service.clone(), watch_id, &cancel)
-                        .await
-                        .map_err(AppError::from_legacy_message)?;
+                    crate::watch::run(self.service.clone(), watch_id, &cancel).await?;
                 let terminal = result.terminal_kind();
                 let text = result.display_text();
                 self.event_payload(
@@ -304,8 +283,7 @@ impl Engine {
                     context.scope_sync(|| mutation.apply_for(&service))
                 })
                 .await
-                .map_err(|_| AppError::internal("watch update worker failed"))?
-                .map_err(AppError::from_legacy_message)?;
+                .map_err(|_| AppError::internal("watch update worker failed"))??;
                 self.event_payload(
                     id,
                     TaskEventKind::WatchChanged,
@@ -345,8 +323,7 @@ impl Engine {
                     })
                 })
                 .await
-                .map_err(|_| AppError::internal("operation planning worker failed"))?
-                .map_err(AppError::from_legacy_message)?;
+                .map_err(|_| AppError::internal("operation planning worker failed"))??;
                 self.event_payload(
                     id,
                     TaskEventKind::OperationPlan,
@@ -376,8 +353,7 @@ impl Engine {
                     })
                 })
                 .await
-                .map_err(|_| AppError::internal("operation approval worker failed"))?
-                .map_err(AppError::from_legacy_message)?;
+                .map_err(|_| AppError::internal("operation approval worker failed"))??;
                 Ok((TaskEventKind::Completed, String::new()))
             }
             Command::RejectOperation { plan_id, plan_hash } => {
@@ -390,8 +366,7 @@ impl Engine {
                     })
                 })
                 .await
-                .map_err(|_| AppError::internal("operation rejection worker failed"))?
-                .map_err(AppError::from_legacy_message)?;
+                .map_err(|_| AppError::internal("operation rejection worker failed"))??;
                 Ok((TaskEventKind::Completed, String::new()))
             }
             Command::ExecuteApproved { plan_id, plan_hash } => {
@@ -422,8 +397,7 @@ impl Engine {
                 .await
                 .map_err(|_| {
                     AppError::unknown("operation worker stopped before reporting its result")
-                })?
-                .map_err(AppError::from_legacy_message)?;
+                })??;
                 let kind = result.terminal_kind();
                 let text = result.display_text();
                 self.event_payload(
@@ -467,12 +441,7 @@ impl Engine {
                 }
                 let agent = request.agent;
                 permit.take();
-                permit = Some(
-                    self.scheduler
-                        .acquire(&mut cancel)
-                        .await
-                        .map_err(AppError::from_legacy_message)?,
-                );
+                permit = Some(self.scheduler.acquire(&mut cancel).await?);
                 let sink: Arc<dyn crate::chat::ChatListener> = Arc::new(ChatSink {
                     engine: self.clone(),
                     id: id.into(),
@@ -493,8 +462,7 @@ impl Engine {
                 });
                 let response = tokio::select! {
                     response = &mut job => response
-                        .map_err(|_| AppError::internal("chat worker failed"))?
-                        .map_err(AppError::from_legacy_message)?,
+                        .map_err(|_| AppError::internal("chat worker failed"))??,
                     _ = cancel.changed() => {
                         let _ = job.await;
                         return Err(AppError::cancelled("cancelled"));
@@ -512,12 +480,7 @@ impl Engine {
                 let parsed_id = uuid::Uuid::parse_str(task_id.trim())
                     .map_err(|e| AppError::invalid_input(format!("invalid agent task id: {e}")))?;
                 permit.take();
-                permit = Some(
-                    self.scheduler
-                        .acquire(&mut cancel)
-                        .await
-                        .map_err(AppError::from_legacy_message)?,
-                );
+                permit = Some(self.scheduler.acquire(&mut cancel).await?);
                 let sink: Arc<dyn crate::chat::ChatListener> = Arc::new(ChatSink {
                     engine: self.clone(),
                     id: id.into(),
@@ -552,8 +515,7 @@ impl Engine {
                 });
                 let response = tokio::select! {
                     response = &mut job => response
-                        .map_err(|_| AppError::internal("resume task worker failed"))?
-                        .map_err(AppError::from_legacy_message)?,
+                        .map_err(|_| AppError::internal("resume task worker failed"))??,
                     _ = cancel.changed() => {
                         let _ = job.await;
                         return Err(AppError::cancelled("cancelled"));

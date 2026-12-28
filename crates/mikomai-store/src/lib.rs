@@ -1,7 +1,7 @@
 //! SQLite WAL-backed canonical local store for Mikomai.
 //!
-//! Replaces the previous SurrealDB/RocksDB embedded database and its Unix-only
-//! socket broker. SQLite WAL mode with `busy_timeout` natively supports safe
+//! Cross-platform embedded SQLite (WAL + FTS5) persistence store for Mikomai.
+//! SQLite WAL mode with `busy_timeout` natively supports safe
 //! concurrent multi-process access from GUI, CLI, and background tasks on
 //! macOS, Windows, and Linux.
 

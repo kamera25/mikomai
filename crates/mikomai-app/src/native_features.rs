@@ -3,10 +3,6 @@
 use crate::error::{AppError, AppResult};
 use serde_json::{json, Value};
 
-pub fn query(request: &Value) -> AppResult<Value> {
-    query_for(&crate::shared_service(), request)
-}
-
 pub fn query_for(
     service: &crate::MikomaiService,
     request: &Value,

@@ -78,16 +78,6 @@ impl AppError {
         };
         mikomai_adapters::error::AdapterError::new(kind, self.user_message)
     }
-    pub(crate) fn from_legacy_message(message: impl Into<String>) -> Self {
-        let message = message.into();
-        if message.starts_with("unknown:") {
-            Self::unknown(message)
-        } else if message == "cancelled" {
-            Self::cancelled(message)
-        } else {
-            Self::internal(message)
-        }
-    }
 }
 impl std::fmt::Display for AppError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -155,21 +145,5 @@ mod tests {
         let unknown = AppError::unknown("unclear");
         assert_eq!(unknown.code, ErrorCode::Unknown);
         assert!(!unknown.retryable);
-    }
-
-    #[test]
-    fn from_legacy_message_preserves_unknown_and_cancelled_classifications() {
-        assert_eq!(
-            AppError::from_legacy_message("unknown: broker timeout").code,
-            ErrorCode::Unknown
-        );
-        assert_eq!(
-            AppError::from_legacy_message("cancelled").code,
-            ErrorCode::Cancelled
-        );
-        assert_eq!(
-            AppError::from_legacy_message("something failed").code,
-            ErrorCode::Internal
-        );
     }
 }

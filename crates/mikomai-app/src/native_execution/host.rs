@@ -135,7 +135,6 @@ pub(super) fn host_tool_for(
                     .ok_or_else(|| AppError::invalid_input("invalid port"))?,
                 3000,
             )
-            .map_err(AppError::from_legacy_message)
         }
         _ => return Err(AppError::invalid_input("unsupported host tool")),
     };

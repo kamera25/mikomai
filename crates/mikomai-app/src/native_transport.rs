@@ -1,6 +1,6 @@
 //! Pure-Rust read-only tool transport and fast-route execution.
 use crate::error::{AppError, AppResult};
-use mikomai_adapters::portable_device::{
+use mikomai_adapters::device::{
     CredentialedReadOnlyTransport, DeviceCredentials, ReadOnlyDeviceTool, ReadOnlyToolRegistry,
     RegisteredDevice,
 };

@@ -115,7 +115,7 @@ pub(crate) fn ingest_attached_documents(
     let mut db_warning = None;
     let index_attempt = (|| -> AppResult<usize> {
         let graph = portable_graph()?;
-        let rag = mikomai_adapters::portable_rag::PortableRag::new(graph, portable_embedder());
+        let rag = mikomai_adapters::rag::PortableRag::new(graph, portable_embedder());
         let written: Vec<PathBuf> = summaries
             .iter()
             .flat_map(|s| s.written_files.iter().map(PathBuf::from))

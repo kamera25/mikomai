@@ -8,7 +8,7 @@ fn named_yamaha_manual_query_executes_filtered_rag_without_device_io() {
     test_engine.with_scope(|| {
         use mikomai_core::port::ToolExecutorPort;
         struct FixedEmbedding;
-        impl mikomai_adapters::portable_rag::RagEmbedder for FixedEmbedding {
+        impl mikomai_adapters::rag::RagEmbedder for FixedEmbedding {
             fn embed(&self, inputs: &[String]) -> Result<Vec<Vec<f32>>, String> {
                 Ok(inputs
                     .iter()
@@ -34,13 +34,13 @@ fn named_yamaha_manual_query_executes_filtered_rag_without_device_io() {
             std::env::temp_dir().join(format!("mikomai-yamaha-manual-{}", uuid::Uuid::new_v4()));
         let runtime = crate::runtime_support::portable_runtime().unwrap();
         let graph = runtime
-            .block_on(mikomai_adapters::portable_graph::PortableGraph::initialize_at(&root))
+            .block_on(mikomai_adapters::graph::PortableGraph::initialize_at(&root))
             .unwrap();
-        let registry = mikomai_adapters::portable_device::ReadOnlyToolRegistry::from_json(
+        let registry = mikomai_adapters::device::ReadOnlyToolRegistry::from_json(
             r#"[{"hostname":"NakaokuGW","ip":"192.168.50.1","deviceType":"yamaha"}]"#,
         )
         .unwrap();
-        let rag = mikomai_adapters::portable_rag::PortableRag::new(
+        let rag = mikomai_adapters::rag::PortableRag::new(
             graph.clone(),
             std::sync::Arc::new(FixedEmbedding),
         );
@@ -99,7 +99,7 @@ fn plotter_validation_and_renderer_errors_remain_observations_for_repair() {
             std::env::temp_dir().join(format!("mikomai-plotter-errors-{}", uuid::Uuid::new_v4()));
         let runtime = crate::runtime_support::portable_runtime().unwrap();
         let graph = runtime
-            .block_on(mikomai_adapters::portable_graph::PortableGraph::initialize_at(&root))
+            .block_on(mikomai_adapters::graph::PortableGraph::initialize_at(&root))
             .unwrap();
         let calls = Arc::new(AtomicUsize::new(0));
         let recorded_calls = calls.clone();
@@ -110,9 +110,9 @@ fn plotter_validation_and_renderer_errors_remain_observations_for_repair() {
             }));
         let executor = crate::agent_executor::AgentExecutor {
             service: test_engine.service.clone(),
-            registry: mikomai_adapters::portable_device::ReadOnlyToolRegistry::new(vec![]).unwrap(),
+            registry: mikomai_adapters::device::ReadOnlyToolRegistry::new(vec![]).unwrap(),
             transport,
-            rag: mikomai_adapters::portable_rag::PortableRag::new(
+            rag: mikomai_adapters::rag::PortableRag::new(
                 graph.clone(),
                 std::sync::Arc::new(mikomai_adapters::embedding_gemma2::EmbeddingGemma2::new()),
             ),
@@ -157,18 +157,18 @@ fn stored_state_executor_uses_no_transport_or_inference() {
         std::env::temp_dir().join(format!("mikomai-state-executor-{}", uuid::Uuid::new_v4()));
     let runtime = crate::runtime_support::portable_runtime().unwrap();
     let graph = runtime
-        .block_on(mikomai_adapters::portable_graph::PortableGraph::initialize_at(&root))
+        .block_on(mikomai_adapters::graph::PortableGraph::initialize_at(&root))
         .unwrap();
-    runtime.block_on(graph.ingest(mikomai_adapters::portable_graph::GraphIngestInput {
-        source_id:"get_state.interfaces:all".into(),device_name:"R1".into(),kind:mikomai_adapters::portable_graph::GraphDataKind::Interfaces,
+    runtime.block_on(graph.ingest(mikomai_adapters::graph::GraphIngestInput {
+        source_id:"get_state.interfaces:all".into(),device_name:"R1".into(),kind:mikomai_adapters::graph::GraphDataKind::Interfaces,
         collected_at:chrono::Utc::now(),raw:"fixture".into(),normalized:None,evidence:None,normalizer_version:"interface-constrained-index-v1".into(),
         canonical:Some(serde_json::json!({"version":"1.0","metadata":{"source_device":"R1","generated_at":"2026-10-08T00:00:00Z","os_type":"fixture"},"interfaces":[{"name":"eth1","status":"up","ipv4_addresses":[],"prefix_len":null}]})),
     })).unwrap();
     let executor = crate::agent_executor::AgentExecutor {
         service: test_engine.service.clone(),
-        registry: mikomai_adapters::portable_device::ReadOnlyToolRegistry::default(),
+        registry: mikomai_adapters::device::ReadOnlyToolRegistry::default(),
         transport: forbidden,
-        rag: mikomai_adapters::portable_rag::PortableRag::new(
+        rag: mikomai_adapters::rag::PortableRag::new(
             graph.clone(),
             std::sync::Arc::new(mikomai_adapters::embedding_gemma2::EmbeddingGemma2::new()),
         ),
@@ -226,16 +226,16 @@ fn interface_executor_canonicalizes_with_llm_and_reads_saved_graph_state() {
     let root = std::env::temp_dir().join(format!("mikomai-interface-{}", uuid::Uuid::new_v4()));
     let runtime = crate::runtime_support::portable_runtime().unwrap();
     let graph = runtime
-        .block_on(mikomai_adapters::portable_graph::PortableGraph::initialize_at(&root))
+        .block_on(mikomai_adapters::graph::PortableGraph::initialize_at(&root))
         .unwrap();
     let mut executor = crate::agent_executor::AgentExecutor {
         service: test_engine.service.clone(),
-        registry: mikomai_adapters::portable_device::ReadOnlyToolRegistry::from_json(
+        registry: mikomai_adapters::device::ReadOnlyToolRegistry::from_json(
             r#"[{"hostname":"gw","deviceType":"yamaha"}]"#,
         )
         .unwrap(),
         transport: read_lan,
-        rag: mikomai_adapters::portable_rag::PortableRag::new(
+        rag: mikomai_adapters::rag::PortableRag::new(
             graph.clone(),
             std::sync::Arc::new(mikomai_adapters::embedding_gemma2::EmbeddingGemma2::new()),
         ),
@@ -261,10 +261,10 @@ fn interface_executor_canonicalizes_with_llm_and_reads_saved_graph_state() {
     assert_eq!(saved.canonical.unwrap()["interfaces"][0]["status"], "up");
     let subgraph = runtime
         .block_on(
-            graph.get_subgraph(mikomai_adapters::portable_graph::SubgraphRequest {
+            graph.get_subgraph(mikomai_adapters::graph::SubgraphRequest {
                 roots: vec!["gw".into()],
                 depth: 1,
-                relations: vec![mikomai_adapters::portable_graph::SubgraphRelation::Interface],
+                relations: vec![mikomai_adapters::graph::SubgraphRelation::Interface],
             }),
         )
         .unwrap();
@@ -328,16 +328,16 @@ fn router_state_executor_canonicalizes_registered_target_and_reuses_graph() {
     let root = std::env::temp_dir().join(format!("mikomai-router-ffi-{}", uuid::Uuid::new_v4()));
     let runtime = crate::runtime_support::portable_runtime().unwrap();
     let graph = runtime
-        .block_on(mikomai_adapters::portable_graph::PortableGraph::initialize_at(&root))
+        .block_on(mikomai_adapters::graph::PortableGraph::initialize_at(&root))
         .unwrap();
     let mut executor = crate::agent_executor::AgentExecutor {
         service: test_engine.service.clone(),
-        registry: mikomai_adapters::portable_device::ReadOnlyToolRegistry::from_json(
+        registry: mikomai_adapters::device::ReadOnlyToolRegistry::from_json(
             r#"[{"id":"router-id","hostname":"gw","deviceType":"cisco"}]"#,
         )
         .unwrap(),
         transport: read_dns,
-        rag: mikomai_adapters::portable_rag::PortableRag::new(
+        rag: mikomai_adapters::rag::PortableRag::new(
             graph.clone(),
             std::sync::Arc::new(mikomai_adapters::embedding_gemma2::EmbeddingGemma2::new()),
         ),
@@ -418,10 +418,10 @@ fn arp_executor_hides_raw_canonicalizes_and_reuses_graph() {
     let root = std::env::temp_dir().join(format!("mikomai-arp-executor-{}", uuid::Uuid::new_v4()));
     let graph = crate::runtime_support::portable_runtime()
         .unwrap()
-        .block_on(mikomai_adapters::portable_graph::PortableGraph::initialize_at(&root))
+        .block_on(mikomai_adapters::graph::PortableGraph::initialize_at(&root))
         .unwrap();
-    let registry = mikomai_adapters::portable_device::ReadOnlyToolRegistry::new(vec![
-        mikomai_adapters::portable_device::RegisteredDevice {
+    let registry = mikomai_adapters::device::ReadOnlyToolRegistry::new(vec![
+        mikomai_adapters::device::RegisteredDevice {
             id: Some("id-router".into()),
             hostname: "router".into(),
             ip: Some("192.0.2.1".into()),
@@ -434,7 +434,7 @@ fn arp_executor_hides_raw_canonicalizes_and_reuses_graph() {
         service: test_engine.service.clone(),
         registry,
         transport: fake_raw_arp_transport(calls.clone()),
-        rag: mikomai_adapters::portable_rag::PortableRag::new(
+        rag: mikomai_adapters::rag::PortableRag::new(
             graph.clone(),
             Arc::new(mikomai_adapters::embedding_gemma2::EmbeddingGemma2::new()),
         ),

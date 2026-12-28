@@ -8,15 +8,13 @@ use tokio::sync::watch;
 pub(super) struct NativeProbe {
     pub(super) decision: crate::llm_runtime::ServiceDecisionPort,
 }
-impl mikomai_adapters::portable_watch::WatchPrimitiveExecutor for NativeProbe {
+impl mikomai_adapters::watch::WatchPrimitiveExecutor for NativeProbe {
     fn execute<'a>(
         &'a self,
         step: &'a domain::TaskStep,
-    ) -> mikomai_adapters::portable_watch::WatchFuture<
+    ) -> mikomai_adapters::watch::WatchFuture<
         'a,
-        mikomai_adapters::error::AdapterResult<
-            mikomai_adapters::portable_watch::StepExecutionOutput,
-        >,
+        mikomai_adapters::error::AdapterResult<mikomai_adapters::watch::StepExecutionOutput>,
     > {
         let step = step.clone();
         Box::pin(async move {
@@ -37,7 +35,7 @@ impl mikomai_adapters::portable_watch::WatchPrimitiveExecutor for NativeProbe {
                 mikomai_adapters::error::AdapterError::internal("task step worker failed")
             })?
             .map_err(AppError::into_adapter)?;
-            Ok(mikomai_adapters::portable_watch::StepExecutionOutput {
+            Ok(mikomai_adapters::watch::StepExecutionOutput {
                 command: command_label,
                 target: target_label,
                 output,

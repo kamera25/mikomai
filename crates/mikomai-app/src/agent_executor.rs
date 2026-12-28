@@ -3,7 +3,7 @@ use crate::error::{AppError, AppResult};
 use crate::operations::operation_plans_for;
 use crate::runtime_support::{portable_graph, portable_runtime, rag_ingested_paths};
 use crate::{debug_trace, llm_runtime};
-use mikomai_adapters::portable_device::CredentialedReadOnlyTransport;
+use mikomai_adapters::device::CredentialedReadOnlyTransport;
 use mikomai_core::port::{PortFuture, ToolExecutorPort, ToolResult};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -11,10 +11,10 @@ use std::sync::Arc;
 
 pub(super) struct AgentExecutor {
     pub(super) service: Arc<crate::MikomaiService>,
-    pub(super) registry: mikomai_adapters::portable_device::ReadOnlyToolRegistry,
+    pub(super) registry: mikomai_adapters::device::ReadOnlyToolRegistry,
     pub(super) transport: Arc<dyn CredentialedReadOnlyTransport>,
-    pub(super) graph: mikomai_adapters::portable_graph::PortableGraph,
-    pub(super) rag: mikomai_adapters::portable_rag::PortableRag,
+    pub(super) graph: mikomai_adapters::graph::PortableGraph,
+    pub(super) rag: mikomai_adapters::rag::PortableRag,
     pub(super) rag_sources: Vec<PathBuf>,
     pub(super) canonical_inference: fn(&crate::MikomaiService, &str, &str) -> AppResult<String>,
     pub(super) decision_port: Option<Arc<dyn mikomai_core::nev::DecisionPort + Send + Sync>>,
@@ -276,7 +276,7 @@ impl ToolExecutorPort for AgentExecutor {
                 });
             }
             if tool == "require_host_registered" {
-                return Ok(mikomai_adapters::portable_graph::require_host_registered());
+                return Ok(mikomai_adapters::graph::require_host_registered());
             }
             if matches!(
                 tool,
@@ -342,7 +342,7 @@ impl ToolExecutorPort for AgentExecutor {
                 });
             }
             if tool == "query_network_graph" {
-                use mikomai_adapters::portable_graph::GraphQuery;
+                use mikomai_adapters::graph::GraphQuery;
                 let query = GraphQuery {
                     query: args
                         .get("query")
@@ -391,7 +391,7 @@ impl ToolExecutorPort for AgentExecutor {
                 tool,
                 "find_ip_by_mac" | "find_mac_by_ip" | "find_interface_by_mac"
             ) {
-                use mikomai_adapters::portable_graph::EndpointLookup;
+                use mikomai_adapters::graph::EndpointLookup;
                 let lookup = match tool {
                     "find_ip_by_mac" => EndpointLookup::IpByMac,
                     "find_mac_by_ip" => EndpointLookup::MacByIp,
@@ -507,10 +507,10 @@ impl ToolExecutorPort for AgentExecutor {
             let target_id = target;
             let target = match target_id {
                 Some(target) => target,
-                None if mikomai_adapters::portable_device::is_local_tool_id(tool) => "localhost",
+                None if mikomai_adapters::device::is_local_tool_id(tool) => "localhost",
                 None => return Err(AppError::internal("device observation requires a registered target")),
             };
-            let credentials = mikomai_adapters::portable_device::DeviceCredentials {
+            let credentials = mikomai_adapters::device::DeviceCredentials {
                 username: String::new(),
                 password: None,
                 enable_password: None,
@@ -554,7 +554,7 @@ impl ToolExecutorPort for AgentExecutor {
                         graph_observation(tool, args, &decoded.output)
                     {
                         self.graph
-                            .ingest(mikomai_adapters::portable_graph::GraphIngestInput {
+                            .ingest(mikomai_adapters::graph::GraphIngestInput {
                                 source_id: format!("swift-agent:{}", uuid::Uuid::new_v4()),
                                 collected_at: chrono::Utc::now(),
                                 device_name: device.hostname.clone(),
@@ -583,7 +583,7 @@ impl AgentExecutor {
         device: &str,
         args: &serde_json::Value,
     ) -> AppResult<String> {
-        let credentials = mikomai_adapters::portable_device::DeviceCredentials {
+        let credentials = mikomai_adapters::device::DeviceCredentials {
             username: String::new(),
             password: None,
             enable_password: None,
@@ -606,7 +606,7 @@ impl AgentExecutor {
     }
     fn collect_arp(&self, device: &str) -> AppResult<String> {
         let args = serde_json::json!({"device":device,"resource":"arp"});
-        let credentials = mikomai_adapters::portable_device::DeviceCredentials {
+        let credentials = mikomai_adapters::device::DeviceCredentials {
             username: String::new(),
             password: None,
             enable_password: None,
@@ -614,17 +614,17 @@ impl AgentExecutor {
             passphrase: None,
         };
         let raw = if device == "localhost" {
-            let local = mikomai_adapters::portable_device::RegisteredDevice {
+            let local = mikomai_adapters::device::RegisteredDevice {
                 id: None,
                 hostname: device.into(),
                 ip: None,
                 device_type: Some("local".into()),
             };
-            mikomai_adapters::portable_device::CredentialedReadOnlyTransport::execute_read_only(
+            mikomai_adapters::device::CredentialedReadOnlyTransport::execute_read_only(
                 &self.transport,
                 &local,
                 &credentials,
-                mikomai_adapters::portable_device::ReadOnlyDeviceTool::GetState,
+                mikomai_adapters::device::ReadOnlyDeviceTool::GetState,
                 &args,
             )?
         } else {
@@ -691,11 +691,11 @@ fn graph_observation(
     args: &serde_json::Value,
     output: &str,
 ) -> Option<(
-    mikomai_adapters::portable_graph::GraphDataKind,
+    mikomai_adapters::graph::GraphDataKind,
     Option<serde_json::Value>,
     Option<serde_json::Value>,
 )> {
-    use mikomai_adapters::portable_graph::GraphDataKind;
+    use mikomai_adapters::graph::GraphDataKind;
     let resource = args
         .get("resource")
         .or_else(|| args.get("resourceType"))

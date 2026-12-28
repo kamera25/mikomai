@@ -1,5 +1,5 @@
 //! Graph-backed ARP infrastructure, shared by native callbacks and headless hosts.
-use crate::portable_graph::{GraphDataKind, GraphIngestInput, PortableGraph};
+use crate::graph::{GraphDataKind, GraphIngestInput, PortableGraph};
 use mikomai_core::{
     error::CoreResult,
     network::{
@@ -132,7 +132,7 @@ mod tests {
         assert!(answer.contains("存在しません"));
         let lookup = graph
             .find_endpoint(
-                crate::portable_graph::EndpointLookup::IpByMac,
+                crate::graph::EndpointLookup::IpByMac,
                 "00:11:22:33:44:55",
                 Some("router"),
             )

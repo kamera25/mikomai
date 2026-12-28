@@ -1,6 +1,6 @@
 //! Stored-state service. Resource identities come from the existing catalog.
 use crate::error::{AdapterError, AdapterResult};
-use crate::{portable_graph::PortableGraph, router_schema};
+use crate::{graph::PortableGraph, router_schema};
 use mikomai_core::network::state::{
     self, DiffStateInput, QueryStateInput, ResourceShape, StateSnapshot,
 };
@@ -142,7 +142,7 @@ async fn load(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::portable_graph::{GraphDataKind, GraphIngestInput};
+    use crate::graph::{GraphDataKind, GraphIngestInput};
     use chrono::{TimeZone, Utc};
     use serde_json::json;
     async fn graph() -> PortableGraph {
@@ -265,7 +265,7 @@ mod tests {
     #[test]
     fn output_budget_and_registry_contract() {
         assert!(bounded_output(json!({"value":"x".repeat(1024*1024)})).is_err());
-        let tools = crate::portable_device::ReadOnlyToolRegistry::default().tools();
+        let tools = crate::device::ReadOnlyToolRegistry::default().tools();
         for name in ["query_state", "diff_state"] {
             assert!(tools.iter().any(|t| t.id == name && t.read_only));
             let kind: mikomai_core::tool_kind::ToolKind = name.parse().unwrap();

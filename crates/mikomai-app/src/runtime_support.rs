@@ -78,17 +78,17 @@ pub(super) fn portable_runtime() -> AppResult<tokio::runtime::Handle> {
 
 pub(super) fn portable_graph_for(
     service: &crate::MikomaiService,
-) -> crate::error::AppResult<mikomai_adapters::portable_graph::PortableGraph> {
+) -> crate::error::AppResult<mikomai_adapters::graph::PortableGraph> {
     service.graph().map_err(crate::error::AppError::storage)
 }
 
-pub(super) fn portable_graph() -> AppResult<mikomai_adapters::portable_graph::PortableGraph> {
+pub(super) fn portable_graph() -> AppResult<mikomai_adapters::graph::PortableGraph> {
     portable_graph_for(&shared_service())
 }
 
 struct TextEmbedderAdapter(std::sync::Arc<dyn mikomai_llm::TextEmbedder>);
 
-impl mikomai_adapters::portable_rag::RagEmbedder for TextEmbedderAdapter {
+impl mikomai_adapters::rag::RagEmbedder for TextEmbedderAdapter {
     fn is_available(&self) -> bool {
         self.0.is_available()
     }
@@ -99,12 +99,11 @@ impl mikomai_adapters::portable_rag::RagEmbedder for TextEmbedderAdapter {
 
 pub(super) fn portable_embedder_for(
     service: &crate::MikomaiService,
-) -> std::sync::Arc<dyn mikomai_adapters::portable_rag::RagEmbedder> {
+) -> std::sync::Arc<dyn mikomai_adapters::rag::RagEmbedder> {
     std::sync::Arc::new(TextEmbedderAdapter(service.embedder.clone()))
 }
 
-pub(super) fn portable_embedder() -> std::sync::Arc<dyn mikomai_adapters::portable_rag::RagEmbedder>
-{
+pub(super) fn portable_embedder() -> std::sync::Arc<dyn mikomai_adapters::rag::RagEmbedder> {
     portable_embedder_for(&shared_service())
 }
 

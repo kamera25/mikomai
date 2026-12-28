@@ -386,8 +386,3 @@ pub fn execute_stored_state_for(
         .map_err(crate::error::AppError::internal)?
         .map_err(crate::error::AppError::internal)
 }
-
-/// Shared stored-state entry point used by CLI and native callers.
-pub fn execute_stored_state(tool: &str, args: &Value) -> AppResult<Value> {
-    execute_stored_state_for(&crate::shared_service(), tool, args)
-}

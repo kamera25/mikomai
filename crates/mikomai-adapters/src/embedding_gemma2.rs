@@ -19,7 +19,7 @@ impl EmbeddingGemma2 {
     }
 }
 
-impl crate::portable_rag::RagEmbedder for EmbeddingGemma2 {
+impl crate::rag::RagEmbedder for EmbeddingGemma2 {
     fn is_available(&self) -> bool {
         false
     }
