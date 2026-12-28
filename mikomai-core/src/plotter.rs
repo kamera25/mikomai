@@ -1,4 +1,5 @@
 //! Plotter worker policy, ported from the former Tauri Plotter prompt.
+use crate::error::{CoreError, CoreResult};
 use crate::port::{InferencePort, PlanDecision};
 use crate::TaskSnapshot;
 
@@ -64,7 +65,7 @@ pub async fn plan(
     history: &str,
     attachments: &str,
     inference: &dyn InferencePort,
-) -> Result<PlanDecision, String> {
+) -> CoreResult<PlanDecision> {
     let attempts = task
         .evidence
         .iter()
@@ -81,7 +82,7 @@ pub async fn plan(
     if attempts.is_empty() {
         if let Some(schema) = extract_schema(&task.task.goal) {
             crate::nwdiag::validate_nwdiag_schema(schema)
-                .map_err(|error| error.to_llm_feedback_string())?;
+                .map_err(|error| CoreError::validation(error.to_llm_feedback_string()))?;
             return Ok(PlanDecision::Observe {
                 tool: "self_network_nwdiag".into(),
                 target: None,
@@ -95,19 +96,20 @@ pub async fn plan(
         let parsed = serde_json::from_str::<serde_json::Value>(
             crate::planner::extract_json(&raw).unwrap_or(raw.trim()),
         );
-        let validated = parsed.map_err(|error| error.to_string()).and_then(|value| {
+        let validated = parsed.map_err(|e| CoreError::internal(e.to_string())).and_then(|value| {
             if let Some(question) = value["question"].as_str().filter(|text| !text.trim().is_empty()) {
                 // Older Plotter prompts included a meta-instruction as a JSON example.
                 // It is never a user-facing clarification and must be regenerated.
                 if question.trim() == "必要な接続関係を日本語で質問" {
-                    return Err("Copied role instruction is not a question. If the nodes and network membership are supplied, return the tool call. Node IP addresses are optional.".into());
+                    return Err(CoreError::internal("Copied role instruction is not a question. If the nodes and network membership are supplied, return the tool call. Node IP addresses are optional."));
                 }
                 return Ok(PlanDecision::AskUser { message: question.into() });
             }
-            if value["tool_name"] != "self_network_nwdiag" { return Err("tool_name must be self_network_nwdiag".into()); }
-            let schema = value["params"]["schema"].as_str().ok_or("params.schema is required")?;
-            if schema.len() > 128 * 1024 { return Err("schema is too large".into()); }
-            crate::nwdiag::validate_nwdiag_schema(schema).map_err(|error| error.to_llm_feedback_string())?;
+            if value["tool_name"] != "self_network_nwdiag" { return Err(CoreError::internal("tool_name must be self_network_nwdiag")); }
+            let schema = value["params"]["schema"].as_str().ok_or_else(|| CoreError::invalid_input("params.schema is required"))?;
+            if schema.len() > 128 * 1024 { return Err(CoreError::internal("schema is too large")); }
+            crate::nwdiag::validate_nwdiag_schema(schema)
+                .map_err(|error| CoreError::validation(error.to_llm_feedback_string()))?;
             Ok(PlanDecision::Observe { tool: "self_network_nwdiag".into(), target: None, args: serde_json::json!({"schema":schema}) })
         });
         match validated {

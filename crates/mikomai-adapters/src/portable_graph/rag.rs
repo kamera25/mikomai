@@ -1,4 +1,5 @@
 use super::{types::*, PortableGraph};
+use crate::error::{AdapterError, AdapterResult};
 use mikomai_store::rag::StoredRagChunk;
 use std::collections::HashMap;
 
@@ -15,20 +16,22 @@ impl PortableGraph {
         &self,
         path: &str,
         chunks: &[RagChunkRecord],
-    ) -> Result<(), String> {
+    ) -> AdapterResult<()> {
         let mut stored = Vec::with_capacity(chunks.len());
         for chunk in chunks {
             if chunk.path != path {
-                return Err(format!("RAG chunk path mismatch while storing {path}"));
+                return Err(AdapterError::internal(format!(
+                    "RAG chunk path mismatch while storing {path}"
+                )));
             }
             if !chunk.embedding.is_empty()
                 && chunk.embedding.len() != crate::embedding_gemma2::EMBEDDING_DIMENSION
             {
-                return Err(format!(
+                return Err(AdapterError::internal(format!(
                     "RAG embedding for {path} must contain {} values (got {})",
                     crate::embedding_gemma2::EMBEDDING_DIMENSION,
                     chunk.embedding.len()
-                ));
+                )));
             }
             let id = stable_rag_id(&format!("{}:{}", chunk.path, chunk.chunk_index));
             stored.push(StoredRagChunk {
@@ -47,7 +50,9 @@ impl PortableGraph {
                 embedding: chunk.embedding.clone(),
             });
         }
-        self.store.replace_rag_document(path, &stored)
+        self.store
+            .replace_rag_document(path, &stored)
+            .map_err(Into::into)
     }
 
     /// Retrieve top-30 nearest vector candidates using cosine distance.
@@ -55,13 +60,13 @@ impl PortableGraph {
         &self,
         embedding: &[f32],
         brand: Option<&str>,
-    ) -> Result<Vec<RagChunkCandidate>, String> {
+    ) -> AdapterResult<Vec<RagChunkCandidate>> {
         if embedding.len() != crate::embedding_gemma2::EMBEDDING_DIMENSION {
-            return Err(format!(
+            return Err(AdapterError::internal(format!(
                 "RAG query embedding must contain {} values (got {})",
                 crate::embedding_gemma2::EMBEDDING_DIMENSION,
                 embedding.len()
-            ));
+            )));
         }
         Ok(self
             .store
@@ -82,7 +87,7 @@ impl PortableGraph {
         &self,
         query: &str,
         brand: Option<&str>,
-    ) -> Result<Vec<RagChunkCandidate>, String> {
+    ) -> AdapterResult<Vec<RagChunkCandidate>> {
         Ok(self
             .store
             .search_rag_lexical(query, brand, 30)?
@@ -103,7 +108,7 @@ impl PortableGraph {
         terms: &[String],
         brand: Option<&str>,
         limit: usize,
-    ) -> Result<Vec<RagChunkCandidate>, String> {
+    ) -> AdapterResult<Vec<RagChunkCandidate>> {
         Ok(self
             .store
             .search_rag_substring(terms, brand, limit)?
@@ -118,7 +123,7 @@ impl PortableGraph {
             .collect())
     }
 
-    pub async fn rag_document_chunks(&self, path: &str) -> Result<Vec<RagDocumentChunk>, String> {
+    pub async fn rag_document_chunks(&self, path: &str) -> AdapterResult<Vec<RagDocumentChunk>> {
         Ok(self
             .store
             .rag_document_chunks(path)?
@@ -133,11 +138,11 @@ impl PortableGraph {
             .collect())
     }
 
-    pub async fn rag_document_hash(&self, path: &str) -> Result<Option<String>, String> {
-        self.store.rag_document_hash(path)
+    pub async fn rag_document_hash(&self, path: &str) -> AdapterResult<Option<String>> {
+        self.store.rag_document_hash(path).map_err(Into::into)
     }
 
-    pub async fn rag_document_hashes(&self) -> Result<HashMap<String, String>, String> {
-        self.store.rag_document_hashes()
+    pub async fn rag_document_hashes(&self) -> AdapterResult<HashMap<String, String>> {
+        self.store.rag_document_hashes().map_err(Into::into)
     }
 }

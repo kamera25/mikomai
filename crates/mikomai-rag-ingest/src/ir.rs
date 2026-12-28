@@ -7,6 +7,7 @@ use crate::types::{
     IrDocType, IrDocument, IrFrontmatter, IrParameter, ValidationSeverity, Vendor,
     IR_SCHEMA_VERSION,
 };
+use mikomai_core::error::{CoreError, CoreResult};
 use regex::Regex;
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -494,9 +495,9 @@ pub fn build_ir_document(
 
 /// Serialize an `IrDocument` into Markdown with YAML frontmatter and explicit
 /// `[OpenConfig: ...]` / `[TreeLink: ...]` markers retained by `PortableRag`.
-pub fn render_ir_markdown(doc: &IrDocument) -> Result<String, String> {
+pub fn render_ir_markdown(doc: &IrDocument) -> CoreResult<String> {
     let yaml = serde_yaml::to_string(&doc.frontmatter)
-        .map_err(|e| format!("Failed to serialize IR frontmatter: {e}"))?;
+        .map_err(|e| CoreError::internal(format!("Failed to serialize IR frontmatter: {e}")))?;
     let mut out = String::new();
     out.push_str("---\n");
     out.push_str(yaml.trim_end());
@@ -629,16 +630,19 @@ pub fn render_ir_markdown(doc: &IrDocument) -> Result<String, String> {
 }
 
 /// Parse frontmatter and body from an IR Markdown file.
-pub fn parse_ir_markdown(raw: &str, relative_path: &str) -> Result<IrDocument, String> {
+pub fn parse_ir_markdown(raw: &str, relative_path: &str) -> CoreResult<IrDocument> {
     let normalized = raw.replace("\r\n", "\n");
-    let rest = normalized
-        .strip_prefix("---\n")
-        .ok_or_else(|| format!("{relative_path}: missing YAML frontmatter"))?;
-    let end = rest
-        .find("\n---\n")
-        .ok_or_else(|| format!("{relative_path}: unterminated YAML frontmatter"))?;
-    let fm: IrFrontmatter = serde_yaml::from_str(&rest[..end])
-        .map_err(|e| format!("{relative_path}: invalid IR frontmatter YAML ({e})"))?;
+    let rest = normalized.strip_prefix("---\n").ok_or_else(|| {
+        CoreError::invalid_input(format!("{relative_path}: missing YAML frontmatter"))
+    })?;
+    let end = rest.find("\n---\n").ok_or_else(|| {
+        CoreError::invalid_input(format!("{relative_path}: unterminated YAML frontmatter"))
+    })?;
+    let fm: IrFrontmatter = serde_yaml::from_str(&rest[..end]).map_err(|e| {
+        CoreError::internal(format!(
+            "{relative_path}: invalid IR frontmatter YAML ({e})"
+        ))
+    })?;
     let body = &rest[end + 5..];
     let title = body
         .lines()

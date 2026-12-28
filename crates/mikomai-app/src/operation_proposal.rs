@@ -14,14 +14,17 @@ impl OperationProposalPort for NativeOperationProposal {
         rationale: &'a str,
     ) -> PortFuture<'a, OperationPlan> {
         Box::pin(async move {
-            let connection = crate::native_execution::connection(target)?;
+            let connection = crate::native_execution::connection(target)
+                .map_err(crate::error::AppError::into_core)?;
             crate::operations::create_generic_plan(
                 target,
                 tool,
-                crate::native_execution::snapshot(&connection)?,
+                crate::native_execution::snapshot(&connection)
+                    .map_err(crate::error::AppError::into_core)?,
                 args.clone(),
                 rationale,
             )
+            .map_err(crate::error::AppError::into_core)
         })
     }
 }
@@ -38,7 +41,11 @@ impl OperationProposalPort for OperationProposals {
         Box::pin(async move {
             self.0
                 .as_ref()
-                .ok_or("operation proposal service is unavailable")?
+                .ok_or_else(|| {
+                    mikomai_core::error::CoreError::unsupported(
+                        "operation proposal service is unavailable",
+                    )
+                })?
                 .propose(target, tool, args, rationale)
                 .await
         })

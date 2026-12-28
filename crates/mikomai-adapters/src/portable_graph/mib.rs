@@ -1,12 +1,13 @@
 //! SQLite-backed MIB-DB (stores both built-in standard IETF/IANA MIBs and user-dropped vendor MIBs).
 
 use super::PortableGraph;
+use crate::error::AdapterResult;
 use mikomai_core::mib::{builtin_mib_modules, MibModuleRecord, MibObjectRecord};
 use mikomai_store::mib::{StoredMibModule, StoredMibObject};
 
 impl PortableGraph {
     /// Idempotently seed license-safe built-in standard MIBs into SQLite.
-    pub async fn seed_builtin_mibs(&self) -> Result<usize, String> {
+    pub async fn seed_builtin_mibs(&self) -> AdapterResult<usize> {
         let mut seeded = 0usize;
         for (module, objects) in builtin_mib_modules() {
             if !self.store.has_mib_module(&module.name)? {
@@ -22,7 +23,7 @@ impl PortableGraph {
         &self,
         module: &MibModuleRecord,
         objects: &[MibObjectRecord],
-    ) -> Result<(), String> {
+    ) -> AdapterResult<()> {
         let stored_mod = StoredMibModule {
             name: module.name.clone(),
             vendor: module.vendor.clone(),
@@ -42,16 +43,20 @@ impl PortableGraph {
                 vendor: o.vendor.clone(),
             })
             .collect();
-        self.store.install_mib_module(&stored_mod, &stored_objs)
+        self.store
+            .install_mib_module(&stored_mod, &stored_objs)
+            .map_err(Into::into)
     }
 
     /// Delete a user-installed MIB module and its objects. Built-in modules cannot be deleted.
-    pub async fn delete_mib_module(&self, module_name: &str) -> Result<(), String> {
-        self.store.delete_mib_module(module_name)
+    pub async fn delete_mib_module(&self, module_name: &str) -> AdapterResult<()> {
+        self.store
+            .delete_mib_module(module_name)
+            .map_err(Into::into)
     }
 
     /// List all installed MIB modules (built-in and user-dropped).
-    pub async fn list_mib_modules(&self) -> Result<Vec<MibModuleRecord>, String> {
+    pub async fn list_mib_modules(&self) -> AdapterResult<Vec<MibModuleRecord>> {
         Ok(self
             .store
             .list_mib_modules()?
@@ -67,7 +72,7 @@ impl PortableGraph {
     }
 
     /// Load all MIB objects from SQLite for symbol resolution and OID translation.
-    pub async fn load_all_mib_objects(&self) -> Result<Vec<MibObjectRecord>, String> {
+    pub async fn load_all_mib_objects(&self) -> AdapterResult<Vec<MibObjectRecord>> {
         Ok(self
             .store
             .load_all_mib_objects()?
@@ -89,7 +94,7 @@ impl PortableGraph {
         &self,
         query: &str,
         limit: usize,
-    ) -> Result<Vec<MibObjectRecord>, String> {
+    ) -> AdapterResult<Vec<MibObjectRecord>> {
         let q = query.trim().to_ascii_lowercase();
         let all = self.load_all_mib_objects().await?;
         let mut matches: Vec<MibObjectRecord> = if q.is_empty() {

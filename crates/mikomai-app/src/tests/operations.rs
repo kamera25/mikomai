@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::{AppError, AppResult};
 use std::ffi::CString;
 use std::fs;
 use std::sync::Arc;
@@ -26,17 +27,13 @@ fn approved_write_claim_survives_runtime_reinitialization() {
     });
 }
 
-fn claim_operation_fixture(
-    service: &crate::MikomaiService,
-    id: &str,
-    hash: &str,
-) -> Result<(), String> {
+fn claim_operation_fixture(service: &crate::MikomaiService, id: &str, hash: &str) -> AppResult<()> {
     let graph = service.graph()?;
     let claimed = service.run(graph.claim_operation(id, hash))??;
-    let plan = serde_json::from_value(claimed).map_err(|e| e.to_string())?;
+    let plan = serde_json::from_value(claimed).map_err(|e| AppError::internal(e.to_string()))?;
     crate::operations::operation_plans_for(service)?
         .lock()
-        .map_err(|_| "fixture operation state unavailable")?
+        .map_err(|_| AppError::internal("fixture operation state unavailable"))?
         .insert(id.to_owned(), plan);
     Ok(())
 }
@@ -114,7 +111,7 @@ fn async_upload_worker(service: &std::sync::Arc<crate::MikomaiService>, ftp: boo
             let output = job.await.expect("approved operation task panicked");
             let (status, text) = match output {
                 Ok(text) => (0, text),
-                Err(error) => (1, error),
+                Err(error) => (1, error.user_message),
             };
             completion.calls.fetch_add(1, Ordering::SeqCst);
             completion
@@ -321,7 +318,7 @@ fn opaque_attachment_upload(protocol: &str, expected_tool: &'static str, port: u
     let transport: Arc<dyn CredentialedReadOnlyTransport> =
         Arc::new(FnTransport::new(move |_, _, _| {
             tool_state.tools.fetch_add(1, Ordering::SeqCst);
-            Err("unexpected tool execution".into())
+            Err(AppError::internal("unexpected tool execution"))
         }));
     impl mikomai_core::port::OperationProposalPort for State {
         fn propose<'a>(
@@ -343,6 +340,7 @@ fn opaque_attachment_upload(protocol: &str, expected_tool: &'static str, port: u
                     args.clone(),
                     reason,
                 )
+                .map_err(crate::error::AppError::into_core)
             })
         }
     }

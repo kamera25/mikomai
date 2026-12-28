@@ -1,5 +1,6 @@
 use super::parse_ir::{validate_extractors, ExtractedValue, OutputExtractor};
 use super::step::TaskStep;
+use crate::error::{CoreError, CoreResult};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -132,17 +133,21 @@ pub enum TaskSchedule {
 }
 
 impl TaskSchedule {
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> CoreResult<()> {
         match self {
             Self::Interval { every_seconds } => {
                 if *every_seconds == 0 {
-                    return Err("schedule interval must be greater than zero".into());
+                    return Err(CoreError::internal(
+                        "schedule interval must be greater than zero",
+                    ));
                 }
                 Ok(())
             }
             Self::Daily { hour, minute } => {
                 if *hour > 23 || *minute > 59 {
-                    return Err("daily schedule requires hour 0..=23 and minute 0..=59".into());
+                    return Err(CoreError::internal(
+                        "daily schedule requires hour 0..=23 and minute 0..=59",
+                    ));
                 }
                 Ok(())
             }
@@ -152,10 +157,14 @@ impl TaskSchedule {
                 minute,
             } => {
                 if *hour > 23 || *minute > 59 {
-                    return Err("weekly schedule requires hour 0..=23 and minute 0..=59".into());
+                    return Err(CoreError::internal(
+                        "weekly schedule requires hour 0..=23 and minute 0..=59",
+                    ));
                 }
                 if weekdays.is_empty() || weekdays.iter().any(|d| *d > 6) {
-                    return Err("weekly schedule requires weekdays in 0..=6 (Sun..=Sat)".into());
+                    return Err(CoreError::internal(
+                        "weekly schedule requires weekdays in 0..=6 (Sun..=Sat)",
+                    ));
                 }
                 Ok(())
             }
@@ -239,19 +248,24 @@ pub struct ExecutionIr {
 }
 
 impl ExecutionIr {
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> CoreResult<()> {
         if self.version != 1 {
-            return Err("Only Execution IR version 1 is supported".into());
+            return Err(CoreError::internal(
+                "Only Execution IR version 1 is supported",
+            ));
         }
         self.schedule.validate()?;
         if self.steps.is_empty() {
-            return Err("Task IR requires at least one step".into());
+            return Err(CoreError::internal("Task IR requires at least one step"));
         }
         let mut step_ids = HashSet::new();
         for step in &self.steps {
             step.validate()?;
             if !step_ids.insert(step.id.clone()) {
-                return Err(format!("Duplicate step id '{}'", step.id));
+                return Err(CoreError::internal(format!(
+                    "Duplicate step id '{}'",
+                    step.id
+                )));
             }
         }
         for rule in &self.success_rules {
@@ -264,11 +278,13 @@ impl ExecutionIr {
                     step_id, pattern, ..
                 } => {
                     if pattern.is_empty() {
-                        return Err("text rule pattern cannot be empty".into());
+                        return Err(CoreError::internal("text rule pattern cannot be empty"));
                     }
                     if let Some(id) = step_id {
                         if !step_ids.contains(id) {
-                            return Err(format!("rule references unknown step id '{id}'"));
+                            return Err(CoreError::internal(format!(
+                                "rule references unknown step id '{id}'"
+                            )));
                         }
                     }
                 }
@@ -279,13 +295,19 @@ impl ExecutionIr {
                     ..
                 } => {
                     if !step_ids.contains(step_id) {
-                        return Err(format!("rule references unknown step id '{step_id}'"));
+                        return Err(CoreError::internal(format!(
+                            "rule references unknown step id '{step_id}'"
+                        )));
                     }
                     if field.trim().is_empty() {
-                        return Err("numeric_compare rule requires a field name".into());
+                        return Err(CoreError::internal(
+                            "numeric_compare rule requires a field name",
+                        ));
                     }
                     if !right.is_finite() {
-                        return Err("numeric_compare threshold must be finite".into());
+                        return Err(CoreError::internal(
+                            "numeric_compare threshold must be finite",
+                        ));
                     }
                 }
             }

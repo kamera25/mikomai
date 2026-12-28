@@ -3,6 +3,7 @@
 //! Multi-process GUI + CLI concurrency is handled natively by SQLite WAL mode
 //! and `busy_timeout` on macOS, Windows, and Linux.
 
+use crate::error::AdapterResult;
 mod documents;
 mod ingest;
 mod mib;
@@ -36,18 +37,18 @@ impl PortableGraph {
 
     /// Open (or create) the canonical SQLite WAL store at `path`.
     /// Performs crash recovery for any operations left in `executing` state.
-    pub async fn initialize_at(path: &Path) -> Result<Self, String> {
+    pub async fn initialize_at(path: &Path) -> AdapterResult<Self> {
         let store = SqliteStore::open(path)?;
         Self::from_store(store).await
     }
 
     /// Create an isolated in-memory graph store (ideal for fast unit tests).
-    pub async fn in_memory() -> Result<Self, String> {
+    pub async fn in_memory() -> AdapterResult<Self> {
         let store = SqliteStore::in_memory()?;
         Self::from_store(store).await
     }
 
-    async fn from_store(store: SqliteStore) -> Result<Self, String> {
+    async fn from_store(store: SqliteStore) -> AdapterResult<Self> {
         let state = Self {
             store,
             operations_lock: Default::default(),
@@ -79,7 +80,7 @@ impl PortableGraph {
         table: &str,
         key: &str,
         mut record: Value,
-    ) -> Result<(), String> {
+    ) -> AdapterResult<()> {
         if crate::router_schema::resource_schema(table).is_ok() {
             crate::router_schema::validate_record(table, &record)?;
         }
@@ -91,21 +92,24 @@ impl PortableGraph {
                 let observed_at = record["observed_at"].as_str();
                 self.store
                     .upsert_device(key, name, obs, observed_at, &record)
+                    .map_err(Into::into)
             }
             "graph_edge" => {
                 let edge_key = record["key"].as_str().unwrap_or(key);
-                self.store.upsert_edge(&EdgeRow {
-                    id: key.to_owned(),
-                    key: edge_key.to_owned(),
-                    kind: record["kind"].as_str().unwrap_or("").to_owned(),
-                    from_id: record["from"].as_str().unwrap_or("").to_owned(),
-                    to_id: record["to"].as_str().unwrap_or("").to_owned(),
-                    observation_id: record["observation_id"].as_str().map(str::to_owned),
-                    updated_at: record["updated_at"]
-                        .as_str()
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| Utc::now().to_rfc3339()),
-                })
+                self.store
+                    .upsert_edge(&EdgeRow {
+                        id: key.to_owned(),
+                        key: edge_key.to_owned(),
+                        kind: record["kind"].as_str().unwrap_or("").to_owned(),
+                        from_id: record["from"].as_str().unwrap_or("").to_owned(),
+                        to_id: record["to"].as_str().unwrap_or("").to_owned(),
+                        observation_id: record["observation_id"].as_str().map(str::to_owned),
+                        updated_at: record["updated_at"]
+                            .as_str()
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| Utc::now().to_rfc3339()),
+                    })
+                    .map_err(Into::into)
             }
             _ => {
                 let entity_key = record["key"].as_str().unwrap_or(key);
@@ -114,17 +118,19 @@ impl PortableGraph {
                 let name = record["name"].as_str();
                 let observation_id = record["observation_id"].as_str();
                 let observed_at = record["observed_at"].as_str();
-                self.store.upsert_entity(
-                    table,
-                    key,
-                    entity_key,
-                    device_name,
-                    address,
-                    name,
-                    observation_id,
-                    observed_at,
-                    &record,
-                )
+                self.store
+                    .upsert_entity(
+                        table,
+                        key,
+                        entity_key,
+                        device_name,
+                        address,
+                        name,
+                        observation_id,
+                        observed_at,
+                        &record,
+                    )
+                    .map_err(Into::into)
             }
         }
     }
@@ -135,16 +141,18 @@ impl PortableGraph {
         from: &str,
         to: &str,
         observation_id: &str,
-    ) -> Result<(), String> {
+    ) -> AdapterResult<()> {
         let key = format!("{kind}:{from}:{to}");
-        self.store.upsert_edge(&EdgeRow {
-            id: record_key(&key),
-            key,
-            kind: kind.to_owned(),
-            from_id: from.to_owned(),
-            to_id: to.to_owned(),
-            observation_id: Some(observation_id.to_owned()),
-            updated_at: Utc::now().to_rfc3339(),
-        })
+        self.store
+            .upsert_edge(&EdgeRow {
+                id: record_key(&key),
+                key,
+                kind: kind.to_owned(),
+                from_id: from.to_owned(),
+                to_id: to.to_owned(),
+                observation_id: Some(observation_id.to_owned()),
+                updated_at: Utc::now().to_rfc3339(),
+            })
+            .map_err(Into::into)
     }
 }

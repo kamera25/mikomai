@@ -1,10 +1,11 @@
 //! Outbound ports. Implementations belong to adapters and application entry points.
+use crate::error::CoreResult;
 use crate::{Evidence, OperationPlan, TaskSnapshot};
 use serde::{Deserialize, Serialize};
 use std::future::Future;
 use std::pin::Pin;
 use uuid::Uuid;
-pub type PortFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'a>>;
+pub type PortFuture<'a, T> = Pin<Box<dyn Future<Output = CoreResult<T>> + Send + 'a>>;
 pub trait PlannerPort: Send + Sync {
     fn plan<'a>(&'a self, task: &'a TaskSnapshot) -> PortFuture<'a, PlanDecision>;
 }
@@ -165,7 +166,7 @@ pub trait StreamingInferencePort: Send + Sync {
         &self,
         prompt: &str,
         on_chunk: &mut dyn FnMut(&str, bool),
-    ) -> Result<String, String>;
+    ) -> CoreResult<String>;
 }
 
 /// Receives actual image bytes, never a fabricated text substitute for vision.

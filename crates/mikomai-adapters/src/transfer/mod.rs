@@ -4,6 +4,7 @@
 //! has been claimed. Credentials are deliberately kept out of serialized
 //! request types and all returned messages.
 
+use crate::error::{AdapterError, AdapterResult};
 mod ftp;
 mod serial;
 #[cfg(test)]
@@ -98,7 +99,7 @@ pub struct TransferResult {
 }
 
 /// Execute one approved FTP or TFTP upload/download.
-pub async fn execute_file_transfer(req: TransferRequest) -> Result<TransferResult, String> {
+pub async fn execute_file_transfer(req: TransferRequest) -> AdapterResult<TransferResult> {
     validate_transfer_request(&req)?;
     let target = resolve_target(&req.host, req.port).await?;
     let started = Instant::now();
@@ -124,7 +125,7 @@ pub async fn execute_file_transfer(req: TransferRequest) -> Result<TransferResul
     };
     let (bytes, count) = tokio::time::timeout(total_timeout, transfer)
         .await
-        .map_err(|_| "File transfer timed out".to_string())??;
+        .map_err(|_| AdapterError::internal("File transfer timed out"))??;
     let bytes = Zeroizing::new(bytes);
     if req.direction == TransferDirection::Download {
         save_download(&req.local_path, &bytes)?;

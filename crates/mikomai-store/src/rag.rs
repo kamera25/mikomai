@@ -1,5 +1,6 @@
 //! RAG chunk persistence, SQLite FTS5 (BM25), and cosine vector search.
 
+use crate::error::{StoreError, StoreResult};
 use crate::SqliteStore;
 use rusqlite::{params, OptionalExtension};
 use std::collections::HashMap;
@@ -123,32 +124,28 @@ pub fn build_fts5_query(raw: &str) -> Option<String> {
 
 impl SqliteStore {
     /// Atomically replace all chunks and FTS5 index entries for `path`.
-    pub fn replace_rag_document(
-        &self,
-        path: &str,
-        chunks: &[StoredRagChunk],
-    ) -> Result<(), String> {
+    pub fn replace_rag_document(&self, path: &str, chunks: &[StoredRagChunk]) -> StoreResult<()> {
         self.with_transaction(|conn| {
             conn.execute("DELETE FROM rag_chunks_fts WHERE path = ?1", params![path])
-                .map_err(|e| format!("Failed to clear old FTS entries for {path}: {e}"))?;
+                .map_err(|e| {
+                    StoreError::sqlite(format!("Failed to clear old FTS entries for {path}: {e}"))
+                })?;
             conn.execute("DELETE FROM rag_chunks WHERE path = ?1", params![path])
-                .map_err(|e| format!("Failed to clear old RAG chunks for {path}: {e}"))?;
+                .map_err(|e| {
+                    StoreError::sqlite(format!("Failed to clear old RAG chunks for {path}: {e}"))
+                })?;
 
-            let mut insert_chunk = conn
-                .prepare(
-                    "INSERT INTO rag_chunks (
+            let mut insert_chunk = conn.prepare(
+                "INSERT INTO rag_chunks (
                         id, path, chunk_index, brand, title, summary,
                         os_version, category, command_type, target_model,
                         content_hash, text, embedding_blob, embedding_dim, schema_version
                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 1)",
-                )
-                .map_err(|e| e.to_string())?;
-            let mut insert_fts = conn
-                .prepare(
-                    "INSERT INTO rag_chunks_fts (chunk_id, path, brand, title, text)
+            )?;
+            let mut insert_fts = conn.prepare(
+                "INSERT INTO rag_chunks_fts (chunk_id, path, brand, title, text)
                      VALUES (?1, ?2, ?3, ?4, ?5)",
-                )
-                .map_err(|e| e.to_string())?;
+            )?;
 
             for chunk in chunks {
                 let blob = if chunk.embedding.is_empty() {
@@ -173,7 +170,9 @@ impl SqliteStore {
                         blob,
                         chunk.embedding.len() as i64,
                     ])
-                    .map_err(|e| format!("Failed to insert RAG chunk for {path}: {e}"))?;
+                    .map_err(|e| {
+                        StoreError::sqlite(format!("Failed to insert RAG chunk for {path}: {e}"))
+                    })?;
                 insert_fts
                     .execute(params![
                         chunk.id,
@@ -182,7 +181,11 @@ impl SqliteStore {
                         chunk.title,
                         chunk.text,
                     ])
-                    .map_err(|e| format!("Failed to index RAG chunk in FTS5 for {path}: {e}"))?;
+                    .map_err(|e| {
+                        StoreError::sqlite(format!(
+                            "Failed to index RAG chunk in FTS5 for {path}: {e}"
+                        ))
+                    })?;
             }
             Ok(())
         })
@@ -194,48 +197,44 @@ impl SqliteStore {
         embedding: &[f32],
         brand: Option<&str>,
         limit: usize,
-    ) -> Result<Vec<RagSearchHitRow>, String> {
+    ) -> StoreResult<Vec<RagSearchHitRow>> {
         if embedding.is_empty() || limit == 0 {
             return Ok(Vec::new());
         }
         let dim = embedding.len() as i64;
         self.with_conn(|conn| {
             let mut results = Vec::new();
-            let mut collect = |rows: &mut rusqlite::Rows<'_>| -> Result<(), String> {
-                while let Some(row) = rows.next().map_err(|e| e.to_string())? {
-                    let blob: Option<Vec<u8>> = row.get(4).map_err(|e| e.to_string())?;
+            let mut collect = |rows: &mut rusqlite::Rows<'_>| -> StoreResult<()> {
+                while let Some(row) = rows.next()? {
+                    let blob: Option<Vec<u8>> = row.get(4)?;
                     let Some(blob) = blob else { continue };
                     let vec = decode_f32_le(&blob);
                     let distance = cosine_distance(embedding, &vec);
                     results.push(RagSearchHitRow {
-                        path: row.get(0).map_err(|e| e.to_string())?,
-                        text: row.get(1).map_err(|e| e.to_string())?,
-                        brand: row.get(2).map_err(|e| e.to_string())?,
-                        chunk_index: row.get::<_, i64>(3).map_err(|e| e.to_string())? as usize,
+                        path: row.get(0)?,
+                        text: row.get(1)?,
+                        brand: row.get(2)?,
+                        chunk_index: row.get::<_, i64>(3)? as usize,
                         distance,
                     });
                 }
                 Ok(())
             };
             if let Some(brand) = brand {
-                let mut stmt = conn
-                    .prepare(
-                        "SELECT path, text, brand, chunk_index, embedding_blob
+                let mut stmt = conn.prepare(
+                    "SELECT path, text, brand, chunk_index, embedding_blob
                          FROM rag_chunks
                          WHERE brand = ?1 AND embedding_dim = ?2 AND embedding_blob IS NOT NULL",
-                    )
-                    .map_err(|e| e.to_string())?;
-                let mut rows = stmt.query(params![brand, dim]).map_err(|e| e.to_string())?;
+                )?;
+                let mut rows = stmt.query(params![brand, dim])?;
                 collect(&mut rows)?;
             } else {
-                let mut stmt = conn
-                    .prepare(
-                        "SELECT path, text, brand, chunk_index, embedding_blob
+                let mut stmt = conn.prepare(
+                    "SELECT path, text, brand, chunk_index, embedding_blob
                          FROM rag_chunks
                          WHERE embedding_dim = ?1 AND embedding_blob IS NOT NULL",
-                    )
-                    .map_err(|e| e.to_string())?;
-                let mut rows = stmt.query(params![dim]).map_err(|e| e.to_string())?;
+                )?;
+                let mut rows = stmt.query(params![dim])?;
                 collect(&mut rows)?;
             }
             results.sort_by(|a, b| a.distance.total_cmp(&b.distance));
@@ -250,7 +249,7 @@ impl SqliteStore {
         query: &str,
         brand: Option<&str>,
         limit: usize,
-    ) -> Result<Vec<RagSearchHitRow>, String> {
+    ) -> StoreResult<Vec<RagSearchHitRow>> {
         if limit == 0 {
             return Ok(Vec::new());
         }
@@ -259,16 +258,16 @@ impl SqliteStore {
         };
         self.with_conn(|conn| {
             let mut out = Vec::new();
-            let mut collect = |rows: &mut rusqlite::Rows<'_>| -> Result<(), String> {
-                while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+            let mut collect = |rows: &mut rusqlite::Rows<'_>| -> StoreResult<()> {
+                while let Some(row) = rows.next()? {
                     let bm25: f64 = row.get(4).unwrap_or(0.0);
                     // FTS5 bm25() returns smaller (more negative) values for better matches.
                     let distance = (1.0 / (1.0 + (-bm25).max(0.0))) as f32;
                     out.push(RagSearchHitRow {
-                        path: row.get(0).map_err(|e| e.to_string())?,
-                        text: row.get(1).map_err(|e| e.to_string())?,
-                        brand: row.get(2).map_err(|e| e.to_string())?,
-                        chunk_index: row.get::<_, i64>(3).map_err(|e| e.to_string())? as usize,
+                        path: row.get(0)?,
+                        text: row.get(1)?,
+                        brand: row.get(2)?,
+                        chunk_index: row.get::<_, i64>(3)? as usize,
                         distance,
                     });
                 }
@@ -284,10 +283,10 @@ impl SqliteStore {
                          ORDER BY bm25(rag_chunks_fts) ASC
                          LIMIT ?3",
                     )
-                    .map_err(|e| format!("SQLite FTS5 search failed: {e}"))?;
+                    .map_err(|e| StoreError::sqlite(format!("SQLite FTS5 search failed: {e}")))?;
                 let mut rows = stmt
                     .query(params![fts_query, brand, limit as i64])
-                    .map_err(|e| format!("SQLite FTS5 search failed: {e}"))?;
+                    .map_err(|e| StoreError::sqlite(format!("SQLite FTS5 search failed: {e}")))?;
                 collect(&mut rows)?;
             } else {
                 let mut stmt = conn
@@ -299,10 +298,10 @@ impl SqliteStore {
                          ORDER BY bm25(rag_chunks_fts) ASC
                          LIMIT ?2",
                     )
-                    .map_err(|e| format!("SQLite FTS5 search failed: {e}"))?;
+                    .map_err(|e| StoreError::sqlite(format!("SQLite FTS5 search failed: {e}")))?;
                 let mut rows = stmt
                     .query(params![fts_query, limit as i64])
-                    .map_err(|e| format!("SQLite FTS5 search failed: {e}"))?;
+                    .map_err(|e| StoreError::sqlite(format!("SQLite FTS5 search failed: {e}")))?;
                 collect(&mut rows)?;
             }
             Ok(out)
@@ -316,7 +315,7 @@ impl SqliteStore {
         terms: &[String],
         brand: Option<&str>,
         limit: usize,
-    ) -> Result<Vec<RagSearchHitRow>, String> {
+    ) -> StoreResult<Vec<RagSearchHitRow>> {
         if terms.is_empty() || limit == 0 {
             return Ok(Vec::new());
         }
@@ -328,18 +327,18 @@ impl SqliteStore {
             } else {
                 "SELECT path, text, brand, title, chunk_index FROM rag_chunks"
             };
-            let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+            let mut stmt = conn.prepare(sql)?;
             let mut rows = if let Some(b) = brand {
-                stmt.query(params![b]).map_err(|e| e.to_string())?
+                stmt.query(params![b])?
             } else {
-                stmt.query([]).map_err(|e| e.to_string())?
+                stmt.query([])?
             };
-            while let Some(row) = rows.next().map_err(|e| e.to_string())? {
-                let path: String = row.get(0).map_err(|e| e.to_string())?;
-                let text: String = row.get(1).map_err(|e| e.to_string())?;
-                let chunk_brand: String = row.get(2).map_err(|e| e.to_string())?;
-                let title: String = row.get(3).map_err(|e| e.to_string())?;
-                let chunk_index: i64 = row.get(4).map_err(|e| e.to_string())?;
+            while let Some(row) = rows.next()? {
+                let path: String = row.get(0)?;
+                let text: String = row.get(1)?;
+                let chunk_brand: String = row.get(2)?;
+                let title: String = row.get(3)?;
+                let chunk_index: i64 = row.get(4)?;
                 let hay = format!("{path}\n{title}\n{text}").to_lowercase();
                 let mut hits = 0usize;
                 for term in &lowered {
@@ -364,58 +363,52 @@ impl SqliteStore {
         })
     }
 
-    pub fn rag_document_chunks(&self, path: &str) -> Result<Vec<RagDocumentChunkRow>, String> {
+    pub fn rag_document_chunks(&self, path: &str) -> StoreResult<Vec<RagDocumentChunkRow>> {
         self.with_conn(|conn| {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT path, text, chunk_index, title, summary
+            let mut stmt = conn.prepare(
+                "SELECT path, text, chunk_index, title, summary
                      FROM rag_chunks
                      WHERE path = ?1
                      ORDER BY chunk_index ASC",
-                )
-                .map_err(|e| e.to_string())?;
-            let rows = stmt
-                .query_map(params![path], |row| {
-                    Ok(RagDocumentChunkRow {
-                        path: row.get(0)?,
-                        text: row.get(1)?,
-                        chunk_index: row.get::<_, i64>(2)? as usize,
-                        title: row.get(3)?,
-                        summary: row.get(4)?,
-                    })
+            )?;
+            let rows = stmt.query_map(params![path], |row| {
+                Ok(RagDocumentChunkRow {
+                    path: row.get(0)?,
+                    text: row.get(1)?,
+                    chunk_index: row.get::<_, i64>(2)? as usize,
+                    title: row.get(3)?,
+                    summary: row.get(4)?,
                 })
-                .map_err(|e| e.to_string())?;
-            rows.collect::<Result<Vec<_>, _>>()
-                .map_err(|e| e.to_string())
+            })?;
+            Ok(rows.collect::<Result<Vec<_>, _>>()?)
         })
     }
 
-    pub fn rag_document_hash(&self, path: &str) -> Result<Option<String>, String> {
+    pub fn rag_document_hash(&self, path: &str) -> StoreResult<Option<String>> {
         self.with_conn(|conn| {
-            conn.query_row(
-                "SELECT content_hash FROM rag_chunks WHERE path = ?1 AND chunk_index = 0 LIMIT 1",
-                params![path],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()
-            .map_err(|e| e.to_string())
+            Ok(conn
+                .query_row(
+                    "SELECT content_hash FROM rag_chunks WHERE path = ?1 AND chunk_index = 0 LIMIT 1",
+                    params![path],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?)
+
             .map(|opt| opt.filter(|s| !s.is_empty()))
         })
     }
 
-    pub fn rag_document_hashes(&self) -> Result<HashMap<String, String>, String> {
+    pub fn rag_document_hashes(&self) -> StoreResult<HashMap<String, String>> {
         self.with_conn(|conn| {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT path, content_hash FROM rag_chunks
+            let mut stmt = conn.prepare(
+                "SELECT path, content_hash FROM rag_chunks
                      WHERE chunk_index = 0 AND content_hash != ''",
-                )
-                .map_err(|e| e.to_string())?;
-            let mut rows = stmt.query([]).map_err(|e| e.to_string())?;
+            )?;
+            let mut rows = stmt.query([])?;
             let mut hashes = HashMap::new();
-            while let Some(row) = rows.next().map_err(|e| e.to_string())? {
-                let path: String = row.get(0).map_err(|e| e.to_string())?;
-                let hash: String = row.get(1).map_err(|e| e.to_string())?;
+            while let Some(row) = rows.next()? {
+                let path: String = row.get(0)?;
+                let hash: String = row.get(1)?;
                 hashes.insert(path, hash);
             }
             Ok(hashes)

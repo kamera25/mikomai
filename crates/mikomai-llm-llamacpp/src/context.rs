@@ -6,6 +6,7 @@ use llama_cpp_2::model::LlamaModel;
 use llama_cpp_2::sampling::LlamaSampler;
 use llama_cpp_2::speculative::{MtpSpeculative, MtpSpeculativeParams};
 use llama_cpp_2::token::LlamaToken;
+use mikomai_core::error::{CoreError, CoreResult};
 use std::path::PathBuf;
 
 pub(super) enum CachedContext<'a> {
@@ -76,7 +77,7 @@ pub(super) fn create_standard_context<'a>(
     n_ctx: u32,
     is_vision: bool,
     flash_attn: bool,
-) -> Result<LlamaContext<'a>, String> {
+) -> CoreResult<LlamaContext<'a>> {
     let params = make_context_params(
         n_ctx,
         is_vision,
@@ -97,9 +98,11 @@ pub(super) fn create_standard_context<'a>(
             loaded
                 .model
                 .new_context(loaded.backend.as_ref(), fallback_params)
-                .map_err(|e| format!("inference context creation failed: {e}"))
+                .map_err(|e| CoreError::internal(format!("inference context creation failed: {e}")))
         }
-        Err(e) => Err(format!("inference context creation failed: {e}")),
+        Err(e) => Err(CoreError::internal(format!(
+            "inference context creation failed: {e}"
+        ))),
     }
 }
 
@@ -108,7 +111,7 @@ pub(super) fn create_mtp_context<'a>(
     mtp: &'a LoadedMtpModel,
     n_ctx: u32,
     flash_attn: bool,
-) -> Result<MtpSpeculative<'a>, String> {
+) -> CoreResult<MtpSpeculative<'a>> {
     let target_params = make_context_params(
         n_ctx,
         false,
@@ -120,7 +123,7 @@ pub(super) fn create_mtp_context<'a>(
     let target_ctx = loaded
         .model
         .new_context(loaded.backend.as_ref(), target_params)
-        .map_err(|e| format!("MTP target context creation failed: {e}"))?;
+        .map_err(|e| CoreError::internal(format!("MTP target context creation failed: {e}")))?;
     let draft_params = make_context_params(
         n_ctx,
         false,
@@ -131,7 +134,7 @@ pub(super) fn create_mtp_context<'a>(
     let draft_ctx = mtp
         .model
         .new_context_with_ctx_other(loaded.backend.as_ref(), draft_params, &target_ctx)
-        .map_err(|e| format!("MTP draft context creation failed: {e}"))?;
+        .map_err(|e| CoreError::internal(format!("MTP draft context creation failed: {e}")))?;
     MtpSpeculative::new(
         target_ctx,
         draft_ctx,
@@ -141,7 +144,7 @@ pub(super) fn create_mtp_context<'a>(
             p_min: 0.0,
         },
     )
-    .map_err(|e| format!("MTP speculative initialization failed: {e}"))
+    .map_err(|e| CoreError::internal(format!("MTP speculative initialization failed: {e}")))
 }
 
 pub(super) fn emit_token<F: FnMut(&str, bool)>(
@@ -151,7 +154,7 @@ pub(super) fn emit_token<F: FnMut(&str, bool)>(
     out: &mut String,
     emitted_any: &mut bool,
     on_token: &mut F,
-) -> Result<(), String> {
+) -> CoreResult<()> {
     pending_utf8.extend(vocab.token_to_piece(token, false, None));
     match std::str::from_utf8(pending_utf8) {
         Ok(valid) => {
@@ -173,7 +176,7 @@ pub(super) fn emit_token<F: FnMut(&str, bool)>(
                 pending_utf8.drain(..valid_len);
             }
             if error.error_len().is_some() {
-                return Err("model generated invalid UTF-8 text".into());
+                return Err(CoreError::internal("model generated invalid UTF-8 text"));
             }
         }
     }
@@ -185,12 +188,13 @@ pub(super) fn build_sampler(
     grammar: Option<&str>,
     temperature: f32,
     repetition_penalty: f32,
-) -> Result<LlamaSampler, String> {
+) -> CoreResult<LlamaSampler> {
     let mut samplers = Vec::with_capacity(6);
     if let Some(grammar) = grammar {
         samplers.push(
-            LlamaSampler::grammar(model, grammar, "root")
-                .map_err(|e| format!("Invalid canonicalization grammar: {e}"))?,
+            LlamaSampler::grammar(model, grammar, "root").map_err(|e| {
+                CoreError::internal(format!("Invalid canonicalization grammar: {e}"))
+            })?,
         );
     } else if (repetition_penalty - 1.0).abs() > 1e-6 {
         // Pre-filter the 262K vocabulary before penalties so llama_sampler_penalties_apply

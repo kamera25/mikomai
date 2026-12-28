@@ -12,6 +12,7 @@ use llama_cpp_2::llama_backend::LlamaBackend;
 use llama_cpp_2::llama_batch::LlamaBatch;
 use llama_cpp_2::model::params::LlamaModelParams;
 use llama_cpp_2::model::LlamaModel;
+use mikomai_core::error::{CoreError, CoreResult};
 use std::collections::{HashMap, VecDeque};
 use std::num::NonZeroU32;
 use std::path::PathBuf;
@@ -101,33 +102,35 @@ impl EmbeddingGemma2Gguf {
         )
     }
 
-    fn resolve_model_path() -> Result<PathBuf, String> {
+    fn resolve_model_path() -> CoreResult<PathBuf> {
         if let Some(explicit) = std::env::var_os("MIKOMAI_EMBEDDING_GGUF_PATH") {
             let path = PathBuf::from(explicit);
             if !path.is_file() {
-                return Err(format!(
+                return Err(CoreError::not_found(format!(
                     "MIKOMAI_EMBEDDING_GGUF_PATH does not exist: {}",
                     path.display()
-                ));
+                )));
             }
             return Ok(path);
         }
 
         let cache = Self::cache_dir();
         std::fs::create_dir_all(&cache).map_err(|e| {
-            format!(
+            CoreError::internal(format!(
                 "could not create EmbeddingGemma 2 cache {}: {e}",
                 cache.display()
-            )
+            ))
         })?;
         let filename = Self::model_filename();
         let api = ApiBuilder::new()
             .with_cache_dir(cache.clone())
             .build()
-            .map_err(|e| format!("could not initialize Hugging Face API client: {e}"))?;
-        api.model(MODEL_ID.to_owned())
-            .get(filename)
-            .map_err(|e| format!("could not download {MODEL_ID}/{filename}: {e}"))
+            .map_err(|e| {
+                CoreError::internal(format!("could not initialize Hugging Face API client: {e}"))
+            })?;
+        api.model(MODEL_ID.to_owned()).get(filename).map_err(|e| {
+            CoreError::internal(format!("could not download {MODEL_ID}/{filename}: {e}"))
+        })
     }
 }
 
@@ -161,27 +164,27 @@ fn embedding_n_gpu_layers(backend: &LlamaBackend) -> u32 {
     }
 }
 
-fn load_model() -> Result<LoadedEmbedder, String> {
+fn load_model() -> CoreResult<LoadedEmbedder> {
     let path = EmbeddingGemma2Gguf::resolve_model_path()?;
     let backend = crate::runtime::native_backend()?;
     let n_gpu_layers = embedding_n_gpu_layers(&backend);
     let model_params = LlamaModelParams::default().with_n_gpu_layers(n_gpu_layers);
     let model = LlamaModel::load_from_file(&backend, &path, &model_params).or_else(|gpu_err| {
         if n_gpu_layers == 0 {
-            return Err(format!(
+            return Err(CoreError::internal(format!(
                 "could not load EmbeddingGemma 2 GGUF {}: {gpu_err}",
                 path.display()
-            ));
+            )));
         }
         eprintln!(
             "mikomai-llm-llamacpp: embedding GPU offload ({n_gpu_layers}) failed ({gpu_err}); falling back to CPU"
         );
         LlamaModel::load_from_file(&backend, &path, &LlamaModelParams::default().with_n_gpu_layers(0))
             .map_err(|cpu_err| {
-                format!(
+                CoreError::internal(format!(
                     "could not load EmbeddingGemma 2 GGUF {} on CPU: {cpu_err}",
                     path.display()
-                )
+                ))
             })
     })?;
     let n_ctx = model.n_ctx_train().clamp(512, DEFAULT_MAX_TOKENS);
@@ -202,7 +205,7 @@ fn l2_normalize(vec: &mut [f32]) {
     }
 }
 
-fn embed_with_model(loaded: &LoadedEmbedder, inputs: &[String]) -> Result<Vec<Vec<f32>>, String> {
+fn embed_with_model(loaded: &LoadedEmbedder, inputs: &[String]) -> CoreResult<Vec<Vec<f32>>> {
     if inputs.is_empty() {
         return Ok(Vec::new());
     }
@@ -216,12 +219,15 @@ fn embed_with_model(loaded: &LoadedEmbedder, inputs: &[String]) -> Result<Vec<Ve
         .with_n_threads(loaded.n_threads)
         .with_n_threads_batch(loaded.n_threads);
     // Keep flash_attn disabled by default for maximum compatibility with embedding pooling.
-    ctx_params = ctx_params.with_flash_attention_policy(llama_cpp_sys_2::LLAMA_FLASH_ATTN_TYPE_DISABLED);
+    ctx_params =
+        ctx_params.with_flash_attention_policy(llama_cpp_sys_2::LLAMA_FLASH_ATTN_TYPE_DISABLED);
 
     let mut ctx = loaded
         .model
         .new_context(&loaded._backend, ctx_params)
-        .map_err(|e| format!("could not create EmbeddingGemma 2 context: {e}"))?;
+        .map_err(|e| {
+            CoreError::internal(format!("could not create EmbeddingGemma 2 context: {e}"))
+        })?;
 
     let mut results = Vec::with_capacity(inputs.len());
     let mut batch = LlamaBatch::new(loaded.n_ctx as usize, 1);
@@ -229,7 +235,9 @@ fn embed_with_model(loaded: &LoadedEmbedder, inputs: &[String]) -> Result<Vec<Ve
     for text in inputs {
         let mut tokens = vocab.tokenize(text.as_bytes(), true, false);
         if tokens.is_empty() {
-            return Err("EmbeddingGemma 2 produced no tokens for input".to_owned());
+            return Err(CoreError::internal(
+                "EmbeddingGemma 2 produced no tokens for input",
+            ));
         }
         if tokens.len() > loaded.n_ctx as usize {
             tokens.truncate(loaded.n_ctx as usize);
@@ -241,23 +249,27 @@ fn embed_with_model(loaded: &LoadedEmbedder, inputs: &[String]) -> Result<Vec<Ve
         for (i, token) in tokens.iter().enumerate() {
             batch
                 .add(*token, i as i32, &[0], i == last_idx)
-                .map_err(|e| format!("could not build embedding batch: {e}"))?;
+                .map_err(|e| {
+                    CoreError::internal(format!("could not build embedding batch: {e}"))
+                })?;
         }
 
         ctx.decode(&mut batch)
-            .map_err(|e| format!("EmbeddingGemma 2 decode failed: {e}"))?;
+            .map_err(|e| CoreError::internal(format!("EmbeddingGemma 2 decode failed: {e}")))?;
 
-        let raw = ctx
-            .embeddings_seq_ith(0)
-            .map_err(|e| format!("EmbeddingGemma 2 embeddings read failed: {e}"))?;
+        let raw = ctx.embeddings_seq_ith(0).map_err(|e| {
+            CoreError::internal(format!("EmbeddingGemma 2 embeddings read failed: {e}"))
+        })?;
         if raw.len() != EMBEDDING_DIMENSION {
-            return Err(format!(
+            return Err(CoreError::internal(format!(
                 "EmbeddingGemma 2 returned unexpected dimension {} (expected {EMBEDDING_DIMENSION})",
                 raw.len()
-            ));
+            )));
         }
         if !raw.iter().all(|v| v.is_finite()) {
-            return Err("EmbeddingGemma 2 returned non-finite embedding values".to_owned());
+            return Err(CoreError::internal(
+                "EmbeddingGemma 2 returned non-finite embedding values",
+            ));
         }
         let mut vec = raw.to_vec();
         l2_normalize(&mut vec);
@@ -272,18 +284,20 @@ impl mikomai_llm::TextEmbedder for EmbeddingGemma2Gguf {
         !Self::is_disabled()
     }
 
-    fn embed(&self, inputs: &[String]) -> Result<Vec<Vec<f32>>, String> {
+    fn embed(&self, inputs: &[String]) -> CoreResult<Vec<Vec<f32>>> {
         if inputs.is_empty() {
             return Ok(Vec::new());
         }
         if Self::is_disabled() {
-            return Err("EmbeddingGemma 2 GGUF is disabled by MIKOMAI_EMBEDDING_DISABLE".to_owned());
+            return Err(CoreError::unsupported(
+                "EmbeddingGemma 2 GGUF is disabled by MIKOMAI_EMBEDDING_DISABLE",
+            ));
         }
 
         let mut guard = self
             .state
             .lock()
-            .map_err(|_| "EmbeddingGemma 2 model lock is poisoned".to_string())?;
+            .map_err(|_| CoreError::internal("EmbeddingGemma 2 model lock is poisoned"))?;
 
         let mut missing_indices = Vec::new();
         let mut missing_texts = Vec::new();
@@ -304,11 +318,7 @@ impl mikomai_llm::TextEmbedder for EmbeddingGemma2Gguf {
             }
             let loaded = guard.runtime.as_ref().expect("runtime initialized");
             let computed = embed_with_model(loaded, &missing_texts)?;
-            for ((idx, text), vec) in missing_indices
-                .into_iter()
-                .zip(missing_texts)
-                .zip(computed)
-            {
+            for ((idx, text), vec) in missing_indices.into_iter().zip(missing_texts).zip(computed) {
                 if guard.cache.len() >= EMBED_CACHE_CAPACITY {
                     if let Some(evicted) = guard.cache_order.pop_front() {
                         guard.cache.remove(&evicted);

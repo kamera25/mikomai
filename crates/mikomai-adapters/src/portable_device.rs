@@ -149,7 +149,7 @@ pub trait CredentialedReadOnlyTransport: Send + Sync {
         credentials: &DeviceCredentials,
         tool: ReadOnlyDeviceTool,
         args: &Value,
-    ) -> Result<String, String>;
+    ) -> AdapterResult<String>;
 }
 
 impl<T: CredentialedReadOnlyTransport + ?Sized> CredentialedReadOnlyTransport
@@ -161,7 +161,7 @@ impl<T: CredentialedReadOnlyTransport + ?Sized> CredentialedReadOnlyTransport
         credentials: &DeviceCredentials,
         tool: ReadOnlyDeviceTool,
         args: &Value,
-    ) -> Result<String, String> {
+    ) -> AdapterResult<String> {
         (**self).execute_read_only(target, credentials, tool, args)
     }
 }
@@ -489,7 +489,7 @@ mod tests {
                 _: &DeviceCredentials,
                 _: ReadOnlyDeviceTool,
                 _: &Value,
-            ) -> Result<String, String> {
+            ) -> AdapterResult<String> {
                 self.0.lock().unwrap().push(target.hostname.clone());
                 Ok("observed".into())
             }
@@ -543,7 +543,7 @@ mod tests {
                 _: &DeviceCredentials,
                 _: ReadOnlyDeviceTool,
                 args: &Value,
-            ) -> Result<String, String> {
+            ) -> AdapterResult<String> {
                 self.0.lock().unwrap().push(args.clone());
                 Ok("observed".into())
             }
@@ -621,7 +621,7 @@ mod tests {
                 _: &DeviceCredentials,
                 _: ReadOnlyDeviceTool,
                 args: &Value,
-            ) -> Result<String, String> {
+            ) -> AdapterResult<String> {
                 self.0.lock().unwrap().push(args.clone());
                 Ok("observed".into())
             }
@@ -668,7 +668,7 @@ mod tests {
             credentials: &DeviceCredentials,
             tool: ReadOnlyDeviceTool,
             _args: &Value,
-        ) -> Result<String, String> {
+        ) -> AdapterResult<String> {
             assert_eq!(target.hostname, "router-a");
             assert_eq!(credentials.password.as_deref(), Some("secret"));
             self.0.fetch_add(1, Ordering::SeqCst);
@@ -760,7 +760,7 @@ mod tests {
                 _: &DeviceCredentials,
                 tool: ReadOnlyDeviceTool,
                 _: &Value,
-            ) -> Result<String, String> {
+            ) -> AdapterResult<String> {
                 assert_eq!(target.hostname, "localhost");
                 assert_eq!(tool, ReadOnlyDeviceTool::SelfNetworkPing);
                 self.0.fetch_add(1, Ordering::SeqCst);

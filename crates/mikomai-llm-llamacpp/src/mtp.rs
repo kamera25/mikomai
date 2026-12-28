@@ -5,13 +5,14 @@ use super::context::{
 use super::{InferenceState, InferenceStats, LoadedModel, LoadedMtpModel};
 use llama_cpp_2::llama_batch::LlamaBatch;
 use llama_cpp_2::token::LlamaToken;
+use mikomai_core::error::CoreError;
 use std::sync::atomic::Ordering;
 
 pub(super) const MTP_N_MAX: usize = 4;
 
 pub(super) enum MtpAttemptError {
     Retryable { reason: String, emitted_any: bool },
-    Fatal(String),
+    Fatal(CoreError),
 }
 
 pub(super) struct MtpInferConfig {
@@ -58,7 +59,7 @@ pub(super) fn infer_with_mtp<'a, F: FnMut(&str, bool)>(
         *cached = None;
         let spec = create_mtp_context(loaded, mtp, n_ctx, flash_attn).map_err(|reason| {
             MtpAttemptError::Retryable {
-                reason,
+                reason: reason.into(),
                 emitted_any: false,
             }
         })?;
@@ -151,9 +152,9 @@ pub(super) fn infer_with_mtp<'a, F: FnMut(&str, bool)>(
     let first_token = sampler.sample(spec.target_context(), -1);
     if vocab.is_eog(first_token) || Some(first_token) == end {
         on_token("", true);
-        return Err(MtpAttemptError::Fatal(
-            "model returned an empty response".into(),
-        ));
+        return Err(MtpAttemptError::Fatal(CoreError::internal(
+            "model returned an empty response",
+        )));
     }
     stats.first_token_ms = started.elapsed().as_secs_f64() * 1000.0;
     emit_token(
@@ -295,16 +296,17 @@ pub(super) fn infer_with_mtp<'a, F: FnMut(&str, bool)>(
     }
 
     if !pending_utf8.is_empty() {
-        let remaining = std::str::from_utf8(&pending_utf8)
-            .map_err(|_| MtpAttemptError::Fatal("model response ended mid-character".into()))?;
+        let remaining = std::str::from_utf8(&pending_utf8).map_err(|_| {
+            MtpAttemptError::Fatal(CoreError::internal("model response ended mid-character"))
+        })?;
         out.push_str(remaining);
         on_token(remaining, false);
     }
     on_token("", true);
     if out.trim().is_empty() {
-        return Err(MtpAttemptError::Fatal(
-            "model returned an empty response".into(),
-        ));
+        return Err(MtpAttemptError::Fatal(CoreError::internal(
+            "model returned an empty response",
+        )));
     }
     if cache_enabled {
         // Keep only tokens actually evaluated into the KV cache.

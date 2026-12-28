@@ -1,5 +1,6 @@
 //! Draft, schema-driven constrained canonicalization for native router resources.
 //! The model selects source candidates; it cannot manufacture field values.
+use crate::error::{AdapterError, AdapterResult};
 use crate::router_schema::{self, RouterField, RouterResource};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -54,14 +55,14 @@ fn json_candidates(value: &Value, start: usize, end: usize, values: &mut Vec<Can
     }
 }
 
-pub fn extract(raw: &str) -> Result<Vec<Candidate>, String> {
+pub fn extract(raw: &str) -> AdapterResult<Vec<Candidate>> {
     if raw.trim().is_empty() {
-        return Err("Router observation is empty".into());
+        return Err(AdapterError::internal("Router observation is empty"));
     }
     if raw.len() > 32_768 || raw.lines().count() > 512 {
-        return Err(
-            "Router observation exceeds draft canonicalization limits; refusing truncation".into(),
-        );
+        return Err(AdapterError::invalid_input(
+            "Router observation exceeds draft canonicalization limits; refusing truncation",
+        ));
     }
     let mut values = Vec::new();
     if let Ok(value) = serde_json::from_str::<Value>(raw) {
@@ -122,7 +123,9 @@ pub fn extract(raw: &str) -> Result<Vec<Candidate>, String> {
             }
         }
         if values.len() > 4096 {
-            return Err("Too many router candidates; refusing partial extraction".into());
+            return Err(AdapterError::internal(
+                "Too many router candidates; refusing partial extraction",
+            ));
         }
     }
     Ok(values)
@@ -207,19 +210,22 @@ fn reconstruct(
     candidates: &[Candidate],
     raw: &str,
     output: &str,
-) -> Result<Value, String> {
-    let selection: Selection = serde_json::from_str(output).map_err(|e| e.to_string())?;
+) -> AdapterResult<Value> {
+    let selection: Selection =
+        serde_json::from_str(output).map_err(|e| AdapterError::internal(e.to_string()))?;
     if !selection.complete {
-        return Err(
-            "Output is unrelated, failed, incomplete, or missing required identity fields".into(),
-        );
+        return Err(AdapterError::invalid_input(
+            "Output is unrelated, failed, incomplete, or missing required identity fields",
+        ));
     }
     if selection.entries.is_empty() {
         let line = selection
             .empty_line
             .and_then(|n| n.checked_sub(1))
             .and_then(|n| raw.lines().nth(n))
-            .ok_or("Empty result requires explicit source evidence")?
+            .ok_or_else(|| {
+                AdapterError::invalid_input("Empty result requires explicit source evidence")
+            })?
             .to_ascii_lowercase();
         if ![
             "no entries",
@@ -232,54 +238,65 @@ fn reconstruct(
         .iter()
         .any(|marker| line.contains(marker))
         {
-            return Err("Empty table is not explicitly evidenced".into());
+            return Err(AdapterError::internal(
+                "Empty table is not explicitly evidenced",
+            ));
         }
     } else if selection.empty_line.is_some() {
-        return Err("Nonempty result cannot select empty_line".into());
+        return Err(AdapterError::internal(
+            "Nonempty result cannot select empty_line",
+        ));
     }
     let mut records = Vec::new();
     for row in selection.entries {
         let start = row
             .get("start_line")
             .and_then(Value::as_u64)
-            .ok_or("Missing start_line")? as usize;
+            .ok_or_else(|| AdapterError::invalid_input("Missing start_line"))?
+            as usize;
         let end = row
             .get("end_line")
             .and_then(Value::as_u64)
-            .ok_or("Missing end_line")? as usize;
+            .ok_or_else(|| AdapterError::invalid_input("Missing end_line"))?
+            as usize;
         if start == 0 || end < start || end > raw.lines().count() {
-            return Err("Invalid evidence range".into());
+            return Err(AdapterError::internal("Invalid evidence range"));
         }
         if row.keys().any(|key| {
             key != "start_line"
                 && key != "end_line"
                 && !schema.fields.iter().any(|f| f.name == *key)
         }) {
-            return Err("Unknown selected field".into());
+            return Err(AdapterError::internal("Unknown selected field"));
         }
         let mut record = Map::new();
         for field in &schema.fields {
             let selection = row.get(&field.name).ok_or_else(|| {
-                format!("Selection must include {} (null if unknown)", field.name)
+                AdapterError::invalid_input(format!(
+                    "Selection must include {} (null if unknown)",
+                    field.name
+                ))
             })?;
             if selection.is_null() {
                 if field.required {
-                    return Err(format!("Missing required identity: {}", field.name));
+                    return Err(AdapterError::internal(format!(
+                        "Missing required identity: {}",
+                        field.name
+                    )));
                 }
                 continue;
             }
-            let index = selection
-                .as_u64()
-                .ok_or("Field selection must be a candidate index")?
-                as usize;
+            let index = selection.as_u64().ok_or_else(|| {
+                AdapterError::invalid_input("Field selection must be a candidate index")
+            })? as usize;
             let candidate = candidates
                 .get(index)
-                .ok_or("Candidate index out of range")?;
+                .ok_or_else(|| AdapterError::invalid_input("Candidate index out of range"))?;
             if candidate.start_line < start
                 || candidate.end_line > end
                 || !matches_field(field, &candidate.value)
             {
-                return Err(format!("Unsupported source evidence for {}: index {} has value {} on lines {}..{}, but this row selects lines {}..{}", field.name, index, candidate.value, candidate.start_line, candidate.end_line, start, end));
+                return Err(AdapterError::internal(format!("Unsupported source evidence for {}: index {} has value {} on lines {}..{}, but this row selects lines {}..{}", field.name, index, candidate.value, candidate.start_line, candidate.end_line, start, end)));
             }
             record.insert(field.name.clone(), candidate.value.clone());
         }
@@ -295,37 +312,41 @@ pub fn validate_canonical(
     table: &str,
     device: &str,
     collected_at: DateTime<Utc>,
-) -> Result<Value, String> {
+) -> AdapterResult<Value> {
     router_schema::resource_schema(table)?;
     let object = value
         .as_object()
-        .ok_or("Canonical router table must be an object")?;
+        .ok_or_else(|| AdapterError::invalid_input("Canonical router table must be an object"))?;
     if object.len() != 3
         || object
             .keys()
             .any(|key| key != table && key != "version" && key != "metadata")
     {
-        return Err("Unknown or missing canonical router envelope field".into());
+        return Err(AdapterError::internal(
+            "Unknown or missing canonical router envelope field",
+        ));
     }
     let metadata = value["metadata"]
         .as_object()
-        .ok_or("Missing router metadata")?;
+        .ok_or_else(|| AdapterError::invalid_input("Missing router metadata"))?;
     if metadata.len() != 4
         || metadata.keys().any(|key| {
             !["source_device", "resource", "os_type", "collected_at"].contains(&key.as_str())
         })
         || !value["metadata"]["os_type"].is_string()
     {
-        return Err("Invalid canonical router metadata fields".into());
+        return Err(AdapterError::internal(
+            "Invalid canonical router metadata fields",
+        ));
     }
     if value["version"] != VERSION
         || value["metadata"]["source_device"] != device
         || value["metadata"]["resource"] != table
         || value["metadata"]["collected_at"] != collected_at.to_rfc3339()
     {
-        return Err("Router canonical metadata mismatch".into());
+        return Err(AdapterError::internal("Router canonical metadata mismatch"));
     }
-    let normalized = json!({table: value.get(table).ok_or("Missing canonical resource")?});
+    let normalized = json!({table: value.get(table).ok_or_else(|| AdapterError::invalid_input("Missing canonical resource"))?});
     router_schema::validate_normalized(&normalized)?;
     Ok(normalized)
 }
@@ -375,9 +396,9 @@ pub fn canonicalize<F>(
     os_type: &str,
     collected_at: DateTime<Utc>,
     mut infer: F,
-) -> Result<CanonicalRouterResult, String>
+) -> AdapterResult<CanonicalRouterResult>
 where
-    F: FnMut(&str, &str) -> Result<String, String>,
+    F: FnMut(&str, &str) -> AdapterResult<String>,
 {
     let schema = router_schema::resource_schema(table)?;
     let lower = raw.to_ascii_lowercase();
@@ -393,9 +414,9 @@ where
     .iter()
     .any(|marker| lower.contains(marker))
     {
-        return Err(
-            "Router command failed or output is paginated; refusing canonicalization".into(),
-        );
+        return Err(AdapterError::invalid_input(
+            "Router command failed or output is paginated; refusing canonicalization",
+        ));
     }
     let candidates = extract(raw)?;
     // Like ARP, already-native structured observations need no model inference.
@@ -406,9 +427,9 @@ where
             if value.get("metadata").is_some() || value.get("version").is_some() {
                 validate_canonical(&value, table, device, collected_at)?;
             } else if value.as_object().is_none_or(|object| object.len() != 1) {
-                return Err(
-                    "Native router input must contain exactly the requested resource".into(),
-                );
+                return Err(AdapterError::invalid_input(
+                    "Native router input must contain exactly the requested resource",
+                ));
             }
             let mut canonical = normalized.clone();
             canonical["version"] = json!(VERSION);
@@ -432,10 +453,10 @@ where
                 let mut canonical = normalized.clone();
                 canonical["version"] = json!(VERSION);
                 canonical["metadata"] = json!({"source_device":device,"resource":table,"os_type":os_type,"collected_at":collected_at.to_rfc3339()});
-                return Ok(CanonicalRouterResult { canonical, normalized, evidence: json!({"candidates":candidates,"selection":serde_json::from_str::<Value>(&output).map_err(|e|e.to_string())?,"raw_lines":raw.lines().collect::<Vec<_>>()}) });
+                return Ok(CanonicalRouterResult { canonical, normalized, evidence: json!({"candidates":candidates,"selection":serde_json::from_str::<Value>(&output).map_err(|e| AdapterError::serialization(e.to_string()))?,"raw_lines":raw.lines().collect::<Vec<_>>()}) });
             }
             Err(error) if attempt < 3 => prompt = format!("{contract}\nPrevious selection was rejected: {error}. Correct it without inventing values."),
-            Err(error) => return Err(format!("{table} canonicalization failed: {error}")),
+            Err(error) => return Err(AdapterError::internal(format!("{table} canonicalization failed: {error}"))),
         }
     }
     unreachable!()

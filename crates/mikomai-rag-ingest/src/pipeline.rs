@@ -8,6 +8,7 @@ use crate::types::{
     IngestMode, IngestSummary, IrDocType, IrDocument, IrEnricher, IrFrontmatter, SourceFormat,
     Vendor, IR_SCHEMA_VERSION,
 };
+use mikomai_core::error::{CoreError, CoreResult};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -20,7 +21,7 @@ pub fn ingest_file_to_dir(
     domain_override: Option<&str>,
     mode: IngestMode,
     enricher: Option<&dyn IrEnricher>,
-) -> Result<IngestSummary, String> {
+) -> CoreResult<IngestSummary> {
     let extracted = extract_file(input)?;
     ingest_extracted_to_dir(
         &extracted,
@@ -42,7 +43,7 @@ pub fn ingest_bytes_to_dir(
     domain_override: Option<&str>,
     mode: IngestMode,
     enricher: Option<&dyn IrEnricher>,
-) -> Result<IngestSummary, String> {
+) -> CoreResult<IngestSummary> {
     let extracted = extract_bytes(source_name, bytes, format)?;
     ingest_extracted_to_dir(
         &extracted,
@@ -61,7 +62,7 @@ pub fn ingest_extracted_to_dir(
     domain_override: Option<&str>,
     mode: IngestMode,
     enricher: Option<&dyn IrEnricher>,
-) -> Result<IngestSummary, String> {
+) -> CoreResult<IngestSummary> {
     let mut docs = build_ir_documents(extracted, vendor_override, domain_override, mode);
     if let Some(enricher) = enricher {
         // Stage-2 LLM enrichment is best-effort; Stage-1 deterministic output stays valid.
@@ -85,12 +86,14 @@ pub fn ingest_extracted_to_dir(
         }
         let doc_path = out_root.join(&doc.relative_path);
         if let Some(parent) = doc_path.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
+            fs::create_dir_all(parent).map_err(|e| {
+                CoreError::internal(format!("Failed to create {}: {e}", parent.display()))
+            })?;
         }
         let markdown = render_ir_markdown(doc)?;
-        fs::write(&doc_path, &markdown)
-            .map_err(|e| format!("Failed to write {}: {e}", doc_path.display()))?;
+        fs::write(&doc_path, &markdown).map_err(|e| {
+            CoreError::internal(format!("Failed to write {}: {e}", doc_path.display()))
+        })?;
 
         // Compute link relative to `openconfig/<domain>/INDEX.md`.
         let rel_from_domain = doc
@@ -155,15 +158,17 @@ pub fn update_domain_index(
     brand: &str,
     rel_from_domain: &str,
     mode: IngestMode,
-) -> Result<Option<String>, String> {
+) -> CoreResult<Option<String>> {
     let index_file = out_root.join(format!("openconfig/{domain}/INDEX.md"));
     if let Some(parent) = index_file.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
+        fs::create_dir_all(parent).map_err(|e| {
+            CoreError::internal(format!("Failed to create {}: {e}", parent.display()))
+        })?;
     }
     let mut index_doc = if index_file.exists() {
-        let raw = fs::read_to_string(&index_file)
-            .map_err(|e| format!("Failed to read {}: {e}", index_file.display()))?;
+        let raw = fs::read_to_string(&index_file).map_err(|e| {
+            CoreError::internal(format!("Failed to read {}: {e}", index_file.display()))
+        })?;
         parse_ir_markdown(&raw, &format!("openconfig/{domain}/INDEX.md"))
             .unwrap_or_else(|_| new_domain_index_doc(domain, mode))
     } else {
@@ -191,8 +196,9 @@ pub fn update_domain_index(
     }
 
     let rendered = render_ir_markdown(&index_doc)?;
-    fs::write(&index_file, rendered)
-        .map_err(|e| format!("Failed to write {}: {e}", index_file.display()))?;
+    fs::write(&index_file, rendered).map_err(|e| {
+        CoreError::internal(format!("Failed to write {}: {e}", index_file.display()))
+    })?;
     Ok(Some(index_file.to_string_lossy().into_owned()))
 }
 

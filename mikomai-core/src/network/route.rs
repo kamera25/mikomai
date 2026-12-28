@@ -3,6 +3,7 @@
 //! The model selects only values extracted from a single raw route line.  It
 //! cannot manufacture destinations, next hops, interface names, or flags.
 
+use crate::error::{CoreError, CoreResult};
 use crate::network::canonicalization::ensure_unique;
 use crate::schema::route::{RouteEntry, RouteMetadata, UniversalRouteTable};
 use chrono::{DateTime, Utc};
@@ -169,13 +170,17 @@ fn candidate<'a>(
     extracted: &'a ExtractedRouteCandidates,
     index: usize,
     label: &str,
-) -> Result<&'a str, String> {
+) -> CoreResult<&'a str> {
     extracted
         .candidates
         .values
         .get(index)
         .map(String::as_str)
-        .ok_or_else(|| format!("{label} index {index} is outside extracted candidates"))
+        .ok_or_else(|| {
+            CoreError::validation(format!(
+                "{label} index {index} is outside extracted candidates"
+            ))
+        })
 }
 
 pub fn reconstruct_and_validate(
@@ -184,9 +189,9 @@ pub fn reconstruct_and_validate(
     device_name: &str,
     os_type: &str,
     generated_at: DateTime<Utc>,
-) -> Result<UniversalRouteTable, String> {
+) -> CoreResult<UniversalRouteTable> {
     if selection.entries.is_empty() {
-        return Err("route selection contains no entries".to_string());
+        return Err(CoreError::internal("route selection contains no entries"));
     }
     ensure_unique(
         selection.entries.iter().map(|entry| entry.line_idx),
@@ -194,36 +199,38 @@ pub fn reconstruct_and_validate(
     )?;
     let mut routes = Vec::with_capacity(selection.entries.len());
     for selected in selection.entries {
-        let line = extracted
-            .evidence
-            .get(selected.line_idx)
-            .ok_or_else(|| format!("line_idx {} is outside route evidence", selected.line_idx))?;
+        let line = extracted.evidence.get(selected.line_idx).ok_or_else(|| {
+            CoreError::validation(format!(
+                "line_idx {} is outside route evidence",
+                selected.line_idx
+            ))
+        })?;
         for (label, index) in [
             ("destination_idx", selected.destination_idx),
             ("gateway_idx", selected.gateway_idx),
             ("interface_idx", selected.interface_idx),
         ] {
             if !line.value_indexes.contains(&index) {
-                return Err(format!(
+                return Err(CoreError::validation(format!(
                     "selected {label} does not occur on raw route evidence line {}",
                     line.line
-                ));
+                )));
             }
         }
         if let Some(index) = selected.flags_idx {
             if !line.value_indexes.contains(&index) {
-                return Err(format!(
+                return Err(CoreError::validation(format!(
                     "selected flags_idx does not occur on raw route evidence line {}",
                     line.line
-                ));
+                )));
             }
         }
         if let Some(metric) = selected.metric {
             if metric < 0 || !line.scalar_values.contains(&(metric as u32)) {
-                return Err(format!(
+                return Err(CoreError::validation(format!(
                     "metric {metric} is not present on raw route evidence line {}",
                     line.line
-                ));
+                )));
             }
         }
         routes.push(RouteEntry {
@@ -246,9 +253,9 @@ pub fn reconstruct_and_validate(
         },
         routes,
     };
-    table
-        .validate()
-        .map_err(|error| format!("canonical route schema validation failed: {error}"))?;
+    table.validate().map_err(|error| {
+        CoreError::internal(format!("canonical route schema validation failed: {error}"))
+    })?;
     Ok(table)
 }
 
@@ -323,7 +330,7 @@ mod tests {
             Utc::now(),
         )
         .unwrap_err();
-        assert!(error.contains("does not occur"));
+        assert!(error.message.contains("does not occur"));
     }
 
     #[test]

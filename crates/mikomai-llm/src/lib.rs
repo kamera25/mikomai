@@ -1,5 +1,6 @@
 //! Common LLM contract. Reuse the domain's existing ports rather than add
 //! another generation interface. No backend implementation is selected here.
+pub use mikomai_core::error;
 use mikomai_core::error::{CoreError, CoreResult};
 pub use mikomai_core::port::{
     InferenceCapabilities, InferencePort, ModelAvailability, PortFuture, StreamingInferencePort,
@@ -59,7 +60,7 @@ impl DisabledLocalModelBackend {
 
 impl InferencePort for DisabledLocalModelBackend {
     fn complete<'a>(&'a self, _prompt: &'a str) -> PortFuture<'a, String> {
-        Box::pin(async { Err("local model backend is not configured".to_string()) })
+        Box::pin(async { Err(CoreError::internal("local model backend is not configured")) })
     }
     fn availability(&self) -> ModelAvailability {
         ModelAvailability::Unavailable {
@@ -76,8 +77,10 @@ impl StreamingInferencePort for DisabledLocalModelBackend {
         &self,
         _prompt: &str,
         _on_chunk: &mut dyn FnMut(&str, bool),
-    ) -> Result<String, String> {
-        Err("local model backend is not configured".to_string())
+    ) -> CoreResult<String> {
+        Err(CoreError::unsupported(
+            "local model backend is not configured",
+        ))
     }
 }
 
@@ -86,7 +89,11 @@ impl VisionPort for DisabledLocalModelBackend {
         &'a self,
         _request: &'a mikomai_core::vision::VisionRequest,
     ) -> PortFuture<'a, String> {
-        Box::pin(async { Err("local model backend is not configured".to_string()) })
+        Box::pin(async {
+            Err(CoreError::unsupported(
+                "local model backend is not configured",
+            ))
+        })
     }
 }
 
@@ -143,7 +150,7 @@ impl LocalModelBackend for DisabledLocalModelBackend {
 /// `mikomai_llm_llamacpp::EmbeddingGemma2Gguf`.
 pub trait TextEmbedder: Send + Sync {
     fn is_available(&self) -> bool;
-    fn embed(&self, inputs: &[String]) -> Result<Vec<Vec<f32>>, String>;
+    fn embed(&self, inputs: &[String]) -> CoreResult<Vec<Vec<f32>>>;
 }
 
 /// Safe fallback embedder used when no embedding runtime is injected.
@@ -160,10 +167,12 @@ impl TextEmbedder for DisabledTextEmbedder {
     fn is_available(&self) -> bool {
         false
     }
-    fn embed(&self, inputs: &[String]) -> Result<Vec<Vec<f32>>, String> {
+    fn embed(&self, inputs: &[String]) -> CoreResult<Vec<Vec<f32>>> {
         if inputs.is_empty() {
             return Ok(Vec::new());
         }
-        Err("no GGUF embedding backend is configured".to_string())
+        Err(CoreError::internal(
+            "no GGUF embedding backend is configured",
+        ))
     }
 }

@@ -120,7 +120,11 @@ fn unloaded_model_is_unavailable_and_does_not_infer() {
         backend.availability(),
         ModelAvailability::Unavailable { .. }
     ));
-    assert!(local.infer("hello").unwrap_err().contains("未ロード"));
+    assert!(local
+        .infer("hello")
+        .unwrap_err()
+        .message
+        .contains("未ロード"));
     assert!(local
         .load(Path::new("/nonexistent/mikomai-model.gguf"))
         .is_err());

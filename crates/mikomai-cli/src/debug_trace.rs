@@ -8,7 +8,7 @@ pub struct Trace<W> {
     error: Option<std::io::Error>,
     task_id: String,
     seq: u64,
-    journal: bool,
+    engine: Option<std::sync::Arc<mikomai_app::api::Engine>>,
 }
 
 impl<W: Write> Trace<W> {
@@ -19,13 +19,19 @@ impl<W: Write> Trace<W> {
             error: None,
             task_id: uuid::Uuid::new_v4().to_string(),
             seq: 0,
-            journal: false,
+            engine: None,
         }
     }
 
-    pub fn journaled(writer: W, enabled: bool) -> Self {
+    pub fn journaled(
+        writer: W,
+        enabled: bool,
+        engine: std::sync::Arc<mikomai_app::api::Engine>,
+    ) -> Self {
         let mut trace = Self::new(writer, enabled);
-        trace.journal = enabled;
+        if enabled {
+            trace.engine = Some(engine);
+        }
         trace
     }
 
@@ -41,7 +47,7 @@ impl<W: Write> Trace<W> {
 
     pub fn emit(&mut self, kind: &str, payload: Value) {
         if self.enabled {
-            if self.journal {
+            if let Some(engine) = &self.engine {
                 let event_kind = match mikomai_app::api::TaskEventKind::from_wire(kind) {
                     Ok(kind) => kind,
                     Err(error) => {
@@ -76,11 +82,7 @@ impl<W: Write> Trace<W> {
                         value: payload.clone().into(),
                     },
                 };
-                match mikomai_app::api::current_engine().trace_event(
-                    &self.task_id,
-                    event_kind,
-                    typed_payload,
-                ) {
+                match engine.trace_event(&self.task_id, event_kind, typed_payload) {
                     Ok(event) => self.seq = event.seq,
                     Err(error) => {
                         self.error = Some(std::io::Error::other(error));
@@ -140,15 +142,19 @@ impl<W: Write> Trace<W> {
         self.emit("agent_event", payload);
     }
 
-    pub fn check(&self) -> Result<(), String> {
+    pub fn check(&self) -> mikomai_app::error::AppResult<()> {
         self.error.as_ref().map_or(Ok(()), |error| {
-            Err(format!("TaskEvent journal failed: {error}"))
+            Err(mikomai_app::error::AppError::internal(format!(
+                "TaskEvent journal failed: {error}"
+            )))
         })
     }
 
-    pub fn finish(self) -> Result<(), String> {
+    pub fn finish(self) -> mikomai_app::error::AppResult<()> {
         self.error.map_or(Ok(()), |error| {
-            Err(format!("JSONL stdout write failed: {error}"))
+            Err(mikomai_app::error::AppError::internal(format!(
+                "JSONL stdout write failed: {error}"
+            )))
         })
     }
 }
@@ -198,6 +204,10 @@ mod tests {
     fn closed_stdout_is_reported_without_panicking_in_callback() {
         let mut trace = Trace::new(std::io::Cursor::new(&mut [0u8; 0][..]), true);
         trace.stream("answer", false);
-        assert!(trace.finish().unwrap_err().contains("stdout write failed"));
+        assert!(trace
+            .finish()
+            .unwrap_err()
+            .user_message
+            .contains("stdout write failed"));
     }
 }

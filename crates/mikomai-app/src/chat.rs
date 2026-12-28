@@ -1,5 +1,6 @@
 //! Knowledge chat, assistant streaming and attachment preparation.
 use crate::chat_input::ChatRequest;
+use crate::error::{AppError, AppResult};
 use crate::runtime_support::{
     expand_tilde, portable_embedder, portable_graph, portable_runtime, rag_ingested_paths,
 };
@@ -30,8 +31,8 @@ impl<F: Fn(&str, bool) + Send + Sync> ChatListener for F {
 pub(crate) fn assistant_chat(
     request: &ChatRequest,
     listener: Option<Arc<dyn ChatListener>>,
-) -> Result<String, String> {
-    request.validate().map_err(|error| error.user_message)?;
+) -> AppResult<String> {
+    request.validate()?;
     debug_trace::with_listener(listener.clone(), || {
         let question = &request.message;
         let history = request.history_text();
@@ -95,14 +96,14 @@ pub(crate) fn assistant_chat(
     })
 }
 
-pub(crate) fn prepare_typed_attachments(request: &ChatRequest) -> Result<String, String> {
+pub(crate) fn prepare_typed_attachments(request: &ChatRequest) -> AppResult<String> {
     prepare_typed_attachments_for(&request.message, request)
 }
 
 pub(crate) fn prepare_typed_attachments_for(
     question: &str,
     request: &ChatRequest,
-) -> Result<String, String> {
+) -> AppResult<String> {
     use crate::chat_input::ChatAttachment;
     let text = request.attachment_text();
     let images = request
@@ -123,7 +124,7 @@ pub(crate) fn prepare_typed_attachments_for(
         .collect::<Vec<_>>();
     let service = crate::api::current_engine().service.clone();
     if llm_runtime::apple_selected_for(&service) && !images.is_empty() {
-        return Err("AFM 3 Core は現在、画像添付に対応していません。Gemma の Vision モデルを選択してください。".into());
+        return Err(AppError::internal("AFM 3 Core は現在、画像添付に対応していません。Gemma の Vision モデルを選択してください。"));
     }
     mikomai_core::block_on(mikomai_core::vision::analyze_attachments(
         question,
@@ -131,10 +132,11 @@ pub(crate) fn prepare_typed_attachments_for(
         images,
         service.llama.as_ref(),
     ))
+    .map_err(AppError::from)
 }
 
 /// The CLI model commands still use the service-scoped model adapter.
-pub fn load_local_model(path: &str) -> Result<(), String> {
+pub fn load_local_model(path: &str) -> AppResult<()> {
     crate::model::load(&crate::api::current_engine().service, path).map(|_| ())
 }
 
@@ -142,16 +144,16 @@ pub(super) fn chat_with_paths(
     goal: &str,
     documents: PathBuf,
     knowledge_root: PathBuf,
-) -> Result<String, String> {
+) -> AppResult<String> {
     if goal.trim().is_empty() {
-        return Err("chat message is required".into());
+        return Err(AppError::internal("chat message is required"));
     }
 
     if !documents.is_dir() {
-        return Err(format!(
+        return Err(AppError::internal(format!(
             "documents directory is missing or is not a directory: {}",
             documents.display()
-        ));
+        )));
     }
 
     let graph = portable_graph()?;
@@ -163,7 +165,11 @@ pub(super) fn chat_with_paths(
             }
             let should_ingest = rag_ingested_paths()
                 .lock()
-                .map_err(|_| "RAG index state is unavailable".to_string())?
+                .map_err(|_| {
+                    mikomai_adapters::error::AdapterError::lock_poisoned(
+                        "RAG index state is unavailable",
+                    )
+                })?
                 .insert(source.clone());
             if should_ingest {
                 if let Err(error) = rag.ingest_path(source).await {
@@ -182,7 +188,7 @@ pub(super) fn chat_with_paths(
                 Err(error) => {
                     debug_trace::emit(
                         "embedding_fallback",
-                        serde_json::json!({ "reason": error }),
+                        serde_json::json!({ "reason": error.to_string() }),
                     );
                     rag.search_hybrid_lexical(goal, brand).await?
                 }

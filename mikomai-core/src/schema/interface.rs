@@ -1,3 +1,4 @@
+use crate::error::{CoreError, CoreResult};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
@@ -8,15 +9,15 @@ pub struct UniversalInterfaceTable {
 }
 
 impl UniversalInterfaceTable {
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> CoreResult<()> {
         if self.version != "1.0" {
-            return Err("version: invalid_version".to_owned());
+            return Err(CoreError::internal("version: invalid_version"));
         }
         self.metadata.validate()?;
         for (idx, iface) in self.interfaces.iter().enumerate() {
             iface
                 .validate()
-                .map_err(|err| format!("interfaces[{idx}].{err}"))?;
+                .map_err(|err| CoreError::internal(format!("interfaces[{idx}].{err}")))?;
         }
         Ok(())
     }
@@ -30,15 +31,19 @@ pub struct InterfaceMetadata {
 }
 
 impl InterfaceMetadata {
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> CoreResult<()> {
         if self.generated_at.is_empty() {
-            return Err("metadata.generated_at: must not be empty".to_owned());
+            return Err(CoreError::internal(
+                "metadata.generated_at: must not be empty",
+            ));
         }
         if self.source_device.is_empty() {
-            return Err("metadata.source_device: must not be empty".to_owned());
+            return Err(CoreError::internal(
+                "metadata.source_device: must not be empty",
+            ));
         }
         if self.os_type.is_empty() {
-            return Err("metadata.os_type: must not be empty".to_owned());
+            return Err(CoreError::internal("metadata.os_type: must not be empty"));
         }
         Ok(())
     }
@@ -53,19 +58,19 @@ pub struct InterfaceEntry {
 }
 
 impl InterfaceEntry {
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> CoreResult<()> {
         if self.name.is_empty() {
-            return Err("name: must not be empty".to_owned());
+            return Err(CoreError::internal("name: must not be empty"));
         }
         for value in &self.ipv4_addresses {
             let address = value.split('/').next().unwrap_or(value);
             if address.parse::<std::net::Ipv4Addr>().is_err() {
-                return Err("ipv4_addresses: invalid_ipv4".to_owned());
+                return Err(CoreError::internal("ipv4_addresses: invalid_ipv4"));
             }
         }
         if let Some(prefix_len) = self.prefix_len {
             if prefix_len > 32 {
-                return Err("prefix_len: must be between 0 and 32".to_owned());
+                return Err(CoreError::internal("prefix_len: must be between 0 and 32"));
             }
         }
         Ok(())

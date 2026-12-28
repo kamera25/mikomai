@@ -1,6 +1,7 @@
 //! Graph-backed ARP infrastructure, shared by native callbacks and headless hosts.
 use crate::portable_graph::{GraphDataKind, GraphIngestInput, PortableGraph};
 use mikomai_core::{
+    error::CoreResult,
     network::{
         arp::{self, CanonicalArpResult},
         arp_state::{ArpObservation, ArpStatePort},
@@ -11,15 +12,20 @@ use serde_json::Value;
 
 pub struct GraphArpState<'a> {
     pub graph: &'a PortableGraph,
-    pub collect: &'a (dyn Fn(&str) -> Result<String, String> + Send + Sync),
-    pub infer: &'a (dyn Fn(&str, &str) -> Result<String, String> + Send + Sync),
+    pub collect: &'a (dyn Fn(&str) -> CoreResult<String> + Send + Sync),
+    pub infer: &'a (dyn Fn(&str, &str) -> CoreResult<String> + Send + Sync),
     pub os_type: &'a str,
     pub decision: Option<&'a (dyn mikomai_core::nev::DecisionPort + Send + Sync)>,
     pub policy: mikomai_core::nev::NevPolicy,
 }
 impl ArpStatePort for GraphArpState<'_> {
     fn fresh_observation<'a>(&'a self, device: &'a str) -> PortFuture<'a, Option<ArpObservation>> {
-        Box::pin(async move { self.graph.fresh_arp_observation(device).await })
+        Box::pin(async move {
+            self.graph
+                .fresh_arp_observation(device)
+                .await
+                .map_err(Into::into)
+        })
     }
     fn collect<'a>(&'a self, device: &'a str) -> PortFuture<'a, String> {
         Box::pin(async move { (self.collect)(device) })
@@ -69,7 +75,7 @@ impl ArpStatePort for GraphArpState<'_> {
                 serde_json::json!({"ip_addresses":ips})
             }), canonical: observation.canonical.clone(), evidence,
             normalizer_version: normalizer_version.into(),
-        }).await
+        }).await.map_err(Into::into)
         })
     }
 }
@@ -80,11 +86,11 @@ mod tests {
     use chrono::{Duration, Utc};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    fn selection(_: &str, grammar: &str) -> Result<String, String> {
+    fn selection(_: &str, grammar: &str) -> CoreResult<String> {
         assert!(grammar.contains("ip ::= \"0\""));
         Ok(r#"{"is_arp_table":true,"entries":[{"ip_idx":0,"mac_idx":0,"interface_idx":0,"type":"dynamic","age_seconds":null}]}"#.into())
     }
-    fn no_inference(_: &str, _: &str) -> Result<String, String> {
+    fn no_inference(_: &str, _: &str) -> CoreResult<String> {
         panic!("cache hit must not infer")
     }
     async fn graph() -> (PortableGraph, std::path::PathBuf) {
@@ -139,7 +145,7 @@ mod tests {
     #[tokio::test]
     async fn fresh_raw_is_canonicalized_without_fetch_and_expired_data_is_refreshed() {
         let (graph, path) = graph().await;
-        let collector = |_: &str| -> Result<String, String> { panic!("fresh raw must not fetch") };
+        let collector = |_: &str| -> CoreResult<String> { panic!("fresh raw must not fetch") };
         let state = GraphArpState {
             graph: &graph,
             collect: &collector,
@@ -230,7 +236,7 @@ mod tests {
         let state = GraphArpState {
             graph: &graph,
             collect: &collector,
-            infer: &|_, _| Err("inference failed".into()),
+            infer: &|_, _| Err(mikomai_core::error::CoreError::internal("inference failed")),
             os_type: "unknown",
             decision: None,
             policy: mikomai_core::nev::NevPolicy::default(),
@@ -287,7 +293,7 @@ mod tests {
             assert_eq!(table["arp_table"][0]["ip_address"], ip);
             assert_eq!(table["arp_table"][0]["mac_address"], mac);
             assert_eq!(table["arp_table"][0]["interface"], interface);
-            let collector = |_: &str| -> Result<String, String> { panic!("cached graph must not collect") };
+            let collector = |_: &str| -> CoreResult<String> { panic!("cached graph must not collect") };
             let cached = GraphArpState { collect: &collector, infer: &no_inference, ..state };
             assert_eq!(mikomai_core::network::arp_state::get_state(&cached, device).await.unwrap(), table);
         }
@@ -306,7 +312,7 @@ mod tests {
                 &self,
                 q: &ChoiceQuestion,
                 threshold: f32,
-            ) -> Result<ChoiceDecision, String> {
+            ) -> CoreResult<ChoiceDecision> {
                 let started = std::time::Instant::now();
                 let prompt = format_choice_prompt(q);
                 let keys: Vec<String> = q.options.iter().map(|o| o.key.to_string()).collect();
@@ -338,7 +344,7 @@ mod tests {
                 prompt: &str,
                 grammar: &str,
                 _schema: &serde_json::Value,
-            ) -> Result<String, String> {
+            ) -> CoreResult<String> {
                 self.0.infer_constrained(prompt, grammar)
             }
         }

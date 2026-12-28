@@ -1,4 +1,5 @@
 use super::{rag::stable_rag_id, types::*, PortableGraph};
+use crate::error::{AdapterError, AdapterResult};
 use crate::router_schema::{self, ROUTER_RESOURCES};
 use chrono::{DateTime, Duration, Utc};
 use mikomai_core::graph_identity::record_key;
@@ -16,9 +17,11 @@ pub(super) fn json_array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
 impl PortableGraph {
     /// Persist a collected observation while preserving raw data, provenance,
     /// canonical output, and a device record.
-    pub async fn ingest(&self, input: GraphIngestInput) -> Result<(), String> {
+    pub async fn ingest(&self, input: GraphIngestInput) -> AdapterResult<()> {
         if input.device_name.trim().is_empty() || input.source_id.trim().is_empty() {
-            return Err("Graph ingestion requires a device name and source ID".into());
+            return Err(AdapterError::internal(
+                "Graph ingestion requires a device name and source ID",
+            ));
         }
         if let Some(value) = &input.normalized {
             router_schema::validate_normalized(value)?;
@@ -76,10 +79,12 @@ impl PortableGraph {
         device: &str,
         resource: &str,
         scope: &str,
-    ) -> Result<Option<mikomai_core::network::state::StateSnapshot>, String> {
+    ) -> AdapterResult<Option<mikomai_core::network::state::StateSnapshot>> {
         crate::state::resource_shape(resource)?;
         if resource != "interfaces" && scope != "all" {
-            return Err("Only interfaces support acquisition scopes".into());
+            return Err(AdapterError::internal(
+                "Only interfaces support acquisition scopes",
+            ));
         }
         let source_filter = if resource == "interfaces" {
             Some(format!("get_state.interfaces:{scope}"))
@@ -98,7 +103,7 @@ impl PortableGraph {
             return Ok(None);
         };
         let timestamp = DateTime::parse_from_rfc3339(&row.collected_at)
-            .map_err(|e| e.to_string())?
+            .map_err(|e| AdapterError::internal(e.to_string()))?
             .with_timezone(&Utc);
         let known_normalizer = match resource {
             "interfaces" => row.normalizer_version == "interface-constrained-index-v1",
@@ -137,7 +142,7 @@ impl PortableGraph {
     pub async fn fresh_arp_observation(
         &self,
         device: &str,
-    ) -> Result<Option<mikomai_core::network::arp_state::ArpObservation>, String> {
+    ) -> AdapterResult<Option<mikomai_core::network::arp_state::ArpObservation>> {
         let records = self
             .store
             .latest_observations(device, "arp", None, None, 10)?;
@@ -152,7 +157,7 @@ impl PortableGraph {
             })
             .unwrap_or(first);
         let collected_at = DateTime::parse_from_rfc3339(&row.collected_at)
-            .map_err(|e| e.to_string())?
+            .map_err(|e| AdapterError::internal(e.to_string()))?
             .with_timezone(&Utc);
         let age = Utc::now() - collected_at;
         if age < Duration::zero() || age > Duration::minutes(GRAPH_TTL_MINUTES) {
@@ -170,7 +175,7 @@ impl PortableGraph {
         &self,
         device: &str,
         scope: &str,
-    ) -> Result<Option<mikomai_core::network::interface_state::InterfaceObservation>, String> {
+    ) -> AdapterResult<Option<mikomai_core::network::interface_state::InterfaceObservation>> {
         let source = format!("get_state.interfaces:{scope}");
         let records =
             self.store
@@ -179,7 +184,7 @@ impl PortableGraph {
             return Ok(None);
         };
         let collected_at = DateTime::parse_from_rfc3339(&row.collected_at)
-            .map_err(|e| e.to_string())?
+            .map_err(|e| AdapterError::internal(e.to_string()))?
             .with_timezone(&Utc);
         Ok(Some(
             mikomai_core::network::interface_state::InterfaceObservation {
@@ -195,7 +200,7 @@ impl PortableGraph {
         &self,
         device: &str,
         table: &str,
-    ) -> Result<Option<crate::router_state::RouterObservation>, String> {
+    ) -> AdapterResult<Option<crate::router_state::RouterObservation>> {
         router_schema::resource_schema(table)?;
         let records = self
             .store
@@ -204,7 +209,7 @@ impl PortableGraph {
             return Ok(None);
         };
         let collected_at = DateTime::parse_from_rfc3339(&row.collected_at)
-            .map_err(|e| e.to_string())?
+            .map_err(|e| AdapterError::internal(e.to_string()))?
             .with_timezone(&Utc);
         Ok(Some(crate::router_state::RouterObservation {
             raw: row.raw,
@@ -220,7 +225,7 @@ impl PortableGraph {
         value: &Value,
         observation_id: &str,
         observed_at: DateTime<Utc>,
-    ) -> Result<(), String> {
+    ) -> AdapterResult<()> {
         let device_key = record_key(device);
         let observed_rfc3339 = observed_at.to_rfc3339();
         for interface in json_array(value, "interfaces") {
@@ -389,8 +394,10 @@ impl PortableGraph {
     }
 
     /// Native feature facts with observation provenance.
-    pub async fn router_facts(&self, table: &str, device: &str) -> Result<Vec<Value>, String> {
+    pub async fn router_facts(&self, table: &str, device: &str) -> AdapterResult<Vec<Value>> {
         let resource = router_schema::resource_schema(table)?;
-        self.store.entities_by_device(&resource.table, device)
+        self.store
+            .entities_by_device(&resource.table, device)
+            .map_err(Into::into)
     }
 }

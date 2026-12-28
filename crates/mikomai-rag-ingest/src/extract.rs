@@ -4,21 +4,28 @@
 
 use crate::types::{ExtractedDocument, ExtractedSection, SourceFormat};
 use flate2::read::ZlibDecoder;
+use mikomai_core::error::{CoreError, CoreResult};
 use regex::Regex;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::Path;
 
-pub fn extract_file(path: &Path) -> Result<ExtractedDocument, String> {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .ok_or_else(|| format!("Unsupported file without extension: {}", path.display()))?;
-    let format = SourceFormat::from_extension(ext)
-        .ok_or_else(|| format!("Unsupported document format '.{ext}': {}", path.display()))?;
-    let bytes =
-        std::fs::read(path).map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
+pub fn extract_file(path: &Path) -> CoreResult<ExtractedDocument> {
+    let ext = path.extension().and_then(|e| e.to_str()).ok_or_else(|| {
+        CoreError::invalid_input(format!(
+            "Unsupported file without extension: {}",
+            path.display()
+        ))
+    })?;
+    let format = SourceFormat::from_extension(ext).ok_or_else(|| {
+        CoreError::invalid_input(format!(
+            "Unsupported document format '.{ext}': {}",
+            path.display()
+        ))
+    })?;
+    let bytes = std::fs::read(path)
+        .map_err(|e| CoreError::internal(format!("Failed to read {}: {e}", path.display())))?;
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -34,7 +41,7 @@ pub fn extract_bytes(
     source_name: &str,
     bytes: &[u8],
     format: SourceFormat,
-) -> Result<ExtractedDocument, String> {
+) -> CoreResult<ExtractedDocument> {
     if format == SourceFormat::Pdf {
         return extract_pdf_document(source_name, bytes, None);
     }
@@ -43,8 +50,9 @@ pub fn extract_bytes(
         SourceFormat::Pdf => unreachable!(),
         SourceFormat::Html => (1, extract_html_bytes(bytes)?),
         SourceFormat::Markdown | SourceFormat::PlainText => {
-            let decoded = String::from_utf8(bytes.to_vec())
-                .map_err(|e| format!("{source_name}: invalid UTF-8 text ({e})"))?;
+            let decoded = String::from_utf8(bytes.to_vec()).map_err(|e| {
+                CoreError::internal(format!("{source_name}: invalid UTF-8 text ({e})"))
+            })?;
             (1, normalize_text(&decoded))
         }
     };
@@ -64,9 +72,11 @@ fn extract_pdf_document(
     source_name: &str,
     bytes: &[u8],
     file_path: Option<&Path>,
-) -> Result<ExtractedDocument, String> {
+) -> CoreResult<ExtractedDocument> {
     if !bytes.starts_with(b"%PDF-") && !bytes.windows(5).take(1024).any(|w| w == b"%PDF-") {
-        return Err("Invalid PDF header (%PDF- not found)".to_owned());
+        return Err(CoreError::invalid_input(
+            "Invalid PDF header (%PDF- not found)",
+        ));
     }
     let source_sha256 = sha256_hex(bytes);
 
@@ -141,7 +151,7 @@ fn infer_title(text: &str, source_name: &str) -> String {
 // HTML Extraction
 // ============================================================================
 
-pub fn extract_html_bytes(bytes: &[u8]) -> Result<String, String> {
+pub fn extract_html_bytes(bytes: &[u8]) -> CoreResult<String> {
     let raw = String::from_utf8_lossy(bytes);
     Ok(extract_html(&raw))
 }
@@ -312,10 +322,12 @@ fn decode_html_entities(input: &str) -> String {
 // Pure-Rust PDF Extraction (FlateDecode + ToUnicode CMap + BT/ET operators)
 // ============================================================================
 
-pub fn extract_pdf_bytes(bytes: &[u8]) -> Result<(usize, String), String> {
+pub fn extract_pdf_bytes(bytes: &[u8]) -> CoreResult<(usize, String)> {
     if !bytes.starts_with(b"%PDF-") && !bytes.windows(5).take(1024).any(|w| w == b"%PDF-") {
         // Fallback: reject clearly binary non-PDF files.
-        return Err("Invalid PDF header (%PDF- not found)".to_owned());
+        return Err(CoreError::invalid_input(
+            "Invalid PDF header (%PDF- not found)",
+        ));
     }
 
     let page_count = count_pdf_pages(bytes);
@@ -354,7 +366,7 @@ pub fn extract_pdf_bytes(bytes: &[u8]) -> Result<(usize, String), String> {
 
     // Final fallback: recover readable printable runs for very simple/unusual PDFs.
     if extracted_chunks.is_empty() {
-        return Err("PDFからテキストを抽出できませんでした（スキャン画像PDFまたは非対応エンコーディングの可能性があります）".to_owned());
+        return Err(CoreError::internal("PDFからテキストを抽出できませんでした（スキャン画像PDFまたは非対応エンコーディングの可能性があります）"));
     }
 
     Ok((page_count.max(1), extracted_chunks.join("\n\n")))
@@ -420,10 +432,12 @@ fn collect_pdf_streams(bytes: &[u8]) -> Vec<Vec<u8>> {
     results
 }
 
-fn inflate_zlib(data: &[u8]) -> Result<Vec<u8>, String> {
+fn inflate_zlib(data: &[u8]) -> CoreResult<Vec<u8>> {
     let mut decoder = ZlibDecoder::new(data);
     let mut out = Vec::new();
-    decoder.read_to_end(&mut out).map_err(|e| e.to_string())?;
+    decoder
+        .read_to_end(&mut out)
+        .map_err(|e| CoreError::internal(e.to_string()))?;
     Ok(out)
 }
 
@@ -981,7 +995,7 @@ fn extract_pdf_via_pdfkit(
     source_sha256: &str,
     bytes: &[u8],
     existing_path: Option<&Path>,
-) -> Result<ExtractedDocument, String> {
+) -> CoreResult<ExtractedDocument> {
     use std::process::Command;
 
     let temp_pdf = if existing_path.is_none() {
@@ -990,7 +1004,7 @@ fn extract_pdf_via_pdfkit(
             std::process::id(),
             &source_sha256[..source_sha256.len().min(12)]
         ));
-        std::fs::write(&p, bytes).map_err(|e| e.to_string())?;
+        std::fs::write(&p, bytes).map_err(|e| CoreError::internal(e.to_string()))?;
         Some(p)
     } else {
         None
@@ -998,7 +1012,7 @@ fn extract_pdf_via_pdfkit(
     let target_pdf = existing_path
         .map(Path::to_path_buf)
         .or_else(|| temp_pdf.clone())
-        .ok_or_else(|| "missing PDF path".to_owned())?;
+        .ok_or_else(|| CoreError::invalid_input("missing PDF path"))?;
 
     let out_json = std::env::temp_dir().join(format!(
         "mikomai-pdfkit-out-{}-{}.json",
@@ -1102,7 +1116,9 @@ try data.write(to: outUrl)
         .arg(&target_pdf)
         .arg(&out_json)
         .output()
-        .map_err(|e| format!("Failed to launch swift PDFKit extractor: {e}"))?;
+        .map_err(|e| {
+            CoreError::internal(format!("Failed to launch swift PDFKit extractor: {e}"))
+        })?;
 
     if let Some(tmp) = temp_pdf {
         let _ = std::fs::remove_file(tmp);
@@ -1110,17 +1126,19 @@ try data.write(to: outUrl)
 
     if !status.status.success() {
         let _ = std::fs::remove_file(&out_json);
-        return Err(format!(
+        return Err(CoreError::internal(format!(
             "PDFKit extractor exited with {}: {}",
             status.status,
             String::from_utf8_lossy(&status.stderr)
-        ));
+        )));
     }
 
-    let raw_json = std::fs::read_to_string(&out_json).map_err(|e| e.to_string())?;
+    let raw_json =
+        std::fs::read_to_string(&out_json).map_err(|e| CoreError::internal(e.to_string()))?;
     let _ = std::fs::remove_file(&out_json);
 
-    let parsed: PdfKitPayload = serde_json::from_str(&raw_json).map_err(|e| e.to_string())?;
+    let parsed: PdfKitPayload =
+        serde_json::from_str(&raw_json).map_err(|e| CoreError::internal(e.to_string()))?;
     let normalized_text = normalize_pdf_text(&parsed.text);
     let normalized_sections: Vec<ExtractedSection> = parsed
         .sections

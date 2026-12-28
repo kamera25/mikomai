@@ -113,6 +113,20 @@ impl From<StoreError> for AdapterError {
     }
 }
 
+impl From<AdapterError> for CoreError {
+    fn from(error: AdapterError) -> Self {
+        use mikomai_core::error::CoreErrorKind as C;
+        let kind = match error.kind {
+            AdapterErrorKind::InvalidInput => C::InvalidInput,
+            AdapterErrorKind::NotFound => C::NotFound,
+            AdapterErrorKind::Device => C::Protocol,
+            AdapterErrorKind::Unavailable => C::Unsupported,
+            _ => C::Internal,
+        };
+        Self::new(kind, error.message)
+    }
+}
+
 impl From<AdapterError> for String {
     fn from(error: AdapterError) -> Self {
         error.message

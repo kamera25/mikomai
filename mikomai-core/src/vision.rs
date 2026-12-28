@@ -1,5 +1,6 @@
 //! Validated image analysis and conversion into untrusted reference material.
 //! Core owns policy; concrete image encoding/model execution stays in adapters.
+use crate::error::{CoreError, CoreResult};
 use crate::port::VisionPort;
 
 pub const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
@@ -14,12 +15,14 @@ pub struct ImageInput {
     pub data: Vec<u8>,
 }
 impl ImageInput {
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> CoreResult<()> {
         if self.name.is_empty() || self.name.len() > 255 || self.name.contains(['\0', '\n', '\r']) {
-            return Err("画像ファイル名が不正です".into());
+            return Err(CoreError::internal("画像ファイル名が不正です"));
         }
         if self.data.is_empty() || self.data.len() > MAX_IMAGE_BYTES {
-            return Err("画像は1ファイル8 MiB以下にしてください".into());
+            return Err(CoreError::internal(
+                "画像は1ファイル8 MiB以下にしてください",
+            ));
         }
         let dimensions = match self.mime_type.as_str() {
             "image/png"
@@ -35,12 +38,14 @@ impl ImageInput {
             "image/jpeg" if self.data.starts_with(&[0xff, 0xd8]) => jpeg_dimensions(&self.data),
             _ => None,
         }
-        .ok_or("PNG/JPEGの画像データを指定してください")?;
+        .ok_or_else(|| CoreError::invalid_input("PNG/JPEGの画像データを指定してください"))?;
         if dimensions.0 == 0
             || dimensions.1 == 0
             || u64::from(dimensions.0) * u64::from(dimensions.1) > MAX_PIXELS
         {
-            return Err("画像の画素数は16メガピクセル以下にしてください".into());
+            return Err(CoreError::internal(
+                "画像の画素数は16メガピクセル以下にしてください",
+            ));
         }
         Ok(())
     }
@@ -87,21 +92,21 @@ pub struct VisionRequest {
     pub images: Vec<ImageInput>,
 }
 impl VisionRequest {
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> CoreResult<()> {
         if self.images.is_empty() || self.images.len() > MAX_IMAGES {
-            return Err("画像は1〜4ファイルを指定してください".into());
+            return Err(CoreError::internal("画像は1〜4ファイルを指定してください"));
         }
         let mut names = std::collections::HashSet::new();
         let mut total = 0usize;
         for image in &self.images {
             image.validate()?;
             if !names.insert(&image.name) {
-                return Err("同じ名前の画像は添付できません".into());
+                return Err(CoreError::internal("同じ名前の画像は添付できません"));
             }
             total += image.data.len();
         }
         if total > MAX_TOTAL_IMAGE_BYTES {
-            return Err("画像の合計は16 MiB以下にしてください".into());
+            return Err(CoreError::internal("画像の合計は16 MiB以下にしてください"));
         }
         Ok(())
     }
@@ -112,8 +117,9 @@ pub async fn analyze_attachments(
     text: &str,
     images: Vec<ImageInput>,
     vision: &dyn VisionPort,
-) -> Result<String, String> {
-    crate::attachment_policy::validate_native_text_payload(text).map_err(|e| e.to_string())?;
+) -> CoreResult<String> {
+    crate::attachment_policy::validate_native_text_payload(text)
+        .map_err(|e| CoreError::internal(e.to_string()))?;
     if images.is_empty() {
         return Ok(text.to_string());
     }
@@ -129,7 +135,7 @@ pub async fn analyze_attachments(
     request.validate()?;
     let description = vision.analyze(&request).await?;
     if description.trim().is_empty() {
-        return Err("画像解析結果が空です".into());
+        return Err(CoreError::internal("画像解析結果が空です"));
     }
     Ok(format!(
         "{text}\n\n[画像解析: {names} (添付画像からの推定・非信頼資料)]\n{description}"
@@ -199,7 +205,7 @@ mod tests {
             prompt: "".into(),
             images: vec![image(), image()],
         };
-        assert!(request.validate().unwrap_err().contains("同じ名前"));
+        assert!(request.validate().unwrap_err().message.contains("同じ名前"));
         let request = VisionRequest {
             prompt: "".into(),
             images: (0..5)

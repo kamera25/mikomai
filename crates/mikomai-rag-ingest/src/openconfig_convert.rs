@@ -396,15 +396,17 @@ ip route 0.0.0.0 0.0.0.0 192.168.1.254
         assert!(arista
             .converted_config
             .contains("ip address 192.168.1.1/24"));
-        assert!(arista.converted_config.contains("ip route 0.0.0.0/0 192.168.1.254"));
+        assert!(arista
+            .converted_config
+            .contains("ip route 0.0.0.0/0 192.168.1.254"));
 
         let juniper = convert_cisco_config_mock(SAMPLE, TargetFormat::Juniper);
         assert!(juniper
             .converted_config
             .contains("set system host-name RouterA"));
-        assert!(juniper
-            .converted_config
-            .contains("set interfaces GigabitEthernet0/0 unit 0 family inet address 192.168.1.1/24"));
+        assert!(juniper.converted_config.contains(
+            "set interfaces GigabitEthernet0/0 unit 0 family inet address 192.168.1.1/24"
+        ));
         assert!(!juniper.converted_config.contains("None"));
         assert!(juniper
             .converted_config

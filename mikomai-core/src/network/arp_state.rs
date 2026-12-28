@@ -1,6 +1,7 @@
 //! Transparent graph read-through: collectors and canonicalizers are infrastructure,
 //! and the agent sees only a validated canonical ARP table from get_state.
 use super::arp::{validate_canonical_table, CanonicalArpResult};
+use crate::error::{CoreError, CoreResult};
 use crate::port::PortFuture;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -28,7 +29,7 @@ pub trait ArpStatePort: Send + Sync {
     ) -> PortFuture<'a, ()>;
 }
 
-pub async fn get_state(port: &impl ArpStatePort, device: &str) -> Result<Value, String> {
+pub async fn get_state(port: &impl ArpStatePort, device: &str) -> CoreResult<Value> {
     let mut observation = match port.fresh_observation(device).await? {
         Some(observation) => observation,
         None => {
@@ -42,7 +43,9 @@ pub async fn get_state(port: &impl ArpStatePort, device: &str) -> Result<Value, 
             port.store(device, &observation, None).await?;
             collected?;
             if observation.raw.trim().is_empty() {
-                return Err("ARP取得結果が空のため、有無を判定できません。".into());
+                return Err(CoreError::internal(
+                    "ARP取得結果が空のため、有無を判定できません。",
+                ));
             }
             observation
         }
@@ -54,13 +57,17 @@ pub async fn get_state(port: &impl ArpStatePort, device: &str) -> Result<Value, 
         }
     }
     let result = port.canonicalize(device, &observation).await?;
-    let table = serde_json::to_value(result.table).map_err(|e| e.to_string())?;
+    let table =
+        serde_json::to_value(result.table).map_err(|e| CoreError::internal(e.to_string()))?;
     validate_canonical_table(&table, device)?;
     observation.canonical = Some(table.clone());
     port.store(
         device,
         &observation,
-        Some(serde_json::to_value(result.evidence).map_err(|e| e.to_string())?),
+        Some(
+            serde_json::to_value(result.evidence)
+                .map_err(|e| CoreError::internal(e.to_string()))?,
+        ),
     )
     .await?;
     Ok(table)

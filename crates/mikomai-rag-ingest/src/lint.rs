@@ -3,6 +3,7 @@
 use crate::ir::parse_ir_markdown;
 use crate::openconfig;
 use crate::types::{IrDocType, LintIssue, LintReport, LintSeverity, IR_SCHEMA_VERSION};
+use mikomai_core::error::{CoreError, CoreResult};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -17,9 +18,12 @@ pub fn lint_directory(
     dir: &Path,
     enforce_copyright_safe: bool,
     raw_sources: &[&Path],
-) -> Result<LintReport, String> {
+) -> CoreResult<LintReport> {
     if !dir.exists() {
-        return Err(format!("IR directory does not exist: {}", dir.display()));
+        return Err(CoreError::internal(format!(
+            "IR directory does not exist: {}",
+            dir.display()
+        )));
     }
     let mut files = Vec::new();
     collect_markdown(dir, &mut files)?;
@@ -31,7 +35,7 @@ pub fn lint_directory(
 
     for file in &files {
         let raw = fs::read_to_string(file)
-            .map_err(|e| format!("Failed to read {}: {e}", file.display()))?;
+            .map_err(|e| CoreError::internal(format!("Failed to read {}: {e}", file.display())))?;
         let rel = file
             .strip_prefix(dir)
             .unwrap_or(file)
@@ -49,7 +53,7 @@ pub fn lint_directory(
                     severity: LintSeverity::Error,
                     path: rel,
                     code: "ir_frontmatter_invalid".into(),
-                    message: err,
+                    message: err.to_string(),
                 });
                 continue;
             }
@@ -220,7 +224,7 @@ fn check_copyright_safety(
     }
 }
 
-fn build_source_shingles(raw_sources: &[&Path]) -> Result<HashSet<String>, String> {
+fn build_source_shingles(raw_sources: &[&Path]) -> CoreResult<HashSet<String>> {
     let mut shingles = HashSet::new();
     for source in raw_sources {
         let extracted = crate::extract::extract_file(source)?;
@@ -243,7 +247,7 @@ fn compact_text(input: &str) -> String {
         .collect()
 }
 
-fn collect_markdown(path: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+fn collect_markdown(path: &Path, out: &mut Vec<PathBuf>) -> CoreResult<()> {
     if path.is_file() {
         if path
             .extension()
@@ -253,10 +257,15 @@ fn collect_markdown(path: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
         }
         return Ok(());
     }
-    for entry in
-        fs::read_dir(path).map_err(|e| format!("Failed to read {}: {e}", path.display()))?
+    for entry in fs::read_dir(path)
+        .map_err(|e| CoreError::internal(format!("Failed to read {}: {e}", path.display())))?
     {
-        collect_markdown(&entry.map_err(|e| e.to_string())?.path(), out)?;
+        collect_markdown(
+            &entry
+                .map_err(|e| CoreError::internal(e.to_string()))?
+                .path(),
+            out,
+        )?;
     }
     Ok(())
 }

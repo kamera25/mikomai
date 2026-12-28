@@ -163,8 +163,8 @@ for line in sys.stdin:
                             "UPDATE operations SET plan_json = '[]' WHERE id = ?1",
                             [&id],
                         )
-                        .map_err(|e| e.to_string())?;
-                        Ok(())
+                        .map(|_| ())
+                        .map_err(Into::into)
                     })
                     .unwrap();
                 std::fs::write(root.join("continue"), "yes").unwrap();

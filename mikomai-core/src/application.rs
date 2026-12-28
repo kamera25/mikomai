@@ -4,6 +4,7 @@ use crate::domain::{
     Evidence, HarnessState, HarnessStateMachine, OperationGate, OperationPlan, OperationStatus,
     TaskSnapshot, TaskStatus,
 };
+use crate::error::{CoreError, CoreResult};
 use crate::port::{
     HistoryRepository, PlanDecision, PlannerPort, ReportEvent, ReporterPort, ToolExecutorPort,
     ToolResult,
@@ -88,24 +89,26 @@ impl<R: TaskRepository> TaskManager<R> {
         &self,
         service: &ChatService<'a, P, E, Reporter>,
         mut task: TaskSnapshot,
-    ) -> Result<String, String>
+    ) -> CoreResult<String>
     where
         P: PlannerPort,
         E: ToolExecutorPort,
         Reporter: ReporterPort,
     {
         task.status = TaskStatus::Running;
-        self.update(&task).map_err(|error| error.to_string())?;
+        self.update(&task)
+            .map_err(|e| CoreError::internal(e.to_string()))?;
         match service.answer(task.clone()).await {
             Ok(answer) => {
                 task.status = ChatOutcome::classify(&answer).to_task_status();
-                self.update(&task).map_err(|error| error.to_string())?;
+                self.update(&task)
+                    .map_err(|e| CoreError::internal(e.to_string()))?;
                 Ok(answer)
             }
             Err(error) => {
                 task.status = TaskStatus::Failed;
                 self.update(&task)
-                    .map_err(|save_error| save_error.to_string())?;
+                    .map_err(|e| CoreError::internal(e.to_string()))?;
                 Err(error)
             }
         }
@@ -131,7 +134,7 @@ impl<'a, P: PlannerPort, E: ToolExecutorPort, R: ReporterPort> ChatService<'a, P
         self.max_steps = max_steps;
         self
     }
-    pub async fn answer(&self, mut task: TaskSnapshot) -> Result<String, String> {
+    pub async fn answer(&self, mut task: TaskSnapshot) -> CoreResult<String> {
         let mode = match select_dispatch_mode(&task.task.goal) {
             // Successful fast routes finish before entering this service.
             DispatchMode::FastRouter => DispatchMode::Agent,
@@ -181,7 +184,7 @@ impl<'a, P: PlannerPort, E: ToolExecutorPort, R: ReporterPort> ChatService<'a, P
                 PlanDecision::Fail { message } => {
                     machine.transition(HarnessState::Failed).ok();
                     task.status = TaskStatus::Failed;
-                    return Err(message);
+                    return Err(CoreError::internal(message));
                 }
                 PlanDecision::Observe { tool, target, args } => {
                     if let Some(observation) =
@@ -206,7 +209,10 @@ impl<'a, P: PlannerPort, E: ToolExecutorPort, R: ReporterPort> ChatService<'a, P
                         .execute(task.task.id, &tool, target.as_deref(), &args)
                         .await?;
                     if !result.success {
-                        return Err(read_only_tool_error(&tool, &result.output));
+                        return Err(CoreError::internal(read_only_tool_error(
+                            &tool,
+                            &result.output,
+                        )));
                     }
                     let mut evidence =
                         Evidence::from_tool(result.output.clone(), target, Some(tool));
@@ -252,7 +258,7 @@ impl<'a, P: PlannerPort, E: ToolExecutorPort, R: ReporterPort> DiagnoseService<'
             chat: ChatService::new(planner, executor, reporter),
         }
     }
-    pub async fn diagnose(&self, task: TaskSnapshot) -> Result<String, String> {
+    pub async fn diagnose(&self, task: TaskSnapshot) -> CoreResult<String> {
         self.chat.answer(task).await
     }
 }
@@ -281,7 +287,7 @@ impl<'a, E: ToolExecutorPort> ChangeService<'a, E> {
         task_id: Uuid,
         plan: &mut OperationPlan,
         approved_hash: &str,
-    ) -> Result<ToolResult, String> {
+    ) -> CoreResult<ToolResult> {
         OperationGate::authorize(plan, Some(approved_hash))?;
         plan.status = OperationStatus::Executing;
         let result = self
@@ -302,10 +308,10 @@ impl<'a, E: ToolExecutorPort> ChangeService<'a, E> {
         plan: &mut OperationPlan,
         approved_hash: &str,
         history: &H,
-    ) -> Result<ToolResult, String> {
+    ) -> CoreResult<ToolResult> {
         history
             .prepare(task_id)
-            .map_err(|error| error.to_string())?;
+            .map_err(|e| CoreError::internal(e.to_string()))?;
         let result = self.execute(task_id, plan, approved_hash).await?;
         let evidence = Evidence::from_tool(
             result.output.clone(),
@@ -314,7 +320,7 @@ impl<'a, E: ToolExecutorPort> ChangeService<'a, E> {
         );
         history
             .append(task_id, &evidence)
-            .map_err(|error| error.to_string())?;
+            .map_err(|e| CoreError::internal(e.to_string()))?;
         Ok(result)
     }
 }
@@ -468,8 +474,8 @@ mod tests {
             .answer(task),
         );
         let error = result.unwrap_err();
-        assert!(error.contains("SSH authentication failed"));
-        assert!(error.contains("設定情報のベンダー"));
+        assert!(error.message.contains("SSH authentication failed"));
+        assert!(error.message.contains("設定情報のベンダー"));
         assert!(!reporter
             .0
             .lock()
@@ -493,8 +499,8 @@ mod tests {
                     .answer(TaskSnapshot::new("sw1を診断")),
             )
             .unwrap_err();
-            assert!(error.contains(output));
-            assert_eq!(error.contains("設定情報のベンダー"), output != "Connection timed out");
+            assert!(error.message.contains(output));
+            assert_eq!(error.message.contains("設定情報のベンダー"), output != "Connection timed out");
             assert_eq!(*planner.0.lock().unwrap(), 1);
             assert!(!reporter.0.lock().unwrap().iter().any(|event| matches!(
                 event,

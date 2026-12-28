@@ -1,19 +1,33 @@
 //! Portable policies formerly owned by Swift. JSON is a temporary ABI envelope;
 //! inputs and outputs retain UI DTO fields until the UniFFI migration.
+use crate::error::{AppError, AppResult};
 use serde_json::{json, Value};
 
-pub fn query(request: &Value) -> Result<Value, String> {
+pub fn query(request: &Value) -> AppResult<Value> {
+    query_for(&crate::shared_service(), request)
+}
+
+pub fn query_for(
+    service: &crate::MikomaiService,
+    request: &Value,
+) -> crate::error::AppResult<Value> {
     let text = |key: &str| request[key].as_str().unwrap_or("");
     Ok(match text("op") {
-        "device_snapshot" => {
-            crate::native_execution::snapshot(&crate::native_execution::connection(text("id"))?)?
-        }
-        "native_tool" => json!(crate::native_execution::execute_tool(
+        "device_snapshot" => crate::native_execution::snapshot_for(
+            service,
+            &crate::native_execution::connection_for(service, text("id"))?,
+        )?,
+        "native_tool" => json!(crate::native_execution::execute_tool_for(
+            service,
             text("tool"),
             &request["target"],
             &request["args"]
         )?),
-        _ => return Err("unknown native policy query".into()),
+        _ => {
+            return Err(crate::error::AppError::invalid_input(
+                "unknown native policy query",
+            ))
+        }
     })
 }
 
@@ -204,37 +218,36 @@ pub(crate) fn network_error(text: &str) -> Value {
     }
     Value::Null
 }
-pub(crate) fn diagnostic_host(host: &str, connections: &Value) -> Result<String, String> {
+pub(crate) fn diagnostic_host(host: &str, connections: &Value) -> AppResult<String> {
     let connections: Vec<crate::queries::DeviceAddressRecord> =
-        serde_json::from_value(connections.clone()).map_err(|_| "ambiguous")?;
+        serde_json::from_value(connections.clone()).map_err(|_| AppError::internal("ambiguous"))?;
     use crate::queries::HostResolution as R;
     match crate::queries::resolve_host(host, &connections) {
         R::Resolved { host } => Ok(host),
-        R::Ambiguous => Err("ambiguous".into()),
-        R::MissingAddress => Err("missingAddress".into()),
-        R::InvalidAddress => Err("invalidAddress".into()),
+        R::Ambiguous => Err(AppError::internal("ambiguous")),
+        R::MissingAddress => Err(AppError::internal("missingAddress")),
+        R::InvalidAddress => Err(AppError::internal("invalidAddress")),
     }
 }
 pub(crate) fn interface_command(
     device_type: &str,
     interface: Option<&str>,
-) -> Result<String, String> {
-    mikomai_vendors::driver_for_device_type(device_type).interface_command(interface)
+) -> crate::error::AppResult<String> {
+    mikomai_vendors::driver_for_device_type(device_type)
+        .interface_command(interface)
+        .map_err(crate::error::AppError::invalid_input)
 }
 
 /// Individual connection registration; no bulk file import path.
-pub fn register_connection_for(
-    service: &crate::MikomaiService,
-    record: &Value,
-) -> Result<(), String> {
+pub fn register_connection_for(service: &crate::MikomaiService, record: &Value) -> AppResult<()> {
     crate::service::validate_document("connections", &json!([record]))?;
     if let Some(error) = validate_connection(record) {
-        return Err(error);
+        return Err(AppError::invalid_input(error));
     }
     let id = record["id"]
         .as_str()
         .and_then(|id| uuid::Uuid::parse_str(id).ok())
-        .ok_or("connection ID must be a UUID")?;
+        .ok_or_else(|| AppError::invalid_input("connection ID must be a UUID"))?;
     service.update_internal("connections", |value| {
         if !value.is_array() {
             *value = json!([]);

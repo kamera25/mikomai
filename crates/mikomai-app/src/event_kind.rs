@@ -1,4 +1,5 @@
 //! Closed event vocabulary shared by storage, application and native clients.
+use crate::error::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -149,7 +150,7 @@ impl TaskEventKind {
             Self::ArpCanonicalizationResponse => "arp_canonicalization_response",
         }
     }
-    pub fn from_wire(value: &str) -> Result<Self, String> {
+    pub fn from_wire(value: &str) -> AppResult<Self> {
         match value {
             "queued" => Ok(Self::Queued),
             "running" => Ok(Self::Running),
@@ -197,7 +198,9 @@ impl TaskEventKind {
             "interface_canonicalization_response" => Ok(Self::InterfaceCanonicalizationResponse),
             "arp_canonicalization_request" => Ok(Self::ArpCanonicalizationRequest),
             "arp_canonicalization_response" => Ok(Self::ArpCanonicalizationResponse),
-            _ => Err(format!("unsupported task event kind: {value}")),
+            _ => Err(AppError::invalid_input(format!(
+                "unsupported task event kind: {value}"
+            ))),
         }
     }
 }

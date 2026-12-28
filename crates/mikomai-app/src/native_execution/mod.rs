@@ -6,9 +6,10 @@ mod host;
 mod tests;
 
 pub use approved::execute_approved_with_cancel;
-pub use commands::execute_tool;
 pub(crate) use commands::{arp_command, cpu_command, cpu_usage, show_config};
+pub use commands::{execute_tool, execute_tool_for};
 
+use crate::error::{AppError, AppResult};
 use commands::validate_show;
 use mikomai_adapters::device_worker::{WorkerPool, WorkerResult};
 use serde_json::{json, Value};
@@ -36,8 +37,8 @@ pub fn connection_for(
         .cloned()
         .ok_or_else(|| crate::error::AppError::not_found("registered device not found"))
 }
-pub fn connection(target: &str) -> Result<Value, String> {
-    connection_for(&crate::shared_service(), target).map_err(String::from)
+pub fn connection(target: &str) -> AppResult<Value> {
+    connection_for(&crate::shared_service(), target)
 }
 pub fn snapshot_for(
     service: &crate::MikomaiService,
@@ -52,8 +53,8 @@ pub fn snapshot_for(
     value["port"] = json!(connection["port"].as_str().unwrap_or(""));
     Ok(value)
 }
-pub fn snapshot(connection: &Value) -> Result<Value, String> {
-    snapshot_for(&crate::shared_service(), connection).map_err(String::from)
+pub fn snapshot(connection: &Value) -> AppResult<Value> {
+    snapshot_for(&crate::shared_service(), connection)
 }
 fn pool_for(
     service: &crate::MikomaiService,
@@ -63,13 +64,14 @@ fn pool_for(
         .get_or_init(|| {
             mikomai_adapters::device_worker::bundled_path()
                 .map(|p| std::sync::Arc::new(WorkerPool::new(&p)))
+                .map_err(AppError::from)
         })
         .as_ref()
         .cloned()
-        .map_err(crate::error::AppError::internal)
+        .map_err(Clone::clone)
 }
-fn pool() -> Result<std::sync::Arc<WorkerPool>, String> {
-    pool_for(&crate::shared_service()).map_err(String::from)
+fn pool() -> AppResult<std::sync::Arc<WorkerPool>> {
+    pool_for(&crate::shared_service())
 }
 pub async fn read_task(
     task_id: &str,
@@ -78,7 +80,7 @@ pub async fn read_task(
     timeout: u32,
     cancel: &mut watch::Receiver<bool>,
     scheduler: &crate::scheduling::TaskScheduler,
-) -> Result<WorkerResult, String> {
+) -> AppResult<WorkerResult> {
     let transport = connection["connectionType"].as_str().unwrap_or("SSH");
     let serial =
         transport.eq_ignore_ascii_case("console") || transport.eq_ignore_ascii_case("serial");
@@ -87,8 +89,12 @@ pub async fn read_task(
     } else {
         format!(
             "device:{}",
-            uuid::Uuid::parse_str(connection["id"].as_str().ok_or("device ID missing")?)
-                .map_err(|_| "invalid device ID")?
+            uuid::Uuid::parse_str(
+                connection["id"]
+                    .as_str()
+                    .ok_or_else(|| AppError::invalid_input("device ID missing"))?
+            )
+            .map_err(|_| AppError::internal("invalid device ID"))?
         )
     };
     let _lease = crate::api::current_engine()
@@ -188,7 +194,7 @@ pub async fn test_connection_task(
     request: crate::connections::ConnectionTestRequest,
     cancel: &mut watch::Receiver<bool>,
     scheduler: &crate::scheduling::TaskScheduler,
-) -> Result<(bool, String), String> {
+) -> AppResult<(bool, String)> {
     let connection = &request.connection;
     let protocol = normalized_protocol_label(connection.connection_type.as_deref());
     let transport = match protocol {
@@ -201,7 +207,8 @@ pub async fn test_connection_task(
     } else {
         format!(
             "device:{}",
-            uuid::Uuid::parse_str(&connection.id).map_err(|_| "invalid device ID")?
+            uuid::Uuid::parse_str(&connection.id)
+                .map_err(|_| AppError::internal("invalid device ID"))?
         )
     };
     let _lease = crate::api::current_engine()
@@ -241,7 +248,7 @@ pub async fn test_connection_task(
         .await?;
     mikomai_adapters::secrets::wipe(&mut worker_request);
     if result.status == "cancelled" {
-        return Err("cancelled".into());
+        return Err(AppError::internal("cancelled"));
     }
     Ok(format_connection_test_result(connection, &result))
 }
@@ -252,7 +259,7 @@ pub async fn device(
     timeout: f64,
     watch_run: bool,
     cancel: &mut watch::Receiver<bool>,
-) -> Result<WorkerResult, String> {
+) -> AppResult<WorkerResult> {
     let transport = match connection["connectionType"]
         .as_str()
         .unwrap_or("SSH")
@@ -265,13 +272,13 @@ pub async fn device(
     };
     let id = connection["id"]
         .as_str()
-        .ok_or("registered device ID missing")?;
+        .ok_or_else(|| AppError::invalid_input("registered device ID missing"))?;
     let key = if transport == "serial" {
         format!("serial:{}", connection["host"].as_str().unwrap_or(""))
     } else {
         format!(
             "device:{}",
-            uuid::Uuid::parse_str(id).map_err(|_| "invalid device ID")?
+            uuid::Uuid::parse_str(id).map_err(|_| AppError::internal("invalid device ID"))?
         )
     };
     let change = matches!(op, "config" | "console");
@@ -337,13 +344,13 @@ pub(super) async fn device_locked(
     commands: Value,
     timeout: f64,
     cancel: watch::Receiver<bool>,
-) -> Result<WorkerResult, String> {
+) -> AppResult<WorkerResult> {
     if op == "show" {
         validate_show(&commands)?;
     }
     let id = connection["id"]
         .as_str()
-        .ok_or("credential reference missing")?;
+        .ok_or_else(|| AppError::invalid_input("credential reference missing"))?;
     let loaded = mikomai_adapters::secrets::load(id)?;
     let secrets = zeroize::Zeroizing::new(loaded.secret_values());
     let mut credentials = loaded.to_worker_json();
@@ -360,11 +367,27 @@ pub(super) async fn device_locked(
     let request = json!({"op":op,"transport":transport,"device_type":crate::native_features::canonical_device_id(connection["deviceType"].as_str().unwrap_or("cisco_ios")),"host":connection["host"],"username":connection["username"],"port":connection["port"].as_str().and_then(|s|s.parse::<u16>().ok()).unwrap_or(if transport=="telnet" {23} else {22}),"commands":commands,"credentials":credentials,"timeout":timeout});
     mikomai_adapters::secrets::wipe(&mut credentials);
     drop(loaded);
-    pool()?.next().execute(request, &secrets, cancel).await
+    pool()?
+        .next()
+        .execute(request, &secrets, cancel)
+        .await
+        .map_err(Into::into)
+}
+
+/// Shared stored-state entry point with explicit service ownership.
+pub fn execute_stored_state_for(
+    service: &crate::MikomaiService,
+    tool: &str,
+    args: &Value,
+) -> crate::error::AppResult<Value> {
+    let graph = crate::runtime_support::portable_graph_for(service)?;
+    service
+        .run(mikomai_adapters::state::execute(&graph, tool, args))
+        .map_err(crate::error::AppError::internal)?
+        .map_err(crate::error::AppError::internal)
 }
 
 /// Shared stored-state entry point used by CLI and native callers.
-pub fn execute_stored_state(tool: &str, args: &Value) -> Result<Value, String> {
-    let graph = crate::runtime_support::portable_graph()?;
-    crate::shared_service().run(mikomai_adapters::state::execute(&graph, tool, args))?
+pub fn execute_stored_state(tool: &str, args: &Value) -> AppResult<Value> {
+    execute_stored_state_for(&crate::shared_service(), tool, args)
 }

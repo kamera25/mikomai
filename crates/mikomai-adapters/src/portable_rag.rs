@@ -4,6 +4,7 @@
 //! chunking, multilingual retrieval, reranking, citation, preview, and bounded
 //! document-expansion behavior.
 
+use crate::error::{AdapterError, AdapterResult};
 use crate::portable_graph::{PortableGraph, RagChunkCandidate, RagChunkRecord};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -64,7 +65,7 @@ impl PortableRag {
 
     /// Ingest one Markdown file or recursively ingest Markdown files below a
     /// directory. Each source replaces its prior chunks by stable path/index ID.
-    pub async fn ingest_path(&self, path: &Path) -> Result<usize, String> {
+    pub async fn ingest_path(&self, path: &Path) -> AdapterResult<usize> {
         let mut files = Vec::new();
         collect_markdown_files(path, &mut files)?;
         files.sort();
@@ -90,8 +91,9 @@ impl PortableRag {
         let mut flat_inputs: Vec<(usize, usize, String)> = Vec::new();
 
         for file in files {
-            let raw = fs::read_to_string(&file)
-                .map_err(|e| format!("Failed to read {}: {e}", file.display()))?;
+            let raw = fs::read_to_string(&file).map_err(|e| {
+                AdapterError::internal(format!("Failed to read {}: {e}", file.display()))
+            })?;
             let source_path = file.to_string_lossy().to_string();
             let content_hash = content_sha256(&raw);
             if existing_hashes
@@ -214,20 +216,25 @@ impl PortableRag {
         &self,
         query: &str,
         brand_filter: Option<&str>,
-    ) -> Result<RagSearchResult, String> {
+    ) -> AdapterResult<RagSearchResult> {
         if query.trim().is_empty() {
-            return Err("NW-DB search query is required".to_owned());
+            return Err(AdapterError::internal("NW-DB search query is required"));
         }
         let brand = match brand_filter.filter(|value| !value.trim().is_empty()) {
             Some(value) => Some(normalize_brand(value).ok_or_else(|| {
-                "Raw RAG filters are no longer supported; use a vendor context".to_owned()
+                AdapterError::invalid_input(
+                    "Raw RAG filters are no longer supported; use a vendor context",
+                )
             })?),
             None => None,
         };
 
         let instruction_query = format!("task: search result | query: {query}");
         let inputs = vec![instruction_query];
-        let mut embeddings = self.embedder.embed(&inputs)?;
+        let mut embeddings = self
+            .embedder
+            .embed(&inputs)
+            .map_err(AdapterError::internal)?;
         validate_embedding_batch(&inputs, &embeddings, "query")?;
         let embedding = embeddings.pop().expect("batch length validated");
         let terms = lexical_terms(query).join(" ");
@@ -297,9 +304,9 @@ impl PortableRag {
         &self,
         query: &str,
         brand_filter: Option<&str>,
-    ) -> Result<RagSearchResult, String> {
+    ) -> AdapterResult<RagSearchResult> {
         if query.trim().is_empty() {
-            return Err("NW-DB search query is required".to_owned());
+            return Err(AdapterError::internal("NW-DB search query is required"));
         }
         let brand = brand_filter
             .filter(|value| !value.trim().is_empty())
@@ -323,7 +330,7 @@ impl PortableRag {
     pub async fn previews_for_search_result(
         &self,
         result: &RagSearchResult,
-    ) -> Result<Vec<RagDocumentPreview>, String> {
+    ) -> AdapterResult<Vec<RagDocumentPreview>> {
         let mut previews = Vec::new();
         let mut seen = HashSet::new();
         for citation in result.citations.iter().take(5) {
@@ -357,7 +364,7 @@ impl PortableRag {
     /// 18,000 Unicode characters, matching the prior manual-selection flow.
     /// Automatically follows `[TreeLink: brand=... path=...]` links on
     /// OpenConfig index nodes to pull matching vendor IR documents.
-    pub async fn expand_selected_documents(&self, paths: &[String]) -> Result<String, String> {
+    pub async fn expand_selected_documents(&self, paths: &[String]) -> AdapterResult<String> {
         self.expand_selected_documents_for_brand(paths, None).await
     }
 
@@ -369,7 +376,7 @@ impl PortableRag {
         &self,
         paths: &[String],
         brand_filter: Option<&str>,
-    ) -> Result<String, String> {
+    ) -> AdapterResult<String> {
         const MAX_DOCUMENTS: usize = 3;
         const MAX_CONTEXT_CHARS: usize = 18_000;
         let normalized_brand = brand_filter
@@ -492,23 +499,23 @@ fn validate_embedding_batch(
     inputs: &[String],
     outputs: &[Vec<f32>],
     label: &str,
-) -> Result<(), String> {
+) -> AdapterResult<()> {
     if inputs.len() != outputs.len() {
-        return Err(format!(
+        return Err(AdapterError::internal(format!(
             "Embedding {label} returned {} vectors for {} inputs",
             outputs.len(),
             inputs.len()
-        ));
+        )));
     }
     if let Some((index, vector)) = outputs
         .iter()
         .enumerate()
         .find(|(_, vector)| vector.len() != EMBEDDING_DIMENSION)
     {
-        return Err(format!(
+        return Err(AdapterError::internal(format!(
             "Embedding {label} vector {index} must contain {EMBEDDING_DIMENSION} values (got {})",
             vector.len()
-        ));
+        )));
     }
     Ok(())
 }
@@ -685,7 +692,7 @@ fn extract_tree_links(text: &str) -> Vec<(String, String)> {
     links
 }
 
-fn collect_markdown_files(path: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
+fn collect_markdown_files(path: &Path, files: &mut Vec<PathBuf>) -> AdapterResult<()> {
     if path.is_file() {
         if path
             .extension()
@@ -695,10 +702,15 @@ fn collect_markdown_files(path: &Path, files: &mut Vec<PathBuf>) -> Result<(), S
         }
         return Ok(());
     }
-    for entry in
-        fs::read_dir(path).map_err(|e| format!("Failed to read {}: {e}", path.display()))?
+    for entry in fs::read_dir(path)
+        .map_err(|e| AdapterError::internal(format!("Failed to read {}: {e}", path.display())))?
     {
-        collect_markdown_files(&entry.map_err(|e| e.to_string())?.path(), files)?;
+        collect_markdown_files(
+            &entry
+                .map_err(|e| AdapterError::internal(e.to_string()))?
+                .path(),
+            files,
+        )?;
     }
     Ok(())
 }
@@ -757,9 +769,11 @@ fn content_sha256(raw: &str) -> String {
         .collect()
 }
 
-fn split_chunks(content: &str, chunk_size: usize, overlap: usize) -> Result<Vec<String>, String> {
+fn split_chunks(content: &str, chunk_size: usize, overlap: usize) -> AdapterResult<Vec<String>> {
     if chunk_size == 0 || overlap >= chunk_size {
-        return Err("Invalid RAG chunk size configuration".to_owned());
+        return Err(AdapterError::internal(
+            "Invalid RAG chunk size configuration",
+        ));
     }
     // Keep concise documents (including OpenConfig index nodes and compressed IR docs)
     // as a single chunk so TreeLink markers, OpenConfig paths, parameters, and constraints

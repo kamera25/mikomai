@@ -1,6 +1,7 @@
 //! Portable, read-only parsing of Ethernet frame samples supplied by the user.
 //! This module never captures or transmits packets.
 
+use crate::error::{CoreError, CoreResult};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::net::Ipv4Addr;
@@ -94,7 +95,7 @@ pub fn run_packet_safety(request: PacketSafetyRequest) -> PacketSafetyOutcome {
             if intent == PacketSafetyIntent::DhcpRequestProbe {
                 if let Err(error) = validate_probe_scope(&request) {
                     return PacketSafetyOutcome::Failed {
-                        public_message: error,
+                        public_message: error.to_string(),
                     };
                 }
             }
@@ -131,7 +132,7 @@ fn missing_dhcp_fields(request: &PacketSafetyRequest) -> Vec<&'static str> {
     .collect()
 }
 
-fn validate_probe_scope(request: &PacketSafetyRequest) -> Result<(), String> {
+fn validate_probe_scope(request: &PacketSafetyRequest) -> CoreResult<()> {
     let interface = request.interface.as_deref().unwrap_or_default();
     if interface.len() > 64
         || interface.eq_ignore_ascii_case("lo")
@@ -139,11 +140,13 @@ fn validate_probe_scope(request: &PacketSafetyRequest) -> Result<(), String> {
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | ':' | '/'))
     {
-        return Err("interface is not a permitted interface identifier".into());
+        return Err(CoreError::internal(
+            "interface is not a permitted interface identifier",
+        ));
     }
     match request.vlan {
         Some(1..=4094) => Ok(()),
-        _ => Err("vlan must be between 1 and 4094".into()),
+        _ => Err(CoreError::internal("vlan must be between 1 and 4094")),
     }
 }
 
@@ -161,19 +164,27 @@ struct DhcpPreview {
 }
 
 /// Builds and validates a DHCPREQUEST preview in memory. It never sends packets.
-pub fn prepare_dhcp_request_preview(input: DhcpRequestPreviewInput) -> Result<String, String> {
-    let mac = parse_mac(input.client_mac.ok_or("client_mac is required")?)?;
-    let xid = parse_xid(input.transaction_id.ok_or("transaction_id is required")?)?;
+pub fn prepare_dhcp_request_preview(input: DhcpRequestPreviewInput) -> CoreResult<String> {
+    let mac = parse_mac(
+        input
+            .client_mac
+            .ok_or_else(|| CoreError::invalid_input("client_mac is required"))?,
+    )?;
+    let xid = parse_xid(
+        input
+            .transaction_id
+            .ok_or_else(|| CoreError::invalid_input("transaction_id is required"))?,
+    )?;
     let requested: Ipv4Addr = input
         .requested_ip
-        .ok_or("requested_ip is required")?
+        .ok_or_else(|| CoreError::invalid_input("requested_ip is required"))?
         .parse()
-        .map_err(|_| "requested_ip must be a valid IPv4 address")?;
+        .map_err(|_| CoreError::invalid_input("requested_ip must be a valid IPv4 address"))?;
     let server: Ipv4Addr = input
         .server_identifier
-        .ok_or("server_identifier is required")?
+        .ok_or_else(|| CoreError::invalid_input("server_identifier is required"))?
         .parse()
-        .map_err(|_| "server_identifier must be a valid IPv4 address")?;
+        .map_err(|_| CoreError::invalid_input("server_identifier must be a valid IPv4 address"))?;
     let payload = dhcp_request_payload(mac, xid, requested, server);
     let frame = build_dhcp_udp_ethernet_frame(mac, &payload)?;
     let hash = Sha256::digest(&frame)
@@ -191,7 +202,7 @@ pub fn prepare_dhcp_request_preview(input: DhcpRequestPreviewInput) -> Result<St
         safety_note:
             "No packet was transmitted. Transmission needs an explicitly approved operation.",
     };
-    serde_json::to_string(&preview).map_err(|error| error.to_string())
+    serde_json::to_string(&preview).map_err(|e| CoreError::internal(e.to_string()))
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -205,25 +216,32 @@ pub struct EthernetFrameSummary {
     pub verdict: String,
 }
 
-pub fn analyze_ethernet_frame_hex(input: &str) -> Result<String, String> {
+pub fn analyze_ethernet_frame_hex(input: &str) -> CoreResult<String> {
     let compact: String = input
         .chars()
         .filter(|ch| !ch.is_ascii_whitespace() && *ch != ':')
         .collect();
     if !compact.len().is_multiple_of(2) {
-        return Err("frame_hex must contain complete hexadecimal byte pairs".into());
+        return Err(CoreError::internal(
+            "frame_hex must contain complete hexadecimal byte pairs",
+        ));
     }
     if compact.len() / 2 > MAX_FRAME_BYTES {
-        return Err(format!("frame_hex exceeds {MAX_FRAME_BYTES} bytes"));
+        return Err(CoreError::internal(format!(
+            "frame_hex exceeds {MAX_FRAME_BYTES} bytes"
+        )));
     }
     if compact.len() < 28 {
-        return Err("frame_hex is shorter than an Ethernet-II frame".into());
+        return Err(CoreError::internal(
+            "frame_hex is shorter than an Ethernet-II frame",
+        ));
     }
     let frame = (0..compact.len())
         .step_by(2)
         .map(|i| {
-            u8::from_str_radix(&compact[i..i + 2], 16)
-                .map_err(|_| "frame_hex must contain hexadecimal characters".to_string())
+            u8::from_str_radix(&compact[i..i + 2], 16).map_err(|_| {
+                CoreError::invalid_input("frame_hex must contain hexadecimal characters")
+            })
         })
         .collect::<Result<Vec<_>, _>>()?;
     let broadcast_destination = frame[..6].iter().all(|byte| *byte == 0xff);
@@ -233,7 +251,7 @@ pub fn analyze_ethernet_frame_hex(input: &str) -> Result<String, String> {
     while matches!(ether_type, 0x8100 | 0x88a8 | 0x9100) {
         vlan_tagged = true;
         if frame.len() < offset + 4 {
-            return Err("truncated VLAN-tagged Ethernet frame".into());
+            return Err(CoreError::internal("truncated VLAN-tagged Ethernet frame"));
         }
         ether_type = u16::from_be_bytes([frame[offset + 2], frame[offset + 3]]);
         offset += 4;
@@ -267,39 +285,43 @@ pub fn analyze_ethernet_frame_hex(input: &str) -> Result<String, String> {
         dhcp_client_to_server,
         verdict: verdict.to_owned(),
     };
-    serde_json::to_string(&summary).map_err(|error| error.to_string())
+    serde_json::to_string(&summary).map_err(|e| CoreError::internal(e.to_string()))
 }
 
-fn parse_mac(value: String) -> Result<[u8; 6], String> {
+fn parse_mac(value: String) -> CoreResult<[u8; 6]> {
     let compact: String = value.chars().filter(|ch| ch.is_ascii_hexdigit()).collect();
     if compact.len() != 12 {
-        return Err("client_mac must be a six-octet MAC address".into());
+        return Err(CoreError::internal(
+            "client_mac must be a six-octet MAC address",
+        ));
     }
     (0..12)
         .step_by(2)
         .map(|index| {
             u8::from_str_radix(&compact[index..index + 2], 16)
-                .map_err(|_| "client_mac must be hexadecimal".to_string())
+                .map_err(|_| CoreError::invalid_input("client_mac must be hexadecimal"))
         })
         .collect::<Result<Vec<_>, _>>()?
         .try_into()
-        .map_err(|_| "client_mac must be a six-octet MAC address".into())
+        .map_err(|_| CoreError::invalid_input("client_mac must be a six-octet MAC address"))
 }
 
-fn parse_xid(value: String) -> Result<[u8; 4], String> {
+fn parse_xid(value: String) -> CoreResult<[u8; 4]> {
     let value = value.trim().trim_start_matches("0x");
     if value.len() != 8 || !value.chars().all(|ch| ch.is_ascii_hexdigit()) {
-        return Err("transaction_id must be an 8-digit hexadecimal value".into());
+        return Err(CoreError::internal(
+            "transaction_id must be an 8-digit hexadecimal value",
+        ));
     }
     (0..8)
         .step_by(2)
         .map(|index| {
             u8::from_str_radix(&value[index..index + 2], 16)
-                .map_err(|_| "transaction_id must be hexadecimal".to_string())
+                .map_err(|_| CoreError::invalid_input("transaction_id must be hexadecimal"))
         })
         .collect::<Result<Vec<_>, _>>()?
         .try_into()
-        .map_err(|_| "transaction_id must be four octets".into())
+        .map_err(|_| CoreError::invalid_input("transaction_id must be four octets"))
 }
 
 fn rfc1071_checksum(parts: &[&[u8]]) -> u16 {
@@ -332,13 +354,13 @@ fn rfc1071_checksum(parts: &[&[u8]]) -> u16 {
     !(sum as u16)
 }
 
-fn build_dhcp_udp_ethernet_frame(src_mac: [u8; 6], payload: &[u8]) -> Result<Vec<u8>, String> {
-    let udp_len: u16 = (8 + payload.len())
-        .try_into()
-        .map_err(|_| "UDP payload exceeds maximum IPv4 datagram length".to_string())?;
+fn build_dhcp_udp_ethernet_frame(src_mac: [u8; 6], payload: &[u8]) -> CoreResult<Vec<u8>> {
+    let udp_len: u16 = (8 + payload.len()).try_into().map_err(|_| {
+        CoreError::invalid_input("UDP payload exceeds maximum IPv4 datagram length")
+    })?;
     let ip_total_len: u16 = (20 + usize::from(udp_len))
         .try_into()
-        .map_err(|_| "IPv4 packet exceeds maximum length".to_string())?;
+        .map_err(|_| CoreError::invalid_input("IPv4 packet exceeds maximum length"))?;
 
     let src_ip = [0_u8, 0, 0, 0];
     let dst_ip = [255_u8, 255, 255, 255];

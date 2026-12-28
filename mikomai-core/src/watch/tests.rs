@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::CoreResult;
 use crate::nev::{ChoiceQuestion, DecisionPort};
 use chrono::Utc;
 
@@ -196,7 +197,7 @@ fn parses_strict_schedules_and_falls_back_to_nev() {
         json: &'static str,
     }
     impl DecisionPort for MockNev {
-        fn score_choice(&self, _: &ChoiceQuestion, _: f32) -> Result<ChoiceDecision, String> {
+        fn score_choice(&self, _: &ChoiceQuestion, _: f32) -> CoreResult<ChoiceDecision> {
             Ok(ChoiceDecision {
                 task: "task_schedule.kind".into(),
                 selected_key: "A".into(),
@@ -213,7 +214,7 @@ fn parses_strict_schedules_and_falls_back_to_nev() {
             _: &str,
             _: &str,
             _: &serde_json::Value,
-        ) -> Result<String, String> {
+        ) -> CoreResult<String> {
             Ok(self.json.into())
         }
     }

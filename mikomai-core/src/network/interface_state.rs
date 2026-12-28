@@ -1,5 +1,6 @@
 //! Vendor-independent graph read-through for LLM-canonicalized interface state.
 use super::interface::{validate_canonical_table, CanonicalInterfaceResult};
+use crate::error::{CoreError, CoreResult};
 use crate::port::PortFuture;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -37,7 +38,7 @@ pub async fn get_state(
     device: &str,
     scope: &str,
     refresh: bool,
-) -> Result<Value, String> {
+) -> CoreResult<Value> {
     let cached = if refresh {
         None
     } else {
@@ -58,7 +59,7 @@ pub async fn get_state(
             port.store(device, scope, &observation, None).await?;
             collected?;
             if observation.raw.trim().is_empty() {
-                return Err("インターフェース取得結果が空です".into());
+                return Err(CoreError::internal("インターフェース取得結果が空です"));
             }
             observation
         }
@@ -69,14 +70,18 @@ pub async fn get_state(
         }
     }
     let result = port.canonicalize(device, &observation).await?;
-    let table = serde_json::to_value(result.table).map_err(|e| e.to_string())?;
+    let table =
+        serde_json::to_value(result.table).map_err(|e| CoreError::internal(e.to_string()))?;
     validate_canonical_table(&table, device)?;
     observation.canonical = Some(table.clone());
     port.store(
         device,
         scope,
         &observation,
-        Some(serde_json::to_value(result.evidence).map_err(|e| e.to_string())?),
+        Some(
+            serde_json::to_value(result.evidence)
+                .map_err(|e| CoreError::internal(e.to_string()))?,
+        ),
     )
     .await?;
     // Calculate against saved graph state, not an unsaved LLM response.
@@ -84,10 +89,12 @@ pub async fn get_state(
         .latest_observation(device, scope)
         .await?
         .and_then(|o| o.canonical)
-        .ok_or("Canonical観測をGraphから再取得できません")?;
+        .ok_or_else(|| CoreError::invalid_input("Canonical観測をGraphから再取得できません"))?;
     validate_canonical_table(&saved, device)?;
     if saved != table {
-        return Err("Graphの観測が更新されたため、再確認が必要です".into());
+        return Err(CoreError::internal(
+            "Graphの観測が更新されたため、再確認が必要です",
+        ));
     }
     Ok(saved)
 }

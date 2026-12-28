@@ -4,6 +4,7 @@
 
 use crate::chat_input::{ChatAttachment, ChatRequest};
 use crate::debug_trace;
+use crate::error::{AppError, AppResult};
 use crate::runtime_support::{
     expand_tilde, portable_app_data_dir, portable_embedder, portable_graph, portable_runtime,
     rag_ingested_paths,
@@ -49,7 +50,7 @@ pub(crate) fn is_ingest_only_prompt(prompt: &str) -> bool {
         .any(|kw| lower.contains(kw)))
 }
 
-fn resolve_ingest_root(request: &ChatRequest) -> Result<PathBuf, String> {
+fn resolve_ingest_root(request: &ChatRequest) -> AppResult<PathBuf> {
     if !request.knowledge_dir.trim().is_empty() {
         Ok(expand_tilde(Path::new(&request.knowledge_dir)).join("ingested"))
     } else {
@@ -62,7 +63,7 @@ fn resolve_ingest_root(request: &ChatRequest) -> Result<PathBuf, String> {
 /// immediately index them in SQLite `rag_chunks` / FTS5.
 pub(crate) fn ingest_attached_documents(
     request: &ChatRequest,
-) -> Result<Option<ChatIngestOutcome>, String> {
+) -> AppResult<Option<ChatIngestOutcome>> {
     let files: Vec<(&str, &str, &[u8])> = request
         .attachments
         .iter()
@@ -81,7 +82,7 @@ pub(crate) fn ingest_attached_documents(
 
     let target_dir = resolve_ingest_root(request)?;
     std::fs::create_dir_all(&target_dir)
-        .map_err(|e| format!("RAG取り込み先の作成に失敗しました: {e}"))?;
+        .map_err(|e| AppError::internal(format!("RAG取り込み先の作成に失敗しました: {e}")))?;
 
     let mut summaries = Vec::new();
     let mut mib_summaries = Vec::new();
@@ -112,7 +113,7 @@ pub(crate) fn ingest_attached_documents(
     // Index newly generated IR + OpenConfig index files into SQLite RAG.
     let mut db_chunks = 0usize;
     let mut db_warning = None;
-    let index_attempt = (|| -> Result<usize, String> {
+    let index_attempt = (|| -> AppResult<usize> {
         let graph = portable_graph()?;
         let rag = mikomai_adapters::portable_rag::PortableRag::new(graph, portable_embedder());
         let written: Vec<PathBuf> = summaries
@@ -120,14 +121,16 @@ pub(crate) fn ingest_attached_documents(
             .flat_map(|s| s.written_files.iter().map(PathBuf::from))
             .collect();
         let mut total = 0usize;
-        portable_runtime()?.block_on(async {
-            for path in &written {
-                if path.is_file() {
-                    total += rag.ingest_path(path).await?;
+        portable_runtime()?
+            .block_on(async {
+                for path in &written {
+                    if path.is_file() {
+                        total += rag.ingest_path(path).await?;
+                    }
                 }
-            }
-            Ok::<_, String>(total)
-        })
+                Ok::<_, mikomai_adapters::error::AdapterError>(total)
+            })
+            .map_err(AppError::from)
     })();
 
     match index_attempt {

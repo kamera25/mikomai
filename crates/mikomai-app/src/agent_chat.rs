@@ -5,6 +5,7 @@ use crate::agent_reporter::AgentReporter;
 use crate::audit::resume_saved_agent_task_for;
 use crate::chat::{chat_with_paths, prepare_typed_attachments_for, ChatListener};
 use crate::chat_input::ChatRequest;
+use crate::error::{AppError, AppResult};
 use crate::native_transport::{execute_fast_route, NativeReadOnlyTransport};
 use crate::runtime_support::{expand_tilde, portable_runtime};
 use crate::{attachment_upload, debug_trace, llm_runtime};
@@ -30,13 +31,13 @@ pub(super) fn resume_pending_agent_task_for(
     service: &crate::MikomaiService,
     id: uuid::Uuid,
     selection: String,
-) -> Result<TaskSnapshot, String> {
+) -> AppResult<TaskSnapshot> {
     let task_owner = pending_agent_tasks_for(service);
     let mut task = task_owner
         .lock()
-        .map_err(|_| "pending agent task state is unavailable".to_string())?
+        .map_err(|_| AppError::internal("pending agent task state is unavailable"))?
         .remove(&id)
-        .ok_or_else(|| "agent choice session expired; please ask again".to_string())?;
+        .ok_or_else(|| AppError::invalid_input("agent choice session expired; please ask again"))?;
     task.evidence.push(mikomai_core::Evidence::from_tool(
         format!("__USER_CHOICE__{}", selection),
         None,
@@ -58,7 +59,7 @@ pub(crate) fn invoke_agent(
     service: Arc<crate::MikomaiService>,
     request: &ChatRequest,
     listener: Option<Arc<dyn ChatListener>>,
-) -> Result<String, String> {
+) -> AppResult<String> {
     run_agent_chat_inner(
         service,
         request,
@@ -79,7 +80,7 @@ pub(crate) fn invoke_agent_with_resume(
     saved_resume_id: Option<uuid::Uuid>,
     goal: String,
     selection: Option<String>,
-) -> Result<String, String> {
+) -> AppResult<String> {
     run_agent_chat_inner(
         service,
         request,
@@ -103,7 +104,7 @@ pub(crate) fn run_agent_chat(
     listener: Option<Arc<dyn ChatListener>>,
     transport: Arc<dyn CredentialedReadOnlyTransport>,
     proposal: Option<Arc<dyn OperationProposalPort>>,
-) -> Result<String, String> {
+) -> AppResult<String> {
     run_agent_chat_inner(
         crate::api::current_engine().service.clone(),
         request,
@@ -121,8 +122,8 @@ fn run_agent_chat_inner(
     transport: Arc<dyn CredentialedReadOnlyTransport>,
     proposal: Option<Arc<dyn OperationProposalPort>>,
     explicit_resume: Option<ExplicitResume>,
-) -> Result<String, String> {
-    request.validate().map_err(|error| error.user_message)?;
+) -> AppResult<String> {
+    request.validate()?;
     debug_trace::with_listener(listener.clone(), || {
         let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let incoming = request.message.clone();
@@ -153,7 +154,8 @@ fn run_agent_chat_inner(
                             {
                                 let event = format!(
                                     "__MIKOMAI_APPROVAL_PLAN__{}",
-                                    serde_json::to_string(&plan).map_err(|e| e.to_string())?
+                                    serde_json::to_string(&plan)
+                                        .map_err(|e| AppError::internal(e.to_string()))?
                                 );
                                 listener.stream(&event, false);
                             }
@@ -194,7 +196,7 @@ fn run_agent_chat_inner(
                 let outcome = execute_fast_route(&shortcut, &registry, transport.as_ref())
                     .unwrap_or_else(|error| ToolResult {
                         success: false,
-                        output: error,
+                        output: error.to_string(),
                     });
                 debug_trace::emit(
                     if next_hop.is_some() {
@@ -210,7 +212,7 @@ fn run_agent_chat_inner(
                     || shortcut.args["resource"] == "ndp")
                     && (!outcome.success || outcome.output.trim().is_empty())
                 {
-                    return Err(format!(
+                    return Err(AppError::internal(format!(
                         "自機の{}の取得に失敗しました: {}",
                         if shortcut.args["resource"] == "ndp" {
                             "NDP"
@@ -222,7 +224,7 @@ fn run_agent_chat_inner(
                         } else {
                             &outcome.output
                         }
-                    ));
+                    )));
                 }
                 if outcome.success {
                     let answer = if shortcut.tool.as_deref() == Some("get_state")
@@ -281,7 +283,7 @@ fn run_agent_chat_inner(
                 && goal.trim().is_empty()
                 && selection.as_deref().unwrap_or_default().is_empty()
             {
-                return Err("chat message is required".into());
+                return Err(AppError::internal("chat message is required"));
             }
             let history = request.history_text();
             let documents = expand_tilde(&PathBuf::from(&request.documents_dir));
@@ -399,9 +401,11 @@ fn run_agent_chat_inner(
             let mut task = if let Some(id) = resume_id {
                 resume_pending_agent_task_for(&app_service, id, selection.unwrap_or_default())?
             } else if let Some(id) = saved_resume_id {
-                resume_saved_agent_task_for(&app_service, id).map_err(String::from)?
+                resume_saved_agent_task_for(&app_service, id)?
             } else {
-                manager.start(goal).map_err(|error| error.to_string())?
+                manager
+                    .start(goal)
+                    .map_err(|e| AppError::internal(e.to_string()))?
             };
             if let Some(evidence) = fast_failure {
                 // Retain the failed attempt so the planner can recover without
@@ -412,7 +416,7 @@ fn run_agent_chat_inner(
             let task_id = task.task.id;
             task_snapshots
                 .lock()
-                .map_err(|_| "agent task snapshot state is unavailable".to_string())?
+                .map_err(|_| AppError::internal("agent task snapshot state is unavailable"))?
                 .insert(task_id, task.clone());
             let service = ChatService::new(&planner, &executor, &reporter).with_max_steps(10);
             let mut response = match portable_runtime()?.block_on(manager.run_chat(&service, task))
@@ -432,14 +436,14 @@ fn run_agent_chat_inner(
                             serde_json::json!({"event_type":"finished","task_id":task_id,"error":error,"timestamp":chrono::Utc::now()}),
                         );
                     }
-                    return Err(error);
+                    return Err(error.into());
                 }
             };
             // Release the read guard before updating the same mutex below.
             let snapshot = {
                 task_snapshots
                     .lock()
-                    .map_err(|_| "agent task snapshot state is unavailable".to_string())?
+                    .map_err(|_| AppError::internal("agent task snapshot state is unavailable"))?
                     .get(&task_id)
                     .cloned()
             };
@@ -457,9 +461,9 @@ fn run_agent_chat_inner(
                 );
                 if snapshot.status == mikomai_core::domain::TaskStatus::AwaitingInput {
                     let pending_owner = pending_agent_tasks_for(&app_service);
-                    let mut pending = pending_owner
-                        .lock()
-                        .map_err(|_| "pending agent task state is unavailable".to_string())?;
+                    let mut pending = pending_owner.lock().map_err(|_| {
+                        AppError::internal("pending agent task state is unavailable")
+                    })?;
                     if pending.len() >= 128 {
                         if let Some(oldest) = pending.keys().next().copied() {
                             pending.remove(&oldest);
@@ -519,7 +523,7 @@ fn run_agent_chat_inner(
         }));
         match caught {
             Ok(result) => result,
-            Err(_) => Err("agent chat failed unexpectedly".into()),
+            Err(_) => Err(AppError::internal("agent chat failed unexpectedly")),
         }
     })
 }

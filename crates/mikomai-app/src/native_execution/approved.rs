@@ -1,5 +1,6 @@
 use super::commands::show_config;
-use super::{device_locked, snapshot};
+use super::{device_locked, snapshot_for};
+use crate::error::{AppError, AppResult};
 use mikomai_adapters::device_worker::WorkerResult;
 use mikomai_core::{domain::OperationGate, OperationStatus};
 use serde_json::{json, Value};
@@ -12,10 +13,15 @@ pub(super) fn claim_operation(
     hash: &str,
     persist: impl FnOnce(
         &std::collections::HashMap<String, mikomai_core::OperationPlan>,
-    ) -> Result<(), String>,
-) -> Result<(), String> {
+    ) -> AppResult<()>,
+) -> AppResult<()> {
     let mut candidate = plans.clone();
-    OperationGate::begin_execution(candidate.get_mut(id).ok_or("plan missing")?, hash)?;
+    OperationGate::begin_execution(
+        candidate
+            .get_mut(id)
+            .ok_or_else(|| AppError::invalid_input("plan missing"))?,
+        hash,
+    )?;
     persist(&candidate)?;
     *plans = candidate;
     Ok(())
@@ -26,28 +32,32 @@ pub fn execute_approved_with_cancel(
     id: &str,
     hash: &str,
     mut cancel: watch::Receiver<bool>,
-) -> Result<crate::operation_result::OperationExecutionRecord, String> {
+) -> AppResult<crate::operation_result::OperationExecutionRecord> {
     if *cancel.borrow() {
-        return Err("cancelled".into());
+        return Err(AppError::internal("cancelled"));
     }
     let canonical_id = crate::operations::validate_plan_id(id)?;
     let id = canonical_id.as_str();
     let plan = crate::operations::stored_plan(&service, id)?;
     crate::operations::operation_plans_for(&service)?
         .lock()
-        .map_err(|_| "operation state unavailable")?
+        .map_err(|_| AppError::internal("operation state unavailable"))?
         .insert(id.to_owned(), plan.clone());
     if plan.status != OperationStatus::Approved {
-        return Err("operation requires an unclaimed approval".into());
+        return Err(AppError::internal(
+            "operation requires an unclaimed approval",
+        ));
     }
     // Exact hash authorization happens before acquiring the device or changing status.
     if plan.plan_hash != hash {
-        return Err("approval hash mismatch".into());
+        return Err(AppError::internal("approval hash mismatch"));
     }
     let approved = &plan.args["deviceSnapshot"];
     let connection = super::connection_for(
         &service,
-        approved["id"].as_str().ok_or("device ID missing")?,
+        approved["id"]
+            .as_str()
+            .ok_or_else(|| AppError::invalid_input("device ID missing"))?,
     )?;
     let current = super::snapshot_for(&service, &connection)?;
     for key in [
@@ -61,7 +71,9 @@ pub fn execute_approved_with_cancel(
         "credentialsFingerprint",
     ] {
         if current[key] != approved[key] {
-            return Err("device metadata or credentials changed; create a new plan".into());
+            return Err(AppError::internal(
+                "device metadata or credentials changed; create a new plan",
+            ));
         }
     }
     let connection_type = connection["connectionType"].as_str().unwrap_or("SSH");
@@ -72,8 +84,12 @@ pub fn execute_approved_with_cancel(
     } else {
         format!(
             "device:{}",
-            uuid::Uuid::parse_str(connection["id"].as_str().ok_or("device ID missing")?)
-                .map_err(|_| "invalid device ID")?
+            uuid::Uuid::parse_str(
+                connection["id"]
+                    .as_str()
+                    .ok_or_else(|| AppError::invalid_input("device ID missing"))?
+            )
+            .map_err(|_| AppError::internal("invalid device ID"))?
         )
     };
     let locks = service.device_locks.get_or_init(Default::default).clone();
@@ -96,12 +112,13 @@ pub fn execute_approved_with_cancel(
         ))??
     };
     let _permit = service.run(crate::api::current_engine().scheduler.acquire(&mut cancel))??;
-    let refreshed = crate::native_execution::connection(
+    let refreshed = crate::native_execution::connection_for(
+        &service,
         approved["id"]
             .as_str()
-            .ok_or("approved device ID missing")?,
+            .ok_or_else(|| AppError::invalid_input("approved device ID missing"))?,
     )?;
-    let refreshed_snapshot = snapshot(&refreshed)?;
+    let refreshed_snapshot = snapshot_for(&service, &refreshed)?;
     for key in [
         "id",
         "name",
@@ -113,16 +130,21 @@ pub fn execute_approved_with_cancel(
         "credentialsFingerprint",
     ] {
         if refreshed_snapshot[key] != approved[key] {
-            return Err(
-                "device metadata or credentials changed while waiting; nothing sent".into(),
-            );
+            return Err(AppError::invalid_state(
+                "device metadata or credentials changed while waiting; nothing sent",
+            ));
         }
     }
     let connection = refreshed;
     if plan.tool_id == "network_config" {
-        for command in plan.args["commands"].as_array().ok_or("commands missing")? {
+        for command in plan.args["commands"]
+            .as_array()
+            .ok_or_else(|| AppError::invalid_input("commands missing"))?
+        {
             crate::operations::validate_native_config_command(
-                command.as_str().ok_or("invalid command")?,
+                command
+                    .as_str()
+                    .ok_or_else(|| AppError::invalid_input("invalid command"))?,
             )?;
         }
     }
@@ -136,7 +158,9 @@ pub fn execute_approved_with_cancel(
             cancel.clone(),
         ))??;
         if result.status != "completed" {
-            return Err("pre-change configuration could not be read; nothing sent".into());
+            return Err(AppError::internal(
+                "pre-change configuration could not be read; nothing sent",
+            ));
         }
         result.payload["output"].as_str().unwrap_or("").to_owned()
     } else {
@@ -146,7 +170,7 @@ pub fn execute_approved_with_cancel(
         let plans_owner = crate::operations::operation_plans_for(&service)?;
         let mut plans = plans_owner
             .lock()
-            .map_err(|_| "operation state unavailable")?;
+            .map_err(|_| AppError::internal("operation state unavailable"))?;
         claim_operation(&mut plans, id, hash, |_| {
             service.run(service.graph()?.claim_operation(id, hash))??;
             Ok(())
@@ -162,9 +186,14 @@ pub fn execute_approved_with_cancel(
         )?;
     }
     let mut outcome = if plan.tool_id == "network_config" {
-        for command in plan.args["commands"].as_array().ok_or("commands missing")? {
+        for command in plan.args["commands"]
+            .as_array()
+            .ok_or_else(|| AppError::invalid_input("commands missing"))?
+        {
             crate::operations::validate_native_config_command(
-                command.as_str().ok_or("invalid command")?,
+                command
+                    .as_str()
+                    .ok_or_else(|| AppError::invalid_input("invalid command"))?,
             )?;
         }
         service
@@ -177,8 +206,11 @@ pub fn execute_approved_with_cancel(
             ))
             .and_then(|result| result)
     } else {
-        let secrets =
-            mikomai_adapters::secrets::load(connection["id"].as_str().ok_or("device ID missing")?)?;
+        let secrets = mikomai_adapters::secrets::load(
+            connection["id"]
+                .as_str()
+                .ok_or_else(|| AppError::invalid_input("device ID missing"))?,
+        )?;
         let secrets_json = secrets.to_zeroized_json_string();
         drop(secrets);
         service
@@ -227,13 +259,16 @@ pub fn execute_approved_with_cancel(
         _ => OperationStatus::Failed,
     };
     let worker_cancelled = matches!(&outcome, Ok(result) if result.status == "cancelled");
-    let save_result = (|| -> Result<(), String> {
+    let save_result = (|| -> AppResult<()> {
         let plans_owner = crate::operations::operation_plans_for(&service)?;
         let mut plans = plans_owner
             .lock()
-            .map_err(|_| "operation state unavailable")?;
-        plans.get_mut(id).ok_or("plan missing")?.status = status;
-        crate::operations::persist_operation_plans_for(&service, &plans).map_err(String::from)
+            .map_err(|_| AppError::internal("operation state unavailable"))?;
+        plans
+            .get_mut(id)
+            .ok_or_else(|| AppError::invalid_input("plan missing"))?
+            .status = status;
+        crate::operations::persist_operation_plans_for(&service, &plans)
     })();
     use crate::operation_result::{
         OperationExecutionRecord, OperationOutcome, OperationVerification,
@@ -255,7 +290,7 @@ pub fn execute_approved_with_cancel(
                 .unwrap_or_default(),
             result.payload["verification"] == "configuration_read_back",
         ),
-        Err(error) => (String::new(), error, None, Vec::new(), false),
+        Err(error) => (String::new(), error.to_string(), None, Vec::new(), false),
     };
     let outcome = if save_result.is_err() || status == OperationStatus::Unknown {
         OperationOutcome::Unknown

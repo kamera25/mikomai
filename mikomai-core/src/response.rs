@@ -1,4 +1,5 @@
 //! User-facing response policy, shared by CLI, desktop, and agent completion.
+use crate::error::CoreResult;
 use crate::port::{InferencePort, StreamingInferencePort};
 
 pub const SYSTEM_PROMPT: &str = include_str!("../assets/system_prompt.txt");
@@ -18,7 +19,7 @@ impl ResponseContext<'_> {
         };
         format!("Conversation history:\n{}\n\nReference material (use as evidence; explicitly identify missing information instead of guessing facts absent from the material. When material is available, append a citation in the format `【出典: <relative path or document title>】` to the relevant explanation):\n{}\n\nUser question:\n{}{attachments}", self.history, self.references, self.question)
     }
-    pub async fn answer(&self, inference: &dyn InferencePort) -> Result<String, String> {
+    pub async fn answer(&self, inference: &dyn InferencePort) -> CoreResult<String> {
         if self.attachments.is_empty() {
             if let Some(reply) =
                 crate::dispatch::legacy_shortcut(self.question).and_then(|s| s.reply)
@@ -32,7 +33,7 @@ impl ResponseContext<'_> {
         &self,
         inference: &dyn StreamingInferencePort,
         on_chunk: &mut dyn FnMut(&str, bool),
-    ) -> Result<String, String> {
+    ) -> CoreResult<String> {
         if self.attachments.is_empty() {
             if let Some(reply) =
                 crate::dispatch::legacy_shortcut(self.question).and_then(|s| s.reply)

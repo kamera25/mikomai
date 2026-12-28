@@ -1,4 +1,5 @@
 //! Cross-process ownership of a canonical store's watch scheduler.
+use crate::error::{AdapterError, AdapterResult};
 use std::{
     fs::{File, OpenOptions},
     path::Path,
@@ -8,9 +9,9 @@ pub struct WatchOwnerLease {
     _file: File,
 }
 impl WatchOwnerLease {
-    pub fn try_acquire(database: &Path) -> Result<Self, String> {
-        let database =
-            std::fs::canonicalize(database).map_err(|e| format!("watch store path: {e}"))?;
+    pub fn try_acquire(database: &Path) -> AdapterResult<Self> {
+        let database = std::fs::canonicalize(database)
+            .map_err(|e| AdapterError::internal(format!("watch store path: {e}")))?;
         let mut name = database.as_os_str().to_owned();
         name.push(".watch-owner.lock");
         let file = OpenOptions::new()
@@ -19,9 +20,9 @@ impl WatchOwnerLease {
             .create(true)
             .truncate(false)
             .open(Path::new(&name))
-            .map_err(|e| format!("watch owner lock: {e}"))?;
+            .map_err(|e| AdapterError::internal(format!("watch owner lock: {e}")))?;
         file.try_lock()
-            .map_err(|_| "Watch scheduler is owned by another service".to_owned())?;
+            .map_err(|_| AdapterError::internal("Watch scheduler is owned by another service"))?;
         Ok(Self { _file: file })
     }
 }

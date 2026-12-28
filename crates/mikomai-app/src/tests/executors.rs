@@ -23,7 +23,7 @@ fn named_yamaha_manual_query_executes_filtered_rag_without_device_io() {
         }
         let no_device_io: Arc<dyn CredentialedReadOnlyTransport> =
             Arc::new(FnTransport::new(|_, _, _| {
-                Err("device I/O forbidden".into())
+                Err(crate::error::AppError::internal("device I/O forbidden"))
             }));
         test_engine
             .service
@@ -106,7 +106,7 @@ fn plotter_validation_and_renderer_errors_remain_observations_for_repair() {
         let transport: Arc<dyn CredentialedReadOnlyTransport> =
             Arc::new(FnTransport::new(move |_, _, _| {
                 recorded_calls.fetch_add(1, Ordering::SeqCst);
-                Err("nwdiag syntax error".into())
+                Err(crate::error::AppError::internal("nwdiag syntax error"))
             }));
         let executor = crate::agent_executor::AgentExecutor {
             service: test_engine.service.clone(),
@@ -278,7 +278,7 @@ fn interface_executor_canonicalizes_with_llm_and_reads_saved_graph_state() {
         .block_on(executor.execute(uuid::Uuid::new_v4(), "get_state", Some("gw"), &args))
         .unwrap();
     assert_eq!(cached.output, result.output);
-    executor.canonical_inference = |_, _, _| Err("model unavailable".into());
+    executor.canonical_inference = |_, _, _| Err(crate::error::AppError::invalid_state("model unavailable"));
     let mut refresh = args.clone();
     refresh["refresh"] = true.into();
     let failed = runtime
@@ -384,7 +384,7 @@ fn router_state_executor_canonicalizes_registered_target_and_reuses_graph() {
         .unwrap();
     assert_eq!(cached.output, result.output);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    executor.canonical_inference = |_, _, _| Err("model unavailable".into());
+    executor.canonical_inference = |_, _, _| Err(crate::error::AppError::invalid_state("model unavailable"));
     let mut refresh = args.clone();
     refresh["refresh"] = true.into();
     let failed = runtime

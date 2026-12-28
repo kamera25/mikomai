@@ -1778,6 +1778,7 @@ dependencies = [
  "mikomai-core",
  "mikomai-llm-llamacpp",
  "mikomai-rag-ingest",
+ "serde",
  "serde_json",
  "tokio",
  "uuid",
@@ -1831,6 +1832,7 @@ name = "mikomai-rag-ingest"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "mikomai-core",
  "mikomai-store",
  "regex",
  "serde",
@@ -1865,6 +1867,7 @@ version = "0.1.0"
 dependencies = [
  "regex",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

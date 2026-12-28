@@ -1,4 +1,5 @@
 use super::types::TaskTool;
+use crate::error::{CoreError, CoreResult};
 use serde::{Deserialize, Serialize};
 
 pub const ALLOWED_GET_STATE_RESOURCES: &[&str] = &[
@@ -93,9 +94,9 @@ impl TaskStep {
         }
     }
 
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> CoreResult<()> {
         if self.id.trim().is_empty() {
-            return Err("Each step requires a non-empty id".into());
+            return Err(CoreError::internal("Each step requires a non-empty id"));
         }
         if self.tool.requires_device()
             && self
@@ -105,7 +106,10 @@ impl TaskStep {
                 .unwrap_or("")
                 .is_empty()
         {
-            return Err(format!("step '{}' requires a device", self.id));
+            return Err(CoreError::internal(format!(
+                "step '{}' requires a device",
+                self.id
+            )));
         }
         match self.tool {
             TaskTool::NetworkShow => {
@@ -114,12 +118,14 @@ impl TaskStep {
                     .as_deref()
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
-                    .ok_or_else(|| format!("step '{}' requires a show command", self.id))?;
+                    .ok_or_else(|| {
+                        CoreError::validation(format!("step '{}' requires a show command", self.id))
+                    })?;
                 if !is_read_only_show_command(cmd) {
-                    return Err(format!(
+                    return Err(CoreError::validation(format!(
                         "step '{}' command is not permitted (read-only show commands only)",
                         self.id
-                    ));
+                    )));
                 }
             }
             TaskTool::GetState => {
@@ -128,12 +134,14 @@ impl TaskStep {
                     .as_deref()
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
-                    .ok_or_else(|| format!("step '{}' requires a resource", self.id))?;
+                    .ok_or_else(|| {
+                        CoreError::validation(format!("step '{}' requires a resource", self.id))
+                    })?;
                 if !ALLOWED_GET_STATE_RESOURCES.contains(&resource) {
-                    return Err(format!(
+                    return Err(CoreError::validation(format!(
                         "step '{}' uses unsupported get_state resource '{}'",
                         self.id, resource
-                    ));
+                    )));
                 }
             }
             TaskTool::SelfNetworkPing | TaskTool::SelfNetworkTraceroute => {
@@ -142,13 +150,18 @@ impl TaskStep {
                     .as_deref()
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
-                    .ok_or_else(|| format!("step '{}' requires a host", self.id))?;
+                    .ok_or_else(|| {
+                        CoreError::validation(format!("step '{}' requires a host", self.id))
+                    })?;
                 if host.starts_with('-')
                     || !host
                         .chars()
                         .all(|c| c.is_ascii_alphanumeric() || "._:%-".contains(c))
                 {
-                    return Err(format!("step '{}' has an invalid host", self.id));
+                    return Err(CoreError::internal(format!(
+                        "step '{}' has an invalid host",
+                        self.id
+                    )));
                 }
             }
             TaskTool::SelfNetworkTestConnection => {
@@ -157,18 +170,25 @@ impl TaskStep {
                     .as_deref()
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
-                    .ok_or_else(|| format!("step '{}' requires a host", self.id))?;
+                    .ok_or_else(|| {
+                        CoreError::validation(format!("step '{}' requires a host", self.id))
+                    })?;
                 if host.starts_with('-')
                     || !host
                         .chars()
                         .all(|c| c.is_ascii_alphanumeric() || "._:%-".contains(c))
                 {
-                    return Err(format!("step '{}' has an invalid host", self.id));
+                    return Err(CoreError::internal(format!(
+                        "step '{}' has an invalid host",
+                        self.id
+                    )));
                 }
-                let port = self
-                    .port
-                    .filter(|p| *p > 0)
-                    .ok_or_else(|| format!("step '{}' requires a port in 1..=65535", self.id))?;
+                let port = self.port.filter(|p| *p > 0).ok_or_else(|| {
+                    CoreError::validation(format!(
+                        "step '{}' requires a port in 1..=65535",
+                        self.id
+                    ))
+                })?;
                 let _ = port;
             }
             TaskTool::QueryState | TaskTool::DiffState => {
@@ -176,27 +196,36 @@ impl TaskStep {
                     .params
                     .as_ref()
                     .and_then(serde_json::Value::as_object)
-                    .ok_or_else(|| format!("step '{}' requires object params", self.id))?;
+                    .ok_or_else(|| {
+                        CoreError::validation(format!("step '{}' requires object params", self.id))
+                    })?;
                 let device = params
                     .get("device")
                     .and_then(serde_json::Value::as_str)
                     .or(self.device.as_deref())
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
-                    .ok_or_else(|| format!("step '{}' requires a device", self.id))?;
+                    .ok_or_else(|| {
+                        CoreError::validation(format!("step '{}' requires a device", self.id))
+                    })?;
                 let resource = params
                     .get("resource")
                     .and_then(serde_json::Value::as_str)
                     .or(self.resource.as_deref())
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
-                    .ok_or_else(|| format!("step '{}' requires a resource", self.id))?;
+                    .ok_or_else(|| {
+                        CoreError::validation(format!("step '{}' requires a resource", self.id))
+                    })?;
                 let _ = (device, resource);
             }
             TaskTool::SelfNetworkRoute => {
                 let scope = self.scope.as_deref().unwrap_or("default");
                 if !["default", "destination", "table"].contains(&scope) {
-                    return Err(format!("step '{}' has an invalid route scope", self.id));
+                    return Err(CoreError::internal(format!(
+                        "step '{}' has an invalid route scope",
+                        self.id
+                    )));
                 }
             }
             TaskTool::FetchConfig
@@ -261,9 +290,9 @@ impl TaskStep {
         tool_name: &str,
         target: Option<&str>,
         args: Option<&serde_json::Value>,
-    ) -> Result<Self, String> {
+    ) -> CoreResult<Self> {
         let mut tool = TaskTool::from_wire_name(tool_name)
-            .ok_or_else(|| format!("unsupported tool '{tool_name}'"))?;
+            .ok_or_else(|| CoreError::validation(format!("unsupported tool '{tool_name}'")))?;
         let obj = args.and_then(serde_json::Value::as_object);
         let str_arg = |k: &str| {
             obj.and_then(|m| m.get(k))

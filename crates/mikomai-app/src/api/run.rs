@@ -284,8 +284,8 @@ impl Engine {
                 permit.take();
                 let (result, _watch_guard) =
                     crate::watch::run(self.service.clone(), watch_id, &cancel)
-                    .await
-                    .map_err(AppError::from_legacy_message)?;
+                        .await
+                        .map_err(AppError::from_legacy_message)?;
                 let terminal = result.terminal_kind();
                 let text = result.display_text();
                 self.event_payload(
@@ -303,9 +303,9 @@ impl Engine {
                 let change = tokio::task::spawn_blocking(move || {
                     context.scope_sync(|| mutation.apply_for(&service))
                 })
-                        .await
-                        .map_err(|_| AppError::internal("watch update worker failed"))?
-                        .map_err(AppError::from_legacy_message)?;
+                .await
+                .map_err(|_| AppError::internal("watch update worker failed"))?
+                .map_err(AppError::from_legacy_message)?;
                 self.event_payload(
                     id,
                     TaskEventKind::WatchChanged,

@@ -1,5 +1,6 @@
 //! Local text and multimodal inference. Model lifetime is infrastructure,
 //! independent of the FFI transport and the Core's response policy.
+use mikomai_core::error::{CoreError, CoreResult};
 mod context;
 pub mod embedding;
 pub use embedding::EmbeddingGemma2Gguf;
@@ -83,10 +84,10 @@ impl Default for InferenceState {
 #[derive(Clone, Default)]
 pub struct LocalInference {
     pub(crate) state: Arc<InferenceState>,
-    pub(crate) worker: Arc<OnceLock<Result<Arc<runtime::Worker>, String>>>,
+    pub(crate) worker: Arc<OnceLock<CoreResult<Arc<runtime::Worker>>>>,
 }
 impl LocalInference {
-    pub(crate) fn worker(&self) -> Result<&Arc<runtime::Worker>, String> {
+    pub(crate) fn worker(&self) -> CoreResult<&Arc<runtime::Worker>> {
         self.worker
             .get_or_init(|| runtime::Worker::new(self.state.clone()))
             .as_ref()
@@ -101,12 +102,15 @@ impl LocalInference {
     pub fn reset_cancellation(&self) {
         self.state.cancelled.store(false, Ordering::Relaxed);
     }
-    pub fn load(&self, path: &Path) -> Result<String, String> {
+    pub fn load(&self, path: &Path) -> CoreResult<String> {
         if !path.is_file() {
-            return Err(format!("model file does not exist: {}", path.display()));
+            return Err(CoreError::internal(format!(
+                "model file does not exist: {}",
+                path.display()
+            )));
         }
         if path.extension().and_then(|v| v.to_str()) != Some("gguf") {
-            return Err("model must be a .gguf file".into());
+            return Err(CoreError::internal("model must be a .gguf file"));
         }
         self.worker()?.load(path)
     }
@@ -124,7 +128,7 @@ impl LocalInference {
                 }
             })
     }
-    pub fn unload(&self) -> Result<(), String> {
+    pub fn unload(&self) -> CoreResult<()> {
         self.cancel();
         if let Some(worker) = self.worker.get() {
             worker.as_ref().map_err(Clone::clone)?.unload()?;
@@ -134,12 +138,12 @@ impl LocalInference {
 }
 
 impl LocalInference {
-    pub fn status(&self) -> Result<String, String> {
+    pub fn status(&self) -> CoreResult<String> {
         let path = self
             .state
             .model_path
             .lock()
-            .map_err(|_| "model state is unavailable".to_string())?;
+            .map_err(|_| CoreError::internal("model state is unavailable"))?;
         Ok(path
             .as_ref()
             .map(|p| p.to_string_lossy().into_owned())
@@ -151,12 +155,12 @@ impl LocalInference {
         repetition_penalty: f32,
         n_ctx: u32,
         max_new_tokens: u32,
-    ) -> Result<String, String> {
+    ) -> CoreResult<String> {
         let mut config = self
             .state
             .config
             .lock()
-            .map_err(|_| "inference config state unavailable".to_string())?;
+            .map_err(|_| CoreError::internal("inference config state unavailable"))?;
         if (0.0..=2.0).contains(&temperature) {
             config.temperature = temperature;
         }
@@ -171,7 +175,7 @@ impl LocalInference {
         }
         Ok("推論パラメータを更新しました".into())
     }
-    pub fn infer(&self, prompt: &str) -> Result<String, String> {
+    pub fn infer(&self, prompt: &str) -> CoreResult<String> {
         self.infer_streaming(prompt, |_, _| {})
     }
 
@@ -179,11 +183,11 @@ impl LocalInference {
         &self,
         prompt: &str,
         on_token: F,
-    ) -> Result<String, String> {
+    ) -> CoreResult<String> {
         self.infer_inner(prompt, None, None, on_token)
     }
     /// Enforce the grammar at token sampling, independently of prompt compliance.
-    pub fn infer_constrained(&self, prompt: &str, grammar: &str) -> Result<String, String> {
+    pub fn infer_constrained(&self, prompt: &str, grammar: &str) -> CoreResult<String> {
         self.infer_inner(prompt, None, Some(grammar), |_, _| {})
     }
 
@@ -194,7 +198,7 @@ impl LocalInference {
         system: &str,
         prompt: &str,
         option_keys: &[String],
-    ) -> Result<Vec<f32>, String> {
+    ) -> CoreResult<Vec<f32>> {
         self.worker()?
             .score_choice_logits(system, prompt, option_keys)
     }
@@ -205,7 +209,7 @@ impl LocalInference {
         vision: Option<&mikomai_core::vision::VisionRequest>,
         grammar: Option<&str>,
         on_token: F,
-    ) -> Result<String, String> {
+    ) -> CoreResult<String> {
         self.worker()?.infer(prompt, vision, grammar, on_token)
     }
 }

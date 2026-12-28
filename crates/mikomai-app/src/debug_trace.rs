@@ -1,5 +1,6 @@
 //! Request-scoped, callback-only diagnostics. Nothing is persisted.
 
+use crate::error::AppError;
 tokio::task_local! { static LISTENER: Option<std::sync::Arc<dyn crate::chat::ChatListener>>; }
 
 pub fn with_listener<T>(
@@ -56,8 +57,9 @@ impl mikomai_core::port::StreamingInferencePort for StreamingInference {
         &self,
         prompt: &str,
         callback: &mut dyn FnMut(&str, bool),
-    ) -> Result<String, String> {
-        let _lease = crate::scheduling::inference_lease(crate::scheduling::Priority::FinalAnswer)?;
+    ) -> mikomai_core::error::CoreResult<String> {
+        let _lease = crate::scheduling::inference_lease(crate::scheduling::Priority::FinalAnswer)
+            .map_err(AppError::into_core)?;
         emit(
             "llm_request",
             serde_json::json!({"backend":"llamacpp", "prompt":prompt}),

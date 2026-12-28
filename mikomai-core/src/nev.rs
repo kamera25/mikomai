@@ -9,6 +9,7 @@ use crate::dispatch::{
     fast_route, is_configuration_change_request, is_explanatory_request, is_stored_state_request,
     legacy_shortcut, local_next_hop_shortcut, LegacyShortcut,
 };
+use crate::error::{CoreError, CoreResult};
 use serde::{Deserialize, Serialize};
 
 pub const NEV_CHOICE_SYSTEM_PROMPT: &str =
@@ -107,18 +108,15 @@ impl ChoiceDecision {
 /// llama.cpp uses true last-token logit softmax + GBNF JSON;
 /// Apple AFM uses DynamicGenerationSchema choice + confidence_pct + structured JSON.
 pub trait DecisionPort {
-    fn score_choice(
-        &self,
-        question: &ChoiceQuestion,
-        threshold: f32,
-    ) -> Result<ChoiceDecision, String>;
+    fn score_choice(&self, question: &ChoiceQuestion, threshold: f32)
+        -> CoreResult<ChoiceDecision>;
     fn extract_structured(
         &self,
         task: &str,
         prompt: &str,
         grammar: &str,
         schema: &serde_json::Value,
-    ) -> Result<String, String>;
+    ) -> CoreResult<String>;
 }
 
 /// Standardized prompt ending with `Answer:` so the next token directly
@@ -146,18 +144,22 @@ pub fn softmax_choices(
     raw_logits: &[f32],
     backend: &str,
     elapsed_ms: u64,
-) -> Result<ChoiceDecision, String> {
+) -> CoreResult<ChoiceDecision> {
     if options.is_empty() || options.len() != raw_logits.len() {
-        return Err("choice options and logits must be non-empty and equal length".into());
+        return Err(CoreError::internal(
+            "choice options and logits must be non-empty and equal length",
+        ));
     }
     if raw_logits.iter().any(|v| !v.is_finite()) {
-        return Err("non-finite logit encountered during choice scoring".into());
+        return Err(CoreError::internal(
+            "non-finite logit encountered during choice scoring",
+        ));
     }
     let max_logit = raw_logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     let exps: Vec<f32> = raw_logits.iter().map(|l| (l - max_logit).exp()).collect();
     let sum: f32 = exps.iter().sum();
     if !sum.is_finite() || sum <= 0.0 {
-        return Err("softmax denominator invalid".into());
+        return Err(CoreError::internal("softmax denominator invalid"));
     }
     let scores: Vec<ChoiceScore> = options
         .iter()
@@ -221,14 +223,16 @@ pub fn parse_structured_choice(
     raw: &str,
     backend: &str,
     elapsed_ms: u64,
-) -> Result<ChoiceDecision, String> {
-    let parsed: StructuredChoiceResponse =
-        serde_json::from_str(raw).map_err(|e| format!("invalid structured choice JSON: {e}"))?;
+) -> CoreResult<ChoiceDecision> {
+    let parsed: StructuredChoiceResponse = serde_json::from_str(raw)
+        .map_err(|e| CoreError::internal(format!("invalid structured choice JSON: {e}")))?;
     let opt = question
         .options
         .iter()
         .find(|o| o.label == parsed.choice)
-        .ok_or_else(|| format!("choice '{}' is not a valid option", parsed.choice))?;
+        .ok_or_else(|| {
+            CoreError::validation(format!("choice '{}' is not a valid option", parsed.choice))
+        })?;
     let confidence = (parsed.confidence_pct.min(100) as f32) / 100.0;
     let remaining_count = question.options.len().saturating_sub(1);
     let remaining_prob = if remaining_count > 0 {
@@ -426,35 +430,43 @@ pub fn validate_and_build_probe_shortcut(
     message: &str,
     action: &str,
     raw_json: &str,
-) -> Result<LegacyShortcut, String> {
+) -> CoreResult<LegacyShortcut> {
     let is_trace = match action {
         "traceroute" => true,
         "ping" => false,
-        _ => return Err(format!("unsupported probe action: {action}")),
+        _ => {
+            return Err(CoreError::internal(format!(
+                "unsupported probe action: {action}"
+            )))
+        }
     };
-    let parsed: RawProbeParams =
-        serde_json::from_str(raw_json).map_err(|e| format!("invalid probe parameter JSON: {e}"))?;
+    let parsed: RawProbeParams = serde_json::from_str(raw_json)
+        .map_err(|e| CoreError::internal(format!("invalid probe parameter JSON: {e}")))?;
     let host = parsed
         .host
         .as_deref()
         .map(str::trim)
         .filter(|h| is_safe_probe_host(h))
-        .ok_or_else(|| "probe host missing or invalid".to_string())?;
+        .ok_or_else(|| CoreError::invalid_input("probe host missing or invalid"))?;
     // Grounding invariant: model cannot invent a destination absent from input.
     if !message
         .to_ascii_lowercase()
         .contains(&host.to_ascii_lowercase())
     {
-        return Err(format!(
+        return Err(CoreError::validation(format!(
             "extracted host '{host}' does not appear in user message"
-        ));
+        )));
     }
     let count = if is_trace {
         None
     } else {
         match parsed.count {
             Some(c) if (1..=10).contains(&c) => Some(c),
-            Some(c) => return Err(format!("probe count {c} out of range 1..=10")),
+            Some(c) => {
+                return Err(CoreError::internal(format!(
+                    "probe count {c} out of range 1..=10"
+                )))
+            }
             None => None,
         }
     };
@@ -463,7 +475,11 @@ pub fn validate_and_build_probe_shortcut(
     } else {
         match parsed.size {
             Some(s) if (1..=65_500).contains(&s) => Some(s),
-            Some(s) => return Err(format!("probe size {s} out of range 1..=65500")),
+            Some(s) => {
+                return Err(CoreError::internal(format!(
+                    "probe size {s} out of range 1..=65500"
+                )))
+            }
             None => None,
         }
     };
@@ -503,7 +519,7 @@ pub fn decide_probe_shortcut(
     decision_port: &dyn DecisionPort,
     policy: &NevPolicy,
     message: &str,
-) -> Result<Option<LegacyShortcut>, String> {
+) -> CoreResult<Option<LegacyShortcut>> {
     if !should_evaluate_probe_intent(message) {
         return Ok(None);
     }
@@ -538,7 +554,7 @@ mod tests {
         extracted: String,
     }
     impl DecisionPort for MockPort {
-        fn score_choice(&self, _: &ChoiceQuestion, _: f32) -> Result<ChoiceDecision, String> {
+        fn score_choice(&self, _: &ChoiceQuestion, _: f32) -> CoreResult<ChoiceDecision> {
             Ok(self.choice.clone())
         }
         fn extract_structured(
@@ -547,7 +563,7 @@ mod tests {
             _: &str,
             _: &str,
             _: &serde_json::Value,
-        ) -> Result<String, String> {
+        ) -> CoreResult<String> {
             Ok(self.extracted.clone())
         }
     }

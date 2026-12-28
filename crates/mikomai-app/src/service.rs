@@ -1,5 +1,6 @@
 //! Application state owned by an explicit Engine/service handle.
 //! Legacy callbacks access this owner through a scoped compatibility context.
+use crate::error::{AppError, AppResult};
 use crate::watch::WatchController;
 use mikomai_core::{OperationPlan, TaskSnapshot};
 use std::collections::{HashMap, HashSet};
@@ -26,7 +27,7 @@ pub struct MikomaiService {
     secrets: OnceLock<std::sync::Arc<dyn mikomai_core::port::SecretPort>>,
     pub(crate) operation_plans: SharedMap<String, OperationPlan>,
     pub(crate) generic_execution_claims:
-        OnceLock<Result<std::sync::Arc<Mutex<HashSet<String>>>, String>>,
+        OnceLock<AppResult<std::sync::Arc<Mutex<HashSet<String>>>>>,
     pub(crate) pending_agent_tasks:
         OnceLock<std::sync::Arc<Mutex<HashMap<uuid::Uuid, TaskSnapshot>>>>,
     pub(crate) rag_ingested_paths: OnceLock<std::sync::Arc<Mutex<HashSet<PathBuf>>>>,
@@ -34,7 +35,7 @@ pub struct MikomaiService {
         OnceLock<Mutex<Option<mikomai_adapters::portable_graph::PortableGraph>>>,
     pub(crate) embedder: std::sync::Arc<dyn mikomai_llm::TextEmbedder>,
     pub(crate) device_workers:
-        OnceLock<Result<std::sync::Arc<mikomai_adapters::device_worker::WorkerPool>, String>>,
+        OnceLock<AppResult<std::sync::Arc<mikomai_adapters::device_worker::WorkerPool>>>,
     pub(crate) device_locks: OnceLock<std::sync::Arc<crate::scheduling::DeviceLockManager>>,
     pub(crate) inference_queue: std::sync::Arc<crate::scheduling::InferenceQueue>,
     pub(crate) watch_runtime: OnceLock<std::sync::Arc<Mutex<Option<WatchController>>>>,
@@ -42,7 +43,7 @@ pub struct MikomaiService {
     pub(crate) llama: std::sync::Arc<dyn mikomai_llm::LocalModelBackend>,
     #[cfg(target_os = "macos")]
     pub(crate) apple_cancellation: std::sync::Arc<AtomicBool>,
-    runtime: OnceLock<Result<tokio::runtime::Runtime, String>>,
+    runtime: OnceLock<AppResult<tokio::runtime::Runtime>>,
     database_path: Option<PathBuf>,
     data_dir: Option<PathBuf>,
     pub(crate) document_lock: Mutex<()>,
@@ -138,7 +139,7 @@ impl MikomaiService {
     > {
         self.reserve_lane(&self.watch_control_lane)
     }
-    pub(crate) fn database_path(&self) -> Result<PathBuf, String> {
+    pub(crate) fn database_path(&self) -> AppResult<PathBuf> {
         self.database_path
             .clone()
             .map(Ok)
@@ -184,12 +185,12 @@ impl MikomaiService {
         self.data_dir.as_deref()
     }
 
-    pub(crate) fn graph(&self) -> Result<mikomai_adapters::portable_graph::PortableGraph, String> {
+    pub(crate) fn graph(&self) -> AppResult<mikomai_adapters::portable_graph::PortableGraph> {
         let mut graph = self
             .portable_graph
             .get_or_init(|| Mutex::new(None))
             .lock()
-            .map_err(|_| "portable graph lock is poisoned".to_string())?;
+            .map_err(|_| AppError::internal("portable graph lock is poisoned"))?;
         if graph.is_none() {
             let path = self
                 .database_path
@@ -203,21 +204,23 @@ impl MikomaiService {
         graph
             .as_ref()
             .cloned()
-            .ok_or_else(|| "portable graph initialization failed".into())
+            .ok_or_else(|| AppError::storage("portable graph initialization failed"))
     }
 
-    pub fn load_document(&self, collection: &str) -> Result<Option<serde_json::Value>, String> {
+    pub fn load_document(&self, collection: &str) -> AppResult<Option<serde_json::Value>> {
         let graph = self.graph()?;
         self.run(graph.load_app_document(collection))?
+            .map_err(Into::into)
     }
 
-    pub fn save_document(&self, collection: &str, value: &serde_json::Value) -> Result<(), String> {
+    pub fn save_document(&self, collection: &str, value: &serde_json::Value) -> AppResult<()> {
         validate_document(collection, value)?;
         let graph = self.graph()?;
         self.run(graph.save_app_document(collection, value))?
+            .map_err(Into::into)
     }
 
-    pub(crate) fn run<F: std::future::Future + Send>(&self, future: F) -> Result<F::Output, String>
+    pub(crate) fn run<F: std::future::Future + Send>(&self, future: F) -> AppResult<F::Output>
     where
         F::Output: Send,
     {
@@ -238,9 +241,11 @@ impl MikomaiService {
                 std::thread::Builder::new()
                     .name("mikomai-service-run".into())
                     .spawn_scoped(scope, || runtime.block_on(future))
-                    .map_err(|e| format!("failed to spawn application job thread: {e}"))?
+                    .map_err(|e| {
+                        AppError::internal(format!("failed to spawn application job thread: {e}"))
+                    })?
                     .join()
-                    .map_err(|_| "application job panicked".to_string())
+                    .map_err(|_| AppError::internal("application job panicked"))
             })
         };
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
@@ -258,20 +263,21 @@ impl MikomaiService {
         &self,
         collection: &str,
         value: &serde_json::Value,
-    ) -> Result<(), String> {
+    ) -> AppResult<()> {
         let graph = self.graph()?;
         self.run(graph.save_app_document(collection, value))?
+            .map_err(Into::into)
     }
 
     pub(crate) fn update_internal<T>(
         &self,
         collection: &str,
-        update: impl FnOnce(&mut serde_json::Value) -> Result<T, String>,
-    ) -> Result<T, String> {
+        update: impl FnOnce(&mut serde_json::Value) -> AppResult<T>,
+    ) -> AppResult<T> {
         let _guard = self
             .document_lock
             .lock()
-            .map_err(|_| "store lock poisoned")?;
+            .map_err(|_| AppError::internal("store lock poisoned"))?;
         let mut value = self
             .load_document(collection)?
             .unwrap_or(serde_json::json!({}));
@@ -286,7 +292,7 @@ impl MikomaiService {
 
     /// All application jobs, including Watch and approved operations, use this
     /// runtime. Construction is lazy so the synchronous bridge stays lightweight.
-    pub(crate) fn runtime(&self) -> Result<&tokio::runtime::Runtime, String> {
+    pub(crate) fn runtime(&self) -> AppResult<&tokio::runtime::Runtime> {
         self.runtime
             .get_or_init(|| {
                 tokio::runtime::Builder::new_multi_thread()
@@ -294,7 +300,11 @@ impl MikomaiService {
                     .thread_stack_size(8 * 1024 * 1024)
                     .enable_all()
                     .build()
-                    .map_err(|error| format!("could not initialize application runtime: {error}"))
+                    .map_err(|error| {
+                        AppError::internal(format!(
+                            "could not initialize application runtime: {error}"
+                        ))
+                    })
             })
             .as_ref()
             .map_err(Clone::clone)
@@ -337,7 +347,7 @@ impl Drop for MikomaiService {
     }
 }
 
-pub(crate) fn validate_document(collection: &str, value: &serde_json::Value) -> Result<(), String> {
+pub(crate) fn validate_document(collection: &str, value: &serde_json::Value) -> AppResult<()> {
     fn contains_secret(value: &serde_json::Value) -> bool {
         match value {
             serde_json::Value::Object(object) => object.iter().any(|(key, value)| {
@@ -358,31 +368,36 @@ pub(crate) fn validate_document(collection: &str, value: &serde_json::Value) -> 
         }
     }
     if contains_secret(value) {
-        return Err("credentials must be stored in the OS credential store".into());
+        return Err(AppError::internal(
+            "credentials must be stored in the OS credential store",
+        ));
     }
     match collection {
         "connections" => {
-            for connection in value.as_array().ok_or("connections must be an array")? {
+            for connection in value
+                .as_array()
+                .ok_or_else(|| AppError::invalid_input("connections must be an array"))?
+            {
                 if let Some(error) = crate::native_features::validate_connection(connection) {
-                    return Err(error);
+                    return Err(AppError::invalid_input(error));
                 }
                 connection["id"]
                     .as_str()
                     .and_then(|id| uuid::Uuid::parse_str(id).ok())
-                    .ok_or("connection ID must be a UUID")?;
+                    .ok_or_else(|| AppError::invalid_input("connection ID must be a UUID"))?;
             }
         }
         "sessions" => {
             if !value["sessions"].is_array() {
-                return Err("invalid session snapshot".into());
+                return Err(AppError::internal("invalid session snapshot"));
             }
         }
         "settings" => {
             if !value.is_object() {
-                return Err("settings must be an object".into());
+                return Err(AppError::internal("settings must be an object"));
             }
         }
-        _ => return Err("unsupported application collection".into()),
+        _ => return Err(AppError::internal("unsupported application collection")),
     }
     Ok(())
 }

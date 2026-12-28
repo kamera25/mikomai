@@ -3,10 +3,11 @@
 //! lifetimes or declaring native pointers Send. Callbacks run on the caller.
 use super::*;
 use llama_cpp_2::model::params::LlamaModelParams;
+use mikomai_core::error::{CoreError, CoreResult};
 use std::sync::mpsc::{self, Receiver, Sender};
 
 enum Request {
-    Load(PathBuf, Sender<Result<String, String>>),
+    Load(PathBuf, Sender<CoreResult<String>>),
     Shutdown(Sender<()>),
     Unload(Sender<()>),
     Infer {
@@ -19,7 +20,7 @@ enum Request {
         system: String,
         prompt: String,
         option_keys: Vec<String>,
-        reply: Sender<Result<Vec<f32>, String>>,
+        reply: Sender<CoreResult<Vec<f32>>>,
     },
 }
 
@@ -57,29 +58,30 @@ extern "C" fn shutdown_at_exit() {
         lifetime.backend.take();
     }
 }
-pub(crate) fn native_backend() -> Result<Arc<LlamaBackend>, String> {
+pub(crate) fn native_backend() -> CoreResult<Arc<LlamaBackend>> {
     let mut lifetime = native_lifetime()
         .lock()
-        .map_err(|_| "native lifecycle unavailable")?;
+        .map_err(|_| CoreError::internal("native lifecycle unavailable"))?;
     if let Some(existing) = &lifetime.backend {
         return Ok(existing.clone());
     }
-    let initialized = Arc::new(
-        LlamaBackend::init()
-            .map_err(|e| format!("llama.cpp backend initialization failed: {e}"))?,
-    );
+    let initialized = Arc::new(LlamaBackend::init().map_err(|e| {
+        CoreError::internal(format!("llama.cpp backend initialization failed: {e}"))
+    })?);
     lifetime.backend = Some(initialized.clone());
     Ok(initialized)
 }
-fn register_shutdown() -> Result<(), String> {
+fn register_shutdown() -> CoreResult<()> {
     let mut lifetime = native_lifetime()
         .lock()
-        .map_err(|_| "native lifecycle unavailable")?;
+        .map_err(|_| CoreError::internal("native lifecycle unavailable"))?;
     if !lifetime.registered {
         // Register AFTER model initialization so retained contexts are dropped
         // before Metal's C++ static device destructors (reverse atexit order).
         if unsafe { atexit(shutdown_at_exit) } != 0 {
-            return Err("could not register inference worker shutdown".into());
+            return Err(CoreError::internal(
+                "could not register inference worker shutdown",
+            ));
         }
         lifetime.registered = true;
     }
@@ -87,7 +89,7 @@ fn register_shutdown() -> Result<(), String> {
 }
 enum Event {
     Token(String, bool),
-    Done(Result<String, String>),
+    Done(CoreResult<String>),
 }
 
 pub(super) struct Worker {
@@ -96,13 +98,15 @@ pub(super) struct Worker {
     state: Arc<InferenceState>,
 }
 impl Worker {
-    pub(super) fn new(state: Arc<InferenceState>) -> Result<Arc<Self>, String> {
+    pub(super) fn new(state: Arc<InferenceState>) -> CoreResult<Arc<Self>> {
         let (sender, receiver) = mpsc::channel();
         let worker_state = state.clone();
         let thread = std::thread::Builder::new()
             .name("mikomai-llama".into())
             .spawn(move || run(receiver, worker_state))
-            .map_err(|e| format!("inference worker initialization failed: {e}"))?;
+            .map_err(|e| {
+                CoreError::internal(format!("inference worker initialization failed: {e}"))
+            })?;
         let worker = Arc::new(Self {
             sender,
             thread: Mutex::new(Some(thread)),
@@ -110,7 +114,7 @@ impl Worker {
         });
         let mut lifetime = native_lifetime()
             .lock()
-            .map_err(|_| "native lifecycle unavailable")?;
+            .map_err(|_| CoreError::internal("native lifecycle unavailable"))?;
         lifetime.workers.retain(|worker| worker.strong_count() > 0);
         lifetime.workers.push(Arc::downgrade(&worker));
         Ok(worker)
@@ -127,20 +131,21 @@ impl Worker {
             }
         }
     }
-    pub(super) fn unload(&self) -> Result<(), String> {
+    pub(super) fn unload(&self) -> CoreResult<()> {
         let (tx, rx) = mpsc::channel();
         self.sender
             .send(Request::Unload(tx))
-            .map_err(|_| "inference worker stopped")?;
+            .map_err(|_| CoreError::internal("inference worker stopped"))?;
         rx.recv()
-            .map_err(|_| "inference worker stopped".to_string())
+            .map_err(|_| CoreError::internal("inference worker stopped"))
     }
-    pub(super) fn load(&self, path: &Path) -> Result<String, String> {
+    pub(super) fn load(&self, path: &Path) -> CoreResult<String> {
         let (tx, rx) = mpsc::channel();
         self.sender
             .send(Request::Load(path.to_path_buf(), tx))
-            .map_err(|_| "inference worker stopped")?;
-        rx.recv().map_err(|_| "inference worker stopped")?
+            .map_err(|_| CoreError::internal("inference worker stopped"))?;
+        rx.recv()
+            .map_err(|_| CoreError::internal("inference worker stopped"))?
     }
     pub(super) fn infer<F: FnMut(&str, bool)>(
         &self,
@@ -148,7 +153,7 @@ impl Worker {
         vision: Option<&mikomai_core::vision::VisionRequest>,
         grammar: Option<&str>,
         mut on_token: F,
-    ) -> Result<String, String> {
+    ) -> CoreResult<String> {
         let (tx, rx) = mpsc::channel();
         self.sender
             .send(Request::Infer {
@@ -160,21 +165,21 @@ impl Worker {
                 grammar: grammar.map(str::to_owned),
                 reply: tx,
             })
-            .map_err(|_| "inference worker stopped")?;
+            .map_err(|_| CoreError::internal("inference worker stopped"))?;
         while let Ok(event) = rx.recv() {
             match event {
                 Event::Token(text, done) => on_token(&text, done),
                 Event::Done(result) => return result,
             }
         }
-        Err("inference worker stopped".into())
+        Err(CoreError::internal("inference worker stopped"))
     }
     pub(super) fn score_choice_logits(
         &self,
         system: &str,
         prompt: &str,
         option_keys: &[String],
-    ) -> Result<Vec<f32>, String> {
+    ) -> CoreResult<Vec<f32>> {
         let (tx, rx) = mpsc::channel();
         self.sender
             .send(Request::ScoreChoice {
@@ -183,9 +188,9 @@ impl Worker {
                 option_keys: option_keys.to_vec(),
                 reply: tx,
             })
-            .map_err(|_| "inference worker stopped")?;
+            .map_err(|_| CoreError::internal("inference worker stopped"))?;
         rx.recv()
-            .map_err(|_| "inference worker stopped".to_string())?
+            .map_err(|_| CoreError::internal("inference worker stopped"))?
     }
 }
 impl Drop for Worker {
@@ -198,17 +203,19 @@ fn load_model_with_layers(
     backend: &LlamaBackend,
     path: &Path,
     n_layers: u32,
-) -> Result<LlamaModel, String> {
+) -> CoreResult<LlamaModel> {
     let mut params = LlamaModelParams::default().with_n_gpu_layers(n_layers);
     if n_layers == 0 {
-        params = params.with_devices(&[]).map_err(|e| e.to_string())?;
+        params = params
+            .with_devices(&[])
+            .map_err(|e| CoreError::internal(e.to_string()))?;
     }
     let params = std::pin::pin!(params);
     LlamaModel::load_from_file(backend, path, &params)
-        .map_err(|e| format!("model load failed: {e}"))
+        .map_err(|e| CoreError::internal(format!("model load failed: {e}")))
 }
 
-fn load_native(backend: Arc<LlamaBackend>, path: PathBuf) -> Result<LoadedModel, String> {
+fn load_native(backend: Arc<LlamaBackend>, path: PathBuf) -> CoreResult<LoadedModel> {
     let explicit = std::env::var("MIKOMAI_N_GPU_LAYERS").ok();
     let layers = gpu_layers(explicit.as_deref(), backend.supports_gpu_offload())?;
     let (model, used_layers) = match load_model_with_layers(&backend, &path, layers) {
@@ -235,7 +242,7 @@ fn load_mtp_model(
     backend: &LlamaBackend,
     path: PathBuf,
     target_gpu_layers: u32,
-) -> Result<LoadedMtpModel, String> {
+) -> CoreResult<LoadedMtpModel> {
     let model = match load_model_with_layers(backend, &path, target_gpu_layers) {
         Ok(model) => model,
         Err(gpu_error) if target_gpu_layers > 0 => {
@@ -300,7 +307,8 @@ fn run(rx: Receiver<Request>, state: Arc<InferenceState>) {
                     *state
                         .model_path
                         .lock()
-                        .map_err(|_| "model state is unavailable")? = Some(next.path.clone());
+                        .map_err(|_| CoreError::internal("model state is unavailable"))? =
+                        Some(next.path.clone());
                     if let Ok(mut active) = state.active_backend.lock() {
                         *active = Some(label);
                     }
@@ -344,16 +352,14 @@ fn run(rx: Receiver<Request>, state: Arc<InferenceState>) {
                 let Some(model) = loaded.as_ref() else {
                     match request {
                         Request::Infer { reply, .. } => {
-                            let _ = reply.send(Event::Done(Err(
-                                "モデルが未ロードです。設定から GGUF モデルを読み込んでください。"
-                                    .into(),
-                            )));
+                            let _ = reply.send(Event::Done(Err(CoreError::unsupported(
+                                "モデルが未ロードです。設定から GGUF モデルを読み込んでください。",
+                            ))));
                         }
                         Request::ScoreChoice { reply, .. } => {
-                            let _ = reply.send(Err(
-                                "モデルが未ロードです。設定から GGUF モデルを読み込んでください。"
-                                    .into(),
-                            ));
+                            let _ = reply.send(Err(CoreError::unsupported(
+                                "モデルが未ロードです。設定から GGUF モデルを読み込んでください。",
+                            )));
                         }
                         _ => unreachable!(),
                     }

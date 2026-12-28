@@ -646,8 +646,8 @@ mod tests {
                      VALUES ('agent:corrupt', 'agent', 'corrupt', 'failed', 'agent', '', '{invalid', '2026-01-01T00:00:00Z')",
                     [],
                 )
-                .map_err(|e| e.to_string())?;
-                Ok(())
+                .map(|_| ())
+                .map_err(Into::into)
             })
             .unwrap();
         assert_eq!(

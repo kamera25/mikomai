@@ -89,7 +89,7 @@ impl ChatRequest {
                         data: data.clone(),
                     }
                     .validate()
-                    .map_err(invalid)?;
+                    .map_err(|e| invalid(e.to_string()))?;
                 }
                 ChatAttachment::File {
                     name,

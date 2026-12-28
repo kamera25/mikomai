@@ -1,6 +1,7 @@
 use super::mutations::{WatchChangeRecord, WatchMutation};
 use super::{active_runtime_for, domain, start, RunGuard};
 use crate::api::TaskContext;
+use crate::error::{AppError, AppResult};
 use std::sync::{atomic::Ordering, Arc};
 use tokio::sync::watch;
 
@@ -13,11 +14,15 @@ impl mikomai_adapters::portable_watch::WatchPrimitiveExecutor for NativeProbe {
         step: &'a domain::TaskStep,
     ) -> mikomai_adapters::portable_watch::WatchFuture<
         'a,
-        Result<mikomai_adapters::portable_watch::StepExecutionOutput, String>,
+        mikomai_adapters::error::AdapterResult<
+            mikomai_adapters::portable_watch::StepExecutionOutput,
+        >,
     > {
         let step = step.clone();
         Box::pin(async move {
-            let context = TaskContext::current().ok_or("task context missing")?;
+            let context = TaskContext::current().ok_or_else(|| {
+                mikomai_adapters::error::AdapterError::invalid_state("task context missing")
+            })?;
             let command_label = step.display_command();
             let target_label = step
                 .device
@@ -28,7 +33,10 @@ impl mikomai_adapters::portable_watch::WatchPrimitiveExecutor for NativeProbe {
                 context.scope_sync(|| execute_task_step(&step, true))
             })
             .await
-            .map_err(|_| "task step worker failed")??;
+            .map_err(|_| {
+                mikomai_adapters::error::AdapterError::internal("task step worker failed")
+            })?
+            .map_err(AppError::into_adapter)?;
             Ok(mikomai_adapters::portable_watch::StepExecutionOutput {
                 command: command_label,
                 target: target_label,
@@ -42,10 +50,7 @@ impl mikomai_adapters::portable_watch::WatchPrimitiveExecutor for NativeProbe {
     }
 }
 
-pub(crate) fn execute_task_step(
-    step: &domain::TaskStep,
-    watch_run: bool,
-) -> Result<String, String> {
+pub(crate) fn execute_task_step(step: &domain::TaskStep, watch_run: bool) -> AppResult<String> {
     step.validate()?;
     let tool = step.tool.wire_name();
     let target = match step.device.as_deref() {
@@ -171,13 +176,12 @@ pub(crate) async fn rerun_agent_task_deterministic(
     service: &Arc<crate::MikomaiService>,
     task_id: uuid::Uuid,
     cancel: &watch::Receiver<bool>,
-) -> Result<String, String> {
-    let history =
-        crate::audit::agent_history(service, &task_id.to_string()).map_err(|e| e.user_message)?;
+) -> AppResult<String> {
+    let history = crate::audit::agent_history(service, &task_id.to_string())?;
     if history.deterministic_steps.is_empty() {
-        return Err(
-            "この履歴からは決定的に再実行できる読み取り専用ステップを抽出できません。".into(),
-        );
+        return Err(AppError::invalid_input(
+            "この履歴からは決定的に再実行できる読み取り専用ステップを抽出できません。",
+        ));
     }
     let goal = history.summary.goal.clone();
     let steps = history.deterministic_steps;
@@ -210,7 +214,7 @@ pub(crate) async fn rerun_agent_task_deterministic(
                     "timestamp": chrono::Utc::now(),
                 }),
             );
-            return Err("cancelled".into());
+            return Err(AppError::internal("cancelled"));
         }
         let target_label = step
             .device
@@ -230,11 +234,11 @@ pub(crate) async fn rerun_agent_task_deterministic(
             }
         })
         .await
-        .map_err(|_| "deterministic rerun worker failed".to_owned())?;
+        .map_err(|_| AppError::internal("deterministic rerun worker failed"))?;
         let duration_ms = started.elapsed().as_millis() as u64;
         let (output, error, success) = match result {
             Ok(out) => (out, None, true),
-            Err(err) => (String::new(), Some(err), false),
+            Err(err) => (String::new(), Some(err.to_string()), false),
         };
         let mut evidence = mikomai_core::Evidence::from_tool(
             if success {
@@ -288,11 +292,12 @@ pub(crate) fn register_task_from_history(
     service: &Arc<crate::MikomaiService>,
     task_id: uuid::Uuid,
     schedule_text: &str,
-) -> Result<WatchChangeRecord, String> {
-    let history =
-        crate::audit::agent_history(service, &task_id.to_string()).map_err(|e| e.user_message)?;
+) -> AppResult<WatchChangeRecord> {
+    let history = crate::audit::agent_history(service, &task_id.to_string())?;
     if history.deterministic_steps.is_empty() {
-        return Err("この履歴からは定期実行可能な読み取り専用ステップを抽出できません。".into());
+        return Err(AppError::internal(
+            "この履歴からは定期実行可能な読み取り専用ステップを抽出できません。",
+        ));
     }
     let decision = crate::llm_runtime::ServiceDecisionPort(service.clone());
     let schedule = domain::resolve_schedule_with_nev(schedule_text, Some(&decision))?;
@@ -397,22 +402,24 @@ pub(crate) async fn run(
     service: Arc<crate::MikomaiService>,
     watch_id: String,
     cancel: &watch::Receiver<bool>,
-) -> Result<(WatchRunResult, RunGuard), String> {
+) -> AppResult<(WatchRunResult, RunGuard)> {
     let runtime = active_runtime_for(&service)?;
-    let task_id = TaskContext::current().ok_or("task context missing")?.id;
+    let task_id = TaskContext::current()
+        .ok_or_else(|| AppError::invalid_input("task context missing"))?
+        .id;
     runtime
         .jobs
         .lock()
-        .map_err(|_| "Task jobs unavailable")?
+        .map_err(|_| AppError::internal("Task jobs unavailable"))?
         .insert(task_id.clone(), watch_id.clone());
     let guard = RunGuard {
         runtime: runtime.clone(),
         task_id,
     };
     if !runtime.active.load(Ordering::SeqCst) || *cancel.borrow() {
-        return Err("cancelled".into());
+        return Err(AppError::internal("cancelled"));
     }
-    let id = uuid::Uuid::parse_str(&watch_id).map_err(|e| e.to_string())?;
+    let id = uuid::Uuid::parse_str(&watch_id).map_err(|e| AppError::internal(e.to_string()))?;
     let record = runtime
         .service
         .run_now(

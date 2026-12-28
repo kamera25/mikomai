@@ -1,4 +1,5 @@
 use crate::ffi::Session;
+use mikomai_llm::error::{CoreError, CoreResult};
 use mikomai_llm::{
     InferenceCapabilities, InferencePort, ModelAvailability, PortFuture, TokenLimits,
 };
@@ -9,7 +10,7 @@ use std::sync::{
 use std::thread::{self, JoinHandle};
 
 pub const CONTEXT_WINDOW: u32 = 4096;
-type Reply = mpsc::Sender<Result<String, String>>;
+type Reply = mpsc::Sender<CoreResult<String>>;
 struct Request {
     prompt: String,
     schema: Option<String>,
@@ -21,7 +22,7 @@ struct Worker {
 }
 
 impl Worker {
-    fn new(instructions: String, cancelled: Arc<AtomicBool>) -> Result<Self, String> {
+    fn new(instructions: String, cancelled: Arc<AtomicBool>) -> CoreResult<Self> {
         let (sender, receiver) = mpsc::channel::<Request>();
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let thread = thread::Builder::new()
@@ -40,12 +41,12 @@ impl Worker {
                 }
                 for request in receiver {
                     let result = if cancelled.load(Ordering::Relaxed) {
-                        Err("生成を停止しました。".into())
+                        Err(CoreError::internal("生成を停止しました。"))
                     } else {
                         let result =
                             session.respond_structured(&request.prompt, request.schema.as_deref());
                         if cancelled.load(Ordering::Relaxed) {
-                            Err("生成を停止しました。".into())
+                            Err(CoreError::internal("生成を停止しました。"))
                         } else {
                             result
                         }
@@ -54,18 +55,20 @@ impl Worker {
                 }
                 // Session::drop releases the retained Swift object here.
             })
-            .map_err(|e| format!("Cannot start Apple Foundation Models worker: {e}"))?;
+            .map_err(|e| {
+                CoreError::internal(format!("Cannot start Apple Foundation Models worker: {e}"))
+            })?;
         let worker = Self {
             sender: Some(sender),
             thread: Some(thread),
         };
-        ready_rx
-            .recv()
-            .map_err(|_| "Apple Foundation Models worker stopped during creation".to_owned())??;
+        ready_rx.recv().map_err(|_| {
+            CoreError::internal("Apple Foundation Models worker stopped during creation")
+        })??;
         Ok(worker)
     }
 
-    fn respond(&self, prompt: &str, schema: Option<&str>) -> Result<String, String> {
+    fn respond(&self, prompt: &str, schema: Option<&str>) -> CoreResult<String> {
         let (reply, receiver) = mpsc::channel();
         self.sender
             .as_ref()
@@ -75,12 +78,14 @@ impl Worker {
                 schema: schema.map(str::to_owned),
                 reply,
             })
-            .map_err(|_| "Apple Foundation Models worker stopped".to_owned())?;
-        let response = receiver
-            .recv()
-            .map_err(|_| "Apple Foundation Models worker stopped during generation".to_owned())??;
+            .map_err(|_| CoreError::internal("Apple Foundation Models worker stopped"))?;
+        let response = receiver.recv().map_err(|_| {
+            CoreError::internal("Apple Foundation Models worker stopped during generation")
+        })??;
         if response.trim().is_empty() {
-            return Err("Apple Foundation Models returned an empty response".into());
+            return Err(CoreError::internal(
+                "Apple Foundation Models returned an empty response",
+            ));
         }
         Ok(response)
     }
@@ -101,7 +106,7 @@ impl Drop for Worker {
 /// Availability reports initialization status; subsequent native failures are
 /// returned by respond/complete. A new instance starts a new conversation.
 pub struct AppleFoundationModel {
-    worker: Result<Worker, String>,
+    worker: CoreResult<Worker>,
     cancelled: Arc<AtomicBool>,
 }
 /// Compatibility name used by existing Mikomai callers.
@@ -109,15 +114,12 @@ pub type AppleInference = AppleFoundationModel;
 
 impl AppleFoundationModel {
     /// Initialize a native session with system instructions, or return its error.
-    pub fn new(instructions: &str) -> Result<Self, String> {
+    pub fn new(instructions: &str) -> CoreResult<Self> {
         Self::with_cancellation(instructions, Arc::new(AtomicBool::new(false)))
     }
 
     /// Share a service cancellation signal across its independent native sessions.
-    pub fn with_cancellation(
-        instructions: &str,
-        cancelled: Arc<AtomicBool>,
-    ) -> Result<Self, String> {
+    pub fn with_cancellation(instructions: &str, cancelled: Arc<AtomicBool>) -> CoreResult<Self> {
         Ok(Self {
             worker: Ok(Worker::new(instructions.to_owned(), cancelled.clone())?),
             cancelled,
@@ -130,7 +132,7 @@ impl AppleFoundationModel {
         self.cancelled.store(false, Ordering::Relaxed);
     }
 
-    pub fn respond(&self, prompt: &str) -> Result<String, String> {
+    pub fn respond(&self, prompt: &str) -> CoreResult<String> {
         self.worker
             .as_ref()
             .map_err(Clone::clone)?
@@ -139,7 +141,7 @@ impl AppleFoundationModel {
 
     /// Generate typed JSON through Foundation Models guided generation.
     /// A fresh backend/session should be used for each independent selection.
-    pub fn respond_structured(&self, prompt: &str, schema: &str) -> Result<String, String> {
+    pub fn respond_structured(&self, prompt: &str, schema: &str) -> CoreResult<String> {
         self.worker
             .as_ref()
             .map_err(Clone::clone)?
@@ -173,7 +175,7 @@ impl InferencePort for AppleFoundationModel {
         match &self.worker {
             Ok(_) => ModelAvailability::Available,
             Err(reason) => ModelAvailability::Unavailable {
-                reason: reason.clone(),
+                reason: reason.to_string(),
             },
         }
     }
@@ -188,11 +190,11 @@ mod tests {
     #[test]
     fn independent_sessions_do_not_cancel_each_other() {
         let first = AppleFoundationModel {
-            worker: Err("unavailable".into()),
+            worker: Err(CoreError::internal("unavailable")),
             cancelled: Arc::default(),
         };
         let second = AppleFoundationModel {
-            worker: Err("unavailable".into()),
+            worker: Err(CoreError::internal("unavailable")),
             cancelled: Arc::default(),
         };
         InferencePort::cancel(&first);

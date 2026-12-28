@@ -1,6 +1,7 @@
 use mikomai_adapters::headless::{EchoToolExecutor, JsonTaskRepository, StdoutReporter};
 use mikomai_adapters::knowledge::{KnowledgePlanner, KnowledgeStore};
 use mikomai_app::api::TaskState;
+use mikomai_app::error::{AppError, AppResult};
 use mikomai_core::application::ChatService;
 use mikomai_core::port::SearchPort;
 use mikomai_core::TaskManager;
@@ -113,7 +114,7 @@ mod graph_path_tests {
     }
 }
 
-pub fn run(args: Vec<String>, json: bool) -> Result<String, String> {
+pub fn run(args: Vec<String>, json: bool) -> AppResult<String> {
     let llama = std::sync::Arc::new(mikomai_llm_llamacpp::LocalInference::default());
     let embedder = std::sync::Arc::new(mikomai_llm_llamacpp::EmbeddingGemma2Gguf::new());
     let service = std::sync::Arc::new(
@@ -122,7 +123,7 @@ pub fn run(args: Vec<String>, json: bool) -> Result<String, String> {
             .with_embedder(embedder),
     );
     let engine = std::sync::Arc::new(mikomai_app::api::Engine::new(service));
-    let outcome = engine.with_scope(|| run_scoped(args, json));
+    let outcome = engine.with_scope(|| run_scoped(&engine, args, json));
     engine.shutdown();
     outcome
 }
@@ -147,7 +148,7 @@ fn subscribe_events(
 fn submit_and_wait(
     engine: &std::sync::Arc<mikomai_app::api::Engine>,
     command: mikomai_app::api::Command,
-) -> Result<String, String> {
+) -> AppResult<String> {
     let rx = subscribe_events(engine);
     let id = engine.submit(command)?;
     let mut handled_awaiting_seq = None;
@@ -156,7 +157,7 @@ fn submit_and_wait(
         match snapshot.state {
             TaskState::Completed => return Ok(snapshot.result),
             TaskState::Failed | TaskState::Cancelled | TaskState::Unknown => {
-                return Err(snapshot.result)
+                return Err(AppError::internal(snapshot.result))
             }
             TaskState::AwaitingUser if handled_awaiting_seq != Some(snapshot.seq) => {
                 handled_awaiting_seq = Some(snapshot.seq);
@@ -167,7 +168,7 @@ fn submit_and_wait(
                 let mut answer = String::new();
                 std::io::stdin()
                     .read_line(&mut answer)
-                    .map_err(|e| e.to_string())?;
+                    .map_err(|e| AppError::internal(e.to_string()))?;
                 if answer.trim() == "continue" {
                     engine.resume(&id)?;
                 } else {
@@ -185,13 +186,17 @@ fn submit_and_wait(
                 if snapshot.state == TaskState::Completed {
                     return Ok(snapshot.result);
                 }
-                return Err(snapshot.result);
+                return Err(AppError::internal(snapshot.result));
             }
         }
     }
 }
 
-fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
+fn run_scoped(
+    engine: &std::sync::Arc<mikomai_app::api::Engine>,
+    mut args: Vec<String>,
+    json: bool,
+) -> AppResult<String> {
     mikomai_llm_llamacpp::logging::configure(
         args.iter()
             .any(|arg| matches!(arg.as_str(), "--debug" | "-d")),
@@ -204,18 +209,21 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
         )
     });
     if debug_jsonl && json {
-        return Err("--debug-jsonl cannot be combined with --json/-j".into());
+        return Err(AppError::internal(
+            "--debug-jsonl cannot be combined with --json/-j",
+        ));
     }
     if debug_jsonl && args.first().map(String::as_str) != Some("chat") {
-        return Err("--debug-jsonl is only supported for chat".into());
+        return Err(AppError::internal(
+            "--debug-jsonl is only supported for chat",
+        ));
     }
-    let engine = mikomai_app::api::current_engine();
     match args.first().map(String::as_str) {
         Some("contract") => {
             let fixture =
-                std::fs::read_to_string(args.get(1).ok_or("contract fixture required")?)
-                    .map_err(|e| e.to_string())?;
-            let rx = subscribe_events(&engine);
+                std::fs::read_to_string(args.get(1).ok_or_else(|| AppError::invalid_input("contract fixture required"))?)
+                    .map_err(|e| AppError::internal(e.to_string()))?;
+            let rx = subscribe_events(engine);
             let id = engine.submit(mikomai_app::api::Command::Contract {
                 fixture_json: fixture,
             })?;
@@ -223,7 +231,7 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
             loop {
                 let snapshot = engine.query(&id)?;
                 if snapshot.state == TaskState::Failed {
-                    return Err(snapshot.result);
+                    return Err(AppError::internal(snapshot.result));
                 }
                 if snapshot.state == TaskState::Completed {
                     return Ok(serde_json::json!({
@@ -235,25 +243,25 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
                 }
                 let now = std::time::Instant::now();
                 if now >= deadline {
-                    return Err("contract timeout".into());
+                    return Err(AppError::internal("contract timeout"));
                 }
                 let wait = (deadline - now).min(std::time::Duration::from_millis(250));
                 let _ = rx.recv_timeout(wait);
             }
         }
         Some("task-query") => {
-            let snapshot = engine.query(args.get(1).ok_or("task ID required")?)?;
-            serde_json::to_string(&snapshot).map_err(|e| e.to_string())
+            let snapshot = engine.query(args.get(1).ok_or_else(|| AppError::invalid_input("task ID required"))?)?;
+            serde_json::to_string(&snapshot).map_err(|e| AppError::internal(e.to_string()))
         }
         Some("device-register") => {
-            if args.len()!=8{return Err("device-register <id> <name> <host/serial-path> <device-type> <transport> <port> <username>".into());}
+            if args.len()!=8{return Err(AppError::internal("device-register <id> <name> <host/serial-path> <device-type> <transport> <port> <username>"));}
             let record=serde_json::json!({"id":args[1],"name":args[2],"host":args[3],"deviceType":args[4],"connectionType":args[5],"port":args[6],"username":args[7]});
             mikomai_app::native_features::register_connection_for(engine.service(), &record)?;Ok("Device registered".into())
         }
         Some("operation-create") => {
-            let connection_id = args.get(1).ok_or("connection ID required")?.clone();
-            let proposal = args.get(2).ok_or("config proposal required")?.clone();
-            let rationale = args.get(3).ok_or("rationale required")?.clone();
+            let connection_id = args.get(1).ok_or_else(|| AppError::invalid_input("connection ID required"))?.clone();
+            let proposal = args.get(2).ok_or_else(|| AppError::invalid_input("config proposal required"))?.clone();
+            let rationale = args.get(3).ok_or_else(|| AppError::invalid_input("rationale required"))?.clone();
             let (tx, rx) = std::sync::mpsc::channel();
             let listener = std::sync::Arc::new(TaskWatcher { tx });
             engine.subscribe(listener);
@@ -276,98 +284,143 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
                             }
                             _ => None,
                         })
-                        .ok_or("created operation plan missing")?;
-                    return serde_json::to_string(request).map_err(|e| e.to_string());
+                        .ok_or_else(|| AppError::invalid_input("created operation plan missing"))?;
+                    return serde_json::to_string(request).map_err(|e| AppError::internal(e.to_string()));
                 }
                 if snapshot.state.is_terminal() {
-                    return Err(snapshot.result);
+                    return Err(AppError::internal(snapshot.result));
                 }
                 let remaining = deadline
                     .checked_duration_since(std::time::Instant::now())
-                    .ok_or("operation-create timed out")?;
+                    .ok_or_else(|| AppError::invalid_input("operation-create timed out"))?;
                 match rx.recv_timeout(remaining) {
                     Ok(_) => continue,
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                        return Err("operation-create timed out".into());
+                        return Err(AppError::internal("operation-create timed out"));
                     }
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                        return Err("operation-create event stream disconnected".into());
+                        return Err(AppError::internal("operation-create event stream disconnected"));
                     }
                 }
             }
         }
         Some("operation-approve") => {
-            submit_and_wait(&engine, mikomai_app::api::Command::ApproveOperation {plan_id:args.get(1).ok_or("plan ID required")?.clone(),plan_hash:args.get(2).ok_or("plan hash required")?.clone()})?;
+            submit_and_wait(engine, mikomai_app::api::Command::ApproveOperation {plan_id:args.get(1).ok_or_else(|| AppError::invalid_input("plan ID required"))?.clone(),plan_hash:args.get(2).ok_or_else(|| AppError::invalid_input("plan hash required"))?.clone()})?;
             Ok("Operation approved".into())
         }
         Some("operation-reject") => {
-            submit_and_wait(&engine, mikomai_app::api::Command::RejectOperation {plan_id:args.get(1).ok_or("plan ID required")?.clone(),plan_hash:args.get(2).ok_or("plan hash required")?.clone()})?;
+            submit_and_wait(engine, mikomai_app::api::Command::RejectOperation {plan_id:args.get(1).ok_or_else(|| AppError::invalid_input("plan ID required"))?.clone(),plan_hash:args.get(2).ok_or_else(|| AppError::invalid_input("plan hash required"))?.clone()})?;
             Ok("Operation rejected".into())
         }
         Some("operation-execute") => {
-            submit_and_wait(&engine, mikomai_app::api::Command::ExecuteApproved{plan_id:args.get(1).ok_or("plan ID required")?.clone(),plan_hash:args.get(2).ok_or("plan hash required")?.clone()})
+            submit_and_wait(engine, mikomai_app::api::Command::ExecuteApproved{plan_id:args.get(1).ok_or_else(|| AppError::invalid_input("plan ID required"))?.clone(),plan_hash:args.get(2).ok_or_else(|| AppError::invalid_input("plan hash required"))?.clone()})
         }
         Some("device-show") => {
-            let target=args.get(1).ok_or("registered target required")?.clone();let commands=vec![args.get(2).ok_or("show command required")?.clone()];
-            submit_and_wait(&engine, mikomai_app::api::Command::ReadDevice{target,commands,timeout_seconds:60})
+            let target=args.get(1).ok_or_else(|| AppError::invalid_input("registered target required"))?.clone();let commands=vec![args.get(2).ok_or_else(|| AppError::invalid_input("show command required"))?.clone()];
+            submit_and_wait(engine, mikomai_app::api::Command::ReadDevice{target,commands,timeout_seconds:60})
         }
         Some("credentials-stdin") => {
-            let credential_id=args.get(1).ok_or("credential reference required")?.clone();
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct CredentialStdin {
+                password: Option<String>,
+                enable_password: Option<String>,
+            }
+            impl Drop for CredentialStdin {
+                fn drop(&mut self) {
+                    use zeroize::Zeroize;
+                    self.password.zeroize();
+                    self.enable_password.zeroize();
+                }
+            }
+            let credential_id = args
+                .get(1)
+                .ok_or_else(|| AppError::invalid_input("credential reference required"))?
+                .clone();
             // Secrets are read only from stdin and never accepted in argv/env.
-            let mut input=zeroize::Zeroizing::new(String::new());use std::io::Read;
-            std::io::stdin().take(64*1024).read_to_string(&mut input).map_err(|_|"credential stdin unavailable")?;
-            let mut value:serde_json::Value=serde_json::from_str(&input).map_err(|_|"invalid credential JSON")?;
-            let update=mikomai_app::credentials::CredentialUpdate {connection_id:credential_id,password:value["password"].as_str().map(str::to_owned),enable_password:value["enablePassword"].as_str().map(str::to_owned)};
-            mikomai_adapters::secrets::wipe(&mut value);
-            submit_and_wait(&engine, mikomai_app::api::Command::UpdateCredentials {update})?;
-            Ok("Credentials updated".into())
-        }
-        Some("snmp-credentials-stdin") => {
-            let credential_id = args.get(1).ok_or("credential reference required")?.clone();
             let mut input = zeroize::Zeroizing::new(String::new());
             use std::io::Read;
             std::io::stdin()
                 .take(64 * 1024)
                 .read_to_string(&mut input)
-                .map_err(|_| "credential stdin unavailable")?;
-            let mut value: serde_json::Value =
-                serde_json::from_str(&input).map_err(|_| "invalid SNMP credential JSON")?;
+                .map_err(|_| AppError::invalid_input("credential stdin unavailable"))?;
+            let value: CredentialStdin = serde_json::from_str(&input)
+                .map_err(|_| AppError::invalid_input("invalid credential JSON"))?;
+            let update = mikomai_app::credentials::CredentialUpdate {
+                connection_id: credential_id,
+                password: value.password.clone(),
+                enable_password: value.enable_password.clone(),
+            };
+            submit_and_wait(engine, mikomai_app::api::Command::UpdateCredentials { update })?;
+            Ok("Credentials updated".into())
+        }
+        Some("snmp-credentials-stdin") => {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct SnmpCredentialStdin {
+                community: Option<String>,
+                auth_passphrase: Option<String>,
+                priv_passphrase: Option<String>,
+            }
+            impl Drop for SnmpCredentialStdin {
+                fn drop(&mut self) {
+                    use zeroize::Zeroize;
+                    self.community.zeroize();
+                    self.auth_passphrase.zeroize();
+                    self.priv_passphrase.zeroize();
+                }
+            }
+            let credential_id = args
+                .get(1)
+                .ok_or_else(|| AppError::invalid_input("credential reference required"))?
+                .clone();
+            let mut input = zeroize::Zeroizing::new(String::new());
+            use std::io::Read;
+            std::io::stdin()
+                .take(64 * 1024)
+                .read_to_string(&mut input)
+                .map_err(|_| AppError::invalid_input("credential stdin unavailable"))?;
+            let value: SnmpCredentialStdin = serde_json::from_str(&input)
+                .map_err(|_| AppError::invalid_input("invalid SNMP credential JSON"))?;
             let update = mikomai_app::credentials::SnmpCredentialUpdate {
                 connection_id: credential_id,
-                community: value["community"].as_str().map(str::to_owned),
-                auth_passphrase: value["authPassphrase"].as_str().map(str::to_owned),
-                priv_passphrase: value["privPassphrase"].as_str().map(str::to_owned),
+                community: value.community.clone(),
+                auth_passphrase: value.auth_passphrase.clone(),
+                priv_passphrase: value.priv_passphrase.clone(),
             };
-            mikomai_adapters::secrets::wipe(&mut value);
             submit_and_wait(
-                &engine,
+                engine,
                 mikomai_app::api::Command::UpdateSnmpCredentials { update },
             )?;
             Ok("SNMP credentials updated".into())
         }
         Some("snmp-get") => {
-            let target_name = args.get(1).ok_or("target required")?;
-            let oid = args.get(2).ok_or("OID or symbol required")?;
+            let target_name = args.get(1).ok_or_else(|| AppError::invalid_input("target required"))?;
+            let oid = args.get(2).ok_or_else(|| AppError::invalid_input("OID or symbol required"))?;
             let timeout: u64 = args.get(3).and_then(|v| v.parse().ok()).unwrap_or(5);
-            let connection = mikomai_app::native_execution::connection(target_name)?;
+            let connection =
+                mikomai_app::native_execution::connection_for(engine.service(), target_name)
+                    ?;
             mikomai_app::snmp_service::execute_snmp_tool(
                 "snmp_get",
                 &connection,
                 &serde_json::json!({"oid": oid, "timeout": timeout}),
             )
-            .map_err(String::from)
+
         }
         Some("snmp-walk") => {
-            let target_name = args.get(1).ok_or("target required")?;
-            let oid = args.get(2).ok_or("OID or symbol required")?;
+            let target_name = args.get(1).ok_or_else(|| AppError::invalid_input("target required"))?;
+            let oid = args.get(2).ok_or_else(|| AppError::invalid_input("OID or symbol required"))?;
             let max_items: u64 = args.get(3).and_then(|v| v.parse().ok()).unwrap_or(200);
-            let connection = mikomai_app::native_execution::connection(target_name)?;
+            let connection =
+                mikomai_app::native_execution::connection_for(engine.service(), target_name)
+                    ?;
             mikomai_app::snmp_service::execute_snmp_tool(
                 "snmp_walk",
                 &connection,
                 &serde_json::json!({"oid": oid, "max_items": max_items}),
             )
-            .map_err(String::from)
+
         }
         Some("mib-list") => {
             let modules = mikomai_app::snmp_service::list_mib_modules()?;
@@ -377,7 +430,7 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
                     .map(mikomai_app::snmp_service::mib_module_to_json)
                     .collect();
                 serde_json::to_string_pretty(&serde_json::json!({"ok": true, "modules": data}))
-                    .map_err(|e| e.to_string())
+                    .map_err(|e| AppError::internal(e.to_string()))
             } else {
                 Ok(modules
                     .iter()
@@ -387,9 +440,9 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
             }
         }
         Some("mib-install") => {
-            let path = PathBuf::from(args.get(1).ok_or("MIB file path required")?);
+            let path = PathBuf::from(args.get(1).ok_or_else(|| AppError::invalid_input("MIB file path required"))?);
             let vendor = args.get(2).map(String::as_str).unwrap_or("custom");
-            let bytes = std::fs::read(&path).map_err(|e| format!("failed to read MIB file: {e}"))?;
+            let bytes = std::fs::read(&path).map_err(|e| AppError::internal(format!("failed to read MIB file: {e}")))?;
             let name = path
                 .file_name()
                 .and_then(|s| s.to_str())
@@ -402,30 +455,34 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
             })
         }
         Some("mib-delete") => {
-            let name = args.get(1).ok_or("MIB module name required")?;
+            let name = args.get(1).ok_or_else(|| AppError::invalid_input("MIB module name required"))?;
             mikomai_app::snmp_service::delete_mib_module(name)?;
             Ok(format!("Deleted MIB {name}"))
         }
         Some("mib-resolve") => {
-            let query = args.get(1).ok_or("OID or symbol required")?;
+            let query = args.get(1).ok_or_else(|| AppError::invalid_input("OID or symbol required"))?;
             let objects = mikomai_app::snmp_service::load_mib_objects()?;
             if let Some(sym) = mikomai_core::mib::translate_oid(query, &objects) {
                 Ok(sym)
             } else if let Some(oid) = mikomai_core::mib::resolve_symbol_to_oid(query, &objects) {
                 Ok(oid)
             } else {
-                Err(format!("MIB-DB に一致する定義がありません: {query}"))
+                Err(AppError::not_found(format!("MIB-DB に一致する定義がありません: {query}")))
             }
         }
         Some("native-query") => {
-            let request:serde_json::Value=serde_json::from_str(args.get(1).ok_or("query JSON required")?).map_err(|e|e.to_string())?;
-            if request["op"]=="store_save"&&request["collection"]=="connections" {return Err("bulk connection import is not supported; register devices individually".into());}
-            if request["op"]=="credential_update" {return Err("use credentials-stdin; secrets must not appear in argv".into());}
-            Ok(mikomai_app::native_features::query(&request)?.to_string())
+            let request:serde_json::Value=serde_json::from_str(args.get(1).ok_or_else(|| AppError::invalid_input("query JSON required"))?).map_err(|e| AppError::invalid_input(e.to_string()))?;
+            if request["op"]=="store_save"&&request["collection"]=="connections" {return Err(AppError::internal("bulk connection import is not supported; register devices individually"));}
+            if request["op"]=="credential_update" {return Err(AppError::internal("use credentials-stdin; secrets must not appear in argv"));}
+            Ok(
+                mikomai_app::native_features::query_for(engine.service(), &request)
+                    ?
+                    .to_string(),
+            )
         }
         Some("chat") => {
             let (attachments, goal_parts) = extract_attach_flags(&args[1..])?;
-            chat(goal_parts.join(" "), attachments, json, debug_jsonl)
+            chat(engine, goal_parts.join(" "), attachments, json, debug_jsonl)
         }
         Some("rag-ingest") => {
             let path = args.get(1).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("nw-docs"));
@@ -463,12 +520,12 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
             })
         }
         Some("rag-validate") => {
-            let vendor_str = args.get(1).ok_or("usage: rag-validate <cisco|fitelnet|yamaha> <config-file-or-text> [ir-dir]")?;
+            let vendor_str = args.get(1).ok_or_else(|| AppError::invalid_input("usage: rag-validate <cisco|fitelnet|yamaha> <config-file-or-text> [ir-dir]"))?;
             let vendor = mikomai_rag_ingest::types::Vendor::parse(vendor_str)
-                .ok_or_else(|| format!("unknown vendor: {vendor_str}"))?;
-            let target = args.get(2).ok_or("config file path or inline text required")?;
+                .ok_or_else(|| AppError::invalid_input(format!("unknown vendor: {vendor_str}")))?;
+            let target = args.get(2).ok_or_else(|| AppError::invalid_input("config file path or inline text required"))?;
             let config = if PathBuf::from(target).is_file() {
-                std::fs::read_to_string(target).map_err(|e| e.to_string())?
+                std::fs::read_to_string(target).map_err(|e| AppError::internal(e.to_string()))?
             } else {
                 target.clone()
             };
@@ -480,7 +537,7 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
                 &[ir_dir.as_path()],
             );
             Ok(if json {
-                serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+                serde_json::to_string_pretty(&report).map_err(|e| AppError::internal(e.to_string()))?
             } else {
                 report.format_markdown()
             })
@@ -490,7 +547,7 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
             let copyright_safe = args.iter().any(|a| a == "--copyright-safe");
             let report = mikomai_rag_ingest::lint::lint_directory(&dir, copyright_safe, &[])?;
             Ok(if json {
-                serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+                serde_json::to_string_pretty(&report).map_err(|e| AppError::internal(e.to_string()))?
             } else {
                 format!(
                     "IR lint: ok={}, checked={}, errors={}, warnings={}",
@@ -508,7 +565,7 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
                 None,
             );
             Ok(if json {
-                serde_json::to_string_pretty(&nodes).map_err(|e| e.to_string())?
+                serde_json::to_string_pretty(&nodes).map_err(|e| AppError::internal(e.to_string()))?
             } else {
                 mikomai_rag_ingest::openconfig::format_tree_text(&nodes)
             })
@@ -526,7 +583,7 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
             })
         }
         Some("devices") => {
-            let mikomai_app::queries::QueryResponse::Connections {connections:devices}=engine.query_request(mikomai_app::queries::Query::LoadConnections)? else {return Err("connection query contract mismatch".into());};
+            let mikomai_app::queries::QueryResponse::Connections {connections:devices}=engine.query_request(mikomai_app::queries::Query::LoadConnections)? else {return Err(AppError::internal("connection query contract mismatch"));};
             Ok(if json {
                 serde_json::json!({"ok": true, "data": devices}).to_string()
             } else if devices.is_empty() {
@@ -548,24 +605,36 @@ fn run_scoped(mut args: Vec<String>, json: bool) -> Result<String, String> {
         }
         Some("resources") => { let resources = ["interfaces", "routes", "arp", "ndp", "mac-table", "config", "system"]; Ok(if json { serde_json::json!({"ok": true, "data": resources}).to_string() } else { resources.join("\n") }) }
         Some("query-state" | "diff-state") => {
-            if args.len()!=2 {return Err("query-state/diff-state requires one JSON argument".into());}
-            let input=serde_json::from_str(&args[1]).map_err(|e|e.to_string())?;
+            if args.len()!=2 {return Err(AppError::internal("query-state/diff-state requires one JSON argument"));}
+            let input=serde_json::from_str(&args[1]).map_err(|e| AppError::invalid_input(e.to_string()))?;
             let tool=if args[0]=="query-state" {"query_state"}else{"diff_state"};
-            Ok(mikomai_app::native_execution::execute_stored_state(tool,&input)?.to_string())
+            Ok(mikomai_app::native_execution::execute_stored_state_for(
+                engine.service(),
+                tool,
+                &input,
+            )
+            ?
+            .to_string())
         }
         Some("get-state") => {
-            let device = args.get(1).ok_or("get-state device is required")?;
-            let resource = args.get(2).ok_or("get-state resource is required")?;
-            let output = mikomai_app::native_execution::execute_tool("get_state", &serde_json::json!({"id":device}), &serde_json::json!({"resource":resource}))?;
+            let device = args.get(1).ok_or_else(|| AppError::invalid_input("get-state device is required"))?;
+            let resource = args.get(2).ok_or_else(|| AppError::invalid_input("get-state resource is required"))?;
+            let output = mikomai_app::native_execution::execute_tool_for(
+                engine.service(),
+                "get_state",
+                &serde_json::json!({"id":device}),
+                &serde_json::json!({"resource":resource}),
+            )
+            ?;
             Ok(output)
         }
-        _ => Err("usage: mikomai-cli [--json] [--debug|-d] [--debug-jsonl] <chat|rag-ingest|rag-search|rag-validate|rag-lint|rag-tree|devices|resources|get-state|query-state|diff-state|device-register|operation-create|operation-approve|operation-reject|operation-execute> ...".into()),
+        _ => Err(AppError::invalid_input("usage: mikomai-cli [--json] [--debug|-d] [--debug-jsonl] <chat|rag-ingest|rag-search|rag-validate|rag-lint|rag-tree|devices|resources|get-state|query-state|diff-state|device-register|operation-create|operation-approve|operation-reject|operation-execute> ...")),
     }
 }
 
 fn extract_attach_flags(
     args: &[String],
-) -> Result<(Vec<mikomai_app::chat_input::ChatAttachment>, Vec<String>), String> {
+) -> AppResult<(Vec<mikomai_app::chat_input::ChatAttachment>, Vec<String>)> {
     let mut attachments = Vec::new();
     let mut rest = Vec::new();
     let mut i = 0;
@@ -574,7 +643,7 @@ fn extract_attach_flags(
         let path_str = if arg == "--attach" {
             let val = args
                 .get(i + 1)
-                .ok_or_else(|| "--attach requires a file path".to_string())?;
+                .ok_or_else(|| AppError::invalid_input("--attach requires a file path"))?;
             i += 2;
             Some(val.as_str())
         } else if let Some(val) = arg.strip_prefix("--attach=") {
@@ -590,15 +659,15 @@ fn extract_attach_flags(
             let name = path
                 .file_name()
                 .and_then(|n| n.to_str())
-                .ok_or_else(|| format!("Invalid attachment path: {p}"))?
+                .ok_or_else(|| AppError::invalid_input(format!("Invalid attachment path: {p}")))?
                 .to_owned();
             let ext = path
                 .extension()
                 .and_then(|e| e.to_str())
                 .unwrap_or("")
                 .to_ascii_lowercase();
-            let data =
-                std::fs::read(&path).map_err(|e| format!("Failed to read attachment {p}: {e}"))?;
+            let data = std::fs::read(&path)
+                .map_err(|e| AppError::internal(format!("Failed to read attachment {p}: {e}")))?;
             let mime_type = match ext.as_str() {
                 "pdf" => "application/pdf",
                 "html" | "htm" => "text/html",
@@ -617,13 +686,14 @@ fn extract_attach_flags(
 }
 
 fn chat(
+    engine: &std::sync::Arc<mikomai_app::api::Engine>,
     goal: String,
     attachments: Vec<mikomai_app::chat_input::ChatAttachment>,
     json: bool,
     debug_jsonl: bool,
-) -> Result<String, String> {
+) -> AppResult<String> {
     if goal.trim().is_empty() && attachments.is_empty() {
-        return Err("chat message is required".into());
+        return Err(AppError::internal("chat message is required"));
     }
     let docs = std::env::var_os("MIKOMAI_DOCS_DIR")
         .map(PathBuf::from)
@@ -638,8 +708,7 @@ fn chat(
     let local_mac = mikomai_core::dispatch::local_arp_mac_target(&goal);
     let interface_check = mikomai_core::network::interface_check::request(&goal);
     let greeting_reply = mikomai_core::dispatch::legacy_shortcut(&goal).and_then(|s| s.reply);
-    let engine = mikomai_app::api::current_engine();
-    let model_configuration = configured_model_path(&engine);
+    let model_configuration = configured_model_path(engine);
     let model_path = model_configuration
         .as_ref()
         .ok()
@@ -670,7 +739,7 @@ fn chat(
             && mikomai_core::dispatch::select_dispatch_mode_for_devices(&goal, &device_names)
                 == mikomai_core::DispatchMode::Agent);
     let devices_json = serde_json::to_string(&registered_devices).unwrap_or_else(|_| "[]".into());
-    let mut trace = debug_trace::Trace::journaled(std::io::stdout(), debug_jsonl);
+    let mut trace = debug_trace::Trace::journaled(std::io::stdout(), debug_jsonl, engine.clone());
     trace.emit(
         "cli_request",
         serde_json::json!({
@@ -686,7 +755,7 @@ fn chat(
             if let Some(path) = model_path.as_deref() {
                 mikomai_app::load_local_model(path)?;
             }
-            let rx = subscribe_events(&engine);
+            let rx = subscribe_events(engine);
             let id = engine.submit(mikomai_app::api::Command::Chat {
                 request: mikomai_app::chat_input::ChatRequest {
                     version: 1,
@@ -736,7 +805,7 @@ fn chat(
                         snapshot.state,
                         TaskState::Failed | TaskState::Cancelled | TaskState::Unknown
                     ) {
-                        return Err(snapshot.result);
+                        return Err(AppError::internal(snapshot.result));
                     }
                     break snapshot.result;
                 }
@@ -784,11 +853,11 @@ fn chat(
             trace.emit("fast_route", serde_json::json!({"event_type":"tool_call","tool":check.tool,"target":"localhost","args":check.args}));
             let host = check.args["host"]
                 .as_str()
-                .ok_or("TCP接続確認のホストが不足しています")?;
+                .ok_or_else(|| AppError::invalid_input("TCP接続確認のホストが不足しています"))?;
             let port = check.args["port"]
                 .as_u64()
                 .and_then(|p| u16::try_from(p).ok())
-                .ok_or("TCP接続確認のポートが不正です")?;
+                .ok_or_else(|| AppError::invalid_input("TCP接続確認のポートが不正です"))?;
             let result = mikomai_app::test_tcp_connection_core(host, port, 3000);
             let success = result.is_ok();
             let answer = result.unwrap_or_else(|error| format!("TCP接続を確認できませんでした。{error}\n接続失敗だけではポート閉鎖と経路・フィルタによる遮断を区別できません。"));
@@ -806,7 +875,7 @@ fn chat(
             .to_owned();
             trace.emit(if next_hop.is_some() { "agent_event" } else { "fast_route_result" }, serde_json::json!({"event_type":"observation","target":"localhost","tool":route.tool,"success":true,"output":raw}));
             if raw.is_empty() {
-                return Err("自機の経路の取得結果が空です。".into());
+                return Err(AppError::internal("自機の経路の取得結果が空です。"));
             }
             let answer = mikomai_core::network::route::local_route_answer(
                 route.args["destination"]
@@ -881,7 +950,7 @@ fn chat(
             if let Some(output) = nev_output {
                 output
             } else {
-                let rx = subscribe_events(&engine);
+                let rx = subscribe_events(engine);
                 let id = engine.submit(mikomai_app::api::Command::Chat {
                     request: mikomai_app::chat_input::ChatRequest {
                         version: 1,
@@ -947,7 +1016,7 @@ fn chat(
                                 snapshot.state,
                                 TaskState::Failed | TaskState::Cancelled | TaskState::Unknown
                             ) {
-                                return Err(snapshot.result);
+                                return Err(AppError::internal(snapshot.result));
                             }
                             break snapshot.result;
                         }
@@ -985,7 +1054,7 @@ fn chat(
             let manager = TaskManager::new(JsonTaskRepository::default());
             let task = manager
                 .start(goal.clone())
-                .map_err(|error| error.to_string())?;
+                .map_err(|e| AppError::internal(e.to_string()))?;
             let store = knowledge_store();
             if docs.exists() {
                 store.ingest(&docs)?;
@@ -1006,7 +1075,7 @@ fn chat(
             trace.stream(&answer, true);
             answer
         };
-        Ok::<_, String>(answer)
+        Ok::<_, AppError>(answer)
     })();
     match &result {
         Ok(answer) => trace.emit(
@@ -1029,14 +1098,14 @@ fn chat(
     })
 }
 
-fn configured_model_path(engine: &mikomai_app::api::Engine) -> Result<Option<String>, String> {
+fn configured_model_path(engine: &mikomai_app::api::Engine) -> AppResult<Option<String>> {
     let configured = if let Some(path) = std::env::var_os("MIKOMAI_MODEL_PATH") {
         Some(PathBuf::from(path))
     } else {
         let mikomai_app::queries::QueryResponse::Settings { settings } =
             engine.query_request(mikomai_app::queries::Query::LoadSettings)?
         else {
-            return Err("settings query contract mismatch".into());
+            return Err(AppError::internal("settings query contract mismatch"));
         };
         settings
             .and_then(|settings| settings.model_path)
@@ -1092,23 +1161,26 @@ mod event_wait_tests {
             },
         )
         .unwrap_err();
-        assert!(err.contains("invalid contract transition"), "{err}");
+        assert!(
+            err.user_message.contains("invalid contract transition"),
+            "{err}"
+        );
 
         engine.shutdown();
         let _ = std::fs::remove_dir_all(root);
     }
 }
 
-fn parse_rag_search_args(args: &[String]) -> Result<(usize, String), String> {
+fn parse_rag_search_args(args: &[String]) -> AppResult<(usize, String)> {
     let mut limit = 8usize;
     let mut query_parts = Vec::new();
     let mut index = 0;
     while index < args.len() {
         let arg = args[index].as_str();
         if arg == "--limit" || arg == "-l" {
-            let value = args
-                .get(index + 1)
-                .ok_or_else(|| "rag-search --limit requires a positive integer".to_string())?;
+            let value = args.get(index + 1).ok_or_else(|| {
+                AppError::invalid_input("rag-search --limit requires a positive integer")
+            })?;
             limit = parse_rag_limit(value)?;
             index += 2;
             continue;
@@ -1123,17 +1195,17 @@ fn parse_rag_search_args(args: &[String]) -> Result<(usize, String), String> {
     }
     let query = query_parts.join(" ");
     if query.trim().is_empty() {
-        return Err("rag-search query is required".into());
+        return Err(AppError::internal("rag-search query is required"));
     }
     Ok((limit, query))
 }
 
-fn parse_rag_limit(value: &str) -> Result<usize, String> {
+fn parse_rag_limit(value: &str) -> AppResult<usize> {
     let parsed = value
         .parse::<usize>()
-        .map_err(|_| format!("invalid rag-search limit: {value}"))?;
+        .map_err(|_| AppError::internal(format!("invalid rag-search limit: {value}")))?;
     if parsed == 0 {
-        return Err("rag-search --limit must be at least 1".into());
+        return Err(AppError::internal("rag-search --limit must be at least 1"));
     }
     Ok(parsed)
 }

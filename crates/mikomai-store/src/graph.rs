@@ -1,5 +1,6 @@
 //! Network observation, entity, and edge graph persistence in SQLite.
 
+use crate::error::{StoreError, StoreResult};
 use crate::SqliteStore;
 use rusqlite::{params, OptionalExtension};
 use serde_json::Value;
@@ -37,8 +38,8 @@ impl SqliteStore {
         observation_id: Option<&str>,
         observed_at: Option<&str>,
         data: &Value,
-    ) -> Result<(), String> {
-        let data_json = serde_json::to_string(data).map_err(|e| e.to_string())?;
+    ) -> StoreResult<()> {
+        let data_json = serde_json::to_string(data)?;
         self.with_conn(|conn| {
             conn.execute(
                 "INSERT INTO devices (id, name, observation_id, observed_at, data_json)
@@ -50,30 +51,27 @@ impl SqliteStore {
                      data_json = excluded.data_json",
                 params![id, name, observation_id, observed_at, data_json],
             )
-            .map_err(|e| format!("Failed to upsert device: {e}"))?;
+            .map_err(|e| StoreError::sqlite(format!("Failed to upsert device: {e}")))?;
             Ok(())
         })
     }
 
-    pub fn upsert_observation(&self, row: &ObservationRow) -> Result<(), String> {
+    pub fn upsert_observation(&self, row: &ObservationRow) -> StoreResult<()> {
         let norm = row
             .normalized
             .as_ref()
             .map(serde_json::to_string)
-            .transpose()
-            .map_err(|e| e.to_string())?;
+            .transpose()?;
         let canon = row
             .canonical
             .as_ref()
             .map(serde_json::to_string)
-            .transpose()
-            .map_err(|e| e.to_string())?;
+            .transpose()?;
         let ev = row
             .evidence
             .as_ref()
             .map(serde_json::to_string)
-            .transpose()
-            .map_err(|e| e.to_string())?;
+            .transpose()?;
         self.with_conn(|conn| {
             conn.execute(
                 "INSERT INTO observations (
@@ -104,7 +102,7 @@ impl SqliteStore {
                     row.normalizer_version,
                 ],
             )
-            .map_err(|e| format!("Failed to upsert observation: {e}"))?;
+            .map_err(|e| StoreError::sqlite(format!("Failed to upsert observation: {e}")))?;
             Ok(())
         })
     }
@@ -113,21 +111,17 @@ impl SqliteStore {
         &self,
         device_name: &str,
         limit: usize,
-    ) -> Result<Vec<ObservationRow>, String> {
+    ) -> StoreResult<Vec<ObservationRow>> {
         self.with_conn(|conn| {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT id, source_id, device_name, kind, collected_at, raw,
+            let mut stmt = conn.prepare(
+                "SELECT id, source_id, device_name, kind, collected_at, raw,
                             normalized_json, canonical_json, evidence_json, normalizer_version
                      FROM observations
                      WHERE device_name = ?1
                      ORDER BY collected_at DESC, id ASC
                      LIMIT ?2",
-                )
-                .map_err(|e| e.to_string())?;
-            let mut rows = stmt
-                .query(params![device_name, limit as i64])
-                .map_err(|e| e.to_string())?;
+            )?;
+            let mut rows = stmt.query(params![device_name, limit as i64])?;
             decode_observations(&mut rows)
         })
     }
@@ -136,21 +130,17 @@ impl SqliteStore {
         &self,
         kind: &str,
         limit: usize,
-    ) -> Result<Vec<ObservationRow>, String> {
+    ) -> StoreResult<Vec<ObservationRow>> {
         self.with_conn(|conn| {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT id, source_id, device_name, kind, collected_at, raw,
+            let mut stmt = conn.prepare(
+                "SELECT id, source_id, device_name, kind, collected_at, raw,
                             normalized_json, canonical_json, evidence_json, normalizer_version
                      FROM observations
                      WHERE kind = ?1
                      ORDER BY collected_at DESC, id ASC
                      LIMIT ?2",
-                )
-                .map_err(|e| e.to_string())?;
-            let mut rows = stmt
-                .query(params![kind, limit as i64])
-                .map_err(|e| e.to_string())?;
+            )?;
+            let mut rows = stmt.query(params![kind, limit as i64])?;
             decode_observations(&mut rows)
         })
     }
@@ -162,11 +152,10 @@ impl SqliteStore {
         source_filter: Option<&str>,
         snapshot_id: Option<&str>,
         limit: usize,
-    ) -> Result<Vec<ObservationRow>, String> {
+    ) -> StoreResult<Vec<ObservationRow>> {
         self.with_conn(|conn| {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT id, source_id, device_name, kind, collected_at, raw,
+            let mut stmt = conn.prepare(
+                "SELECT id, source_id, device_name, kind, collected_at, raw,
                             normalized_json, canonical_json, evidence_json, normalizer_version
                      FROM observations
                      WHERE device_name = ?1
@@ -175,17 +164,14 @@ impl SqliteStore {
                        AND (?4 IS NULL OR id = ?4)
                      ORDER BY collected_at DESC, id ASC
                      LIMIT ?5",
-                )
-                .map_err(|e| e.to_string())?;
-            let mut rows = stmt
-                .query(params![
-                    device_name,
-                    kind,
-                    source_filter,
-                    snapshot_id,
-                    limit as i64
-                ])
-                .map_err(|e| e.to_string())?;
+            )?;
+            let mut rows = stmt.query(params![
+                device_name,
+                kind,
+                source_filter,
+                snapshot_id,
+                limit as i64
+            ])?;
             decode_observations(&mut rows)
         })
     }
@@ -202,8 +188,8 @@ impl SqliteStore {
         observation_id: Option<&str>,
         observed_at: Option<&str>,
         data: &Value,
-    ) -> Result<(), String> {
-        let data_json = serde_json::to_string(data).map_err(|e| e.to_string())?;
+    ) -> StoreResult<()> {
+        let data_json = serde_json::to_string(data)?;
         self.with_conn(|conn| {
             conn.execute(
                 "INSERT INTO graph_entities (
@@ -231,7 +217,7 @@ impl SqliteStore {
                     observed_at,
                 ],
             )
-            .map_err(|e| format!("Failed to upsert {entity_table}: {e}"))?;
+            .map_err(|e| StoreError::sqlite(format!("Failed to upsert {entity_table}: {e}")))?;
             Ok(())
         })
     }
@@ -249,8 +235,8 @@ impl SqliteStore {
         observed_at: &str,
         data: &Value,
         edge: &EdgeRow,
-    ) -> Result<bool, String> {
-        let data_json = serde_json::to_string(data).map_err(|e| e.to_string())?;
+    ) -> StoreResult<bool> {
+        let data_json = serde_json::to_string(data)?;
         self.with_transaction(|conn| {
             let previous: Option<String> = conn
                 .query_row(
@@ -259,7 +245,7 @@ impl SqliteStore {
                     |r| r.get(0),
                 )
                 .optional()
-                .map_err(|e| e.to_string())?;
+                ?;
             if let Some(prev) = previous {
                 if prev.as_str() > observed_at {
                     return Ok(false);
@@ -287,7 +273,7 @@ impl SqliteStore {
                     observed_at,
                 ],
             )
-            .map_err(|e| format!("Failed to store {entity_table}: {e}"))?;
+            .map_err(|e| StoreError::sqlite(format!("Failed to store {entity_table}: {e}")))?;
             conn.execute(
                 "INSERT INTO graph_edges (edge_key, id, kind, from_id, to_id, observation_id, updated_at, schema_version)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1)
@@ -309,12 +295,12 @@ impl SqliteStore {
                     edge.updated_at,
                 ],
             )
-            .map_err(|e| format!("Failed to store graph edge: {e}"))?;
+            .map_err(|e| StoreError::sqlite(format!("Failed to store graph edge: {e}")))?;
             Ok(true)
         })
     }
 
-    pub fn upsert_edge(&self, edge: &EdgeRow) -> Result<(), String> {
+    pub fn upsert_edge(&self, edge: &EdgeRow) -> StoreResult<()> {
         self.with_conn(|conn| {
             conn.execute(
                 "INSERT INTO graph_edges (edge_key, id, kind, from_id, to_id, observation_id, updated_at, schema_version)
@@ -337,32 +323,25 @@ impl SqliteStore {
                     edge.updated_at,
                 ],
             )
-            .map_err(|e| format!("Failed to upsert edge: {e}"))?;
+            .map_err(|e| StoreError::sqlite(format!("Failed to upsert edge: {e}")))?;
             Ok(())
         })
     }
 
-    pub fn devices_by_name(&self, exact_name: &str) -> Result<Vec<Value>, String> {
+    pub fn devices_by_name(&self, exact_name: &str) -> StoreResult<Vec<Value>> {
         self.with_conn(|conn| {
-            let mut stmt = conn
-                .prepare("SELECT data_json FROM devices WHERE name = ?1")
-                .map_err(|e| e.to_string())?;
-            let rows = stmt
-                .query_map(params![exact_name], |r| r.get::<_, String>(0))
-                .map_err(|e| e.to_string())?;
+            let mut stmt = conn.prepare("SELECT data_json FROM devices WHERE name = ?1")?;
+            let rows = stmt.query_map(params![exact_name], |r| r.get::<_, String>(0))?;
             decode_json_rows(rows)
         })
     }
 
-    pub fn devices_containing(&self, needle: &str) -> Result<Vec<Value>, String> {
+    pub fn devices_containing(&self, needle: &str) -> StoreResult<Vec<Value>> {
         let pattern = format!("%{}%", needle.to_lowercase());
         self.with_conn(|conn| {
-            let mut stmt = conn
-                .prepare("SELECT data_json FROM devices WHERE lower(name) LIKE ?1")
-                .map_err(|e| e.to_string())?;
-            let rows = stmt
-                .query_map(params![pattern], |r| r.get::<_, String>(0))
-                .map_err(|e| e.to_string())?;
+            let mut stmt =
+                conn.prepare("SELECT data_json FROM devices WHERE lower(name) LIKE ?1")?;
+            let rows = stmt.query_map(params![pattern], |r| r.get::<_, String>(0))?;
             decode_json_rows(rows)
         })
     }
@@ -371,20 +350,16 @@ impl SqliteStore {
         &self,
         entity_table: &str,
         device_name: &str,
-    ) -> Result<Vec<Value>, String> {
+    ) -> StoreResult<Vec<Value>> {
         self.with_conn(|conn| {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT data_json FROM graph_entities
+            let mut stmt = conn.prepare(
+                "SELECT data_json FROM graph_entities
                      WHERE entity_table = ?1 AND device_name = ?2
                      ORDER BY entity_key ASC",
-                )
-                .map_err(|e| e.to_string())?;
-            let rows = stmt
-                .query_map(params![entity_table, device_name], |r| {
-                    r.get::<_, String>(0)
-                })
-                .map_err(|e| e.to_string())?;
+            )?;
+            let rows = stmt.query_map(params![entity_table, device_name], |r| {
+                r.get::<_, String>(0)
+            })?;
             decode_json_rows(rows)
         })
     }
@@ -394,7 +369,7 @@ impl SqliteStore {
         entity_table: &str,
         column: &str,
         value: &str,
-    ) -> Result<Vec<Value>, String> {
+    ) -> StoreResult<Vec<Value>> {
         let sql = match column {
             "address" => {
                 "SELECT data_json FROM graph_entities WHERE entity_table = ?1 AND address = ?2"
@@ -403,28 +378,28 @@ impl SqliteStore {
                 "SELECT data_json FROM graph_entities WHERE entity_table = ?1 AND entity_key = ?2"
             }
             "name" => "SELECT data_json FROM graph_entities WHERE entity_table = ?1 AND name = ?2",
-            _ => return Err(format!("Unsupported entity lookup column: {column}")),
+            _ => {
+                return Err(StoreError::invalid_input(format!(
+                    "Unsupported entity lookup column: {column}"
+                )))
+            }
         };
         self.with_conn(|conn| {
-            let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
-            let rows = stmt
-                .query_map(params![entity_table, value], |r| r.get::<_, String>(0))
-                .map_err(|e| e.to_string())?;
+            let mut stmt = conn.prepare(sql)?;
+            let rows = stmt.query_map(params![entity_table, value], |r| r.get::<_, String>(0))?;
             decode_json_rows(rows)
         })
     }
 
-    pub fn edges_from(&self, from_id: &str) -> Result<Vec<EdgeRow>, String> {
+    pub fn edges_from(&self, from_id: &str) -> StoreResult<Vec<EdgeRow>> {
         self.with_conn(|conn| {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT id, edge_key, kind, from_id, to_id, observation_id, updated_at
+            let mut stmt = conn.prepare(
+                "SELECT id, edge_key, kind, from_id, to_id, observation_id, updated_at
                      FROM graph_edges
                      WHERE from_id = ?1
                      ORDER BY edge_key ASC",
-                )
-                .map_err(|e| e.to_string())?;
-            let mut rows = stmt.query(params![from_id]).map_err(|e| e.to_string())?;
+            )?;
+            let mut rows = stmt.query(params![from_id])?;
             decode_edges(&mut rows)
         })
     }
@@ -434,7 +409,7 @@ impl SqliteStore {
         kinds: &[String],
         frontier: &[String],
         limit: usize,
-    ) -> Result<Vec<EdgeRow>, String> {
+    ) -> StoreResult<Vec<EdgeRow>> {
         if kinds.is_empty() || frontier.is_empty() {
             return Ok(Vec::new());
         }
@@ -465,10 +440,8 @@ impl SqliteStore {
                 values.push(f.clone().into());
             }
             values.push((limit as i64).into());
-            let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
-            let mut rows = stmt
-                .query(rusqlite::params_from_iter(values))
-                .map_err(|e| e.to_string())?;
+            let mut stmt = conn.prepare(&sql)?;
+            let mut rows = stmt.query(rusqlite::params_from_iter(values))?;
             decode_edges(&mut rows)
         })
     }
@@ -477,7 +450,7 @@ impl SqliteStore {
         &self,
         entity_tables: &[&str],
         ids: &[String],
-    ) -> Result<Vec<(String, String, Value)>, String> {
+    ) -> StoreResult<Vec<(String, String, Value)>> {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
@@ -490,14 +463,14 @@ impl SqliteStore {
             let dev_sql = format!(
                 "SELECT id, data_json FROM devices WHERE id IN ({id_placeholders}) ORDER BY name ASC"
             );
-            let mut stmt = conn.prepare(&dev_sql).map_err(|e| e.to_string())?;
+            let mut stmt = conn.prepare(&dev_sql)?;
             let mut rows = stmt
                 .query(rusqlite::params_from_iter(ids.iter().cloned()))
-                .map_err(|e| e.to_string())?;
-            while let Some(row) = rows.next().map_err(|e| e.to_string())? {
-                let id: String = row.get(0).map_err(|e| e.to_string())?;
-                let json: String = row.get(1).map_err(|e| e.to_string())?;
-                let val: Value = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+                ?;
+            while let Some(row) = rows.next()? {
+                let id: String = row.get(0)?;
+                let json: String = row.get(1)?;
+                let val: Value = serde_json::from_str(&json)?;
                 out.push((id, "device".to_owned(), val));
             }
             // Graph entities
@@ -515,14 +488,14 @@ impl SqliteStore {
                 for id in ids {
                     values.push(id.clone().into());
                 }
-                let mut stmt = conn.prepare(&ent_sql).map_err(|e| e.to_string())?;
+                let mut stmt = conn.prepare(&ent_sql)?;
                 let mut rows = stmt
                     .query(rusqlite::params_from_iter(values))
-                    .map_err(|e| e.to_string())?;
-                while let Some(row) = rows.next().map_err(|e| e.to_string())? {
-                    let id: String = row.get(0).map_err(|e| e.to_string())?;
-                    let json: String = row.get(1).map_err(|e| e.to_string())?;
-                    let val: Value = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+                    ?;
+                while let Some(row) = rows.next()? {
+                    let id: String = row.get(0)?;
+                    let json: String = row.get(1)?;
+                    let val: Value = serde_json::from_str(&json)?;
                     out.push((id, (*table).to_owned(), val));
                 }
             }
@@ -533,61 +506,49 @@ impl SqliteStore {
 
 fn decode_json_rows(
     rows: rusqlite::MappedRows<'_, impl FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<String>>,
-) -> Result<Vec<Value>, String> {
+) -> StoreResult<Vec<Value>> {
     let mut out = Vec::new();
     for item in rows {
-        let raw = item.map_err(|e| e.to_string())?;
-        let val: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+        let raw = item?;
+        let val: Value = serde_json::from_str(&raw)?;
         out.push(val);
     }
     Ok(out)
 }
 
-fn decode_observations(rows: &mut rusqlite::Rows<'_>) -> Result<Vec<ObservationRow>, String> {
+fn decode_observations(rows: &mut rusqlite::Rows<'_>) -> StoreResult<Vec<ObservationRow>> {
     let mut out = Vec::new();
-    while let Some(row) = rows.next().map_err(|e| e.to_string())? {
-        let norm: Option<String> = row.get(6).map_err(|e| e.to_string())?;
-        let canon: Option<String> = row.get(7).map_err(|e| e.to_string())?;
-        let ev: Option<String> = row.get(8).map_err(|e| e.to_string())?;
+    while let Some(row) = rows.next()? {
+        let norm: Option<String> = row.get(6)?;
+        let canon: Option<String> = row.get(7)?;
+        let ev: Option<String> = row.get(8)?;
         out.push(ObservationRow {
-            id: row.get(0).map_err(|e| e.to_string())?,
-            source_id: row.get(1).map_err(|e| e.to_string())?,
-            device_name: row.get(2).map_err(|e| e.to_string())?,
-            kind: row.get(3).map_err(|e| e.to_string())?,
-            collected_at: row.get(4).map_err(|e| e.to_string())?,
-            raw: row.get(5).map_err(|e| e.to_string())?,
-            normalized: norm
-                .as_deref()
-                .map(serde_json::from_str)
-                .transpose()
-                .map_err(|e| e.to_string())?,
-            canonical: canon
-                .as_deref()
-                .map(serde_json::from_str)
-                .transpose()
-                .map_err(|e| e.to_string())?,
-            evidence: ev
-                .as_deref()
-                .map(serde_json::from_str)
-                .transpose()
-                .map_err(|e| e.to_string())?,
-            normalizer_version: row.get(9).map_err(|e| e.to_string())?,
+            id: row.get(0)?,
+            source_id: row.get(1)?,
+            device_name: row.get(2)?,
+            kind: row.get(3)?,
+            collected_at: row.get(4)?,
+            raw: row.get(5)?,
+            normalized: norm.as_deref().map(serde_json::from_str).transpose()?,
+            canonical: canon.as_deref().map(serde_json::from_str).transpose()?,
+            evidence: ev.as_deref().map(serde_json::from_str).transpose()?,
+            normalizer_version: row.get(9)?,
         });
     }
     Ok(out)
 }
 
-fn decode_edges(rows: &mut rusqlite::Rows<'_>) -> Result<Vec<EdgeRow>, String> {
+fn decode_edges(rows: &mut rusqlite::Rows<'_>) -> StoreResult<Vec<EdgeRow>> {
     let mut out = Vec::new();
-    while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+    while let Some(row) = rows.next()? {
         out.push(EdgeRow {
-            id: row.get(0).map_err(|e| e.to_string())?,
-            key: row.get(1).map_err(|e| e.to_string())?,
-            kind: row.get(2).map_err(|e| e.to_string())?,
-            from_id: row.get(3).map_err(|e| e.to_string())?,
-            to_id: row.get(4).map_err(|e| e.to_string())?,
-            observation_id: row.get(5).map_err(|e| e.to_string())?,
-            updated_at: row.get(6).map_err(|e| e.to_string())?,
+            id: row.get(0)?,
+            key: row.get(1)?,
+            kind: row.get(2)?,
+            from_id: row.get(3)?,
+            to_id: row.get(4)?,
+            observation_id: row.get(5)?,
+            updated_at: row.get(6)?,
         });
     }
     Ok(out)

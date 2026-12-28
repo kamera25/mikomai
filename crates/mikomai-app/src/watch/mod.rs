@@ -1,4 +1,5 @@
 //! Service-owned scheduled task runtime, multi-step read-only execution, Nev fallback, and chat proposals.
+use crate::error::{AppError, AppResult};
 mod execution;
 mod mutations;
 mod proposal;
@@ -61,32 +62,30 @@ fn state_for(service: &crate::MikomaiService) -> Arc<Mutex<Option<WatchControlle
         .get_or_init(|| Arc::new(Mutex::new(None)))
         .clone()
 }
-pub(super) fn active_runtime_for(
-    service: &crate::MikomaiService,
-) -> Result<Arc<WatchRuntime>, String> {
+pub(super) fn active_runtime_for(service: &crate::MikomaiService) -> AppResult<Arc<WatchRuntime>> {
     let owner = state_for(service);
     let state = owner
         .lock()
-        .map_err(|_| "Task runtime state is unavailable")?;
+        .map_err(|_| AppError::internal("Task runtime state is unavailable"))?;
     state
         .as_ref()
         .filter(|s| s.runtime.active.load(Ordering::SeqCst))
         .map(|s| s.runtime.clone())
-        .ok_or_else(|| "Task scheduler has not been started".into())
+        .ok_or_else(|| AppError::invalid_state("Task scheduler has not been started"))
 }
-pub(crate) fn start(engine: &Arc<Engine>) -> Result<(), String> {
+pub(crate) fn start(engine: &Arc<Engine>) -> AppResult<()> {
     let service = engine.service.clone();
     let owner = state_for(&service);
     let mut state = owner
         .lock()
-        .map_err(|_| "Task runtime state is unavailable")?;
+        .map_err(|_| AppError::internal("Task runtime state is unavailable"))?;
     if state.is_some() {
         return Ok(());
     }
     service.graph()?;
     let lease =
         mikomai_adapters::watch_owner::WatchOwnerLease::try_acquire(&service.database_path()?)?;
-    let watches = load_definitions(&service).map_err(String::from)?;
+    let watches = load_definitions(&service)?;
     let weak_owner = Arc::downgrade(&service);
     let store = Arc::new(
         mikomai_adapters::portable_watch::PortableWatchService::with_store(
@@ -142,23 +141,25 @@ pub(crate) fn start(engine: &Arc<Engine>) -> Result<(), String> {
     });
     Ok(())
 }
-pub(crate) async fn stop(engine: &Arc<Engine>) -> Result<(), String> {
+pub(crate) async fn stop(engine: &Arc<Engine>) -> AppResult<()> {
     let owner = state_for(&engine.service);
     let controller = owner
         .lock()
-        .map_err(|_| "Task runtime state is unavailable")?
+        .map_err(|_| AppError::internal("Task runtime state is unavailable"))?
         .take();
     if let Some(mut controller) = controller {
         controller.runtime.active.store(false, Ordering::SeqCst);
         controller.stop.send_replace(true);
         if let Some(driver) = controller.driver.take() {
-            driver.await.map_err(|_| "Task scheduler failed to stop")?;
+            driver
+                .await
+                .map_err(|_| AppError::internal("Task scheduler failed to stop"))?;
         }
         let tasks: Vec<_> = controller
             .runtime
             .jobs
             .lock()
-            .map_err(|_| "Task jobs unavailable")?
+            .map_err(|_| AppError::internal("Task jobs unavailable"))?
             .keys()
             .cloned()
             .collect();
@@ -171,7 +172,7 @@ pub(crate) async fn stop(engine: &Arc<Engine>) -> Result<(), String> {
                 .runtime
                 .jobs
                 .lock()
-                .map_err(|_| "Task jobs unavailable")?
+                .map_err(|_| AppError::internal("Task jobs unavailable"))?
                 .is_empty()
             {
                 break;
@@ -189,7 +190,7 @@ pub(crate) async fn stop(engine: &Arc<Engine>) -> Result<(), String> {
             }
         })
         .await
-        .map_err(|_| "Task run terminal journal was not confirmed")?;
+        .map_err(|_| AppError::internal("Task run terminal journal was not confirmed"))?;
     }
     Ok(())
 }

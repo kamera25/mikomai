@@ -1,10 +1,10 @@
 {
-  "shared_service": 27,
-  "implicit_context_lookups": 47,
-  "result_string": 379,
-  "serde_json_value": 270,
+  "shared_service": 17,
+  "implicit_context_lookups": 35,
+  "result_string": 2,
+  "serde_json_value": 267,
   "thread_local": 0,
-  "extern_c": 7,
+  "extern_c": 6,
   "swift_core_lines": 2491,
   "win_policies_lines": 545
 }

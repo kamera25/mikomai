@@ -1,3 +1,4 @@
+use crate::error::{AdapterError, AdapterResult};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -267,15 +268,19 @@ pub struct SubgraphResult {
 }
 
 impl SubgraphRequest {
-    pub(super) fn validate(&self) -> Result<(), String> {
+    pub(super) fn validate(&self) -> AdapterResult<()> {
         if self.roots.is_empty()
             || self.roots.len() > 32
             || self.roots.iter().any(|r| r.trim().is_empty())
         {
-            return Err("get_subgraph roots must contain 1–32 non-empty device names".into());
+            return Err(AdapterError::internal(
+                "get_subgraph roots must contain 1–32 non-empty device names",
+            ));
         }
         if self.depth > 8 || self.relations.is_empty() {
-            return Err("get_subgraph requires depth 0–8 and non-empty relations".into());
+            return Err(AdapterError::internal(
+                "get_subgraph requires depth 0–8 and non-empty relations",
+            ));
         }
         Ok(())
     }

@@ -2,6 +2,7 @@
 use super::context::TaskContext;
 use super::types::{Command, EventListener, Snapshot, TaskEvent, TaskState};
 use crate::error::AppError;
+use crate::error::AppResult;
 use crate::event_kind::TaskEventKind;
 use crate::event_payload::TaskEventPayload;
 use crate::scheduling::TaskScheduler;
@@ -86,18 +87,18 @@ impl Engine {
         id: &str,
         kind: TaskEventKind,
         payload: TaskEventPayload,
-    ) -> Result<TaskEvent, String> {
+    ) -> AppResult<TaskEvent> {
         if !self
             .tasks
             .lock()
-            .map_err(|_| "task state unavailable")?
+            .map_err(|_| AppError::internal("task state unavailable"))?
             .contains_key(id)
         {
             let (cancel, _) = watch::channel(false);
             let (resume, _) = watch::channel(0);
             self.tasks
                 .lock()
-                .map_err(|_| "task state unavailable")?
+                .map_err(|_| AppError::internal("task state unavailable"))?
                 .insert(
                     id.into(),
                     Task {
@@ -118,7 +119,7 @@ impl Engine {
             .query(id)?
             .events
             .last()
-            .ok_or("missing event")?
+            .ok_or_else(|| AppError::invalid_input("missing event"))?
             .clone())
     }
     pub fn subscribe(&self, listener: Arc<dyn EventListener>) {
@@ -280,14 +281,19 @@ impl Engine {
         id: &str,
         kind: TaskEventKind,
         payload: TaskEventPayload,
-    ) -> Result<(), String> {
+    ) -> AppResult<()> {
         if !payload.validates_kind(kind) {
-            return Err("event kind/body mismatch".into());
+            return Err(AppError::internal("event kind/body mismatch"));
         }
         let is_transient = matches!(kind, TaskEventKind::Stream | TaskEventKind::Debug);
         let (event, persist_snapshot) = {
-            let mut tasks = self.tasks.lock().map_err(|_| "task state unavailable")?;
-            let task = tasks.get_mut(id).ok_or("task not found")?;
+            let mut tasks = self
+                .tasks
+                .lock()
+                .map_err(|_| AppError::internal("task state unavailable"))?;
+            let task = tasks
+                .get_mut(id)
+                .ok_or_else(|| AppError::invalid_input("task not found"))?;
             let snapshot = &mut task.snapshot;
             snapshot.seq += 1;
             if let TaskEventPayload::Response { status, text } = &payload {
@@ -336,7 +342,8 @@ impl Engine {
             (event, persist_snapshot)
         };
         if let Some(snapshot) = persist_snapshot {
-            let serialized = serde_json::to_value(&snapshot).map_err(|e| e.to_string())?;
+            let serialized =
+                serde_json::to_value(&snapshot).map_err(|e| AppError::internal(e.to_string()))?;
             let snapshot_seq = snapshot.seq;
             self.service.update_internal("tasks", |value| {
                 if value.get("scheduled").is_none() {
@@ -354,7 +361,7 @@ impl Engine {
         let listeners = self
             .listeners
             .lock()
-            .map_err(|_| "listeners unavailable")?
+            .map_err(|_| AppError::internal("listeners unavailable"))?
             .clone();
         for listener in listeners {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -557,13 +564,13 @@ impl Engine {
         write: bool,
         serial: bool,
         cancel: &mut watch::Receiver<bool>,
-    ) -> Result<crate::scheduling::DeviceLease, String> {
+    ) -> AppResult<crate::scheduling::DeviceLease> {
         let mut resume = self
             .tasks
             .lock()
-            .map_err(|_| "task state unavailable")?
+            .map_err(|_| AppError::internal("task state unavailable"))?
             .get(id)
-            .ok_or("task not found")?
+            .ok_or_else(|| AppError::invalid_input("task not found"))?
             .resume
             .subscribe();
         let settings = self.service.load_document("settings")?.unwrap_or(json!({}));
@@ -615,23 +622,23 @@ impl Engine {
                         },
                     )?;
                     if *cancel.borrow() {
-                        return Err("cancelled".into());
+                        return Err(AppError::internal("cancelled"));
                     }
-                    tokio::select! {_=resume.changed()=>{},_=cancel.changed()=>return Err("cancelled".into())}
+                    tokio::select! {_=resume.changed()=>{},_=cancel.changed()=>return Err(AppError::cancelled("cancelled"))}
                 }
             }
         }
     }
-    pub(super) fn lock_audit(&self, key: &str, phase: &str, waited_ms: u64) -> Result<(), String> {
-        crate::audit::CanonicalAudit::for_service(self.service.clone())
-            .append(&mikomai_core::audit::record(
+    pub(super) fn lock_audit(&self, key: &str, phase: &str, waited_ms: u64) -> AppResult<()> {
+        crate::audit::CanonicalAudit::for_service(self.service.clone()).append(
+            &mikomai_core::audit::record(
                 "device_lock",
                 Some(key.into()),
                 mikomai_core::domain::OperationClass::ReadOnly,
                 phase,
                 &json!({"waited_ms":waited_ms}),
-            ))
-            .map_err(String::from)
+            ),
+        )
     }
     pub fn cancel(&self, id: &str) -> Result<(), AppError> {
         let tasks = self

@@ -1,4 +1,5 @@
 //! ARP-style graph read-through for all catalogued native router resources.
+use crate::error::{AdapterError, AdapterResult};
 use crate::{
     portable_graph::{GraphDataKind, GraphIngestInput, PortableGraph, GRAPH_TTL_MINUTES},
     router_canonicalization as canonical, router_schema,
@@ -16,8 +17,8 @@ pub struct RouterObservation {
 
 pub struct GraphRouterState<'a> {
     pub graph: &'a PortableGraph,
-    pub collect: &'a (dyn Fn(&str, &str) -> Result<String, String> + Send + Sync),
-    pub infer: &'a (dyn Fn(&str, &str) -> Result<String, String> + Send + Sync),
+    pub collect: &'a (dyn Fn(&str, &str) -> AdapterResult<String> + Send + Sync),
+    pub infer: &'a (dyn Fn(&str, &str) -> AdapterResult<String> + Send + Sync),
     pub os_type: &'a str,
 }
 
@@ -29,14 +30,14 @@ impl GraphRouterState<'_> {
         observation: &RouterObservation,
         normalized: Option<Value>,
         evidence: Option<Value>,
-    ) -> Result<(), String> {
+    ) -> AdapterResult<()> {
         self.graph
             .ingest(GraphIngestInput {
                 source_id: observation.source_id.clone(),
                 collected_at: observation.collected_at,
                 device_name: device.into(),
                 kind: serde_json::from_value::<GraphDataKind>(Value::String(table.into()))
-                    .map_err(|e| e.to_string())?,
+                    .map_err(|e| AdapterError::internal(e.to_string()))?,
                 raw: observation.raw.clone(),
                 normalized,
                 canonical: observation.canonical.clone(),
@@ -51,10 +52,12 @@ impl GraphRouterState<'_> {
         device: &str,
         table: &str,
         refresh: bool,
-    ) -> Result<Value, String> {
+    ) -> AdapterResult<Value> {
         router_schema::resource_schema(table)?;
         if device.trim().is_empty() {
-            return Err("Router observation requires a device".into());
+            return Err(AdapterError::internal(
+                "Router observation requires a device",
+            ));
         }
         let latest = if refresh {
             None
@@ -79,7 +82,9 @@ impl GraphRouterState<'_> {
                 self.store(device, table, &observation, None, None).await?;
                 let raw = result?;
                 if raw.trim().is_empty() {
-                    return Err(format!("{table} collection is empty; state is unknown"));
+                    return Err(AdapterError::internal(format!(
+                        "{table} collection is empty; state is unknown"
+                    )));
                 }
                 observation
             }
@@ -117,7 +122,7 @@ mod tests {
     use serde_json::json;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    fn infer(prompt: &str, _: &str) -> Result<String, String> {
+    fn infer(prompt: &str, _: &str) -> AdapterResult<String> {
         let raw = prompt
             .split("\nRaw:\n")
             .nth(1)
@@ -132,7 +137,7 @@ mod tests {
             .unwrap();
         Ok(json!({"complete":true,"empty_line":null,"entries":[{"start_line":1,"end_line":1,"address":index,"port":null,"source_address":null,"vrf":null}]}).to_string())
     }
-    fn no_inference(_: &str, _: &str) -> Result<String, String> {
+    fn no_inference(_: &str, _: &str) -> AdapterResult<String> {
         panic!("cache hit must not infer")
     }
 
@@ -150,7 +155,7 @@ mod tests {
         let state = GraphRouterState {
             graph: &graph,
             collect: &collector,
-            infer: &|_, _| Err("model unavailable".into()),
+            infer: &|_, _| Err(AdapterError::internal("model unavailable")),
             os_type: "unknown",
         };
         assert!(state.get_state("r", "dns_server", false).await.is_err());
@@ -160,7 +165,10 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(observation.canonical.is_none());
-        let state = GraphRouterState { infer: &infer, ..state };
+        let state = GraphRouterState {
+            infer: &infer,
+            ..state
+        };
         let canonical = state.get_state("r", "dns_server", false).await.unwrap();
         assert_eq!(calls.load(Ordering::Relaxed), 1);
         assert_eq!(
@@ -184,7 +192,7 @@ mod tests {
             cached.get_state("r", "dns_server", false).await.unwrap(),
             canonical
         );
-        let failure = |_: &str, _: &str| Err("collection failed".into());
+        let failure = |_: &str, _: &str| Err(AdapterError::internal("collection failed"));
         let failed = GraphRouterState {
             collect: &failure,
             ..state

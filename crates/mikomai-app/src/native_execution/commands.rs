@@ -1,9 +1,19 @@
-use super::host::host_tool;
-use super::{connection_for, device, execute_stored_state};
+use super::host::host_tool_for;
+use super::{connection_for, device, execute_stored_state_for};
+use crate::error::{AppError, AppResult};
 use serde_json::{json, Value};
 use tokio::sync::watch;
 
-pub fn execute_tool(tool: &str, target: &Value, args: &Value) -> Result<String, String> {
+pub fn execute_tool(tool: &str, target: &Value, args: &Value) -> AppResult<String> {
+    execute_tool_for(&crate::shared_service(), tool, target, args)
+}
+
+pub fn execute_tool_for(
+    service: &crate::MikomaiService,
+    tool: &str,
+    target: &Value,
+    args: &Value,
+) -> AppResult<String> {
     let (_send, default) = watch::channel(false);
     let mut cancel = crate::scheduling::current_cancellation().unwrap_or(default);
     if tool == "self_network_nwdiag" {
@@ -11,7 +21,7 @@ pub fn execute_tool(tool: &str, target: &Value, args: &Value) -> Result<String, 
             .get("schema")
             .or_else(|| args.get("nwdiag"))
             .and_then(Value::as_str)
-            .ok_or("nwdiag schema is required")?;
+            .ok_or_else(|| AppError::invalid_input("nwdiag schema is required"))?;
         let svg = mikomai_topology::render_nwdiag_svg(schema)?;
         use base64::Engine;
         return Ok(format!(
@@ -20,37 +30,34 @@ pub fn execute_tool(tool: &str, target: &Value, args: &Value) -> Result<String, 
         ));
     }
     if tool == "validate_cisco_config" {
-        let service = crate::shared_service();
         let mut request = args.clone();
         request["op"] = json!("config_validate");
         request["timeout"] = json!(30);
-        let result = service.run(super::pool_for(&service)?.next().execute(
+        let result = service.run(super::pool_for(service)?.next().execute(
             request,
             &[],
             cancel,
         ))??;
         if result.status != "completed" {
-            return Err(result.payload.to_string());
+            return Err(AppError::internal(result.payload.to_string()));
         }
         return Ok(result.payload.to_string());
     }
     if matches!(tool, "query_state" | "diff_state") {
-        return execute_stored_state(tool, args).map(|value| value.to_string());
+        return execute_stored_state_for(service, tool, args).map(|value| value.to_string());
     }
     if tool.starts_with("self_network_")
         || matches!(tool, "network_get_ip_info" | "network_list_serial_ports")
     {
-        return host_tool(tool, args);
+        return host_tool_for(service, tool, args);
     }
     let name = target["id"]
         .as_str()
         .or_else(|| target["hostname"].as_str())
-        .ok_or("target missing")?;
-    let service = crate::shared_service();
-    let connection = connection_for(&service, name)?;
+        .ok_or_else(|| AppError::invalid_input("target missing"))?;
+    let connection = connection_for(service, name)?;
     if matches!(tool, "snmp_get" | "snmp_walk") {
-        return crate::snmp_service::execute_snmp_tool(tool, &connection, args)
-            .map_err(String::from);
+        return crate::snmp_service::execute_snmp_tool(tool, &connection, args);
     }
     let resource = args["resource"].as_str().unwrap_or("");
     let prefer_snmp = args["transport"]
@@ -63,20 +70,19 @@ pub fn execute_tool(tool: &str, target: &Value, args: &Value) -> Result<String, 
         if let Some(oid) = crate::snmp_service::resource_to_snmp_oid(resource) {
             let mut snmp_args = args.clone();
             snmp_args["oid"] = json!(oid);
-            return crate::snmp_service::execute_snmp_tool("snmp_walk", &connection, &snmp_args)
-                .map_err(String::from);
+            return crate::snmp_service::execute_snmp_tool("snmp_walk", &connection, &snmp_args);
         }
     }
     let command = match tool {
         "network_show" => args["command"]
             .as_str()
-            .ok_or("show command missing")?
+            .ok_or_else(|| AppError::invalid_input("show command missing"))?
             .to_owned(),
         "fetch_config" => show_config(&connection).into(),
         "fetch_routing" => "show ip route".into(),
         "fetch_arp" => arp_command(&connection).into(),
         "get_state" => resource_command(resource, &connection, args)?,
-        _ => return Err("unsupported read-only tool".into()),
+        _ => return Err(AppError::internal("unsupported read-only tool")),
     };
     let result = match service.run(device(
         &connection,
@@ -115,7 +121,7 @@ pub fn execute_tool(tool: &str, target: &Value, args: &Value) -> Result<String, 
                 }
             }
         }
-        return Err(result.payload.to_string());
+        return Err(AppError::internal(result.payload.to_string()));
     }
     let output = sanitize_terminal_output(result.payload["output"].as_str().unwrap_or(""));
     if resource == "cpu" {
@@ -139,7 +145,7 @@ pub(super) fn resource_command(
     resource: &str,
     connection: &Value,
     args: &Value,
-) -> Result<String, String> {
+) -> AppResult<String> {
     if resource == "interfaces" {
         return crate::native_features::interface_command(
             connection["deviceType"].as_str().unwrap_or(""),
@@ -187,7 +193,11 @@ pub(super) fn resource_command(
         "platform_component" => "show inventory",
         "ipsec_connection" => "show crypto ipsec sa",
         "ike_sa" => "show crypto ikev2 sa detail",
-        _ => return Err(format!("unsupported device resource: {resource}")),
+        _ => {
+            return Err(AppError::invalid_input(format!(
+                "unsupported device resource: {resource}"
+            )))
+        }
     }
     .to_owned()
         + if resource == "interfaces" {
@@ -247,12 +257,12 @@ pub(super) fn sanitize_terminal_output(text: &str) -> String {
     out
 }
 
-pub(crate) fn cpu_usage(text: &str) -> Result<f64, String> {
+pub(crate) fn cpu_usage(text: &str) -> AppResult<f64> {
     for pattern in [
         r"(?i)cpu\s+utilization[^\n:]*:\s*(\d+(?:\.\d+)?)\s*%",
         r"(?i)cpu[^\n]*?\b(\d+(?:\.\d+)?)\s*(?:%|percent)",
     ] {
-        let re = regex::Regex::new(pattern).map_err(|e| e.to_string())?;
+        let re = regex::Regex::new(pattern).map_err(|e| AppError::internal(e.to_string()))?;
         if let Some(value) = re
             .captures(text)
             .and_then(|c| c.get(1))
@@ -262,15 +272,19 @@ pub(crate) fn cpu_usage(text: &str) -> Result<f64, String> {
             return Ok(value);
         }
     }
-    Err("CPU usage was not present in device output".into())
+    Err(AppError::internal(
+        "CPU usage was not present in device output",
+    ))
 }
-pub(super) fn validate_show(commands: &Value) -> Result<(), String> {
+pub(super) fn validate_show(commands: &Value) -> AppResult<()> {
     let commands = commands
         .as_array()
         .filter(|v| !v.is_empty())
-        .ok_or("show commands missing")?;
+        .ok_or_else(|| AppError::invalid_input("show commands missing"))?;
     for value in commands {
-        let command = value.as_str().ok_or("show command invalid")?;
+        let command = value
+            .as_str()
+            .ok_or_else(|| AppError::invalid_input("show command invalid"))?;
         if !command.trim().to_ascii_lowercase().starts_with("show ")
             || command.len() > 2048
             || command
@@ -283,7 +297,9 @@ pub(super) fn validate_show(commands: &Value) -> Result<(), String> {
                 )
             })
         {
-            return Err("only a single bounded read-only show command is allowed".into());
+            return Err(AppError::internal(
+                "only a single bounded read-only show command is allowed",
+            ));
         }
     }
     Ok(())

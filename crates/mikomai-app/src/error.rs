@@ -55,6 +55,29 @@ impl AppError {
     pub fn internal(message: impl Into<String>) -> Self {
         Self::new(ErrorCode::Internal, false, message)
     }
+    pub(crate) fn into_core(self) -> mikomai_core::error::CoreError {
+        use mikomai_core::error::CoreErrorKind as C;
+        let kind = match self.code {
+            ErrorCode::InvalidInput => C::InvalidInput,
+            ErrorCode::NotFound => C::NotFound,
+            ErrorCode::InvalidState => C::Unsupported,
+            _ => C::Internal,
+        };
+        mikomai_core::error::CoreError::new(kind, self.user_message)
+    }
+    pub(crate) fn into_adapter(self) -> mikomai_adapters::error::AdapterError {
+        use mikomai_adapters::error::AdapterErrorKind as A;
+        let kind = match self.code {
+            ErrorCode::InvalidInput => A::InvalidInput,
+            ErrorCode::NotFound => A::NotFound,
+            ErrorCode::InvalidState => A::InvalidState,
+            ErrorCode::Cancelled => A::Cancelled,
+            ErrorCode::Timeout => A::Timeout,
+            ErrorCode::Storage => A::Storage,
+            ErrorCode::Unknown | ErrorCode::Internal => A::Internal,
+        };
+        mikomai_adapters::error::AdapterError::new(kind, self.user_message)
+    }
     pub(crate) fn from_legacy_message(message: impl Into<String>) -> Self {
         let message = message.into();
         if message.starts_with("unknown:") {

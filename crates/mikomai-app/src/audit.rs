@@ -17,13 +17,16 @@ impl CanonicalAudit {
                     if value == &serde_json::json!({}) {
                         *value = serde_json::json!([]);
                     } else {
-                        return Err("invalid audit schema".into());
+                        return Err(AppError::internal("invalid audit schema"));
                     }
                 }
                 value
                     .as_array_mut()
-                    .ok_or_else(|| "invalid audit schema".to_string())?
-                    .push(serde_json::to_value(record).map_err(|e| e.to_string())?);
+                    .ok_or_else(|| AppError::invalid_input("invalid audit schema"))?
+                    .push(
+                        serde_json::to_value(record)
+                            .map_err(|e| AppError::internal(e.to_string()))?,
+                    );
                 Ok(())
             })
             .map_err(AppError::storage)
@@ -59,56 +62,62 @@ pub(super) struct PersistedAgentAudit {
 
 fn agent_records(
     service: &crate::MikomaiService,
-) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+) -> AppResult<serde_json::Map<String, serde_json::Value>> {
     let mut value = service
         .load_document("tasks")?
         .unwrap_or(serde_json::json!({}));
-    let tasks = value.as_object_mut().ok_or("invalid tasks schema")?;
+    let tasks = value
+        .as_object_mut()
+        .ok_or_else(|| AppError::invalid_input("invalid tasks schema"))?;
     match tasks.remove("agent") {
         Some(serde_json::Value::Object(records)) => Ok(records),
-        Some(_) => Err("invalid agent audit schema".into()),
+        Some(_) => Err(AppError::internal("invalid agent audit schema")),
         None => Ok(Default::default()),
     }
 }
 pub(crate) fn read_agent_audit_for(
     service: &crate::MikomaiService,
     task_id: uuid::Uuid,
-) -> Result<Option<PersistedAgentAudit>, String> {
+) -> AppResult<Option<PersistedAgentAudit>> {
     let mut records = agent_records(service)?;
     records
         .remove(&task_id.to_string())
         .map(serde_json::from_value)
         .transpose()
-        .map_err(|e| e.to_string())
+        .map_err(|e| AppError::internal(e.to_string()))
 }
 pub(super) fn delete_agent_audit_for(
     service: &crate::MikomaiService,
     task_id: uuid::Uuid,
-) -> Result<(), String> {
+) -> AppResult<()> {
     service.update_internal("tasks", |value| {
         if let Some(records) = value
             .as_object_mut()
-            .ok_or("invalid tasks schema")?
+            .ok_or_else(|| AppError::invalid_input("invalid tasks schema"))?
             .get_mut("agent")
         {
             let map = records
                 .as_object_mut()
-                .ok_or("invalid agent audit schema")?;
+                .ok_or_else(|| AppError::invalid_input("invalid agent audit schema"))?;
             if map.values().any(|v| !v.is_object()) {
-                return Err("invalid agent audit schema".into());
+                return Err(AppError::internal("invalid agent audit schema"));
             }
             map.remove(&task_id.to_string());
         }
         Ok(())
     })
 }
-pub(super) fn delete_all_agent_audits_for(service: &crate::MikomaiService) -> Result<(), String> {
+pub(super) fn delete_all_agent_audits_for(service: &crate::MikomaiService) -> AppResult<()> {
     service.update_internal("tasks", |value| {
-        let tasks = value.as_object_mut().ok_or("invalid tasks schema")?;
+        let tasks = value
+            .as_object_mut()
+            .ok_or_else(|| AppError::invalid_input("invalid tasks schema"))?;
         if let Some(records) = tasks.get("agent") {
-            let map = records.as_object().ok_or("invalid agent audit schema")?;
+            let map = records
+                .as_object()
+                .ok_or_else(|| AppError::invalid_input("invalid agent audit schema"))?;
             if map.values().any(|v| !v.is_object()) {
-                return Err("invalid agent audit schema".into());
+                return Err(AppError::internal("invalid agent audit schema"));
             }
         }
         tasks.remove("agent");
@@ -119,21 +128,21 @@ pub(crate) fn persist_agent_audit_for(
     service: &crate::MikomaiService,
     snapshot: &TaskSnapshot,
     event: serde_json::Value,
-) -> Result<(), String> {
+) -> AppResult<()> {
     service.update_internal("tasks", |value| {
         if value.get("agent").is_none() {
             value["agent"] = serde_json::json!({});
         }
         let records = value["agent"]
             .as_object_mut()
-            .ok_or("invalid tasks schema")?;
+            .ok_or_else(|| AppError::invalid_input("invalid tasks schema"))?;
         let key = snapshot.task.id.to_string();
         let mut audit: PersistedAgentAudit = records
             .get(&key)
             .cloned()
             .map(serde_json::from_value)
             .transpose()
-            .map_err(|e| e.to_string())?
+            .map_err(|e| AppError::internal(e.to_string()))?
             .unwrap_or_else(|| PersistedAgentAudit {
                 snapshot: snapshot.clone(),
                 events: Vec::new(),
@@ -143,7 +152,10 @@ pub(crate) fn persist_agent_audit_for(
         audit.snapshot = snapshot.clone();
         audit.last_event_at = chrono::Utc::now();
         audit.events.push(event);
-        records.insert(key, serde_json::to_value(audit).map_err(|e| e.to_string())?);
+        records.insert(
+            key,
+            serde_json::to_value(audit).map_err(|e| AppError::internal(e.to_string()))?,
+        );
         Ok(())
     })
 }
@@ -337,8 +349,8 @@ mod typed_history_tests {
                      VALUES ('agent:corrupt', 'agent', 'corrupt', 'failed', 'agent', '', '\"not-an-object\"', '2026-01-01T00:00:00Z')",
                     [],
                 )
-                .map_err(|e| e.to_string())?;
-                Ok(())
+                .map(|_| ())
+                .map_err(Into::into)
             })
             .unwrap();
         assert_eq!(
@@ -375,7 +387,7 @@ mod typed_history_tests {
                     [],
                     |r| r.get(0),
                 )
-                .map_err(|e| e.to_string())
+                .map_err(Into::into)
             })
             .unwrap();
         assert_eq!(still_present, 1);

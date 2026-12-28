@@ -1,5 +1,6 @@
 //! Read-only local IPv6 neighbor observations. No IPv4 ARP inference is made.
 
+use crate::error::{CoreError, CoreResult};
 /// Explicit command form stays in FastRouter; prose uses the Agent planner.
 pub fn is_command(goal: &str) -> bool {
     goal.split_whitespace().collect::<Vec<_>>() == ["ndp", "-a"]
@@ -16,16 +17,20 @@ pub fn is_local_request(goal: &str) -> bool {
     ).is_ok_and(|pattern| pattern.is_match(goal.trim()))
 }
 
-pub fn local_answer(raw: &str) -> Result<String, String> {
+pub fn local_answer(raw: &str) -> CoreResult<String> {
     let raw = raw.trim();
     let Some(header) = raw.lines().next() else {
-        return Err("自機のNDP取得結果が空です。近隣エントリーの有無は判断できません。".into());
+        return Err(CoreError::internal(
+            "自機のNDP取得結果が空です。近隣エントリーの有無は判断できません。",
+        ));
     };
     if !header.contains("Neighbor")
         || !header.contains("Linklayer Address")
         || !header.contains("Netif")
     {
-        return Err("自機のNDP取得結果の形式を確認できませんでした。".into());
+        return Err(CoreError::internal(
+            "自機のNDP取得結果の形式を確認できませんでした。",
+        ));
     }
     let masked_mac = raw
         .lines()

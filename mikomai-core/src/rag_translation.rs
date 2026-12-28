@@ -1,5 +1,6 @@
 //! Translate a transient copy of selected RAG prose, never the indexed source.
 //! Source labels, code, and links bypass the model and remain byte-for-byte intact.
+use crate::error::{CoreError, CoreResult};
 use regex::Regex;
 use std::sync::OnceLock;
 
@@ -35,8 +36,8 @@ fn has_japanese(text: &str) -> bool {
 /// Bounded batches leave room for both the translation input and output.
 pub fn translate_selected_references(
     material: &str,
-    mut translate: impl FnMut(&str) -> Result<String, String>,
-) -> Result<String, String> {
+    mut translate: impl FnMut(&str) -> CoreResult<String>,
+) -> CoreResult<String> {
     let literals = literals_regex();
     let mut prefix = "ZX".to_owned();
     while material.contains(&prefix) {
@@ -89,7 +90,9 @@ pub fn translate_selected_references(
     let mut result: String = pieces.into_iter().map(|(text, _)| text).collect();
     for (marker, original) in saved {
         if result.matches(&marker).count() != material.matches(&marker).count() {
-            return Err("RAG translation changed protected literal markers".into());
+            return Err(CoreError::internal(
+                "RAG translation changed protected literal markers",
+            ));
         }
         result = result.replace(&marker, &original);
     }
@@ -132,13 +135,13 @@ fn add_prose(text: &str, pieces: &mut Vec<(String, bool)>) {
 fn apply_batch(
     pieces: &mut [(String, bool)],
     indices: &[usize],
-    translate: &mut impl FnMut(&str) -> Result<String, String>,
-) -> Result<(), String> {
+    translate: &mut impl FnMut(&str) -> CoreResult<String>,
+) -> CoreResult<()> {
     let input = indices
         .iter()
         .map(|&i| pieces[i].0.as_str())
         .collect::<Vec<_>>();
-    let json = serde_json::to_string(&input).map_err(|e| e.to_string())?;
+    let json = serde_json::to_string(&input).map_err(|e| CoreError::internal(e.to_string()))?;
     let raw = translate(&json)?;
     let validated = validate_batch(&raw, pieces, indices);
     match validated {
@@ -163,15 +166,15 @@ fn validate_batch(
     raw: &str,
     pieces: &[(String, bool)],
     indices: &[usize],
-) -> Result<Vec<String>, String> {
+) -> CoreResult<Vec<String>> {
     let output: Vec<String> = serde_json::from_str(raw)
-        .map_err(|e| format!("RAG translation returned invalid JSON: {e}"))?;
+        .map_err(|e| CoreError::internal(format!("RAG translation returned invalid JSON: {e}")))?;
     if output.len() != indices.len()
         || output
             .iter()
             .any(|s| s.trim().is_empty() || s.contains('\n') || s.contains('\r'))
     {
-        return Err(format!("RAG translation returned missing, empty, or multiline fragments (expected {}, received {})", indices.len(), output.len()));
+        return Err(CoreError::internal(format!("RAG translation returned missing, empty, or multiline fragments (expected {}, received {})", indices.len(), output.len())));
     }
     let markers = markers_regex();
     for (&i, translated) in indices.iter().zip(&output) {
@@ -186,10 +189,14 @@ fn validate_batch(
         original_markers.sort_unstable();
         translated_markers.sort_unstable();
         if original_markers != translated_markers {
-            return Err("RAG translation changed protected code or numeric literal markers".into());
+            return Err(CoreError::internal(
+                "RAG translation changed protected code or numeric literal markers",
+            ));
         }
         if has_japanese(translated) {
-            return Err("RAG translation left Japanese prose unchanged".into());
+            return Err(CoreError::internal(
+                "RAG translation left Japanese prose unchanged",
+            ));
         }
     }
     Ok(output)
@@ -228,8 +235,9 @@ mod tests {
             assert!(translate_selected_references("日本語", |_| Ok(raw.into())).is_err());
         }
         assert!(
-            translate_selected_references("日本語", |_| Err("cancelled".into()))
+            translate_selected_references("日本語", |_| Err(CoreError::internal("cancelled")))
                 .unwrap_err()
+                .message
                 .contains("cancelled")
         );
     }

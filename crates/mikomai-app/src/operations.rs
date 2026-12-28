@@ -2,6 +2,7 @@
 use crate::attachment_upload;
 use crate::audit::audit_operation_for;
 use crate::device::strip_model_credentials;
+use crate::error::{AppError, AppResult};
 use crate::service::shared_service;
 use mikomai_core::domain::{ChangePlanner, OperationGate, OperationPlan};
 use std::collections::HashMap;
@@ -9,12 +10,13 @@ use std::sync::Mutex;
 
 pub(super) fn operation_plans_for(
     service: &crate::MikomaiService,
-) -> Result<std::sync::Arc<Mutex<HashMap<String, OperationPlan>>>, String> {
+) -> AppResult<std::sync::Arc<Mutex<HashMap<String, OperationPlan>>>> {
     service
         .operation_plans
         .get_or_init(|| {
             let value = service
-                .load_document("operations")?
+                .load_document("operations")
+                .map_err(String::from)?
                 .unwrap_or(serde_json::json!({}));
             let plans: HashMap<String, OperationPlan> = serde_json::from_value(value)
                 .map_err(|e| format!("invalid operation store: {e}"))?;
@@ -22,12 +24,12 @@ pub(super) fn operation_plans_for(
         })
         .as_ref()
         .cloned()
-        .map_err(Clone::clone)
+        .map_err(AppError::storage)
 }
 
 pub(super) fn generic_execution_claims_for(
     service: &crate::MikomaiService,
-) -> Result<std::sync::Arc<Mutex<std::collections::HashSet<String>>>, String> {
+) -> AppResult<std::sync::Arc<Mutex<std::collections::HashSet<String>>>> {
     service
         .generic_execution_claims
         .get_or_init(|| {
@@ -36,7 +38,7 @@ pub(super) fn generic_execution_claims_for(
                 .unwrap_or(serde_json::json!([]));
             serde_json::from_value(value)
                 .map(|claims| std::sync::Arc::new(Mutex::new(claims)))
-                .map_err(|e| format!("invalid operation claims: {e}"))
+                .map_err(|e| AppError::internal(format!("invalid operation claims: {e}")))
         })
         .as_ref()
         .cloned()
@@ -73,19 +75,19 @@ pub(super) fn persist_operation_plans_for(
         .map_err(crate::error::AppError::storage)
 }
 
-pub(super) fn validate_native_config_command(command: &str) -> Result<(), String> {
+pub(super) fn validate_native_config_command(command: &str) -> AppResult<()> {
     let trimmed = command.trim();
     if trimmed.is_empty() {
-        return Err("Config command cannot be empty".into());
+        return Err(AppError::internal("Config command cannot be empty"));
     }
     let disallowed = [
         ';', '|', '&', '$', '(', ')', '`', '>', '<', '\\', '\n', '\r', '"', '\'',
     ];
     for character in trimmed.chars() {
         if disallowed.contains(&character) {
-            return Err(format!(
+            return Err(AppError::internal(format!(
                 "Config command contains forbidden character: '{character}'"
-            ));
+            )));
         }
         if !character.is_alphanumeric()
             && ![
@@ -93,24 +95,24 @@ pub(super) fn validate_native_config_command(command: &str) -> Result<(), String
             ]
             .contains(&character)
         {
-            return Err(format!(
+            return Err(AppError::internal(format!(
                 "Config command contains unsafe character: '{character}'"
-            ));
+            )));
         }
     }
     Ok(())
 }
 
-fn persist_new_plan(plan: OperationPlan) -> Result<OperationPlan, String> {
+fn persist_new_plan(plan: OperationPlan) -> AppResult<OperationPlan> {
     let service = shared_service();
     let plans_owner = operation_plans_for(&service)?;
     let mut plans = plans_owner
         .lock()
-        .map_err(|_| "operation plan state is unavailable")?;
+        .map_err(|_| AppError::internal("operation plan state is unavailable"))?;
     plans.insert(plan.id.to_string(), plan.clone());
     if let Err(error) = persist_operation_plans_for(&service, &plans) {
         plans.remove(&plan.id.to_string());
-        return Err(error.into());
+        return Err(error);
     }
     audit_operation_for(
         &service,
@@ -121,7 +123,7 @@ fn persist_new_plan(plan: OperationPlan) -> Result<OperationPlan, String> {
     Ok(plan)
 }
 
-pub(crate) fn config_commands(proposal: &str) -> Result<Vec<String>, String> {
+pub(crate) fn config_commands(proposal: &str) -> AppResult<Vec<String>> {
     let commands: Vec<String> = proposal
         .lines()
         .map(str::trim)
@@ -129,7 +131,9 @@ pub(crate) fn config_commands(proposal: &str) -> Result<Vec<String>, String> {
         .map(str::to_owned)
         .collect();
     if commands.is_empty() {
-        return Err("at least one non-empty configuration command is required".into());
+        return Err(AppError::internal(
+            "at least one non-empty configuration command is required",
+        ));
     }
     for command in &commands {
         validate_native_config_command(command)?;
@@ -141,11 +145,13 @@ pub(crate) fn prepare_config_plan(
     connection_id: &str,
     proposal: &str,
     rationale: &str,
-) -> Result<OperationPlan, String> {
+) -> AppResult<OperationPlan> {
     let commands = config_commands(proposal)?;
     let connection = crate::native_execution::connection(connection_id)?;
     let snapshot = crate::native_execution::snapshot(&connection)?;
-    let target = connection["name"].as_str().ok_or("device name missing")?;
+    let target = connection["name"]
+        .as_str()
+        .ok_or_else(|| AppError::invalid_input("device name missing"))?;
     create_config_plan(target, snapshot, commands, rationale)
 }
 
@@ -154,12 +160,14 @@ pub(crate) fn create_config_plan(
     snapshot: serde_json::Value,
     commands: Vec<String>,
     rationale: &str,
-) -> Result<OperationPlan, String> {
+) -> AppResult<OperationPlan> {
     if target.trim().is_empty() {
-        return Err("a registered target device is required".into());
+        return Err(AppError::internal("a registered target device is required"));
     }
     if commands.is_empty() {
-        return Err("at least one non-empty configuration command is required".into());
+        return Err(AppError::internal(
+            "at least one non-empty configuration command is required",
+        ));
     }
     for command in &commands {
         validate_native_config_command(command)?;
@@ -168,10 +176,10 @@ pub(crate) fn create_config_plan(
     let mut final_rationale = rationale.to_owned();
     if let Some(report) = ir_report {
         if !report.valid {
-            return Err(format!(
+            return Err(AppError::internal(format!(
                 "IR制約バリデーションにより変更計画をブロックしました:\n{}",
                 report.markdown
-            ));
+            )));
         }
         if report.warnings > 0 {
             final_rationale = format!("{final_rationale}\n\n{}", report.markdown.trim_end());
@@ -236,9 +244,11 @@ pub(crate) fn create_generic_plan(
     snapshot: serde_json::Value,
     mut args: serde_json::Value,
     rationale: &str,
-) -> Result<OperationPlan, String> {
+) -> AppResult<OperationPlan> {
     if target.trim().is_empty() || rationale.trim().is_empty() {
-        return Err("a registered target and rationale are required".into());
+        return Err(AppError::internal(
+            "a registered target and rationale are required",
+        ));
     }
     if !matches!(
         tool_id,
@@ -249,22 +259,22 @@ pub(crate) fn create_generic_plan(
             | "network_tftp_download"
             | "network_tftp_upload"
     ) {
-        return Err(format!(
+        return Err(AppError::internal(format!(
             "generic approval plan does not allow tool `{tool_id}`"
-        ));
+        )));
     }
     if args
         .as_object()
-        .ok_or("operation arguments must be an object")?
+        .ok_or_else(|| AppError::invalid_input("operation arguments must be an object"))?
         .len()
         > 64
     {
-        return Err("operation arguments exceed the limit".into());
+        return Err(AppError::internal("operation arguments exceed the limit"));
     }
     strip_model_credentials(&mut args);
     let fields = args
         .as_object_mut()
-        .ok_or("operation arguments must be an object")?;
+        .ok_or_else(|| AppError::invalid_input("operation arguments must be an object"))?;
     fields.insert(
         "deviceName".into(),
         serde_json::Value::String(target.into()),
@@ -314,14 +324,15 @@ pub(crate) fn approve_plan_for(
     service: &std::sync::Arc<crate::MikomaiService>,
     id: &str,
     hash: &str,
-) -> Result<(), String> {
+) -> AppResult<()> {
     let id = validate_plan_id(id)?;
     let value = service.run(service.graph()?.approve_operation(&id, hash))??;
-    let plan: OperationPlan = serde_json::from_value(value).map_err(|e| e.to_string())?;
+    let plan: OperationPlan =
+        serde_json::from_value(value).map_err(|e| AppError::internal(e.to_string()))?;
     // Native execution still uses this service's cache; update only this plan.
     operation_plans_for(service)?
         .lock()
-        .map_err(|_| "operation plan state is unavailable")?
+        .map_err(|_| AppError::internal("operation plan state is unavailable"))?
         .insert(id, plan.clone());
     audit_operation_for(
         service,
@@ -336,13 +347,14 @@ pub(crate) fn reject_plan_for(
     service: &std::sync::Arc<crate::MikomaiService>,
     id: &str,
     hash: &str,
-) -> Result<(), String> {
+) -> AppResult<()> {
     let id = validate_plan_id(id)?;
     let value = service.run(service.graph()?.reject_operation(&id, hash))??;
-    let plan: OperationPlan = serde_json::from_value(value).map_err(|e| e.to_string())?;
+    let plan: OperationPlan =
+        serde_json::from_value(value).map_err(|e| AppError::internal(e.to_string()))?;
     operation_plans_for(service)?
         .lock()
-        .map_err(|_| "operation plan state is unavailable")?
+        .map_err(|_| AppError::internal("operation plan state is unavailable"))?
         .insert(id, plan.clone());
     audit_operation_for(
         service,
@@ -359,56 +371,58 @@ pub(super) async fn execute_approved_operation(
     id: String,
     hash: String,
     credentials_json: String,
-) -> Result<String, String> {
+) -> AppResult<String> {
     let credentials: serde_json::Value = serde_json::from_str(&credentials_json)
-        .map_err(|e| format!("invalid ephemeral credential payload: {e}"))?;
+        .map_err(|e| AppError::internal(format!("invalid ephemeral credential payload: {e}")))?;
     let plan = {
         let plans_owner = operation_plans_for(&service)?;
         let plans = plans_owner
             .lock()
-            .map_err(|_| "operation plan state is unavailable".to_string())?;
+            .map_err(|_| AppError::internal("operation plan state is unavailable"))?;
         let plan = plans
             .get(&id)
             .cloned()
-            .ok_or_else(|| "operation plan was not found".to_string())?;
+            .ok_or_else(|| AppError::invalid_input("operation plan was not found"))?;
         if plan.tool_id == "network_config" {
-            return Err(
-                "network_config must use the native dry-run/config/post-verify execution flow"
-                    .into(),
-            );
+            return Err(AppError::invalid_state(
+                "network_config must use the native dry-run/config/post-verify execution flow",
+            ));
         }
         if plan.status != mikomai_core::OperationStatus::Executing {
-            return Err("approved operation has not been claimed for execution".into());
+            return Err(AppError::internal(
+                "approved operation has not been claimed for execution",
+            ));
         }
         OperationGate::authorize(&plan, Some(&hash))?;
         let claims_owner = generic_execution_claims_for(&service)?;
         let mut claims = claims_owner
             .lock()
-            .map_err(|_| "operation execution state is unavailable".to_string())?;
+            .map_err(|_| AppError::internal("operation execution state is unavailable"))?;
         if !claims.insert(id.clone()) {
-            return Err("approved operation has already been executed or claimed".into());
+            return Err(AppError::internal(
+                "approved operation has already been executed or claimed",
+            ));
         }
         if let Err(error) = persist_generic_execution_claims_for(&service, &claims) {
             claims.remove(&id);
-            return Err(error.into());
+            return Err(error);
         }
         plan
     };
-    let snapshot = plan
-        .args
-        .get("deviceSnapshot")
-        .ok_or_else(|| "operation plan has no registered device snapshot".to_string())?;
+    let snapshot = plan.args.get("deviceSnapshot").ok_or_else(|| {
+        AppError::invalid_input("operation plan has no registered device snapshot")
+    })?;
     let args = &plan.args;
     let output = if plan.tool_id == "network_send_console_message" {
         let port_path = args
             .get("port")
             .or_else(|| args.get("port_path"))
             .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| "approved plan has no serial port".to_string())?;
+            .ok_or_else(|| AppError::invalid_input("approved plan has no serial port"))?;
         let message = args
             .get("message")
             .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| "approved plan has no console message".to_string())?;
+            .ok_or_else(|| AppError::invalid_input("approved plan has no console message"))?;
         let request = mikomai_adapters::transfer::SerialConsoleRequest {
             port_path: port_path.to_string(),
             message: message.to_string(),
@@ -426,8 +440,8 @@ pub(super) async fn execute_approved_operation(
             mikomai_adapters::transfer::send_serial_console(request)
         })
         .await
-        .map_err(|_| "serial worker failed unexpectedly".to_string())??;
-        serde_json::to_string(&result).map_err(|e| e.to_string())?
+        .map_err(|_| AppError::internal("serial worker failed unexpectedly"))??;
+        serde_json::to_string(&result).map_err(|e| AppError::internal(e.to_string()))?
     } else {
         use mikomai_adapters::transfer::{TransferDirection, TransferProtocol, TransferRequest};
         let protocol = if plan.tool_id.starts_with("network_ftp_") {
@@ -443,7 +457,9 @@ pub(super) async fn execute_approved_operation(
         let host = snapshot
             .get("host")
             .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| "registered host is missing from the operation snapshot".to_string())?
+            .ok_or_else(|| {
+                AppError::invalid_input("registered host is missing from the operation snapshot")
+            })?
             .to_string();
         let remote_path = args
             .get("remote_path")
@@ -487,7 +503,9 @@ pub(super) async fn execute_approved_operation(
             .and_then(serde_json::Value::as_str)
         {
             if direction != TransferDirection::Upload {
-                return Err("添付ファイルはアップロードにのみ使用できます".into());
+                return Err(AppError::internal(
+                    "添付ファイルはアップロードにのみ使用できます",
+                ));
             }
             Some(attachment_upload::read_verified(&local_path, digest)?)
         } else {
@@ -545,7 +563,7 @@ pub(super) async fn execute_approved_operation(
                 }),
         };
         let result = mikomai_adapters::transfer::execute_file_transfer(request).await?;
-        serde_json::to_string(&result).map_err(|e| e.to_string())?
+        serde_json::to_string(&result).map_err(|e| AppError::internal(e.to_string()))?
     };
     Ok(output)
 }

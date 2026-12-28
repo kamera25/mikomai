@@ -327,8 +327,7 @@ mod app_document_tests {
                     "INSERT INTO app_documents (collection, schema_version, payload, updated_at)
                      VALUES ('settings', 999, '{}', '2026-01-01T00:00:00Z')",
                     [],
-                )
-                .map_err(|e| e.to_string())?;
+                )?;
                 Ok(())
             })
             .unwrap();
@@ -336,16 +335,19 @@ mod app_document_tests {
             .load_app_document("settings")
             .await
             .unwrap_err()
+            .message
             .contains("unsupported"));
         assert!(db
             .save_app_document("settings", &json!({}))
             .await
             .unwrap_err()
+            .message
             .contains("unsupported"));
         assert!(db
             .load_app_document("settings")
             .await
             .unwrap_err()
+            .message
             .contains("999"));
     }
 
@@ -441,7 +443,8 @@ mod app_document_tests {
                     [],
                     |r| r.get(0),
                 )
-                .map_err(|e| e.to_string())
+                .map_err(Into::into)
+
             })
             .unwrap();
         assert_eq!(
@@ -490,8 +493,7 @@ mod canonical_concurrency_tests {
                 conn.execute_batch(
                     "CREATE TRIGGER fail_approvals_insert BEFORE INSERT ON approvals
                      BEGIN SELECT RAISE(ABORT, 'simulated approvals write failure'); END;",
-                )
-                .map_err(|e| e.to_string())?;
+                )?;
                 Ok(())
             })
             .unwrap();
@@ -507,8 +509,7 @@ mod canonical_concurrency_tests {
         owner
             .store
             .with_conn(|conn| {
-                conn.execute_batch("DROP TRIGGER fail_approvals_insert;")
-                    .map_err(|e| e.to_string())?;
+                conn.execute_batch("DROP TRIGGER fail_approvals_insert;")?;
                 Ok(())
             })
             .unwrap();
@@ -524,8 +525,7 @@ mod canonical_concurrency_tests {
                 conn.execute_batch(
                     "CREATE TRIGGER fail_approvals_insert BEFORE INSERT ON approvals
                      BEGIN SELECT RAISE(ABORT, 'simulated approvals write failure'); END;",
-                )
-                .map_err(|e| e.to_string())?;
+                )?;
                 Ok(())
             })
             .unwrap();
@@ -541,8 +541,7 @@ mod canonical_concurrency_tests {
         owner
             .store
             .with_conn(|conn| {
-                conn.execute_batch("DROP TRIGGER fail_approvals_insert;")
-                    .map_err(|e| e.to_string())?;
+                conn.execute_batch("DROP TRIGGER fail_approvals_insert;")?;
                 Ok(())
             })
             .unwrap();

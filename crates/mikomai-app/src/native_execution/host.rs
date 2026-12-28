@@ -1,16 +1,24 @@
+use crate::error::{AppError, AppResult};
 use serde_json::{json, Value};
 
-pub(super) fn host_tool(tool: &str, args: &Value) -> Result<String, String> {
-    let service = crate::shared_service();
-    let connections = service.load_document("connections")?.unwrap_or(json!([]));
+pub(super) fn host_tool_for(
+    service: &crate::MikomaiService,
+    tool: &str,
+    args: &Value,
+) -> AppResult<String> {
+    let connections = service
+        .load_document("connections")
+        .map_err(AppError::storage)?
+        .unwrap_or(json!([]));
     let resolved =
-        crate::native_features::diagnostic_host(args["host"].as_str().unwrap_or(""), &connections)?;
+        crate::native_features::diagnostic_host(args["host"].as_str().unwrap_or(""), &connections)
+            .map_err(AppError::invalid_input)?;
     let host = resolved.as_str();
     if tool == "self_network_route"
         && !["default", "destination", "table"]
             .contains(&args["scope"].as_str().unwrap_or("default"))
     {
-        return Err("invalid route scope".into());
+        return Err(AppError::invalid_input("invalid route scope"));
     }
     if matches!(tool, "self_network_ping" | "self_network_traceroute")
         && (host.is_empty()
@@ -19,7 +27,7 @@ pub(super) fn host_tool(tool: &str, args: &Value) -> Result<String, String> {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || "._:%-".contains(c)))
     {
-        return Err("invalid host".into());
+        return Err(AppError::invalid_input("invalid host"));
     }
     if matches!(tool, "self_network_route" | "self_network_ndp") {
         use mikomai_core::host_network::{HostNetworkRequest, RouteScope};
@@ -30,7 +38,7 @@ pub(super) fn host_tool(tool: &str, args: &Value) -> Result<String, String> {
                 "default" => RouteScope::Default,
                 "destination" => RouteScope::Destination,
                 "table" => RouteScope::Table,
-                _ => return Err("invalid route scope".into()),
+                _ => return Err(AppError::invalid_input("invalid route scope")),
             };
             HostNetworkRequest::Routes {
                 scope,
@@ -40,11 +48,11 @@ pub(super) fn host_tool(tool: &str, args: &Value) -> Result<String, String> {
         let result = service
             .host_network()
             .read(&request)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| AppError::internal(e.to_string()))?;
         return if result.succeeded {
             Ok(result.stdout)
         } else {
-            Err(result.stderr)
+            Err(AppError::internal(result.stderr))
         };
     }
     let (path, arguments): (&str, Vec<String>) = match tool {
@@ -57,7 +65,7 @@ pub(super) fn host_tool(tool: &str, args: &Value) -> Result<String, String> {
                 let mut arguments = vec!["-n".to_owned(), count.to_string()];
                 if let Some(size) = request["size"].as_i64() {
                     if !(1..=65500).contains(&size) {
-                        return Err("invalid ping packet size".into());
+                        return Err(AppError::invalid_input("invalid ping packet size"));
                     }
                     arguments.extend(["-l".into(), size.to_string()]);
                 }
@@ -72,7 +80,8 @@ pub(super) fn host_tool(tool: &str, args: &Value) -> Result<String, String> {
                 let arguments = crate::native_features::ping_arguments(&request);
                 (
                     "/sbin/ping",
-                    serde_json::from_value(arguments).map_err(|_| "invalid ping arguments")?,
+                    serde_json::from_value(arguments)
+                        .map_err(|_| AppError::invalid_input("invalid ping arguments"))?,
                 )
             }
         }
@@ -123,18 +132,19 @@ pub(super) fn host_tool(tool: &str, args: &Value) -> Result<String, String> {
                     .as_u64()
                     .and_then(|v| u16::try_from(v).ok())
                     .filter(|p| *p > 0)
-                    .ok_or("invalid port")?,
+                    .ok_or_else(|| AppError::invalid_input("invalid port"))?,
                 3000,
             )
+            .map_err(AppError::from_legacy_message)
         }
-        _ => return Err("unsupported host tool".into()),
+        _ => return Err(AppError::invalid_input("unsupported host tool")),
     };
     let output = std::process::Command::new(path)
         .args(arguments)
         .output()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| AppError::internal(e.to_string()))?;
     if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).into());
+        return Err(AppError::internal(String::from_utf8_lossy(&output.stderr)));
     }
     Ok(String::from_utf8_lossy(&output.stdout).into())
 }

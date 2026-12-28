@@ -1,3 +1,4 @@
+use mikomai_core::error::CoreResult;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -441,7 +442,7 @@ pub struct LintReport {
 /// inference and constraint structuring). Callers pass `None` when offline or
 /// when no model is loaded; Stage-1 deterministic parsing still completes cleanly.
 pub trait IrEnricher: Send + Sync {
-    fn enrich(&self, draft: &mut IrDocument, raw_excerpt: &str) -> Result<(), String>;
+    fn enrich(&self, draft: &mut IrDocument, raw_excerpt: &str) -> CoreResult<()>;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -3,6 +3,7 @@ use super::inventory::{
     single_ping_request,
 };
 use super::*;
+use crate::error::{CoreError, CoreResult};
 use crate::port::{InferencePort, OperationProposalPort, PlanDecision, PortFuture};
 use crate::{DispatchMode, TaskSnapshot};
 use std::collections::VecDeque;
@@ -144,7 +145,9 @@ fn single_ping_prose_finishes_without_post_probe_inference() {
             .replies
             .lock()
             .unwrap()
-            .push_back(Err("probe failed; replanning required".into()));
+            .push_back(Err(CoreError::internal(
+                "probe failed; replanning required",
+            )));
         assert!(crate::block_on(planner.plan_with_cancellation(&task, false)).is_err());
     }
     for goal in [
@@ -691,7 +694,7 @@ fn same_tool_different_port_is_not_a_duplicate_and_failed_attempt_is_not_complet
 }
 
 struct Model {
-    replies: Mutex<VecDeque<Result<String, String>>>,
+    replies: Mutex<VecDeque<CoreResult<String>>>,
     prompts: Mutex<Vec<String>>,
 }
 impl InferencePort for Model {
@@ -718,11 +721,11 @@ impl OperationProposalPort for Approval {
         Box::pin(async move {
             *self.0.lock().unwrap() += 1;
             crate::OperationPlan::new(tool, Some(target.to_string()), args.clone(), rationale)
-                .map_err(String::from)
+                .map_err(|e| CoreError::validation(e.to_string()))
         })
     }
 }
-fn run(replies: Vec<Result<String, String>>) -> (Result<PlanDecision, String>, Vec<String>, usize) {
+fn run(replies: Vec<CoreResult<String>>) -> (CoreResult<PlanDecision>, Vec<String>, usize) {
     let model = Model {
         replies: Mutex::new(replies.into()),
         prompts: Mutex::new(Vec::new()),
@@ -968,7 +971,7 @@ fn finish_generates_grounded_answer_in_core_without_dispatching_operation() {
 fn presentation_failure_returns_facts_without_replanning() {
     let (result, prompts, approvals) = run(vec![
         Ok(r#"{"action_type":"FINISH","objective":"CPUは20%"}"#.into()),
-        Err("model unavailable".into()),
+        Err(CoreError::internal("model unavailable")),
     ]);
     assert!(matches!(result.unwrap(), PlanDecision::Complete { brief } if brief == "CPUは20%"));
     assert_eq!(prompts.len(), 2);

@@ -1,4 +1,5 @@
 use super::types::TaskSchedule;
+use crate::error::{CoreError, CoreResult};
 use crate::nev::{ChoiceOption, ChoiceQuestion, DecisionPort};
 
 pub const SCHEDULE_PARSE_ERROR: &str =
@@ -249,25 +250,26 @@ fn schedule_threshold() -> f32 {
 pub fn resolve_schedule_with_nev(
     raw: &str,
     decision_port: Option<&dyn DecisionPort>,
-) -> Result<TaskSchedule, String> {
+) -> CoreResult<TaskSchedule> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Err(SCHEDULE_PARSE_ERROR.into());
+        return Err(CoreError::validation(SCHEDULE_PARSE_ERROR));
     }
     if let Some(schedule) = parse_schedule_strict(trimmed) {
         schedule.validate()?;
         return Ok(schedule);
     }
     let Some(port) = decision_port else {
-        return Err(SCHEDULE_PARSE_ERROR.into());
+        return Err(CoreError::validation(SCHEDULE_PARSE_ERROR));
     };
     let threshold = schedule_threshold();
     let question = schedule_kind_question(trimmed);
     let decision = port
         .score_choice(&question, threshold)
-        .map_err(|_| SCHEDULE_PARSE_ERROR.to_owned())?;
+        .map_err(CoreError::internal)
+        .map_err(|_| CoreError::validation(SCHEDULE_PARSE_ERROR))?;
     let Some(kind) = decision.accepted_label(threshold) else {
-        return Err(SCHEDULE_PARSE_ERROR.into());
+        return Err(CoreError::validation(SCHEDULE_PARSE_ERROR));
     };
     match kind {
         "interval" => {
@@ -284,13 +286,14 @@ pub fn resolve_schedule_with_nev(
             );
             let out = port
                 .extract_structured("task_schedule.interval", &prompt, grammar, &schema)
-                .map_err(|_| SCHEDULE_PARSE_ERROR.to_owned())?;
-            let val: serde_json::Value =
-                serde_json::from_str(&out).map_err(|_| SCHEDULE_PARSE_ERROR.to_owned())?;
+                .map_err(CoreError::internal)
+                .map_err(|_| CoreError::validation(SCHEDULE_PARSE_ERROR))?;
+            let val: serde_json::Value = serde_json::from_str(&out)
+                .map_err(|_| CoreError::validation(SCHEDULE_PARSE_ERROR))?;
             let every_seconds = val["every_seconds"]
                 .as_u64()
                 .filter(|n| *n > 0 && *n <= 31_536_000)
-                .ok_or_else(|| SCHEDULE_PARSE_ERROR.to_owned())?;
+                .ok_or_else(|| CoreError::validation(SCHEDULE_PARSE_ERROR))?;
             let schedule = TaskSchedule::Interval { every_seconds };
             schedule.validate()?;
             Ok(schedule)
@@ -310,23 +313,24 @@ pub fn resolve_schedule_with_nev(
             );
             let out = port
                 .extract_structured("task_schedule.daily", &prompt, grammar, &schema)
-                .map_err(|_| SCHEDULE_PARSE_ERROR.to_owned())?;
-            let val: serde_json::Value =
-                serde_json::from_str(&out).map_err(|_| SCHEDULE_PARSE_ERROR.to_owned())?;
+                .map_err(CoreError::internal)
+                .map_err(|_| CoreError::validation(SCHEDULE_PARSE_ERROR))?;
+            let val: serde_json::Value = serde_json::from_str(&out)
+                .map_err(|_| CoreError::validation(SCHEDULE_PARSE_ERROR))?;
             let hour = u8::try_from(
                 val["hour"]
                     .as_u64()
                     .filter(|h| *h <= 23)
-                    .ok_or_else(|| SCHEDULE_PARSE_ERROR.to_owned())?,
+                    .ok_or_else(|| CoreError::validation(SCHEDULE_PARSE_ERROR))?,
             )
-            .map_err(|_| SCHEDULE_PARSE_ERROR.to_owned())?;
+            .map_err(|_| CoreError::validation(SCHEDULE_PARSE_ERROR))?;
             let minute = u8::try_from(
                 val["minute"]
                     .as_u64()
                     .filter(|m| *m <= 59)
-                    .ok_or_else(|| SCHEDULE_PARSE_ERROR.to_owned())?,
+                    .ok_or_else(|| CoreError::validation(SCHEDULE_PARSE_ERROR))?,
             )
-            .map_err(|_| SCHEDULE_PARSE_ERROR.to_owned())?;
+            .map_err(|_| CoreError::validation(SCHEDULE_PARSE_ERROR))?;
             let schedule = TaskSchedule::Daily { hour, minute };
             schedule.validate()?;
             Ok(schedule)
@@ -351,12 +355,13 @@ pub fn resolve_schedule_with_nev(
             );
             let out = port
                 .extract_structured("task_schedule.weekly", &prompt, grammar, &schema)
-                .map_err(|_| SCHEDULE_PARSE_ERROR.to_owned())?;
-            let val: serde_json::Value =
-                serde_json::from_str(&out).map_err(|_| SCHEDULE_PARSE_ERROR.to_owned())?;
+                .map_err(CoreError::internal)
+                .map_err(|_| CoreError::validation(SCHEDULE_PARSE_ERROR))?;
+            let val: serde_json::Value = serde_json::from_str(&out)
+                .map_err(|_| CoreError::validation(SCHEDULE_PARSE_ERROR))?;
             let mut weekdays: Vec<u8> = val["weekdays"]
                 .as_array()
-                .ok_or_else(|| SCHEDULE_PARSE_ERROR.to_owned())?
+                .ok_or_else(|| CoreError::validation(SCHEDULE_PARSE_ERROR))?
                 .iter()
                 .filter_map(|v| {
                     v.as_u64()
@@ -367,22 +372,22 @@ pub fn resolve_schedule_with_nev(
             weekdays.sort_unstable();
             weekdays.dedup();
             if weekdays.is_empty() {
-                return Err(SCHEDULE_PARSE_ERROR.into());
+                return Err(CoreError::validation(SCHEDULE_PARSE_ERROR));
             }
             let hour = u8::try_from(
                 val["hour"]
                     .as_u64()
                     .filter(|h| *h <= 23)
-                    .ok_or_else(|| SCHEDULE_PARSE_ERROR.to_owned())?,
+                    .ok_or_else(|| CoreError::validation(SCHEDULE_PARSE_ERROR))?,
             )
-            .map_err(|_| SCHEDULE_PARSE_ERROR.to_owned())?;
+            .map_err(|_| CoreError::validation(SCHEDULE_PARSE_ERROR))?;
             let minute = u8::try_from(
                 val["minute"]
                     .as_u64()
                     .filter(|m| *m <= 59)
-                    .ok_or_else(|| SCHEDULE_PARSE_ERROR.to_owned())?,
+                    .ok_or_else(|| CoreError::validation(SCHEDULE_PARSE_ERROR))?,
             )
-            .map_err(|_| SCHEDULE_PARSE_ERROR.to_owned())?;
+            .map_err(|_| CoreError::validation(SCHEDULE_PARSE_ERROR))?;
             let schedule = TaskSchedule::Weekly {
                 weekdays,
                 hour,
@@ -391,6 +396,6 @@ pub fn resolve_schedule_with_nev(
             schedule.validate()?;
             Ok(schedule)
         }
-        _ => Err(SCHEDULE_PARSE_ERROR.into()),
+        _ => Err(CoreError::validation(SCHEDULE_PARSE_ERROR)),
     }
 }

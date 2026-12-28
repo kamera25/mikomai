@@ -32,10 +32,13 @@ impl KnowledgeStore {
         let store = SqliteStore::open(&self.root).map_err(AdapterError::storage)?;
         store
             .with_conn(|conn| {
-                conn.execute_batch(KNOWLEDGE_SCHEMA_SQL)
-                    .map_err(|e| format!("Failed to initialize knowledge_docs table: {e}"))
+                conn.execute_batch(KNOWLEDGE_SCHEMA_SQL).map_err(|e| {
+                    mikomai_store::error::StoreError::sqlite(format!(
+                        "Failed to initialize knowledge_docs table: {e}"
+                    ))
+                })
             })
-            .map_err(AdapterError::storage)?;
+            .map_err(AdapterError::from)?;
         Ok(store)
     }
     pub fn ingest(&self, input: impl AsRef<Path>) -> AdapterResult<usize> {
@@ -50,22 +53,19 @@ impl KnowledgeStore {
         }
         store
             .with_transaction(|conn| {
-                let mut stmt = conn
-                    .prepare(
-                        "INSERT INTO knowledge_docs (source, title, content)
+                let mut stmt = conn.prepare(
+                    "INSERT INTO knowledge_docs (source, title, content)
                          VALUES (?1, ?2, ?3)
                          ON CONFLICT(source) DO UPDATE SET
                              title = excluded.title,
                              content = excluded.content",
-                    )
-                    .map_err(|e| e.to_string())?;
+                )?;
                 for (source, doc_title, content) in &docs {
-                    stmt.execute(mikomai_store::params![source, doc_title, content])
-                        .map_err(|e| e.to_string())?;
+                    stmt.execute(mikomai_store::params![source, doc_title, content])?;
                 }
                 Ok(())
             })
-            .map_err(AdapterError::storage)?;
+            .map_err(AdapterError::from)?;
         Ok(files.len())
     }
     fn search_sync(&self, query: &str, limit: usize) -> AdapterResult<Vec<SearchHit>> {
@@ -81,22 +81,17 @@ impl KnowledgeStore {
         let store = self.open_store()?;
         let raw_docs: Vec<KnowledgeDocument> = store
             .with_conn(|conn| {
-                let mut stmt = conn
-                    .prepare("SELECT source, title, content FROM knowledge_docs")
-                    .map_err(|e| e.to_string())?;
-                let rows = stmt
-                    .query_map([], |row| {
-                        Ok(KnowledgeDocument {
-                            source: row.get(0)?,
-                            title: row.get(1)?,
-                            content: row.get(2)?,
-                        })
+                let mut stmt = conn.prepare("SELECT source, title, content FROM knowledge_docs")?;
+                let rows = stmt.query_map([], |row| {
+                    Ok(KnowledgeDocument {
+                        source: row.get(0)?,
+                        title: row.get(1)?,
+                        content: row.get(2)?,
                     })
-                    .map_err(|e| e.to_string())?;
-                rows.collect::<Result<Vec<_>, _>>()
-                    .map_err(|e| e.to_string())
+                })?;
+                Ok(rows.collect::<Result<Vec<_>, _>>()?)
             })
-            .map_err(AdapterError::storage)?;
+            .map_err(AdapterError::from)?;
 
         let mut docs: Vec<(KnowledgeDocument, String, String, Option<String>, bool)> = Vec::new();
         for doc in raw_docs {
@@ -205,7 +200,7 @@ impl KnowledgeStore {
 }
 impl SearchPort for KnowledgeStore {
     fn search<'a>(&'a self, query: &'a str, limit: usize) -> PortFuture<'a, Vec<SearchHit>> {
-        Box::pin(async move { self.search_sync(query, limit).map_err(String::from) })
+        Box::pin(async move { self.search_sync(query, limit).map_err(Into::into) })
     }
 }
 

@@ -423,8 +423,7 @@ pub(crate) fn evaluate(query: Query) -> Result<QueryResponse, AppError> {
             device_type,
             interface,
         } => R::InterfaceCommand {
-            command: policy::interface_command(&device_type, interface.as_deref())
-                .map_err(|e| AppError::new(ErrorCode::InvalidInput, false, e))?,
+            command: policy::interface_command(&device_type, interface.as_deref())?,
         },
         Q::PingParse { input } => R::PingParse {
             command: serde_json::from_value(policy::parse_ping(&input)).map_err(package_error)?,

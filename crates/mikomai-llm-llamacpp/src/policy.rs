@@ -1,10 +1,11 @@
+use mikomai_core::error::{CoreError, CoreResult};
 use std::path::{Path, PathBuf};
 
-pub(super) fn gpu_layers(explicit: Option<&str>, supported: bool) -> Result<u32, String> {
+pub(super) fn gpu_layers(explicit: Option<&str>, supported: bool) -> CoreResult<u32> {
     match explicit {
-        Some(value) => value
-            .parse()
-            .map_err(|_| "MIKOMAI_N_GPU_LAYERS must be a non-negative integer".into()),
+        Some(value) => value.parse().map_err(|_| {
+            CoreError::internal("MIKOMAI_N_GPU_LAYERS must be a non-negative integer")
+        }),
         None if (cfg!(all(target_os = "macos", target_arch = "aarch64"))
             || cfg!(feature = "vulkan"))
             && supported =>

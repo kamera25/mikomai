@@ -1,4 +1,5 @@
 //! Shared runtime, storage paths and RAG ingestion state.
+use crate::error::{AppError, AppResult};
 use crate::service::shared_service;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -22,7 +23,7 @@ pub(super) fn home_dir() -> Option<PathBuf> {
     }
 }
 
-pub(super) fn portable_app_data_dir() -> Result<PathBuf, String> {
+pub(super) fn portable_app_data_dir() -> AppResult<PathBuf> {
     if let Some(dir) = crate::api::TaskContext::current()
         .and_then(|context| context.engine.service.data_dir().map(Path::to_path_buf))
     {
@@ -35,7 +36,7 @@ pub(super) fn portable_app_data_dir() -> Result<PathBuf, String> {
         return PathBuf::from(path)
             .parent()
             .map(Path::to_path_buf)
-            .ok_or_else(|| "operation plan path has no parent directory".to_string());
+            .ok_or_else(|| AppError::invalid_input("operation plan path has no parent directory"));
     }
     #[cfg(target_os = "windows")]
     {
@@ -43,12 +44,13 @@ pub(super) fn portable_app_data_dir() -> Result<PathBuf, String> {
             .or_else(|| std::env::var_os("LOCALAPPDATA"))
             .map(PathBuf::from)
             .or_else(home_dir)
-            .ok_or_else(|| "app data directory is unavailable".to_string())?;
+            .ok_or_else(|| AppError::invalid_input("app data directory is unavailable"))?;
         return Ok(base.join("Mikomai"));
     }
     #[cfg(target_os = "macos")]
     {
-        let home = home_dir().ok_or_else(|| "home directory is unavailable".to_string())?;
+        let home =
+            home_dir().ok_or_else(|| AppError::invalid_input("home directory is unavailable"))?;
         Ok(resolve_macos_app_data_dir(&home))
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -56,7 +58,7 @@ pub(super) fn portable_app_data_dir() -> Result<PathBuf, String> {
         let base = std::env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)
             .or_else(|| home_dir().map(|home| home.join(".local/share")))
-            .ok_or_else(|| "data directory is unavailable".to_string())?;
+            .ok_or_else(|| AppError::invalid_input("data directory is unavailable"))?;
         Ok(base.join("mikomai"))
     }
 }
@@ -70,8 +72,8 @@ pub(super) fn portable_runtime_for(
         .map_err(crate::error::AppError::internal)
 }
 
-pub(super) fn portable_runtime() -> Result<tokio::runtime::Handle, String> {
-    portable_runtime_for(&shared_service()).map_err(String::from)
+pub(super) fn portable_runtime() -> AppResult<tokio::runtime::Handle> {
+    portable_runtime_for(&shared_service())
 }
 
 pub(super) fn portable_graph_for(
@@ -80,8 +82,8 @@ pub(super) fn portable_graph_for(
     service.graph().map_err(crate::error::AppError::storage)
 }
 
-pub(super) fn portable_graph() -> Result<mikomai_adapters::portable_graph::PortableGraph, String> {
-    portable_graph_for(&shared_service()).map_err(String::from)
+pub(super) fn portable_graph() -> AppResult<mikomai_adapters::portable_graph::PortableGraph> {
+    portable_graph_for(&shared_service())
 }
 
 struct TextEmbedderAdapter(std::sync::Arc<dyn mikomai_llm::TextEmbedder>);
@@ -91,7 +93,7 @@ impl mikomai_adapters::portable_rag::RagEmbedder for TextEmbedderAdapter {
         self.0.is_available()
     }
     fn embed(&self, inputs: &[String]) -> Result<Vec<Vec<f32>>, String> {
-        self.0.embed(inputs)
+        self.0.embed(inputs).map_err(String::from)
     }
 }
 
@@ -106,7 +108,7 @@ pub(super) fn portable_embedder() -> std::sync::Arc<dyn mikomai_adapters::portab
     portable_embedder_for(&shared_service())
 }
 
-pub(super) fn resolve_portable_graph_path() -> Result<PathBuf, String> {
+pub(super) fn resolve_portable_graph_path() -> AppResult<PathBuf> {
     if let Some(path) = std::env::var_os("MIKOMAI_GRAPH_DB_PATH") {
         return Ok(PathBuf::from(path));
     }
@@ -117,7 +119,7 @@ pub(super) fn resolve_portable_graph_path() -> Result<PathBuf, String> {
     #[cfg(not(test))]
     {
         let base = portable_app_data_dir().map_err(|_| {
-            "graph database path is unavailable; set MIKOMAI_GRAPH_DB_PATH".to_string()
+            AppError::internal("graph database path is unavailable; set MIKOMAI_GRAPH_DB_PATH")
         })?;
         Ok(base.join("mikomai.sqlite3"))
     }

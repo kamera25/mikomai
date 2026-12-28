@@ -1,5 +1,5 @@
 #[cfg(target_os = "macos")]
-fn main() -> Result<(), String> {
+fn main() -> mikomai_llm::error::CoreResult<()> {
     use mikomai_llm::{InferencePort, ModelAvailability};
     use mikomai_llm_apple::AppleInference;
     let backend = AppleInference::default();

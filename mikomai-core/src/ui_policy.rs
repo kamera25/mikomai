@@ -1,13 +1,11 @@
 //! Shared cross-platform UI policy helpers (canonical source for Swift and C# UIs).
 //!
-//! Keeps host suggestion ordering, recent-host deduplication, chat turn selection,
-//! and minimum selection-row height rules in Rust so macOS and Windows do not drift.
+//! Keeps host suggestion ordering, recent-host deduplication, and chat turn selection
+//! rules in Rust so macOS and Windows do not drift. Layout metrics (such as row height)
+//! stay in the native UI layer.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-
-/// Minimum clickable row height for history and list selection rows (AGENTS.md).
-pub const MINIMUM_SELECTION_ROW_HEIGHT_PT: f64 = 36.0;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct HostSuggestionEntry {

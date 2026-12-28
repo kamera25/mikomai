@@ -1,4 +1,5 @@
 //! Agent tool execution and canonical network observations.
+use crate::error::{AppError, AppResult};
 use crate::operations::operation_plans_for;
 use crate::runtime_support::{portable_graph, portable_runtime, rag_ingested_paths};
 use crate::{debug_trace, llm_runtime};
@@ -15,8 +16,7 @@ pub(super) struct AgentExecutor {
     pub(super) graph: mikomai_adapters::portable_graph::PortableGraph,
     pub(super) rag: mikomai_adapters::portable_rag::PortableRag,
     pub(super) rag_sources: Vec<PathBuf>,
-    pub(super) canonical_inference:
-        fn(&crate::MikomaiService, &str, &str) -> Result<String, String>,
+    pub(super) canonical_inference: fn(&crate::MikomaiService, &str, &str) -> AppResult<String>,
     pub(super) decision_port: Option<Arc<dyn mikomai_core::nev::DecisionPort + Send + Sync>>,
 }
 
@@ -29,13 +29,14 @@ impl ToolExecutorPort for AgentExecutor {
         args: &'a serde_json::Value,
     ) -> PortFuture<'a, ToolResult> {
         Box::pin(async move {
+            let result: AppResult<ToolResult> = async {
             if self
                 .service
                 .llama
                 .cancellation_flag()
                 .load(Ordering::Relaxed)
             {
-                return Err("生成を停止しました。".into());
+                return Err(AppError::internal("生成を停止しました。"));
             }
             if matches!(tool, "query_state" | "diff_state") {
                 let mut args = args.clone();
@@ -51,7 +52,7 @@ impl ToolExecutorPort for AgentExecutor {
                             success: true,
                         },
                         Err(error) => ToolResult {
-                            output: error,
+                            output: error.to_string(),
                             success: false,
                         },
                     },
@@ -66,7 +67,7 @@ impl ToolExecutorPort for AgentExecutor {
             {
                 let requested = target
                     .or_else(|| args["device"].as_str())
-                    .ok_or("ARP requires a target")?;
+                    .ok_or_else(|| AppError::invalid_input("ARP requires a target"))?;
                 let device = if requested == "localhost" {
                     "localhost"
                 } else {
@@ -79,9 +80,9 @@ impl ToolExecutorPort for AgentExecutor {
                                 || device.ip.as_deref() == Some(requested)
                         })
                         .map(|device| device.hostname.as_str())
-                        .ok_or("ARP target is not registered")?
+                        .ok_or_else(|| AppError::invalid_input("ARP target is not registered"))?
                 };
-                let collector = |device: &str| self.collect_arp(device);
+                let collector = |device: &str| self.collect_arp(device).map_err(AppError::into_core);
                 let os_type = self
                     .registry
                     .devices()
@@ -90,7 +91,7 @@ impl ToolExecutorPort for AgentExecutor {
                     .and_then(|item| item.device_type.as_deref())
                     .unwrap_or("local");
                 let infer = |prompt: &str, grammar: &str| {
-                    (self.canonical_inference)(&self.service, prompt, grammar)
+                    (self.canonical_inference)(&self.service, prompt, grammar).map_err(AppError::into_core)
                 };
                 let state = mikomai_adapters::arp_state::GraphArpState {
                     graph: &self.graph,
@@ -108,7 +109,7 @@ impl ToolExecutorPort for AgentExecutor {
                         },
                         Err(error) => ToolResult {
                             success: false,
-                            output: error,
+                            output: error.to_string(),
                         },
                     },
                 );
@@ -120,7 +121,7 @@ impl ToolExecutorPort for AgentExecutor {
                 );
                 let requested = target
                     .or_else(|| args["device"].as_str())
-                    .ok_or("Interface observation requires a target")?;
+                    .ok_or_else(|| AppError::invalid_input("Interface observation requires a target"))?;
                 let device = self
                     .registry
                     .devices()
@@ -130,13 +131,13 @@ impl ToolExecutorPort for AgentExecutor {
                             || device.id.as_deref() == Some(requested)
                             || device.ip.as_deref() == Some(requested)
                     })
-                    .ok_or("Interface target is not registered")?;
-                let collector = |name: &str| self.collect_resource(name, args);
+                    .ok_or_else(|| AppError::invalid_input("Interface target is not registered"))?;
+                let collector = |name: &str| self.collect_resource(name, args).map_err(AppError::into_core);
                 let state = mikomai_adapters::interface_state::GraphInterfaceState {
                     graph: &self.graph,
                     collect: &collector,
                     infer: &|prompt, grammar| {
-                        (self.canonical_inference)(&self.service, prompt, grammar)
+                        (self.canonical_inference)(&self.service, prompt, grammar).map_err(AppError::into_core)
                     },
                     os_type: device.device_type.as_deref().unwrap_or("unknown"),
                 };
@@ -161,7 +162,7 @@ impl ToolExecutorPort for AgentExecutor {
                         }
                         Err(error) => ToolResult {
                             success: false,
-                            output: error,
+                            output: error.to_string(),
                         },
                     },
                 );
@@ -172,7 +173,7 @@ impl ToolExecutorPort for AgentExecutor {
                 }) {
                     let requested = target
                         .or_else(|| args["device"].as_str())
-                        .ok_or("Router observation requires a target")?;
+                        .ok_or_else(|| AppError::invalid_input("Router observation requires a target"))?;
                     // Local NDP has its own deterministic observation path.
                     if !(resource == "ndp" && requested == "localhost") {
                         let device = self
@@ -184,14 +185,14 @@ impl ToolExecutorPort for AgentExecutor {
                                     || device.id.as_deref() == Some(requested)
                                     || device.ip.as_deref() == Some(requested)
                             })
-                            .ok_or("Router observation target is not registered")?;
+                            .ok_or_else(|| AppError::invalid_input("Router observation target is not registered"))?;
                         let collector =
-                            |name: &str, _resource: &str| self.collect_resource(name, args);
+                            |name: &str, _resource: &str| self.collect_resource(name, args).map_err(AppError::into_adapter);
                         let state = mikomai_adapters::router_state::GraphRouterState {
                             graph: &self.graph,
                             collect: &collector,
                             infer: &|prompt, grammar| {
-                                (self.canonical_inference)(&self.service, prompt, grammar)
+                                (self.canonical_inference)(&self.service, prompt, grammar).map_err(AppError::into_adapter)
                             },
                             os_type: device.device_type.as_deref().unwrap_or("unknown"),
                         };
@@ -220,7 +221,7 @@ impl ToolExecutorPort for AgentExecutor {
                                 }
                                 Err(error) => ToolResult {
                                     success: false,
-                                    output: error,
+                                    output: error.to_string(),
                                 },
                             },
                         );
@@ -232,7 +233,7 @@ impl ToolExecutorPort for AgentExecutor {
                     .get("schema")
                     .or_else(|| args.get("nwdiag"))
                     .and_then(serde_json::Value::as_str)
-                    .ok_or_else(|| "nwdiag schema is required".to_string())?;
+                    .ok_or_else(|| AppError::invalid_input("nwdiag schema is required"))?;
                 if let Err(error) = mikomai_core::nwdiag::validate_nwdiag_schema(schema) {
                     return Ok(ToolResult {
                         success: false,
@@ -243,7 +244,7 @@ impl ToolExecutorPort for AgentExecutor {
             if matches!(tool, "network_packet_analyze" | "network_packet_prepare") {
                 if tool == "network_packet_prepare" {
                     let request: mikomai_core::network::packet::DhcpRequestPreviewInput =
-                        serde_json::from_value(args.clone()).map_err(|error| error.to_string())?;
+                        serde_json::from_value(args.clone()).map_err(|e| AppError::internal(e.to_string()))?;
                     return Ok(ToolResult {
                         success: true,
                         output: mikomai_core::network::packet::prepare_dhcp_request_preview(
@@ -255,7 +256,7 @@ impl ToolExecutorPort for AgentExecutor {
                     .get("frame_hex")
                     .or_else(|| args.get("frameHex"))
                     .and_then(serde_json::Value::as_str)
-                    .ok_or_else(|| "network_packet_analyze requires frame_hex".to_string())?;
+                    .ok_or_else(|| AppError::invalid_input("network_packet_analyze requires frame_hex"))?;
                 return Ok(ToolResult {
                     success: true,
                     output: mikomai_core::network::packet::analyze_ethernet_frame_hex(frame)?,
@@ -263,7 +264,7 @@ impl ToolExecutorPort for AgentExecutor {
             }
             if tool == "network_packet_safety" {
                 let request: mikomai_core::network::packet::PacketSafetyRequest =
-                    serde_json::from_value(args.clone()).map_err(|error| error.to_string())?;
+                    serde_json::from_value(args.clone()).map_err(|e| AppError::internal(e.to_string()))?;
                 let outcome = mikomai_core::network::packet::run_packet_safety(request);
                 let success = !matches!(
                     outcome,
@@ -271,7 +272,7 @@ impl ToolExecutorPort for AgentExecutor {
                 );
                 return Ok(ToolResult {
                     success,
-                    output: serde_json::to_string(&outcome).map_err(|error| error.to_string())?,
+                    output: serde_json::to_string(&outcome).map_err(|e| AppError::internal(e.to_string()))?,
                 });
             }
             if tool == "require_host_registered" {
@@ -289,7 +290,7 @@ impl ToolExecutorPort for AgentExecutor {
                     .unwrap_or("選択内容を指定してください。")
                     .trim();
                 if question.is_empty() || question.len() > 2_000 {
-                    return Err("choice question must contain 1–2,000 characters".into());
+                    return Err(AppError::internal("choice question must contain 1–2,000 characters"));
                 }
                 let options = args
                     .get("options")
@@ -303,7 +304,7 @@ impl ToolExecutorPort for AgentExecutor {
                     })
                     .unwrap_or_default();
                 if options.len() > 64 || options.iter().any(|item| item.len() > 256) {
-                    return Err("choice options exceed the portable limits".into());
+                    return Err(AppError::internal("choice options exceed the portable limits"));
                 }
                 let label = match tool {
                     "ask_interface_choice" => "インターフェース選択",
@@ -324,11 +325,11 @@ impl ToolExecutorPort for AgentExecutor {
                     .or_else(|| args.get("plan_id"))
                     .or_else(|| args.get("planId"))
                     .and_then(serde_json::Value::as_str)
-                    .ok_or_else(|| "operation plan id is required".to_string())?;
+                    .ok_or_else(|| AppError::invalid_input("operation plan id is required"))?;
                 let plans_owner = operation_plans_for(&self.service)?;
                 let plans = plans_owner
                     .lock()
-                    .map_err(|_| "operation plan store lock is poisoned".to_string())?;
+                    .map_err(|_| AppError::internal("operation plan store lock is poisoned"))?;
                 let Some(plan) = plans.get(id) else {
                     return Ok(ToolResult {
                         success: false,
@@ -337,7 +338,7 @@ impl ToolExecutorPort for AgentExecutor {
                 };
                 return Ok(ToolResult {
                     success: true,
-                    output: serde_json::to_string(plan).map_err(|e| e.to_string())?,
+                    output: serde_json::to_string(plan).map_err(|e| AppError::internal(e.to_string()))?,
                 });
             }
             if tool == "query_network_graph" {
@@ -374,16 +375,16 @@ impl ToolExecutorPort for AgentExecutor {
                 let output = portable_runtime()?.block_on(self.graph.query_network(query))?;
                 return Ok(ToolResult {
                     success: true,
-                    output: serde_json::to_string(&output).map_err(|e| e.to_string())?,
+                    output: serde_json::to_string(&output).map_err(|e| AppError::internal(e.to_string()))?,
                 });
             }
             if tool == "get_subgraph" {
                 let request = serde_json::from_value(args.clone())
-                    .map_err(|e| format!("Invalid get_subgraph arguments: {e}"))?;
+                    .map_err(|e| AppError::internal(format!("Invalid get_subgraph arguments: {e}")))?;
                 let output = portable_runtime()?.block_on(self.graph.get_subgraph(request))?;
                 return Ok(ToolResult {
                     success: true,
-                    output: serde_json::to_string(&output).map_err(|e| e.to_string())?,
+                    output: serde_json::to_string(&output).map_err(|e| AppError::internal(e.to_string()))?,
                 });
             }
             if matches!(
@@ -404,7 +405,7 @@ impl ToolExecutorPort for AgentExecutor {
                 let value = args
                     .get(key)
                     .and_then(serde_json::Value::as_str)
-                    .ok_or_else(|| format!("{key} is required"))?;
+                    .ok_or_else(|| AppError::invalid_input(format!("{key} is required")))?;
                 let device = args
                     .get("device")
                     .or_else(|| args.get("device_name"))
@@ -414,7 +415,7 @@ impl ToolExecutorPort for AgentExecutor {
                     .block_on(self.graph.find_endpoint(lookup, value, device))?;
                 return Ok(ToolResult {
                     success: true,
-                    output: serde_json::to_string(&output).map_err(|e| e.to_string())?,
+                    output: serde_json::to_string(&output).map_err(|e| AppError::internal(e.to_string()))?,
                 });
             }
             if tool == "query_openconfig_tree" {
@@ -446,7 +447,7 @@ impl ToolExecutorPort for AgentExecutor {
                     .or_else(|| args.get("userMessage"))
                     .and_then(serde_json::Value::as_str)
                     .filter(|query| !query.trim().is_empty())
-                    .ok_or_else(|| "knowledge query is required".to_string())?;
+                    .ok_or_else(|| AppError::invalid_input("knowledge query is required"))?;
                 let brand = args
                     .get("brand")
                     .or_else(|| args.get("vendor"))
@@ -470,7 +471,7 @@ impl ToolExecutorPort for AgentExecutor {
                     }
                     let should_ingest = rag_ingested_paths()
                         .lock()
-                        .map_err(|_| "RAG index state is unavailable".to_string())?
+                        .map_err(|_| AppError::internal("RAG index state is unavailable"))?
                         .insert(source.clone());
                     if should_ingest {
                         if let Err(error) = self.rag.ingest_path(source).await {
@@ -478,7 +479,7 @@ impl ToolExecutorPort for AgentExecutor {
                                 .lock()
                                 .ok()
                                 .map(|mut paths| paths.remove(source));
-                            return Err(error);
+                            return Err(error.into());
                         }
                     }
                 }
@@ -507,7 +508,7 @@ impl ToolExecutorPort for AgentExecutor {
             let target = match target_id {
                 Some(target) => target,
                 None if mikomai_adapters::portable_device::is_local_tool_id(tool) => "localhost",
-                None => return Err("device observation requires a registered target".into()),
+                None => return Err(AppError::internal("device observation requires a registered target")),
             };
             let credentials = mikomai_adapters::portable_device::DeviceCredentials {
                 username: String::new(),
@@ -529,7 +530,7 @@ impl ToolExecutorPort for AgentExecutor {
                             output: error.to_string(),
                         })
                     }
-                    Err(error) => return Err(error.to_string()),
+                    Err(error) => return Err(error.into()),
                 };
             let decoded =
                 serde_json::from_str::<ToolResult>(&result.output).unwrap_or(ToolResult {
@@ -569,12 +570,19 @@ impl ToolExecutorPort for AgentExecutor {
                 }
             }
             Ok(decoded)
+            }
+            .await;
+            result.map_err(AppError::into_core)
         })
     }
 }
 
 impl AgentExecutor {
-    fn collect_resource(&self, device: &str, args: &serde_json::Value) -> Result<String, String> {
+    pub(super) fn collect_resource(
+        &self,
+        device: &str,
+        args: &serde_json::Value,
+    ) -> AppResult<String> {
         let credentials = mikomai_adapters::portable_device::DeviceCredentials {
             username: String::new(),
             password: None,
@@ -590,13 +598,13 @@ impl AgentExecutor {
             output: result.output,
         });
         if !result.success {
-            return Err(result.output);
+            return Err(AppError::internal(result.output));
         }
         Ok(mikomai_core::redaction::redact_network_secrets(
             &result.output,
         ))
     }
-    fn collect_arp(&self, device: &str) -> Result<String, String> {
+    fn collect_arp(&self, device: &str) -> AppResult<String> {
         let args = serde_json::json!({"device":device,"resource":"arp"});
         let credentials = mikomai_adapters::portable_device::DeviceCredentials {
             username: String::new(),
@@ -629,7 +637,9 @@ impl AgentExecutor {
             output: raw,
         });
         if !result.success {
-            return Err("ARP取得に失敗しました。接続ログを確認してください。".into());
+            return Err(AppError::internal(
+                "ARP取得に失敗しました。接続ログを確認してください。",
+            ));
         }
         Ok(mikomai_core::redaction::redact_network_secrets(
             &result.output,
@@ -638,7 +648,7 @@ impl AgentExecutor {
 }
 
 /// Standalone CLI uses the same Graph -> collect -> constrained canonicalize path.
-pub fn local_arp_state() -> Result<serde_json::Value, String> {
+pub fn local_arp_state() -> AppResult<serde_json::Value> {
     let graph = portable_graph()?;
     let collector = |_: &str| {
         #[cfg(target_os = "macos")]
@@ -647,9 +657,11 @@ pub fn local_arp_state() -> Result<serde_json::Value, String> {
             .output();
         #[cfg(not(target_os = "macos"))]
         let output = std::process::Command::new("arp").arg("-an").output();
-        let output = output.map_err(|e| e.to_string())?;
+        let output = output.map_err(|e| mikomai_core::error::CoreError::internal(e.to_string()))?;
         if !output.status.success() {
-            return Err("ARP取得に失敗しました。".into());
+            return Err(mikomai_core::error::CoreError::internal(
+                "ARP取得に失敗しました。",
+            ));
         }
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     };
@@ -660,15 +672,18 @@ pub fn local_arp_state() -> Result<serde_json::Value, String> {
         collect: &collector,
         infer: &|prompt: &str, grammar: &str| {
             llm_runtime::infer_constrained_for(&service, prompt, grammar)
+                .map_err(AppError::into_core)
         },
         os_type: std::env::consts::OS,
         decision: Some(&decision),
         policy: mikomai_core::nev::NevPolicy::from_env(),
     };
-    portable_runtime()?.block_on(mikomai_core::network::arp_state::get_state(
-        &state,
-        "localhost",
-    ))
+    portable_runtime()?
+        .block_on(mikomai_core::network::arp_state::get_state(
+            &state,
+            "localhost",
+        ))
+        .map_err(AppError::from)
 }
 
 fn graph_observation(

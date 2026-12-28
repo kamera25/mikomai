@@ -1,11 +1,12 @@
 //! Stored-state service. Resource identities come from the existing catalog.
+use crate::error::{AdapterError, AdapterResult};
 use crate::{portable_graph::PortableGraph, router_schema};
 use mikomai_core::network::state::{
     self, DiffStateInput, QueryStateInput, ResourceShape, StateSnapshot,
 };
 use serde_json::Value;
 
-pub fn resource_shape(resource: &str) -> Result<ResourceShape, String> {
+pub fn resource_shape(resource: &str) -> AdapterResult<ResourceShape> {
     let (collection, identity, fields, unordered) = match resource {
         "interfaces" => (
             "interfaces",
@@ -42,17 +43,23 @@ pub fn resource_shape(resource: &str) -> Result<ResourceShape, String> {
         unordered_fields: unordered.into_iter().map(str::to_owned).collect(),
     })
 }
-fn bounded_output(value: Value) -> Result<Value, String> {
-    if serde_json::to_vec(&value).map_err(|e| e.to_string())?.len() > 1024 * 1024 {
-        return Err("State output exceeds 1 MiB; narrow fields/filter or reduce limit".into());
+fn bounded_output(value: Value) -> AdapterResult<Value> {
+    if serde_json::to_vec(&value)
+        .map_err(|e| AdapterError::internal(e.to_string()))?
+        .len()
+        > 1024 * 1024
+    {
+        return Err(AdapterError::internal(
+            "State output exceeds 1 MiB; narrow fields/filter or reduce limit",
+        ));
     }
     Ok(value)
 }
-pub async fn execute(graph: &PortableGraph, tool: &str, args: &Value) -> Result<Value, String> {
+pub async fn execute(graph: &PortableGraph, tool: &str, args: &Value) -> AdapterResult<Value> {
     match tool {
         "query_state" => {
-            let input: QueryStateInput =
-                serde_json::from_value(args.clone()).map_err(|e| e.to_string())?;
+            let input: QueryStateInput = serde_json::from_value(args.clone())
+                .map_err(|e| AdapterError::internal(e.to_string()))?;
             state::validate_selector(
                 &input.device,
                 &input.resource,
@@ -71,12 +78,12 @@ pub async fn execute(graph: &PortableGraph, tool: &str, args: &Value) -> Result<
             .await?;
             bounded_output(
                 serde_json::to_value(state::query_state(&snapshot, &input, &shape)?)
-                    .map_err(|e| e.to_string())?,
+                    .map_err(|e| AdapterError::internal(e.to_string()))?,
             )
         }
         "diff_state" => {
-            let input: DiffStateInput =
-                serde_json::from_value(args.clone()).map_err(|e| e.to_string())?;
+            let input: DiffStateInput = serde_json::from_value(args.clone())
+                .map_err(|e| AdapterError::internal(e.to_string()))?;
             state::validate_selector(
                 &input.device,
                 &input.resource,
@@ -107,10 +114,12 @@ pub async fn execute(graph: &PortableGraph, tool: &str, args: &Value) -> Result<
             };
             bounded_output(
                 serde_json::to_value(state::diff_state(&before, &after, &input, &shape)?)
-                    .map_err(|e| e.to_string())?,
+                    .map_err(|e| AdapterError::internal(e.to_string()))?,
             )
         }
-        _ => Err(format!("Unsupported stored-state tool: {tool}")),
+        _ => Err(AdapterError::invalid_input(format!(
+            "Unsupported stored-state tool: {tool}"
+        ))),
     }
 }
 async fn load(
@@ -119,11 +128,15 @@ async fn load(
     device: &str,
     resource: &str,
     scope: &str,
-) -> Result<StateSnapshot, String> {
+) -> AdapterResult<StateSnapshot> {
     graph
         .state_snapshot(id, device, resource, scope)
         .await?
-        .ok_or_else(|| format!("State snapshot not found: {id} ({device}/{resource}/{scope})"))
+        .ok_or_else(|| {
+            AdapterError::not_found(format!(
+                "State snapshot not found: {id} ({device}/{resource}/{scope})"
+            ))
+        })
 }
 
 #[cfg(test)]
@@ -186,6 +199,7 @@ mod tests {
         assert!(execute(&graph, "query_state", &request("nonexistent"))
             .await
             .unwrap_err()
+            .message
             .contains("not found"));
         assert!(execute(
             &graph,
@@ -214,7 +228,7 @@ mod tests {
         assert_eq!(result["availability"], "unavailable");
         assert_eq!(result["snapshot"]["complete"], false);
         assert_eq!(result["results"], json!([]));
-        assert!(execute(&graph,"diff_state",&json!({"before":all["snapshot"]["snapshot_id"],"after":"latest","device":"R1","resource":"interfaces"})).await.unwrap_err().contains("incomplete"));
+        assert!(execute(&graph,"diff_state",&json!({"before":all["snapshot"]["snapshot_id"],"after":"latest","device":"R1","resource":"interfaces"})).await.unwrap_err().message.contains("incomplete"));
     }
     #[tokio::test]
     async fn failed_interface_collection_is_saved_and_broker_can_read_it() {
@@ -225,13 +239,17 @@ mod tests {
         ingest(&graph, 0, "all", Some(table("up"))).await;
         let state = crate::interface_state::GraphInterfaceState {
             graph: &graph,
-            collect: &|_| Err("collection failed".into()),
+            collect: &|_| {
+                Err(mikomai_core::error::CoreError::internal(
+                    mikomai_core::error::CoreError::internal("collection failed"),
+                ))
+            },
             infer: &|_, _| panic!("inference forbidden"),
             os_type: "fixture",
         };
         assert_eq!(
             get_state(&state, "R1", "all", true).await.unwrap_err(),
-            "collection failed"
+            mikomai_core::error::CoreError::internal("collection failed")
         );
         let remote = PortableGraph::initialize_at(&root).await.unwrap();
         let result = execute(&remote, "query_state", &request("latest"))

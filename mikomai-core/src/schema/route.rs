@@ -1,3 +1,4 @@
+use crate::error::{CoreError, CoreResult};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
@@ -8,15 +9,15 @@ pub struct UniversalRouteTable {
 }
 
 impl UniversalRouteTable {
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> CoreResult<()> {
         if self.version != "1.0" {
-            return Err("version: invalid_version".to_owned());
+            return Err(CoreError::internal("version: invalid_version"));
         }
         self.metadata.validate()?;
         for (idx, route) in self.routes.iter().enumerate() {
             route
                 .validate()
-                .map_err(|err| format!("routes[{idx}].{err}"))?;
+                .map_err(|err| CoreError::internal(format!("routes[{idx}].{err}")))?;
         }
         Ok(())
     }
@@ -30,15 +31,19 @@ pub struct RouteMetadata {
 }
 
 impl RouteMetadata {
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> CoreResult<()> {
         if chrono::DateTime::parse_from_rfc3339(&self.generated_at).is_err() {
-            return Err("metadata.generated_at: invalid_iso8601".to_owned());
+            return Err(CoreError::internal(
+                "metadata.generated_at: invalid_iso8601",
+            ));
         }
         if self.source_device.is_empty() {
-            return Err("metadata.source_device: must not be empty".to_owned());
+            return Err(CoreError::internal(
+                "metadata.source_device: must not be empty",
+            ));
         }
         if self.os_type.is_empty() {
-            return Err("metadata.os_type: must not be empty".to_owned());
+            return Err(CoreError::internal("metadata.os_type: must not be empty"));
         }
         Ok(())
     }
@@ -54,19 +59,19 @@ pub struct RouteEntry {
 }
 
 impl RouteEntry {
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> CoreResult<()> {
         if self.destination.is_empty() {
-            return Err("destination: must not be empty".to_owned());
+            return Err(CoreError::internal("destination: must not be empty"));
         }
         if self.gateway.is_empty() {
-            return Err("gateway: must not be empty".to_owned());
+            return Err(CoreError::internal("gateway: must not be empty"));
         }
         if self.interface.is_empty() {
-            return Err("interface: must not be empty".to_owned());
+            return Err(CoreError::internal("interface: must not be empty"));
         }
         if let Some(metric) = self.metric {
             if metric < 0 {
-                return Err("metric: must be non-negative".to_owned());
+                return Err(CoreError::internal("metric: must be non-negative"));
             }
         }
         Ok(())

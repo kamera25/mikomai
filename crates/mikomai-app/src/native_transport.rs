@@ -1,4 +1,5 @@
 //! Pure-Rust read-only tool transport and fast-route execution.
+use crate::error::{AppError, AppResult};
 use mikomai_adapters::portable_device::{
     CredentialedReadOnlyTransport, DeviceCredentials, ReadOnlyDeviceTool, ReadOnlyToolRegistry,
     RegisteredDevice,
@@ -16,27 +17,28 @@ impl CredentialedReadOnlyTransport for NativeReadOnlyTransport {
         _credentials: &DeviceCredentials,
         tool: ReadOnlyDeviceTool,
         args: &Value,
-    ) -> Result<String, String> {
-        let target_json = serde_json::to_value(target).map_err(|e| e.to_string())?;
+    ) -> mikomai_adapters::error::AdapterResult<String> {
+        let target_json = serde_json::to_value(target)
+            .map_err(|e| mikomai_adapters::error::AdapterError::serialization(e.to_string()))?;
         let name = tool.as_str();
         let result = catch_unwind(AssertUnwindSafe(|| {
             crate::native_execution::execute_tool(name, &target_json, args)
         }))
-        .unwrap_or_else(|_| Err("native tool failed".into()));
+        .unwrap_or_else(|_| Err(AppError::internal("native tool failed")));
         crate::debug_trace::emit(
             "tool_response",
             json!({
                 "tool": name,
                 "success": result.is_ok(),
                 "output": match &result {
-                    Ok(value) => value,
-                    Err(error) => error,
+                    Ok(value) => value.as_str(),
+                    Err(error) => error.user_message.as_str(),
                 },
             }),
         );
         let payload = match result {
             Ok(text) => json!({ "success": true, "output": text }),
-            Err(error) => json!({ "success": false, "output": error }),
+            Err(error) => json!({ "success": false, "output": error.user_message }),
         };
         Ok(payload.to_string())
     }
@@ -46,7 +48,7 @@ pub(crate) fn execute_fast_route(
     shortcut: &mikomai_core::dispatch::LegacyShortcut,
     registry: &ReadOnlyToolRegistry,
     transport: &dyn CredentialedReadOnlyTransport,
-) -> Result<ToolResult, String> {
+) -> AppResult<ToolResult> {
     let credentials = DeviceCredentials {
         username: String::new(),
         password: None,
@@ -59,7 +61,7 @@ pub(crate) fn execute_fast_route(
         shortcut
             .tool
             .as_deref()
-            .ok_or("fast route requires a tool")?,
+            .ok_or_else(|| AppError::invalid_input("fast route requires a tool"))?,
         "localhost",
         &shortcut.args,
         &credentials,
@@ -80,7 +82,7 @@ mod tests {
     use mikomai_core::dispatch::LegacyShortcut;
 
     struct StaticTransport {
-        response: Result<String, String>,
+        response: AppResult<String>,
     }
 
     impl CredentialedReadOnlyTransport for StaticTransport {
@@ -90,8 +92,8 @@ mod tests {
             _credentials: &DeviceCredentials,
             _tool: ReadOnlyDeviceTool,
             _args: &Value,
-        ) -> Result<String, String> {
-            self.response.clone()
+        ) -> mikomai_adapters::error::AdapterResult<String> {
+            self.response.clone().map_err(AppError::into_adapter)
         }
     }
 
@@ -135,9 +137,9 @@ mod tests {
         assert_eq!(result.output, "host unreachable");
 
         let errored = StaticTransport {
-            response: Err("transport unavailable".into()),
+            response: Err(AppError::internal("transport unavailable")),
         };
         let error = execute_fast_route(&ping_shortcut(), &registry, &errored).unwrap_err();
-        assert_eq!(error, "transport unavailable");
+        assert_eq!(error.user_message, "transport unavailable");
     }
 }

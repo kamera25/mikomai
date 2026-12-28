@@ -1,6 +1,7 @@
 //! Shared service-name and transport/port resolution, without OS service databases.
 //! Defaults and aliases are maintained in service_ports.json. DNS defaults to TCP
 //! for the connection checker; explicit UDP is preserved and never probed as TCP.
+use crate::error::{CoreError, CoreResult};
 use serde::Deserialize;
 use std::{collections::HashSet, sync::OnceLock};
 
@@ -23,9 +24,9 @@ pub struct ResolvedPort {
 /// A separately definable registry; integrations may load their own JSON data.
 pub struct ServiceRegistry(Vec<ServiceDefinition>);
 impl ServiceRegistry {
-    pub fn from_json(json: &str) -> Result<Self, String> {
+    pub fn from_json(json: &str) -> CoreResult<Self> {
         let definitions: Vec<ServiceDefinition> =
-            serde_json::from_str(json).map_err(|e| e.to_string())?;
+            serde_json::from_str(json).map_err(|e| CoreError::internal(e.to_string()))?;
         let mut names = HashSet::new();
         for definition in &definitions {
             if definition.port == 0
@@ -38,7 +39,10 @@ impl ServiceRegistry {
                     .iter()
                     .any(|p| !matches!(p.as_str(), "tcp" | "udp"))
             {
-                return Err(format!("invalid service definition: {}", definition.name));
+                return Err(CoreError::internal(format!(
+                    "invalid service definition: {}",
+                    definition.name
+                )));
             }
             for name in std::iter::once(&definition.name).chain(&definition.aliases) {
                 if name.is_empty()
@@ -49,7 +53,9 @@ impl ServiceRegistry {
                     || matches!(name.to_ascii_lowercase().as_str(), "tcp" | "udp")
                     || !names.insert(name.to_ascii_lowercase())
                 {
-                    return Err(format!("invalid or duplicate service name: {name}"));
+                    return Err(CoreError::internal(format!(
+                        "invalid or duplicate service name: {name}"
+                    )));
                 }
             }
         }
@@ -57,7 +63,7 @@ impl ServiceRegistry {
     }
 
     /// Accept a number, service name, tcp/22, 22/tcp, tcp/dns, or dns/tcp.
-    pub fn resolve(&self, spec: &str, protocol: Option<&str>) -> Result<ResolvedPort, String> {
+    pub fn resolve(&self, spec: &str, protocol: Option<&str>) -> CoreResult<ResolvedPort> {
         let spec = spec.trim().to_ascii_lowercase();
         let (value, embedded) = if let Some((left, right)) = spec.split_once('/') {
             let (left, right) = (left.trim(), right.trim());
@@ -66,7 +72,9 @@ impl ServiceRegistry {
             } else if matches!(right, "tcp" | "udp") {
                 (left, Some(right))
             } else {
-                return Err(format!("invalid port specification: {spec}"));
+                return Err(CoreError::internal(format!(
+                    "invalid port specification: {spec}"
+                )));
             }
         } else {
             (spec.as_str(), None)
@@ -79,12 +87,12 @@ impl ServiceRegistry {
                 .zip(protocol.as_deref())
                 .is_some_and(|(a, b)| a != b)
         {
-            return Err("invalid or conflicting port transport".into());
+            return Err(CoreError::internal("invalid or conflicting port transport"));
         }
         let transport = embedded.or(protocol.as_deref());
         if let Ok(port) = value.parse::<u16>() {
             if port == 0 {
-                return Err("port must be between 1 and 65535".into());
+                return Err(CoreError::internal("port must be between 1 and 65535"));
             }
             return Ok(ResolvedPort {
                 port,
@@ -98,10 +106,15 @@ impl ServiceRegistry {
                 s.name.eq_ignore_ascii_case(value)
                     || s.aliases.iter().any(|a| a.eq_ignore_ascii_case(value))
             })
-            .ok_or_else(|| format!("unknown service or invalid port: {value}"))?;
+            .ok_or_else(|| {
+                CoreError::validation(format!("unknown service or invalid port: {value}"))
+            })?;
         let protocol = transport.unwrap_or(&service.protocol);
         if !service.transports.iter().any(|p| p == protocol) {
-            return Err(format!("{} does not define {protocol}", service.name));
+            return Err(CoreError::internal(format!(
+                "{} does not define {protocol}",
+                service.name
+            )));
         }
         Ok(ResolvedPort {
             port: service.port,
@@ -110,7 +123,7 @@ impl ServiceRegistry {
     }
 }
 
-pub fn resolve(spec: &str, protocol: Option<&str>) -> Result<ResolvedPort, String> {
+pub fn resolve(spec: &str, protocol: Option<&str>) -> CoreResult<ResolvedPort> {
     static REGISTRY: OnceLock<ServiceRegistry> = OnceLock::new();
     REGISTRY
         .get_or_init(|| {
@@ -121,7 +134,7 @@ pub fn resolve(spec: &str, protocol: Option<&str>) -> Result<ResolvedPort, Strin
 }
 
 /// Normalize model-generated names before planner validation and tool execution.
-pub fn normalize_parameters(parameters: &mut serde_json::Value) -> Result<(), String> {
+pub fn normalize_parameters(parameters: &mut serde_json::Value) -> CoreResult<()> {
     let spec = parameters.get("port").and_then(|p| p.as_str()).or_else(|| {
         if parameters.get("port").is_none() {
             parameters
@@ -135,7 +148,10 @@ pub fn normalize_parameters(parameters: &mut serde_json::Value) -> Result<(), St
     if let Some(spec) = spec {
         let protocol = parameters
             .get("protocol")
-            .map(|p| p.as_str().ok_or("port transport must be a string"))
+            .map(|p| {
+                p.as_str()
+                    .ok_or_else(|| CoreError::invalid_input("port transport must be a string"))
+            })
             .transpose()?;
         let resolved = resolve(spec, protocol)?;
         parameters["port"] = resolved.port.into();

@@ -1,4 +1,5 @@
 use super::{types::*, PortableGraph};
+use crate::error::{AdapterError, AdapterResult};
 use crate::router_schema::{self, ROUTER_RESOURCES};
 use chrono::{DateTime, Duration, Utc};
 use mikomai_core::graph_identity::record_key;
@@ -45,7 +46,7 @@ pub(super) fn mac_table_ports(raw: &str, mac: &str) -> Vec<String> {
 }
 
 impl PortableGraph {
-    pub async fn query_network(&self, query: GraphQuery) -> Result<GraphQueryResult, String> {
+    pub async fn query_network(&self, query: GraphQuery) -> AdapterResult<GraphQueryResult> {
         let citations: Vec<Value> = if let Some(device) = &query.device_name {
             self.store
                 .observations_for_device(device, 10)?
@@ -150,7 +151,7 @@ impl PortableGraph {
         })
     }
 
-    async fn devices_for_ip(&self, ip: &str) -> Result<Vec<Value>, String> {
+    async fn devices_for_ip(&self, ip: &str) -> AdapterResult<Vec<Value>> {
         let Ok(target) = ip.parse::<Ipv4Addr>() else {
             return Ok(vec![]);
         };
@@ -217,13 +218,14 @@ impl PortableGraph {
         lookup: EndpointLookup,
         value: &str,
         device: Option<&str>,
-    ) -> Result<Value, String> {
+    ) -> AdapterResult<Value> {
         let needle = match lookup {
             EndpointLookup::MacByIp => value
                 .parse::<std::net::IpAddr>()
-                .map_err(|_| "A valid IP address is required")?
+                .map_err(|_| AdapterError::internal("A valid IP address is required"))?
                 .to_string(),
-            _ => normalize_mac(value).ok_or("A valid MAC address is required")?,
+            _ => normalize_mac(value)
+                .ok_or_else(|| AdapterError::invalid_input("A valid MAC address is required"))?,
         };
         let kind = if lookup == EndpointLookup::InterfaceByMac {
             "mac_table"
@@ -306,7 +308,7 @@ impl PortableGraph {
         }))
     }
 
-    pub async fn get_subgraph(&self, request: SubgraphRequest) -> Result<SubgraphResult, String> {
+    pub async fn get_subgraph(&self, request: SubgraphRequest) -> AdapterResult<SubgraphResult> {
         request.validate()?;
         let mut result = SubgraphResult {
             nodes: vec![],
@@ -331,7 +333,9 @@ impl PortableGraph {
             let frontier_vec: Vec<String> = frontier.into_iter().collect();
             let edges = self.store.edges_matching(&kinds, &frontier_vec, 2001)?;
             if edges.len() > 2000 {
-                return Err("Subgraph exceeds 2000 edges; reduce roots or depth".into());
+                return Err(AdapterError::internal(
+                    "Subgraph exceeds 2000 edges; reduce roots or depth",
+                ));
             }
             frontier = BTreeSet::new();
             for edge in edges {
@@ -354,9 +358,9 @@ impl PortableGraph {
                 }
             }
             if visited.len() > 1000 || result.edges.len() > 2000 {
-                return Err(
-                    "Subgraph exceeds 1000 nodes or 2000 edges; reduce roots or depth".into(),
-                );
+                return Err(AdapterError::invalid_input(
+                    "Subgraph exceeds 1000 nodes or 2000 edges; reduce roots or depth",
+                ));
             }
         }
         let tables: Vec<&str> = ["device", "interface", "bgp", "vrf", "route"]

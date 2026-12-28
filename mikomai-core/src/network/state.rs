@@ -1,4 +1,5 @@
 //! Deterministic operations on stored canonical resources; no IO or inference.
+use crate::error::{CoreError, CoreResult};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -120,16 +121,20 @@ pub fn validate_selector(
     scope: &str,
     ids: &[&str],
     limit: usize,
-) -> Result<(), String> {
+) -> CoreResult<()> {
     if [device, resource, scope]
         .into_iter()
         .chain(ids.iter().copied())
         .any(|s| s.trim().is_empty() || s.len() > 256)
     {
-        return Err("Invalid state selector: expected nonempty strings up to 256 bytes".into());
+        return Err(CoreError::internal(
+            "Invalid state selector: expected nonempty strings up to 256 bytes",
+        ));
     }
     if !(1..=MAX_LIMIT).contains(&limit) {
-        return Err(format!("State limit must be 1..={MAX_LIMIT}"));
+        return Err(CoreError::internal(format!(
+            "State limit must be 1..={MAX_LIMIT}"
+        )));
     }
     Ok(())
 }
@@ -139,45 +144,45 @@ fn verify_snapshot(
     device: &str,
     resource: &str,
     scope: &str,
-) -> Result<(), String> {
+) -> CoreResult<()> {
     if snapshot.device != device
         || snapshot.resource != resource
         || snapshot.scope != scope
         || (id != "latest" && snapshot.snapshot_id != id)
     {
-        return Err("State snapshot selector mismatch".into());
+        return Err(CoreError::internal("State snapshot selector mismatch"));
     }
     Ok(())
 }
 fn escape(value: &str) -> String {
     value.replace('~', "~0").replace('/', "~1")
 }
-fn records(
-    snapshot: &StateSnapshot,
-    shape: &ResourceShape,
-) -> Result<BTreeMap<String, Value>, String> {
-    let canonical = snapshot
-        .canonical
-        .as_ref()
-        .ok_or("State unavailable: observation has no canonical data")?;
-    let rows = canonical[&shape.collection]
-        .as_array()
-        .ok_or("State unavailable: canonical collection is missing")?;
+fn records(snapshot: &StateSnapshot, shape: &ResourceShape) -> CoreResult<BTreeMap<String, Value>> {
+    let canonical = snapshot.canonical.as_ref().ok_or_else(|| {
+        CoreError::invalid_input("State unavailable: observation has no canonical data")
+    })?;
+    let rows = canonical[&shape.collection].as_array().ok_or_else(|| {
+        CoreError::invalid_input("State unavailable: canonical collection is missing")
+    })?;
     let mut records = BTreeMap::new();
     for row in rows {
-        let object = row.as_object().ok_or("Invalid canonical resource record")?;
+        let object = row
+            .as_object()
+            .ok_or_else(|| CoreError::invalid_input("Invalid canonical resource record"))?;
         let key = shape
             .identity
             .iter()
             .map(|field| {
-                object
-                    .get(field)
-                    .ok_or_else(|| format!("Missing resource identity: {field}"))
+                object.get(field).ok_or_else(|| {
+                    CoreError::validation(format!("Missing resource identity: {field}"))
+                })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let key = serde_json::to_string(&key).map_err(|e| e.to_string())?;
+        let key = serde_json::to_string(&key).map_err(|e| CoreError::internal(e.to_string()))?;
         if records.insert(key, row.clone()).is_some() {
-            return Err("Ambiguous duplicate canonical resource identity".into());
+            return Err(CoreError::internal(
+                "Ambiguous duplicate canonical resource identity",
+            ));
         }
     }
     Ok(records)
@@ -186,7 +191,7 @@ pub fn query_state(
     snapshot: &StateSnapshot,
     input: &QueryStateInput,
     shape: &ResourceShape,
-) -> Result<QueryStateOutput, String> {
+) -> CoreResult<QueryStateOutput> {
     validate_selector(
         &input.device,
         &input.resource,
@@ -209,14 +214,18 @@ pub fn query_state(
             .chain(input.filter.keys())
             .any(|f| !shape.fields.contains(f))
     {
-        return Err("Unknown or excessive state query fields".into());
+        return Err(CoreError::internal(
+            "Unknown or excessive state query fields",
+        ));
     }
     if input
         .filter
         .values()
         .any(|v| v.is_object() || v.is_array() || v.as_str().is_some_and(|s| s.len() > 4096))
     {
-        return Err("State filter requires scalar equality values up to 4096 bytes".into());
+        return Err(CoreError::internal(
+            "State filter requires scalar equality values up to 4096 bytes",
+        ));
     }
     if snapshot.canonical.is_none() {
         return Ok(QueryStateOutput {
@@ -315,7 +324,7 @@ pub fn diff_state(
     after: &StateSnapshot,
     input: &DiffStateInput,
     shape: &ResourceShape,
-) -> Result<DiffStateOutput, String> {
+) -> CoreResult<DiffStateOutput> {
     validate_selector(
         &input.device,
         &input.resource,
@@ -338,21 +347,25 @@ pub fn diff_state(
         &input.scope,
     )?;
     if !before.complete || !after.complete {
-        return Err("Cannot diff incomplete state snapshots".into());
+        return Err(CoreError::internal(
+            "Cannot diff incomplete state snapshots",
+        ));
     }
     if before.device != after.device
         || before.resource != after.resource
         || before.scope != after.scope
     {
-        return Err("State snapshot scope mismatch".into());
+        return Err(CoreError::internal("State snapshot scope mismatch"));
     }
     if before.metadata().model_version.is_none() || after.metadata().model_version.is_none() {
-        return Err("Missing state model version".into());
+        return Err(CoreError::internal("Missing state model version"));
     }
     if before.metadata().model_version != after.metadata().model_version
         || before.normalizer_version != after.normalizer_version
     {
-        return Err("Incompatible state model/normalizer versions".into());
+        return Err(CoreError::internal(
+            "Incompatible state model/normalizer versions",
+        ));
     }
     let a = records(before, shape)?;
     let b = records(after, shape)?;

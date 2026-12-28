@@ -32,7 +32,7 @@ pub trait WatchPrimitiveExecutor: Send + Sync {
     fn execute<'a>(
         &'a self,
         step: &'a TaskStep,
-    ) -> WatchFuture<'a, Result<StepExecutionOutput, String>>;
+    ) -> WatchFuture<'a, AdapterResult<StepExecutionOutput>>;
 
     fn decision_port(&self) -> Option<&dyn DecisionPort> {
         None
@@ -390,15 +390,16 @@ async fn execute_task(
                 });
             }
             Err(err) => {
+                let err_msg = err.to_string();
                 let is_cancelled =
-                    err.eq_ignore_ascii_case("cancelled") || err.contains("中止しました");
+                    err_msg.eq_ignore_ascii_case("cancelled") || err_msg.contains("中止しました");
                 step_records.push(StepRunRecord {
                     step_id: step.id.clone(),
                     tool: step.tool,
                     target: default_target,
                     command: default_cmd,
                     output: String::new(),
-                    error: Some(err.clone()),
+                    error: Some(err_msg.clone()),
                     duration_ms: t0.elapsed().as_millis() as u64,
                 });
                 if is_cancelled {
@@ -415,7 +416,7 @@ async fn execute_task(
                         extracted_values: Vec::new(),
                         steps: step_records,
                         notifications: Vec::new(),
-                        error: Some(err),
+                        error: Some(err_msg),
                     };
                 }
             }
@@ -574,7 +575,7 @@ mod tests {
     }
 
     struct MockExecutor {
-        outputs: Vec<Result<String, String>>,
+        outputs: Vec<AdapterResult<String>>,
         calls: AtomicUsize,
         nev_label: Option<&'static str>,
         nev_confidence: f32,
@@ -590,7 +591,7 @@ mod tests {
             &self,
             question: &ChoiceQuestion,
             _threshold: f32,
-        ) -> Result<ChoiceDecision, String> {
+        ) -> mikomai_core::error::CoreResult<ChoiceDecision> {
             Ok(ChoiceDecision {
                 task: question.task.into(),
                 selected_key: "A".into(),
@@ -613,8 +614,8 @@ mod tests {
             _prompt: &str,
             _grammar: &str,
             _schema: &serde_json::Value,
-        ) -> Result<String, String> {
-            Err("unused".into())
+        ) -> mikomai_core::error::CoreResult<String> {
+            Err(mikomai_core::error::CoreError::unsupported("unused"))
         }
     }
 
@@ -622,7 +623,7 @@ mod tests {
         fn execute<'a>(
             &'a self,
             step: &'a TaskStep,
-        ) -> WatchFuture<'a, Result<StepExecutionOutput, String>> {
+        ) -> WatchFuture<'a, AdapterResult<StepExecutionOutput>> {
             let idx = self.calls.fetch_add(1, Ordering::SeqCst);
             let result = self.outputs.get(idx).cloned().unwrap_or(Ok(String::new()));
             let command = step.display_command();

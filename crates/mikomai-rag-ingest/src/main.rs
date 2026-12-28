@@ -2,6 +2,7 @@
 //! IR Markdown, ingesting into Mikomai's SQLite RAG store, validating vendor
 //! configurations against IR constraints, and linting copyright-safety.
 
+use mikomai_core::error::{CoreError, CoreResult};
 use mikomai_rag_ingest::lint::lint_directory;
 use mikomai_rag_ingest::openconfig::{format_tree_text, inspect_tree};
 use mikomai_rag_ingest::pipeline::ingest_file_to_dir;
@@ -17,9 +18,9 @@ fn main() {
     }
 }
 
-fn run(args: &[String]) -> Result<(), String> {
+fn run(args: &[String]) -> CoreResult<()> {
     let Some(cmd) = args.first().map(String::as_str) else {
-        return Err(usage());
+        return Err(CoreError::invalid_input(usage()));
     };
     let rest = &args[1..];
     match cmd {
@@ -32,7 +33,10 @@ fn run(args: &[String]) -> Result<(), String> {
             println!("{}", usage());
             Ok(())
         }
-        other => Err(format!("unknown subcommand '{other}'\n{}", usage())),
+        other => Err(CoreError::internal(format!(
+            "unknown subcommand '{other}'\n{}",
+            usage()
+        ))),
     }
 }
 
@@ -107,24 +111,27 @@ fn positional_args(args: &[String]) -> Vec<String> {
     out
 }
 
-fn cmd_parse(args: &[String], allow_db: bool) -> Result<(), String> {
+fn cmd_parse(args: &[String], allow_db: bool) -> CoreResult<()> {
     let pos = positional_args(args);
-    let input = pos
-        .first()
-        .map(PathBuf::from)
-        .ok_or_else(|| format!("input file or directory required\n{}", usage()))?;
+    let input = pos.first().map(PathBuf::from).ok_or_else(|| {
+        CoreError::invalid_input(format!("input file or directory required\n{}", usage()))
+    })?;
     let out_dir = flag_value(args, "--out")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("nw-docs"));
     let vendor = match flag_value(args, "--vendor") {
-        Some(v) => Some(Vendor::parse(&v).ok_or_else(|| format!("unknown vendor: {v}"))?),
+        Some(v) => Some(
+            Vendor::parse(&v)
+                .ok_or_else(|| CoreError::invalid_input(format!("unknown vendor: {v}")))?,
+        ),
         None => None,
     };
     let domain = flag_value(args, "--domain");
     let mode = if has_flag(args, "--copyright-safe") {
         IngestMode::Repo
     } else if let Some(m) = flag_value(args, "--mode") {
-        IngestMode::parse(&m).ok_or_else(|| format!("unknown mode: {m}"))?
+        IngestMode::parse(&m)
+            .ok_or_else(|| CoreError::invalid_input(format!("unknown mode: {m}")))?
     } else {
         IngestMode::Repo
     };
@@ -135,10 +142,10 @@ fn cmd_parse(args: &[String], allow_db: bool) -> Result<(), String> {
     collect_supported_files(&input, &mut files)?;
     files.sort();
     if files.is_empty() {
-        return Err(format!(
+        return Err(CoreError::not_found(format!(
             "No supported documents found at {}",
             input.display()
-        ));
+        )));
     }
 
     let mut summaries = Vec::new();
@@ -188,15 +195,17 @@ fn cmd_parse(args: &[String], allow_db: bool) -> Result<(), String> {
 }
 
 #[cfg(feature = "store")]
-fn ingest_into_sqlite(docs_dir: &Path, explicit_db: Option<PathBuf>) -> Result<usize, String> {
+fn ingest_into_sqlite(docs_dir: &Path, explicit_db: Option<PathBuf>) -> CoreResult<usize> {
     use sha2::{Digest, Sha256};
 
     let db_path = explicit_db
         .or_else(|| std::env::var_os("MIKOMAI_GRAPH_DB_PATH").map(PathBuf::from))
         .unwrap_or_else(default_graph_path);
-    let store = mikomai_store::SqliteStore::open(&db_path).map_err(|e| e.to_string())?;
+    let store = mikomai_store::SqliteStore::open(&db_path)
+        .map_err(|e| CoreError::internal(e.to_string()))?;
     let mut md_files = Vec::new();
-    collect_markdown_files(docs_dir, &mut md_files).map_err(|e| e.to_string())?;
+    collect_markdown_files(docs_dir, &mut md_files)
+        .map_err(|e| CoreError::internal(e.to_string()))?;
     md_files.sort();
     let mut total_chunks = 0usize;
     for file in md_files {
@@ -251,7 +260,7 @@ fn ingest_into_sqlite(docs_dir: &Path, explicit_db: Option<PathBuf>) -> Result<u
         total_chunks += chunks.len();
         store
             .replace_rag_document(&path_str, &chunks)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| CoreError::internal(e.to_string()))?;
     }
     Ok(total_chunks)
 }
@@ -334,8 +343,8 @@ fn split_markdown_chunks(raw: &str) -> Vec<String> {
 }
 
 #[cfg(not(feature = "store"))]
-fn ingest_into_sqlite(_docs_dir: &Path, _explicit_db: Option<PathBuf>) -> Result<usize, String> {
-    Err("This binary was built without the 'store' feature; use --skip-db or rebuild with default features.".into())
+fn ingest_into_sqlite(_docs_dir: &Path, _explicit_db: Option<PathBuf>) -> CoreResult<usize> {
+    Err(CoreError::internal("This binary was built without the 'store' feature; use --skip-db or rebuild with default features."))
 }
 
 #[cfg(feature = "store")]
@@ -355,17 +364,21 @@ fn default_graph_path() -> PathBuf {
     }
 }
 
-fn cmd_validate(args: &[String]) -> Result<(), String> {
-    let vendor_str = flag_value(args, "--vendor").ok_or("--vendor is required")?;
-    let vendor =
-        Vendor::parse(&vendor_str).ok_or_else(|| format!("unknown vendor: {vendor_str}"))?;
+fn cmd_validate(args: &[String]) -> CoreResult<()> {
+    let vendor_str = flag_value(args, "--vendor")
+        .ok_or_else(|| CoreError::invalid_input("--vendor is required"))?;
+    let vendor = Vendor::parse(&vendor_str)
+        .ok_or_else(|| CoreError::invalid_input(format!("unknown vendor: {vendor_str}")))?;
     let model = flag_value(args, "--model");
     let config = if let Some(text) = flag_value(args, "--config") {
         text
     } else if let Some(file) = flag_value(args, "--file") {
-        std::fs::read_to_string(&file).map_err(|e| format!("Failed to read {file}: {e}"))?
+        std::fs::read_to_string(&file)
+            .map_err(|e| CoreError::internal(format!("Failed to read {file}: {e}")))?
     } else {
-        return Err("either --config <text> or --file <path> is required".into());
+        return Err(CoreError::internal(
+            "either --config <text> or --file <path> is required",
+        ));
     };
     let ir_dirs: Vec<PathBuf> = {
         let explicit = flag_values(args, "--ir-dir");
@@ -380,7 +393,8 @@ fn cmd_validate(args: &[String]) -> Result<(), String> {
     if has_flag(args, "--json") {
         println!(
             "{}",
-            serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+            serde_json::to_string_pretty(&report)
+                .map_err(|e| CoreError::internal(e.to_string()))?
         );
     } else {
         println!("{}", report.format_markdown());
@@ -391,7 +405,7 @@ fn cmd_validate(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn cmd_lint(args: &[String]) -> Result<(), String> {
+fn cmd_lint(args: &[String]) -> CoreResult<()> {
     let pos = positional_args(args);
     let dir = pos
         .first()
@@ -407,7 +421,8 @@ fn cmd_lint(args: &[String]) -> Result<(), String> {
     if has_flag(args, "--json") {
         println!(
             "{}",
-            serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+            serde_json::to_string_pretty(&report)
+                .map_err(|e| CoreError::internal(e.to_string()))?
         );
     } else {
         println!(
@@ -427,7 +442,7 @@ fn cmd_lint(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn cmd_tree(args: &[String]) -> Result<(), String> {
+fn cmd_tree(args: &[String]) -> CoreResult<()> {
     let pos = positional_args(args);
     let root = pos
         .first()
@@ -435,7 +450,10 @@ fn cmd_tree(args: &[String]) -> Result<(), String> {
         .or_else(|| Some(PathBuf::from("nw-docs/openconfig")));
     let domain = flag_value(args, "--domain");
     let vendor = match flag_value(args, "--vendor") {
-        Some(v) => Some(Vendor::parse(&v).ok_or_else(|| format!("unknown vendor: {v}"))?),
+        Some(v) => Some(
+            Vendor::parse(&v)
+                .ok_or_else(|| CoreError::invalid_input(format!("unknown vendor: {v}")))?,
+        ),
         None => None,
     };
     let query = flag_value(args, "--query");
@@ -443,7 +461,7 @@ fn cmd_tree(args: &[String]) -> Result<(), String> {
     if has_flag(args, "--json") {
         println!(
             "{}",
-            serde_json::to_string_pretty(&nodes).map_err(|e| e.to_string())?
+            serde_json::to_string_pretty(&nodes).map_err(|e| CoreError::internal(e.to_string()))?
         );
     } else {
         print!("{}", format_tree_text(&nodes));
@@ -451,15 +469,17 @@ fn cmd_tree(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn collect_supported_files(path: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+fn collect_supported_files(path: &Path, out: &mut Vec<PathBuf>) -> CoreResult<()> {
     if path.is_file() {
         out.push(path.to_path_buf());
         return Ok(());
     }
-    for entry in
-        std::fs::read_dir(path).map_err(|e| format!("Failed to read {}: {e}", path.display()))?
+    for entry in std::fs::read_dir(path)
+        .map_err(|e| CoreError::internal(format!("Failed to read {}: {e}", path.display())))?
     {
-        let p = entry.map_err(|e| e.to_string())?.path();
+        let p = entry
+            .map_err(|e| CoreError::internal(e.to_string()))?
+            .path();
         if p.is_dir() {
             collect_supported_files(&p, out)?;
         } else if let Some(ext) = p.extension().and_then(|e| e.to_str()) {

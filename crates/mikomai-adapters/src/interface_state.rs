@@ -1,6 +1,7 @@
 //! Graph storage and infrastructure inference for portable interface state.
 use crate::portable_graph::{GraphDataKind, GraphIngestInput, PortableGraph};
 use mikomai_core::{
+    error::CoreResult,
     network::{
         interface::{self, CanonicalInterfaceResult},
         interface_state::{InterfaceObservation, InterfaceStatePort},
@@ -11,8 +12,8 @@ use serde_json::{json, Value};
 
 pub struct GraphInterfaceState<'a> {
     pub graph: &'a PortableGraph,
-    pub collect: &'a (dyn Fn(&str) -> Result<String, String> + Send + Sync),
-    pub infer: &'a (dyn Fn(&str, &str) -> Result<String, String> + Send + Sync),
+    pub collect: &'a (dyn Fn(&str) -> CoreResult<String> + Send + Sync),
+    pub infer: &'a (dyn Fn(&str, &str) -> CoreResult<String> + Send + Sync),
     pub os_type: &'a str,
 }
 impl InterfaceStatePort for GraphInterfaceState<'_> {
@@ -21,7 +22,12 @@ impl InterfaceStatePort for GraphInterfaceState<'_> {
         device: &'a str,
         scope: &'a str,
     ) -> PortFuture<'a, Option<InterfaceObservation>> {
-        Box::pin(async move { self.graph.latest_interface_observation(device, scope).await })
+        Box::pin(async move {
+            self.graph
+                .latest_interface_observation(device, scope)
+                .await
+                .map_err(Into::into)
+        })
     }
     fn collect<'a>(&'a self, device: &'a str) -> PortFuture<'a, String> {
         Box::pin(async move { (self.collect)(device) })
@@ -77,6 +83,7 @@ impl InterfaceStatePort for GraphInterfaceState<'_> {
                     normalizer_version: "interface-constrained-index-v1".into(),
                 })
                 .await
+                .map_err(Into::into)
         })
     }
 }

@@ -1,5 +1,6 @@
 use super::validation::read_upload;
 use super::{TransferRequest, MAX_TRANSFER_BYTES, TFTP_BLOCK_SIZE, TFTP_RETRIES};
+use crate::error::{AdapterError, AdapterResult};
 use std::net::SocketAddr;
 use std::time::Duration;
 use tokio::net::UdpSocket;
@@ -8,7 +9,7 @@ use zeroize::Zeroizing;
 pub(super) async fn tftp_upload(
     req: &TransferRequest,
     target: SocketAddr,
-) -> Result<(Vec<u8>, usize), String> {
+) -> AdapterResult<(Vec<u8>, usize)> {
     let data = Zeroizing::new(read_upload(req).await?);
     let socket = UdpSocket::bind(if target.is_ipv4() {
         "0.0.0.0:0"
@@ -16,12 +17,12 @@ pub(super) async fn tftp_upload(
         "[::]:0"
     })
     .await
-    .map_err(|_| "Could not bind TFTP socket".to_string())?;
+    .map_err(|_| AdapterError::network("Could not bind TFTP socket"))?;
     let wrq = tftp_request(2, &req.remote_path, req.mode.as_deref().unwrap_or("octet"));
     socket
         .send_to(&wrq, target)
         .await
-        .map_err(|_| "Could not send TFTP request".to_string())?;
+        .map_err(|_| AdapterError::network("Could not send TFTP request"))?;
     let mut packet = [0u8; 516];
     let mut retries = 0;
     let tid = loop {
@@ -33,24 +34,32 @@ pub(super) async fn tftp_upload(
         {
             Ok(Ok((n, addr))) if n >= 4 && addr.ip() == target.ip() => {
                 if packet_opcode(&packet[..n]) == Some(5) {
-                    return Err(parse_tftp_error(&packet[..n]));
+                    return Err(AdapterError::network(parse_tftp_error(&packet[..n])));
                 }
                 if packet_opcode(&packet[..n]) != Some(4) || packet_block(&packet[..n]) != Some(0) {
-                    return Err("Unexpected TFTP response to upload request".into());
+                    return Err(AdapterError::network(
+                        "Unexpected TFTP response to upload request",
+                    ));
                 }
                 break addr;
             }
-            Ok(Ok(_)) => return Err("Malformed TFTP response to upload request".into()),
-            Ok(Err(_)) => return Err("TFTP receive failed".into()),
+            Ok(Ok(_)) => {
+                return Err(AdapterError::network(
+                    "Malformed TFTP response to upload request",
+                ))
+            }
+            Ok(Err(_)) => return Err(AdapterError::network("TFTP receive failed")),
             Err(_) => {
                 retries += 1;
                 if retries >= TFTP_RETRIES {
-                    return Err("TFTP upload timed out waiting for acknowledgement".into());
+                    return Err(AdapterError::network(
+                        "TFTP upload timed out waiting for acknowledgement",
+                    ));
                 }
                 socket
                     .send_to(&wrq, target)
                     .await
-                    .map_err(|_| "Could not resend TFTP request".to_string())?;
+                    .map_err(|_| AdapterError::network("Could not resend TFTP request"))?;
             }
         }
     };
@@ -65,7 +74,7 @@ pub(super) async fn tftp_upload(
             socket
                 .send_to(&data_packet, tid)
                 .await
-                .map_err(|_| "Could not send TFTP data".to_string())?;
+                .map_err(|_| AdapterError::network("Could not send TFTP data"))?;
             match tokio::time::timeout(
                 Duration::from_secs(req.timeout_secs),
                 socket.recv_from(&mut packet),
@@ -74,7 +83,7 @@ pub(super) async fn tftp_upload(
             {
                 Ok(Ok((n, addr))) if addr == tid && n >= 4 => {
                     if packet_opcode(&packet[..n]) == Some(5) {
-                        return Err(parse_tftp_error(&packet[..n]));
+                        return Err(AdapterError::network(parse_tftp_error(&packet[..n])));
                     }
                     if packet_opcode(&packet[..n]) == Some(4)
                         && packet_block(&packet[..n]) == Some(block)
@@ -82,12 +91,14 @@ pub(super) async fn tftp_upload(
                         break;
                     }
                 }
-                Ok(Err(_)) => return Err("TFTP receive failed".into()),
+                Ok(Err(_)) => return Err(AdapterError::network("TFTP receive failed")),
                 _ => {}
             }
             retries += 1;
             if retries >= TFTP_RETRIES {
-                return Err("TFTP upload timed out waiting for acknowledgement".into());
+                return Err(AdapterError::network(
+                    "TFTP upload timed out waiting for acknowledgement",
+                ));
             }
         }
         offset = end;
@@ -96,7 +107,9 @@ pub(super) async fn tftp_upload(
         }
         block = block.wrapping_add(1);
         if block == 0 {
-            return Err("TFTP transfer exceeds supported block count".into());
+            return Err(AdapterError::network(
+                "TFTP transfer exceeds supported block count",
+            ));
         }
     }
     Ok((Vec::new(), data.len()))
@@ -105,19 +118,19 @@ pub(super) async fn tftp_upload(
 pub(super) async fn tftp_download(
     req: &TransferRequest,
     target: SocketAddr,
-) -> Result<(Vec<u8>, usize), String> {
+) -> AdapterResult<(Vec<u8>, usize)> {
     let socket = UdpSocket::bind(if target.is_ipv4() {
         "0.0.0.0:0"
     } else {
         "[::]:0"
     })
     .await
-    .map_err(|_| "Could not bind TFTP socket".to_string())?;
+    .map_err(|_| AdapterError::network("Could not bind TFTP socket"))?;
     let rrq = tftp_request(1, &req.remote_path, req.mode.as_deref().unwrap_or("octet"));
     socket
         .send_to(&rrq, target)
         .await
-        .map_err(|_| "Could not send TFTP request".to_string())?;
+        .map_err(|_| AdapterError::network("Could not send TFTP request"))?;
     let mut bytes = Zeroizing::new(Vec::new());
     let mut packet = [0u8; 516];
     let mut tid = None;
@@ -141,11 +154,13 @@ pub(super) async fn tftp_download(
                     tid = Some(addr);
                     break n;
                 }
-                Ok(Err(_)) => return Err("TFTP receive failed".into()),
+                Ok(Err(_)) => return Err(AdapterError::network("TFTP receive failed")),
                 Err(_) => {
                     retries += 1;
                     if retries >= TFTP_RETRIES {
-                        return Err("TFTP download timed out waiting for data".into());
+                        return Err(AdapterError::network(
+                            "TFTP download timed out waiting for data",
+                        ));
                     }
                     if expected == 1 {
                         let _ = socket.send_to(&rrq, target).await;
@@ -158,37 +173,41 @@ pub(super) async fn tftp_download(
             }
         };
         if n < 4 {
-            return Err("Malformed TFTP packet".into());
+            return Err(AdapterError::network("Malformed TFTP packet"));
         }
         match packet_opcode(&packet[..n]) {
             Some(3) if packet_block(&packet[..n]) == Some(expected) => {
                 let chunk = &packet[4..n];
                 if bytes.len() + chunk.len() > MAX_TRANSFER_BYTES {
-                    return Err("Download exceeds the 16 MiB limit".into());
+                    return Err(AdapterError::network("Download exceeds the 16 MiB limit"));
                 }
                 bytes.extend_from_slice(chunk);
-                let peer = tid.ok_or_else(|| "TFTP transfer ID missing".to_string())?;
+                let peer = tid.ok_or_else(|| AdapterError::network("TFTP transfer ID missing"))?;
                 socket
                     .send_to(&tftp_ack(expected), peer)
                     .await
-                    .map_err(|_| "Could not acknowledge TFTP data".to_string())?;
+                    .map_err(|_| AdapterError::network("Could not acknowledge TFTP data"))?;
                 expected = expected.wrapping_add(1);
                 if chunk.len() < TFTP_BLOCK_SIZE {
                     break;
                 }
                 if expected == 0 {
-                    return Err("TFTP transfer exceeds supported block count".into());
+                    return Err(AdapterError::network(
+                        "TFTP transfer exceeds supported block count",
+                    ));
                 }
             }
-            Some(5) => return Err(parse_tftp_error(&packet[..n])),
+            Some(5) => return Err(AdapterError::network(parse_tftp_error(&packet[..n]))),
             Some(3) if packet_block(&packet[..n]) == Some(expected.wrapping_sub(1)) => {
-                let peer = tid.ok_or_else(|| "TFTP transfer ID missing".to_string())?;
+                let peer = tid.ok_or_else(|| AdapterError::network("TFTP transfer ID missing"))?;
                 socket
                     .send_to(&tftp_ack(expected.wrapping_sub(1)), peer)
                     .await
-                    .map_err(|_| "Could not acknowledge repeated TFTP data".to_string())?;
+                    .map_err(|_| {
+                        AdapterError::network("Could not acknowledge repeated TFTP data")
+                    })?;
             }
-            _ => return Err("Unexpected TFTP response".into()),
+            _ => return Err(AdapterError::network("Unexpected TFTP response")),
         }
     }
     let len = bytes.len();

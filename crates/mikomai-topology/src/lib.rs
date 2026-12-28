@@ -152,18 +152,22 @@ impl TopologyGraph {
     }
 }
 
+use mikomai_core::error::{CoreError, CoreResult};
+
 /// Parse an `nwdiag { ... }` DSL string and render it directly to a standalone SVG.
-pub fn render_nwdiag_svg(schema: &str) -> Result<String, String> {
+pub fn render_nwdiag_svg(schema: &str) -> CoreResult<String> {
     let graph = parser::parse_nwdiag(schema)?;
     render_graph_svg(&graph)
 }
 
 /// Lay out a `TopologyGraph` deterministically and render it to a standalone SVG.
-pub fn render_graph_svg(graph: &TopologyGraph) -> Result<String, String> {
+pub fn render_graph_svg(graph: &TopologyGraph) -> CoreResult<String> {
     let laid_out = layout::compute_layout(graph);
     let rendered = svg::render_svg(graph, &laid_out);
     if rendered.len() > 4 * 1024 * 1024 {
-        return Err("Rendered SVG diagram exceeds 4 MiB limit".into());
+        return Err(CoreError::validation(
+            "Rendered SVG diagram exceeds 4 MiB limit",
+        ));
     }
     Ok(rendered)
 }

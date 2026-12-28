@@ -1,12 +1,24 @@
-//! Declarative multi-vendor driver registry for Mikomai.
+//! Data-driven multi-vendor driver registry for Mikomai.
 //!
-//! Centralizes vendor detection, RAG brand inference, CLI read-only commands,
-//! interface command rules, config safety checks, and SNMP hint extraction so
-//! adding a new network vendor happens in one self-contained module.
+//! All vendor definitions live declaratively in [`vendors.json`](vendors.json).
+//! Adding a new vendor only requires adding a profile entry in that file
+//! without introducing per-vendor Rust structs or `match` branches.
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
+
+const DEFAULT_SHOW_CONFIG: &str = "show running-config";
+const DEFAULT_ARP: &str = "show ip arp";
+const DEFAULT_CPU: &str = "show processes cpu";
+const DEFAULT_MAC_TABLE: &str = "show mac address-table";
+const DEFAULT_FORBIDDEN: &[&str] = &[
+    "erase ",
+    "format ",
+    "write erase",
+    "reload",
+    "delete flash:",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -33,16 +45,12 @@ impl VendorId {
         }
     }
 
-    pub const fn display_name(self) -> &'static str {
-        match self {
-            Self::CiscoIos => "Cisco IOS / IOS-XE / NX-OS",
-            Self::JuniperJunos => "Juniper Junos",
-            Self::Yamaha => "Yamaha RTX / NVR",
-            Self::FurukawaFitelnet => "Furukawa FITELnet",
-            Self::NecIx => "NEC UNIVERGE IX",
-            Self::AristaEos => "Arista EOS",
-            Self::Generic => "Generic",
-        }
+    pub fn display_name(self) -> &'static str {
+        all_drivers()
+            .iter()
+            .find(|d| d.id() == self)
+            .map(|d| d.metadata().display_name)
+            .unwrap_or("Generic")
     }
 }
 
@@ -67,6 +75,33 @@ pub struct SnmpHintFragment {
     pub v3_priv_protocol: Option<String>,
 }
 
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub struct VendorError {
+    pub message: String,
+}
+
+impl VendorError {
+    pub fn invalid_interface(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for VendorError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for VendorError {}
+
+impl From<VendorError> for String {
+    fn from(error: VendorError) -> Self {
+        error.message
+    }
+}
+
 /// Self-contained contract implemented by every supported network OS vendor.
 pub trait VendorDriver: Send + Sync {
     fn id(&self) -> VendorId {
@@ -76,35 +111,29 @@ pub trait VendorDriver: Send + Sync {
     fn metadata(&self) -> &'static VendorMetadata;
 
     fn show_config_command(&self) -> &'static str {
-        "show running-config"
+        DEFAULT_SHOW_CONFIG
     }
 
     fn arp_command(&self) -> &'static str {
-        "show ip arp"
+        DEFAULT_ARP
     }
 
     fn cpu_command(&self) -> &'static str {
-        "show processes cpu"
+        DEFAULT_CPU
     }
 
     /// Read-only command that prints the forwarding/MAC address table.
     fn mac_table_command(&self) -> &'static str {
-        "show mac address-table"
+        DEFAULT_MAC_TABLE
     }
 
-    fn interface_command(&self, _interface: Option<&str>) -> Result<String, String> {
+    fn interface_command(&self, _interface: Option<&str>) -> Result<String, VendorError> {
         Ok("show interfaces".into())
     }
 
     /// Returns human-readable warnings for obviously destructive CLI lines.
     fn forbidden_config_patterns(&self) -> &'static [&'static str] {
-        &[
-            "erase ",
-            "format ",
-            "write erase",
-            "reload",
-            "delete flash:",
-        ]
+        DEFAULT_FORBIDDEN
     }
 
     fn validate_config_lines(&self, lines: &[String]) -> Vec<String> {
@@ -132,247 +161,144 @@ pub trait VendorDriver: Send + Sync {
     }
 }
 
-struct CiscoDriver;
-static CISCO_META: VendorMetadata = VendorMetadata {
-    id: VendorId::CiscoIos,
-    display_name: "Cisco IOS / IOS-XE / NX-OS",
-    query_keywords: &[
-        "cisco", "catalyst", "ios-xe", "ios xe", "nx-os", "nxos", "ios",
-    ],
-    device_type_aliases: &[
-        "cisco",
-        "cisco_ios",
-        "cisco_xe",
-        "cisco_xr",
-        "cisco_nxos",
-        "ios",
-        "ios_xe",
-        "catalyst",
-    ],
-    path_markers: &["/cisco/", "cisco_ios", "cisco_xe", "cisco_nxos"],
-    default_netmiko_ssh: "cisco_ios",
-};
-impl VendorDriver for CiscoDriver {
-    fn metadata(&self) -> &'static VendorMetadata {
-        &CISCO_META
-    }
-    fn extract_snmp_hint(&self, text: &str) -> Option<SnmpHintFragment> {
-        extract_cisco_style_snmp(text)
-    }
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SnmpHintStyle {
+    #[default]
+    None,
+    Cisco,
+    Junos,
+    Yamaha,
 }
 
-struct JuniperDriver;
-static JUNIPER_META: VendorMetadata = VendorMetadata {
-    id: VendorId::JuniperJunos,
-    display_name: "Juniper Junos",
-    query_keywords: &["juniper", "junos", "srx", "qfx"],
-    device_type_aliases: &["juniper", "juniper_junos", "junos"],
-    path_markers: &["/juniper/", "juniper_junos"],
-    default_netmiko_ssh: "juniper_junos",
-};
-impl VendorDriver for JuniperDriver {
-    fn metadata(&self) -> &'static VendorMetadata {
-        &JUNIPER_META
-    }
-    fn show_config_command(&self) -> &'static str {
-        "show configuration"
-    }
-    fn arp_command(&self) -> &'static str {
-        "show arp"
-    }
-    fn cpu_command(&self) -> &'static str {
-        "show system processes extensive | match CPU"
-    }
-    fn forbidden_config_patterns(&self) -> &'static [&'static str] {
-        &[
-            "request system reboot",
-            "request system zeroize",
-            "request system halt",
-        ]
-    }
-    fn extract_snmp_hint(&self, text: &str) -> Option<SnmpHintFragment> {
-        static RE: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(r"(?im)^\s*set\s+snmp\s+community\s+([^\s]+)").expect("valid junos snmp re")
-        });
-        let cap = RE.captures(text)?;
-        Some(SnmpHintFragment {
-            version: Some("v2c".into()),
-            community: Some(cap[1].trim_matches('"').to_owned()),
-            ..Default::default()
-        })
-    }
+#[derive(Debug, Deserialize)]
+struct InterfaceCommandProfile {
+    pattern: String,
+    template: String,
+    error: String,
 }
 
-struct YamahaDriver;
-static YAMAHA_META: VendorMetadata = VendorMetadata {
-    id: VendorId::Yamaha,
-    display_name: "Yamaha RTX / NVR",
-    query_keywords: &["yamaha", "rtx", "nvr", "vrx", "ヤマハ"],
-    device_type_aliases: &["yamaha", "yamaha_rtx", "rtx"],
-    path_markers: &["/yamaha/", "yamaha_rtx"],
-    default_netmiko_ssh: "yamaha",
-};
-impl VendorDriver for YamahaDriver {
+#[derive(Debug, Deserialize)]
+struct RawVendorProfile {
+    id: VendorId,
+    display_name: String,
+    #[serde(default)]
+    query_keywords: Vec<String>,
+    #[serde(default)]
+    device_type_aliases: Vec<String>,
+    #[serde(default)]
+    path_markers: Vec<String>,
+    default_netmiko_ssh: String,
+    show_config_command: Option<String>,
+    arp_command: Option<String>,
+    cpu_command: Option<String>,
+    mac_table_command: Option<String>,
+    interface_command: Option<InterfaceCommandProfile>,
+    forbidden_config_patterns: Option<Vec<String>>,
+    #[serde(default)]
+    snmp_hint_style: SnmpHintStyle,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawVendorCatalog {
+    vendors: Vec<RawVendorProfile>,
+}
+
+struct CompiledInterfaceCommand {
+    regex: Regex,
+    template: &'static str,
+    error: &'static str,
+}
+
+struct DataDrivenDriver {
+    metadata: &'static VendorMetadata,
+    show_config_command: &'static str,
+    arp_command: &'static str,
+    cpu_command: &'static str,
+    mac_table_command: &'static str,
+    interface_command: Option<CompiledInterfaceCommand>,
+    forbidden_config_patterns: &'static [&'static str],
+    snmp_hint_style: SnmpHintStyle,
+}
+
+fn leak_str(s: String) -> &'static str {
+    Box::leak(s.into_boxed_str())
+}
+
+fn leak_str_slice(items: Vec<String>) -> &'static [&'static str] {
+    let leaked: Vec<&'static str> = items.into_iter().map(leak_str).collect();
+    Box::leak(leaked.into_boxed_slice())
+}
+
+impl VendorDriver for DataDrivenDriver {
     fn metadata(&self) -> &'static VendorMetadata {
-        &YAMAHA_META
+        self.metadata
     }
+
     fn show_config_command(&self) -> &'static str {
-        "show config"
+        self.show_config_command
     }
+
     fn arp_command(&self) -> &'static str {
-        "show arp"
+        self.arp_command
     }
+
     fn cpu_command(&self) -> &'static str {
-        "show status cpu"
+        self.cpu_command
     }
+
     fn mac_table_command(&self) -> &'static str {
-        "show status switching-hub macaddress"
+        self.mac_table_command
     }
-    fn interface_command(&self, interface: Option<&str>) -> Result<String, String> {
-        static LAN_RE: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"^lan[1-9][0-9]{0,2}$").expect("valid yamaha lan re"));
+
+    fn interface_command(&self, interface: Option<&str>) -> Result<String, VendorError> {
+        let Some(rule) = &self.interface_command else {
+            return Ok("show interfaces".into());
+        };
         let name = interface.unwrap_or("").trim().to_ascii_lowercase();
-        if !LAN_RE.is_match(&name) {
-            return Err("ヤマハルータの確認対象LAN名（例: LAN1）を1つ指定してください。".into());
+        if !rule.regex.is_match(&name) {
+            return Err(VendorError::invalid_interface(rule.error));
         }
-        Ok(format!("show status {name}"))
+        Ok(rule.template.replace("{interface}", &name))
     }
+
     fn forbidden_config_patterns(&self) -> &'static [&'static str] {
-        &["restart", "cold start", "clear config", "delete "]
+        self.forbidden_config_patterns
     }
+
     fn extract_snmp_hint(&self, text: &str) -> Option<SnmpHintFragment> {
-        static RE: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(r"(?im)^\s*snmp\s+community\s+(?:read-only|read-write)\s+([^\s]+)")
-                .expect("valid yamaha snmp re")
-        });
-        let cap = RE.captures(text)?;
-        Some(SnmpHintFragment {
-            version: Some("v2c".into()),
-            community: Some(cap[1].trim_matches('"').to_owned()),
-            ..Default::default()
-        })
+        match self.snmp_hint_style {
+            SnmpHintStyle::None => None,
+            SnmpHintStyle::Cisco => extract_cisco_style_snmp(text),
+            SnmpHintStyle::Junos => extract_junos_snmp(text),
+            SnmpHintStyle::Yamaha => extract_yamaha_snmp(text),
+        }
     }
 }
 
-struct FitelnetDriver;
-static FITELNET_META: VendorMetadata = VendorMetadata {
-    id: VendorId::FurukawaFitelnet,
-    display_name: "Furukawa FITELnet",
-    query_keywords: &[
-        "f220", "f221", "fx201", "fx310", "fitelnet", "furukawa", "fitel",
-    ],
-    device_type_aliases: &[
-        "furukawa_fitelnet",
-        "fitelnet",
-        "furukawa",
-        "f220",
-        "f221",
-        "fx201",
-        "fx310",
-    ],
-    path_markers: &["/fitelnet/", "furukawa_fitelnet", "fitelnet"],
-    default_netmiko_ssh: "furukawa_fitelnet",
-};
-impl VendorDriver for FitelnetDriver {
-    fn metadata(&self) -> &'static VendorMetadata {
-        &FITELNET_META
-    }
-    fn cpu_command(&self) -> &'static str {
-        "show cpu"
-    }
-    fn mac_table_command(&self) -> &'static str {
-        "show mac-address-table"
-    }
-    fn extract_snmp_hint(&self, text: &str) -> Option<SnmpHintFragment> {
-        extract_cisco_style_snmp(text)
-    }
+fn extract_junos_snmp(text: &str) -> Option<SnmpHintFragment> {
+    static RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?im)^\s*set\s+snmp\s+community\s+([^\s]+)").expect("valid junos snmp re")
+    });
+    let cap = RE.captures(text)?;
+    Some(SnmpHintFragment {
+        version: Some("v2c".into()),
+        community: Some(cap[1].trim_matches('"').to_owned()),
+        ..Default::default()
+    })
 }
 
-struct NecIxDriver;
-static NEC_IX_META: VendorMetadata = VendorMetadata {
-    id: VendorId::NecIx,
-    display_name: "NEC UNIVERGE IX",
-    query_keywords: &[
-        "nec_ix",
-        "nec ix",
-        "necルータ",
-        "univerge ix",
-        "ix2000",
-        "ix3000",
-        "ix2107",
-        "ix2215",
-        "ix2235",
-        "ix2310",
-        "ix3315",
-        "ixルータ",
-        "ixルーター",
-    ],
-    device_type_aliases: &[
-        "nec_ix",
-        "nec",
-        "nec ix",
-        "nec univerge ix",
-        "univerge_ix",
-        "ix",
-        "ix2000",
-        "ix3000",
-        "ix2107",
-        "ix2215",
-        "ix2235",
-        "ix2310",
-        "ix3315",
-        "ixルータ",
-        "ixルーター",
-    ],
-    path_markers: &["/nec_ix", "nec_ix", "univerge_ix"],
-    default_netmiko_ssh: "nec_ix",
-};
-impl VendorDriver for NecIxDriver {
-    fn metadata(&self) -> &'static VendorMetadata {
-        &NEC_IX_META
-    }
-    fn cpu_command(&self) -> &'static str {
-        "show cpu"
-    }
-    fn extract_snmp_hint(&self, text: &str) -> Option<SnmpHintFragment> {
-        extract_cisco_style_snmp(text)
-    }
-}
-
-struct AristaDriver;
-static ARISTA_META: VendorMetadata = VendorMetadata {
-    id: VendorId::AristaEos,
-    display_name: "Arista EOS",
-    query_keywords: &["arista", "eos"],
-    device_type_aliases: &["arista", "arista_eos"],
-    path_markers: &["/arista/", "arista_eos"],
-    default_netmiko_ssh: "arista_eos",
-};
-impl VendorDriver for AristaDriver {
-    fn metadata(&self) -> &'static VendorMetadata {
-        &ARISTA_META
-    }
-    fn cpu_command(&self) -> &'static str {
-        "show processes top once"
-    }
-    fn extract_snmp_hint(&self, text: &str) -> Option<SnmpHintFragment> {
-        extract_cisco_style_snmp(text)
-    }
-}
-
-struct GenericDriver;
-static GENERIC_META: VendorMetadata = VendorMetadata {
-    id: VendorId::Generic,
-    display_name: "Generic",
-    query_keywords: &[],
-    device_type_aliases: &["generic", "other"],
-    path_markers: &[],
-    default_netmiko_ssh: "generic",
-};
-impl VendorDriver for GenericDriver {
-    fn metadata(&self) -> &'static VendorMetadata {
-        &GENERIC_META
-    }
+fn extract_yamaha_snmp(text: &str) -> Option<SnmpHintFragment> {
+    static RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?im)^\s*snmp\s+community\s+(?:read-only|read-write)\s+([^\s]+)")
+            .expect("valid yamaha snmp re")
+    });
+    let cap = RE.captures(text)?;
+    Some(SnmpHintFragment {
+        version: Some("v2c".into()),
+        community: Some(cap[1].trim_matches('"').to_owned()),
+        ..Default::default()
+    })
 }
 
 fn extract_cisco_style_snmp(text: &str) -> Option<SnmpHintFragment> {
@@ -433,26 +359,70 @@ fn extract_cisco_style_snmp(text: &str) -> Option<SnmpHintFragment> {
     found.then_some(hint)
 }
 
-static DRIVERS: &[&dyn VendorDriver] = &[
-    &FitelnetDriver,
-    &NecIxDriver,
-    &YamahaDriver,
-    &JuniperDriver,
-    &AristaDriver,
-    &CiscoDriver,
-    &GenericDriver,
-];
+fn load_catalog() -> &'static [&'static dyn VendorDriver] {
+    static DRIVERS: LazyLock<&'static [&'static dyn VendorDriver]> = LazyLock::new(|| {
+        let catalog: RawVendorCatalog =
+            serde_json::from_str(include_str!("vendors.json")).expect("valid vendors.json");
+        let mut drivers: Vec<&'static dyn VendorDriver> = Vec::with_capacity(catalog.vendors.len());
+        for raw in catalog.vendors {
+            let metadata: &'static VendorMetadata = Box::leak(Box::new(VendorMetadata {
+                id: raw.id,
+                display_name: leak_str(raw.display_name),
+                query_keywords: leak_str_slice(raw.query_keywords),
+                device_type_aliases: leak_str_slice(raw.device_type_aliases),
+                path_markers: leak_str_slice(raw.path_markers),
+                default_netmiko_ssh: leak_str(raw.default_netmiko_ssh),
+            }));
+            let interface_command = raw.interface_command.map(|ic| CompiledInterfaceCommand {
+                regex: Regex::new(&ic.pattern).expect("valid vendor interface regex"),
+                template: leak_str(ic.template),
+                error: leak_str(ic.error),
+            });
+            let driver: &'static DataDrivenDriver = Box::leak(Box::new(DataDrivenDriver {
+                metadata,
+                show_config_command: raw
+                    .show_config_command
+                    .map(leak_str)
+                    .unwrap_or(DEFAULT_SHOW_CONFIG),
+                arp_command: raw.arp_command.map(leak_str).unwrap_or(DEFAULT_ARP),
+                cpu_command: raw.cpu_command.map(leak_str).unwrap_or(DEFAULT_CPU),
+                mac_table_command: raw
+                    .mac_table_command
+                    .map(leak_str)
+                    .unwrap_or(DEFAULT_MAC_TABLE),
+                interface_command,
+                forbidden_config_patterns: raw
+                    .forbidden_config_patterns
+                    .map(leak_str_slice)
+                    .unwrap_or(DEFAULT_FORBIDDEN),
+                snmp_hint_style: raw.snmp_hint_style,
+            }));
+            drivers.push(driver);
+        }
+        Box::leak(drivers.into_boxed_slice())
+    });
+    *DRIVERS
+}
 
 /// Returns all registered vendor drivers (specific vendors first, Generic last).
 pub fn all_drivers() -> &'static [&'static dyn VendorDriver] {
-    DRIVERS
+    load_catalog()
+}
+
+fn generic_driver() -> &'static dyn VendorDriver {
+    all_drivers()
+        .iter()
+        .copied()
+        .find(|d| d.id() == VendorId::Generic)
+        .expect("vendors.json must define generic vendor")
 }
 
 /// Resolve a device_type or alias string to its registered `VendorDriver`.
 pub fn driver_for_device_type(device_type: &str) -> &'static dyn VendorDriver {
     let raw = device_type.trim().to_lowercase();
     let normalized = raw.replace([' ', '-', '/'], "_");
-    for driver in DRIVERS {
+    let drivers = all_drivers();
+    for driver in drivers {
         let meta = driver.metadata();
         if meta.id == VendorId::Generic {
             continue;
@@ -466,7 +436,7 @@ pub fn driver_for_device_type(device_type: &str) -> &'static dyn VendorDriver {
         }
     }
     // Fallback substring match for Netmiko variants like `cisco_xe_ssh`, `yamaha_telnet`.
-    for driver in DRIVERS {
+    for driver in drivers {
         let meta = driver.metadata();
         if meta.id == VendorId::Generic {
             continue;
@@ -479,13 +449,13 @@ pub fn driver_for_device_type(device_type: &str) -> &'static dyn VendorDriver {
             return *driver;
         }
     }
-    &GenericDriver
+    generic_driver()
 }
 
 /// Infer the canonical RAG brand string from a user query or prompt.
 pub fn infer_rag_brand(query: &str) -> Option<&'static str> {
     let lower = query.to_lowercase();
-    for driver in DRIVERS {
+    for driver in all_drivers() {
         let meta = driver.metadata();
         if meta.id == VendorId::Generic {
             continue;
@@ -500,7 +470,7 @@ pub fn infer_rag_brand(query: &str) -> Option<&'static str> {
 /// Infer the canonical vendor brand from a document source path.
 pub fn infer_brand_from_path(path: &str) -> Option<&'static str> {
     let norm = path.replace('\\', "/").to_ascii_lowercase();
-    for driver in DRIVERS {
+    for driver in all_drivers() {
         let meta = driver.metadata();
         if meta.id == VendorId::Generic {
             continue;
@@ -534,7 +504,7 @@ pub fn normalize_brand(raw: &str) -> Option<&'static str> {
 pub fn extract_snmp_hints(config_text: &str) -> Option<SnmpHintFragment> {
     let mut merged = SnmpHintFragment::default();
     let mut detected = false;
-    for driver in DRIVERS {
+    for driver in all_drivers() {
         if let Some(hint) = driver.extract_snmp_hint(config_text) {
             detected = true;
             if merged.version.is_none() {
@@ -632,5 +602,11 @@ mod tests {
         let issues = driver_for_device_type("cisco_ios")
             .validate_config_lines(&["hostname r1".into(), "write erase".into()]);
         assert_eq!(issues.len(), 1);
+    }
+
+    #[test]
+    fn vendors_json_loads_all_seven_profiles() {
+        assert_eq!(all_drivers().len(), 7);
+        assert_eq!(VendorId::Yamaha.display_name(), "Yamaha RTX / NVR");
     }
 }

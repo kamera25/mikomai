@@ -86,17 +86,14 @@ impl SqliteStore {
         self.path.as_deref()
     }
 
-    pub fn lock(&self) -> Result<MutexGuard<'_, Connection>, String> {
+    pub fn lock(&self) -> StoreResult<MutexGuard<'_, Connection>> {
         self.conn
             .lock()
-            .map_err(|_| "SQLite store connection lock is poisoned".to_string())
+            .map_err(|_| StoreError::lock_poisoned("SQLite store connection lock is poisoned"))
     }
 
     /// Run a read or write closure directly against the connection.
-    pub fn with_conn<T>(
-        &self,
-        f: impl FnOnce(&Connection) -> Result<T, String>,
-    ) -> Result<T, String> {
+    pub fn with_conn<T>(&self, f: impl FnOnce(&Connection) -> StoreResult<T>) -> StoreResult<T> {
         let guard = self.lock()?;
         f(&guard)
     }
@@ -105,53 +102,49 @@ impl SqliteStore {
     /// read-modify-write atomic updates.
     pub fn with_transaction<T>(
         &self,
-        f: impl FnOnce(&Connection) -> Result<T, String>,
-    ) -> Result<T, String> {
+        f: impl FnOnce(&Connection) -> StoreResult<T>,
+    ) -> StoreResult<T> {
         let mut guard = self.lock()?;
         let tx = guard
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|e| format!("Failed to begin SQLite transaction: {e}"))?;
+            .map_err(|e| StoreError::sqlite(format!("Failed to begin SQLite transaction: {e}")))?;
         let outcome = f(&tx)?;
         tx.commit()
-            .map_err(|e| format!("Failed to commit SQLite transaction: {e}"))?;
+            .map_err(|e| StoreError::sqlite(format!("Failed to commit SQLite transaction: {e}")))?;
         Ok(outcome)
     }
 
     /// Load a JSON application document by collection name.
-    pub fn load_document(&self, collection: &str) -> Result<Option<Value>, String> {
+    pub fn load_document(&self, collection: &str) -> StoreResult<Option<Value>> {
         self.with_conn(|conn| load_document_on(conn, collection))
     }
 
     /// Atomically upsert a JSON application document by collection name.
-    pub fn save_document(&self, collection: &str, value: &Value) -> Result<(), String> {
+    pub fn save_document(&self, collection: &str, value: &Value) -> StoreResult<()> {
         self.with_transaction(|conn| save_document_on(conn, collection, value))
     }
 
     /// Atomically persist `operations` and derived `approvals` in one transaction.
-    pub fn commit_operation_state(&self, plans: &Value, approvals: &Value) -> Result<(), String> {
+    pub fn commit_operation_state(&self, plans: &Value, approvals: &Value) -> StoreResult<()> {
         self.with_transaction(|conn| commit_operation_state_on(conn, plans, approvals))
     }
 
     /// Returns all user table names (useful for diagnostics & schema tests).
-    pub fn table_names(&self) -> Result<Vec<String>, String> {
+    pub fn table_names(&self) -> StoreResult<Vec<String>> {
         self.with_conn(|conn| {
-            let mut stmt = conn
-                .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
-                .map_err(|e| e.to_string())?;
-            let rows = stmt
-                .query_map([], |row| row.get::<_, String>(0))
-                .map_err(|e| e.to_string())?;
-            rows.collect::<Result<Vec<_>, _>>()
-                .map_err(|e| e.to_string())
+            let mut stmt =
+                conn.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")?;
+            let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+            Ok(rows.collect::<Result<Vec<_>, _>>()?)
         })
     }
 }
 
-pub fn save_document_on(conn: &Connection, collection: &str, value: &Value) -> Result<(), String> {
+pub fn save_document_on(conn: &Connection, collection: &str, value: &Value) -> StoreResult<()> {
     if app::is_normalized_only_collection(collection) {
         return app::sync_collection_on(conn, collection, value);
     }
-    let payload = serde_json::to_string(value).map_err(|e| e.to_string())?;
+    let payload = serde_json::to_string(value)?;
     let now = Utc::now().to_rfc3339();
     let _ = load_document_on(conn, collection)?;
     conn.execute(
@@ -163,7 +156,7 @@ pub fn save_document_on(conn: &Connection, collection: &str, value: &Value) -> R
              updated_at = excluded.updated_at",
         params![collection, payload, now],
     )
-    .map_err(|e| format!("Failed to save document '{collection}': {e}"))?;
+    .map_err(|e| StoreError::sqlite(format!("Failed to save document '{collection}': {e}")))?;
     app::sync_collection_on(conn, collection, value)?;
     Ok(())
 }
@@ -172,11 +165,11 @@ pub fn commit_operation_state_on(
     conn: &Connection,
     plans: &Value,
     approvals: &Value,
-) -> Result<(), String> {
+) -> StoreResult<()> {
     app::sync_operations_on(conn, plans, approvals)
 }
 
-pub fn load_document_on(conn: &Connection, collection: &str) -> Result<Option<Value>, String> {
+pub fn load_document_on(conn: &Connection, collection: &str) -> StoreResult<Option<Value>> {
     if app::is_normalized_only_collection(collection) {
         return app::load_normalized_collection_on(conn, collection);
     }
@@ -187,16 +180,18 @@ pub fn load_document_on(conn: &Connection, collection: &str) -> Result<Option<Va
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
-        .map_err(|e| format!("Failed to load document '{collection}': {e}"))?;
+        .map_err(|e| StoreError::sqlite(format!("Failed to load document '{collection}': {e}")))?;
     match row {
         None => Ok(None),
         Some((version, payload)) => {
             if version != 1 {
-                return Err(format!("unsupported {collection} schema version {version}"));
+                return Err(StoreError::corrupt(format!(
+                    "unsupported {collection} schema version {version}"
+                )));
             }
-            serde_json::from_str(&payload)
-                .map(Some)
-                .map_err(|e| format!("Failed to decode document '{collection}': {e}"))
+            serde_json::from_str(&payload).map(Some).map_err(|e| {
+                StoreError::sqlite(format!("Failed to decode document '{collection}': {e}"))
+            })
         }
     }
 }

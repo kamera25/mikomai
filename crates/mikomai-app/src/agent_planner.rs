@@ -35,8 +35,9 @@ impl FfiAgentPlanner {
         cancelled: bool,
     ) -> PortFuture<'a, PlanDecision> {
         Box::pin(async move {
-            let inference =
-                mikomai_adapters::inference::FnInference(|prompt: &str| infer_for(&self.service, prompt));
+            let inference = mikomai_adapters::inference::FnInference(|prompt: &str| {
+                infer_for(&self.service, prompt).map_err(crate::error::AppError::into_core)
+            });
             let worker = mikomai_adapters::inference::FnInference(|question: &str| {
                 let context = mikomai_core::response::ResponseContext {
                     question,

@@ -1,6 +1,7 @@
 //! Lenient parser for `nwdiag { ... }` DSL schemas.
 
 use crate::{NetworkMembership, PeerLink, TopologyGraph, TopologyGroup, TopologyNetwork};
+use mikomai_core::error::{CoreError, CoreResult};
 use mikomai_core::nwdiag::{strip_comments, validate_balanced_tokens};
 use std::collections::BTreeMap;
 
@@ -11,12 +12,12 @@ enum BlockKind {
     Group(usize),
 }
 
-pub fn parse_nwdiag(input: &str) -> Result<TopologyGraph, String> {
+pub fn parse_nwdiag(input: &str) -> CoreResult<TopologyGraph> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
-        return Err("Topology schema cannot be empty".into());
+        return Err(CoreError::validation("Topology schema cannot be empty"));
     }
-    validate_balanced_tokens(trimmed).map_err(|e| e.to_string())?;
+    validate_balanced_tokens(trimmed).map_err(|e| CoreError::validation(e.to_string()))?;
 
     let mut graph = TopologyGraph::default();
     let mut stack: Vec<BlockKind> = Vec::new();
@@ -47,9 +48,9 @@ pub fn parse_nwdiag(input: &str) -> Result<TopologyGraph, String> {
                         stack.push(BlockKind::Root);
                         continue;
                     }
-                    return Err(format!(
+                    return Err(CoreError::validation(format!(
                         "Schema must start with 'nwdiag {{', got '{header}'"
-                    ));
+                    )));
                 }
                 if let Some(name) = header.strip_prefix("network ") {
                     let net_id = unquote(name.trim());
@@ -90,7 +91,9 @@ pub fn parse_nwdiag(input: &str) -> Result<TopologyGraph, String> {
                     started = true;
                     continue;
                 }
-                return Err(format!("Unexpected token before 'nwdiag {{': {tok}"));
+                return Err(CoreError::validation(format!(
+                    "Unexpected token before 'nwdiag {{': {tok}"
+                )));
             }
 
             // Statements may be semicolon-separated on one line.
@@ -105,7 +108,9 @@ pub fn parse_nwdiag(input: &str) -> Result<TopologyGraph, String> {
     }
 
     if graph.networks.is_empty() && graph.peers.is_empty() && graph.nodes.is_empty() {
-        return Err("No network blocks or nodes defined in nwdiag schema".into());
+        return Err(CoreError::validation(
+            "No network blocks or nodes defined in nwdiag schema",
+        ));
     }
     Ok(graph)
 }

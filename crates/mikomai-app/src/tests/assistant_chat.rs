@@ -42,7 +42,7 @@ fn assistant_chat_rejects_oversized_attachment_before_inference() {
                 text: "x".repeat(1024 * 1024 + 1),
             });
         let error = crate::chat::assistant_chat(&request, None).unwrap_err();
-        assert!(error.contains("128 KiB"));
+        assert!(error.user_message.contains("128 KiB"));
     });
 }
 
@@ -63,7 +63,7 @@ fn assistant_chat_rejects_image_pdf_and_non_text_attachment_markers() {
                 });
             let error = crate::chat::assistant_chat(&request, None).unwrap_err();
             assert!(
-                error.contains(expected),
+                error.user_message.contains(expected),
                 "expected {expected:?}, got {error:?}"
             );
         }
@@ -86,7 +86,10 @@ fn assistant_chat_keeps_supported_text_attachment_on_text_only_boundary() {
                     text,
                 });
             let error = crate::chat::assistant_chat(&request, None).unwrap_err();
-            assert!(error.contains("モデルが未ロードです"), "{error}");
+            assert!(
+                error.user_message.contains("モデルが未ロードです"),
+                "{error}"
+            );
         }
         let mut request = assistant_request("添付を確認してください", "", "", "");
         request
@@ -97,6 +100,7 @@ fn assistant_chat_keeps_supported_text_attachment_on_text_only_boundary() {
             });
         assert!(crate::chat::assistant_chat(&request, None)
             .unwrap_err()
+            .user_message
             .contains("128 KiB"));
     });
 }
@@ -169,7 +173,10 @@ fn assistant_chat_proceeds_to_model_when_docs_missing() {
             "/nonexistent/knowledge/dir",
         );
         let error = crate::chat::assistant_chat(&request, None).unwrap_err();
-        assert!(error.contains("モデルが未ロードです"), "{error}");
+        assert!(
+            error.user_message.contains("モデルが未ロードです"),
+            "{error}"
+        );
     });
 }
 
@@ -194,12 +201,12 @@ fn knowledge_chat_reports_errors_and_uses_selected_documents() {
 
     let query = "F220 VLAN";
     assert!(crate::chat::chat_with_paths("", docs.clone(), index.clone())
-        .unwrap_err().contains("chat message is required"));
+        .unwrap_err().user_message.contains("chat message is required"));
     let answer = crate::chat::chat_with_paths(query, docs.clone(), index.clone()).unwrap();
     assert!(answer.contains("NATIVE-FFI-ANSWER-7319"));
     let missing = crate::chat::chat_with_paths(query, root.join("missing-docs"), index)
         .unwrap_err();
-    assert!(missing.contains("documents directory is missing"));
+    assert!(missing.user_message.contains("documents directory is missing"));
     fs::remove_dir_all(root).expect("remove temporary FFI test data");
 
         })
@@ -249,6 +256,7 @@ fn test_tcp_connection_reports_success_and_failure() {
     drop(listener);
     assert!(test_tcp_connection_core("127.0.0.1", port, 200)
         .unwrap_err()
+        .user_message
         .contains("接続失敗"));
     assert!(test_tcp_connection_core("", port, 200).is_err());
     assert!(test_tcp_connection_core("127.0.0.1", 0, 200).is_err());

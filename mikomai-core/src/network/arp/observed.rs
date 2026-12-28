@@ -1,9 +1,10 @@
+use crate::error::{CoreError, CoreResult};
 /// Normalize observed CLI rows before lookup or graph ingestion. Unknown lines
 /// invalidate the table: command errors must never become an empty cache.
-pub fn parse_observed_table(raw: &str) -> Result<serde_json::Value, String> {
-    let invalid = || "ARPテーブルの出力を解析できません。".to_string();
+pub fn parse_observed_table(raw: &str) -> CoreResult<serde_json::Value> {
+    let invalid = || CoreError::validation("ARPテーブルの出力を解析できません。".to_string());
     if raw.trim().is_empty() {
-        return Err("ARP取得結果が空です。".into());
+        return Err(CoreError::internal("ARP取得結果が空です。"));
     }
     if let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) {
         let entries = value

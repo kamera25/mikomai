@@ -1,0 +1,128 @@
+{
+  "vendors": [
+    {
+      "id": "furukawa_fitelnet",
+      "display_name": "Furukawa FITELnet",
+      "query_keywords": ["f220", "f221", "fx201", "fx310", "fitelnet", "furukawa", "fitel"],
+      "device_type_aliases": ["furukawa_fitelnet", "fitelnet", "furukawa", "f220", "f221", "fx201", "fx310"],
+      "path_markers": ["/fitelnet/", "furukawa_fitelnet", "fitelnet"],
+      "default_netmiko_ssh": "furukawa_fitelnet",
+      "cpu_command": "show cpu",
+      "mac_table_command": "show mac-address-table",
+      "snmp_hint_style": "cisco"
+    },
+    {
+      "id": "nec_ix",
+      "display_name": "NEC UNIVERGE IX",
+      "query_keywords": [
+        "nec_ix",
+        "nec ix",
+        "necルータ",
+        "univerge ix",
+        "ix2000",
+        "ix3000",
+        "ix2107",
+        "ix2215",
+        "ix2235",
+        "ix2310",
+        "ix3315",
+        "ixルータ",
+        "ixルーター"
+      ],
+      "device_type_aliases": [
+        "nec_ix",
+        "nec",
+        "nec ix",
+        "nec univerge ix",
+        "univerge_ix",
+        "ix",
+        "ix2000",
+        "ix3000",
+        "ix2107",
+        "ix2215",
+        "ix2235",
+        "ix2310",
+        "ix3315",
+        "ixルータ",
+        "ixルーター"
+      ],
+      "path_markers": ["/nec_ix", "nec_ix", "univerge_ix"],
+      "default_netmiko_ssh": "nec_ix",
+      "cpu_command": "show cpu",
+      "snmp_hint_style": "cisco"
+    },
+    {
+      "id": "yamaha",
+      "display_name": "Yamaha RTX / NVR",
+      "query_keywords": ["yamaha", "rtx", "nvr", "vrx", "ヤマハ"],
+      "device_type_aliases": ["yamaha", "yamaha_rtx", "rtx"],
+      "path_markers": ["/yamaha/", "yamaha_rtx"],
+      "default_netmiko_ssh": "yamaha",
+      "show_config_command": "show config",
+      "arp_command": "show arp",
+      "cpu_command": "show status cpu",
+      "mac_table_command": "show status switching-hub macaddress",
+      "interface_command": {
+        "pattern": "^lan[1-9][0-9]{0,2}$",
+        "template": "show status {interface}",
+        "error": "ヤマハルータの確認対象LAN名（例: LAN1）を1つ指定してください。"
+      },
+      "forbidden_config_patterns": ["restart", "cold start", "clear config", "delete "],
+      "snmp_hint_style": "yamaha"
+    },
+    {
+      "id": "juniper_junos",
+      "display_name": "Juniper Junos",
+      "query_keywords": ["juniper", "junos", "srx", "qfx"],
+      "device_type_aliases": ["juniper", "juniper_junos", "junos"],
+      "path_markers": ["/juniper/", "juniper_junos"],
+      "default_netmiko_ssh": "juniper_junos",
+      "show_config_command": "show configuration",
+      "arp_command": "show arp",
+      "cpu_command": "show system processes extensive | match CPU",
+      "forbidden_config_patterns": [
+        "request system reboot",
+        "request system zeroize",
+        "request system halt"
+      ],
+      "snmp_hint_style": "junos"
+    },
+    {
+      "id": "arista_eos",
+      "display_name": "Arista EOS",
+      "query_keywords": ["arista", "eos"],
+      "device_type_aliases": ["arista", "arista_eos"],
+      "path_markers": ["/arista/", "arista_eos"],
+      "default_netmiko_ssh": "arista_eos",
+      "cpu_command": "show processes top once",
+      "snmp_hint_style": "cisco"
+    },
+    {
+      "id": "cisco_ios",
+      "display_name": "Cisco IOS / IOS-XE / NX-OS",
+      "query_keywords": ["cisco", "catalyst", "ios-xe", "ios xe", "nx-os", "nxos", "ios"],
+      "device_type_aliases": [
+        "cisco",
+        "cisco_ios",
+        "cisco_xe",
+        "cisco_xr",
+        "cisco_nxos",
+        "ios",
+        "ios_xe",
+        "catalyst"
+      ],
+      "path_markers": ["/cisco/", "cisco_ios", "cisco_xe", "cisco_nxos"],
+      "default_netmiko_ssh": "cisco_ios",
+      "snmp_hint_style": "cisco"
+    },
+    {
+      "id": "generic",
+      "display_name": "Generic",
+      "query_keywords": [],
+      "device_type_aliases": ["generic", "other"],
+      "path_markers": [],
+      "default_netmiko_ssh": "generic",
+      "snmp_hint_style": "none"
+    }
+  ]
+}

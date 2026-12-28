@@ -1,6 +1,6 @@
 //! Typed model configuration and service-owned runtime state.
 use crate::{
-    error::{AppError, ErrorCode},
+    error::{AppError, AppResult, ErrorCode},
     settings::RuntimeLlmBackend,
     MikomaiService,
 };
@@ -80,23 +80,27 @@ pub struct ModelStatusRecord {
     pub reason: Option<String>,
 }
 
-pub fn load(service: &MikomaiService, path: &str) -> Result<String, String> {
+pub fn load(service: &MikomaiService, path: &str) -> AppResult<String> {
     let path = crate::runtime_support::expand_tilde(Path::new(path));
     let loaded = service.llama.load(&path)?;
     service.apple_selected.store(false, Ordering::Relaxed);
     Ok(loaded)
 }
-pub fn configure(service: &MikomaiService, config: ModelConfiguration) -> Result<(), String> {
-    config.validate().map_err(|e| e.to_string())?;
+pub fn configure(service: &MikomaiService, config: ModelConfiguration) -> AppResult<()> {
+    config
+        .validate()
+        .map_err(|e| AppError::internal(e.to_string()))?;
     match config.backend {
         RuntimeLlmBackend::Apple => {
             // Retain an unavailable selection, never silently use a loaded GGUF.
             service.apple_selected.store(true, Ordering::Relaxed);
             let status = status(service)?;
             if status.readiness != ModelReadiness::Available {
-                return Err(status
-                    .reason
-                    .unwrap_or_else(|| "Apple model is unavailable".into()));
+                return Err(AppError::invalid_state(
+                    status
+                        .reason
+                        .unwrap_or_else(|| "Apple model is unavailable".into()),
+                ));
             }
         }
         RuntimeLlmBackend::Llamacpp => {
@@ -128,7 +132,7 @@ pub fn configure(service: &MikomaiService, config: ModelConfiguration) -> Result
     }
     Ok(())
 }
-pub fn status(service: &MikomaiService) -> Result<ModelStatusRecord, String> {
+pub fn status(service: &MikomaiService) -> AppResult<ModelStatusRecord> {
     if service.apple_selected.load(Ordering::Relaxed) {
         #[cfg(target_os = "macos")]
         let (readiness, reason) = {
@@ -138,7 +142,9 @@ pub fn status(service: &MikomaiService) -> Result<ModelStatusRecord, String> {
                 service.apple_cancellation.clone(),
             ) {
                 Ok(model) => model.availability(),
-                Err(reason) => ModelAvailability::Unavailable { reason },
+                Err(reason) => ModelAvailability::Unavailable {
+                    reason: reason.to_string(),
+                },
             };
             match availability {
                 ModelAvailability::Available => (ModelReadiness::Available, None),

@@ -376,7 +376,10 @@ fn local_routing_failure_never_generates_an_answer() {
         let (listener, events) = capture_listener();
         let error = crate::agent_chat::run_agent_chat(&request, Some(listener), transport, None)
             .unwrap_err();
-        assert!(error.contains("route: not in table"), "{error}");
+        assert!(
+            error.user_message.contains("route: not in table"),
+            "{error}"
+        );
         let events = events.lock().unwrap();
         assert!(events
             .iter()

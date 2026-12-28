@@ -1,3 +1,4 @@
+use crate::error::AppResult;
 mod agent_chat;
 mod assistant_chat;
 mod executors;
@@ -14,7 +15,7 @@ pub(super) struct FnTransport<F>(F);
 
 impl<F> CredentialedReadOnlyTransport for FnTransport<F>
 where
-    F: Fn(&AdapterDevice, ReadOnlyDeviceTool, &serde_json::Value) -> Result<String, String>
+    F: Fn(&AdapterDevice, ReadOnlyDeviceTool, &serde_json::Value) -> AppResult<String>
         + Send
         + Sync,
 {
@@ -24,14 +25,14 @@ where
         _credentials: &DeviceCredentials,
         tool: ReadOnlyDeviceTool,
         args: &serde_json::Value,
-    ) -> Result<String, String> {
-        (self.0)(target, tool, args)
+    ) -> mikomai_adapters::error::AdapterResult<String> {
+        (self.0)(target, tool, args).map_err(crate::error::AppError::into_adapter)
     }
 }
 
 impl<F> FnTransport<F>
 where
-    F: Fn(&AdapterDevice, ReadOnlyDeviceTool, &serde_json::Value) -> Result<String, String>
+    F: Fn(&AdapterDevice, ReadOnlyDeviceTool, &serde_json::Value) -> AppResult<String>
         + Send
         + Sync
         + 'static,

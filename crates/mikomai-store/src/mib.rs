@@ -1,5 +1,6 @@
 //! SQLite-backed MIB module and object storage.
 
+use crate::error::{StoreError, StoreResult};
 use crate::SqliteStore;
 use rusqlite::{params, OptionalExtension};
 
@@ -24,7 +25,7 @@ pub struct StoredMibObject {
 }
 
 impl SqliteStore {
-    pub fn has_mib_module(&self, name: &str) -> Result<bool, String> {
+    pub fn has_mib_module(&self, name: &str) -> StoreResult<bool> {
         self.with_conn(|conn| {
             let exists: Option<i64> = conn
                 .query_row(
@@ -32,8 +33,7 @@ impl SqliteStore {
                     params![name],
                     |r| r.get(0),
                 )
-                .optional()
-                .map_err(|e| e.to_string())?;
+                .optional()?;
             Ok(exists.is_some())
         })
     }
@@ -42,7 +42,7 @@ impl SqliteStore {
         &self,
         module: &StoredMibModule,
         objects: &[StoredMibObject],
-    ) -> Result<(), String> {
+    ) -> StoreResult<()> {
         self.with_transaction(|conn| {
             conn.execute(
                 "INSERT INTO mib_modules (name, vendor, source, license, object_count)
@@ -60,18 +60,16 @@ impl SqliteStore {
                     objects.len() as i64,
                 ],
             )
-            .map_err(|e| format!("Failed to save MIB module: {e}"))?;
+            .map_err(|e| StoreError::sqlite(format!("Failed to save MIB module: {e}")))?;
             conn.execute(
                 "DELETE FROM mib_objects WHERE module = ?1",
                 params![module.name],
             )
-            .map_err(|e| format!("Failed to clear old MIB objects: {e}"))?;
-            let mut stmt = conn
-                .prepare(
-                    "INSERT INTO mib_objects (module, symbol, oid, syntax, access, description, vendor)
+            .map_err(|e| StoreError::sqlite(format!("Failed to clear old MIB objects: {e}")))?;
+            let mut stmt = conn.prepare(
+                "INSERT INTO mib_objects (module, symbol, oid, syntax, access, description, vendor)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                )
-                .map_err(|e| e.to_string())?;
+            )?;
             for obj in objects {
                 stmt.execute(params![
                     obj.module,
@@ -82,13 +80,13 @@ impl SqliteStore {
                     obj.description,
                     obj.vendor,
                 ])
-                .map_err(|e| format!("Failed to insert MIB object: {e}"))?;
+                .map_err(|e| StoreError::sqlite(format!("Failed to insert MIB object: {e}")))?;
             }
             Ok(())
         })
     }
 
-    pub fn delete_mib_module(&self, module_name: &str) -> Result<(), String> {
+    pub fn delete_mib_module(&self, module_name: &str) -> StoreResult<()> {
         self.with_transaction(|conn| {
             let source: Option<String> = conn
                 .query_row(
@@ -96,73 +94,64 @@ impl SqliteStore {
                     params![module_name],
                     |r| r.get(0),
                 )
-                .optional()
-                .map_err(|e| e.to_string())?;
+                .optional()?;
             if source.as_deref() == Some("built-in") {
-                return Err("Built-in の標準 MIB モジュールは削除できません。".into());
+                return Err(StoreError::invalid_input(
+                    "Built-in の標準 MIB モジュールは削除できません。",
+                ));
             }
             conn.execute(
                 "DELETE FROM mib_objects WHERE module = ?1",
                 params![module_name],
             )
-            .map_err(|e| format!("Failed to delete MIB objects: {e}"))?;
+            .map_err(|e| StoreError::sqlite(format!("Failed to delete MIB objects: {e}")))?;
             conn.execute(
                 "DELETE FROM mib_modules WHERE name = ?1",
                 params![module_name],
             )
-            .map_err(|e| format!("Failed to delete MIB module: {e}"))?;
+            .map_err(|e| StoreError::sqlite(format!("Failed to delete MIB module: {e}")))?;
             Ok(())
         })
     }
 
-    pub fn list_mib_modules(&self) -> Result<Vec<StoredMibModule>, String> {
+    pub fn list_mib_modules(&self) -> StoreResult<Vec<StoredMibModule>> {
         self.with_conn(|conn| {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT name, vendor, source, license, object_count
+            let mut stmt = conn.prepare(
+                "SELECT name, vendor, source, license, object_count
                      FROM mib_modules
                      ORDER BY source ASC, name ASC",
-                )
-                .map_err(|e| e.to_string())?;
-            let rows = stmt
-                .query_map([], |r| {
-                    Ok(StoredMibModule {
-                        name: r.get(0)?,
-                        vendor: r.get(1)?,
-                        source: r.get(2)?,
-                        license: r.get(3)?,
-                        object_count: r.get::<_, i64>(4)? as usize,
-                    })
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok(StoredMibModule {
+                    name: r.get(0)?,
+                    vendor: r.get(1)?,
+                    source: r.get(2)?,
+                    license: r.get(3)?,
+                    object_count: r.get::<_, i64>(4)? as usize,
                 })
-                .map_err(|e| e.to_string())?;
-            rows.collect::<Result<Vec<_>, _>>()
-                .map_err(|e| e.to_string())
+            })?;
+            Ok(rows.collect::<Result<Vec<_>, _>>()?)
         })
     }
 
-    pub fn load_all_mib_objects(&self) -> Result<Vec<StoredMibObject>, String> {
+    pub fn load_all_mib_objects(&self) -> StoreResult<Vec<StoredMibObject>> {
         self.with_conn(|conn| {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT module, symbol, oid, syntax, access, description, vendor
+            let mut stmt = conn.prepare(
+                "SELECT module, symbol, oid, syntax, access, description, vendor
                      FROM mib_objects",
-                )
-                .map_err(|e| e.to_string())?;
-            let rows = stmt
-                .query_map([], |r| {
-                    Ok(StoredMibObject {
-                        module: r.get(0)?,
-                        symbol: r.get(1)?,
-                        oid: r.get(2)?,
-                        syntax: r.get(3)?,
-                        access: r.get(4)?,
-                        description: r.get(5)?,
-                        vendor: r.get(6)?,
-                    })
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok(StoredMibObject {
+                    module: r.get(0)?,
+                    symbol: r.get(1)?,
+                    oid: r.get(2)?,
+                    syntax: r.get(3)?,
+                    access: r.get(4)?,
+                    description: r.get(5)?,
+                    vendor: r.get(6)?,
                 })
-                .map_err(|e| e.to_string())?;
-            rows.collect::<Result<Vec<_>, _>>()
-                .map_err(|e| e.to_string())
+            })?;
+            Ok(rows.collect::<Result<Vec<_>, _>>()?)
         })
     }
 }

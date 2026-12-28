@@ -12,7 +12,11 @@ fn main() {
     first.load(Path::new(&path)).unwrap();
     assert_eq!(first.status().unwrap(), path);
     assert!(second.status().unwrap().is_empty());
-    assert!(second.infer("hello").unwrap_err().contains("未ロード"));
+    assert!(second
+        .infer("hello")
+        .unwrap_err()
+        .message
+        .contains("未ロード"));
     let answer = first
         .infer_streaming(
             "VLANとは何ですか。日本語で短く答えてください。",
@@ -35,7 +39,11 @@ fn main() {
     );
     first.unload().unwrap();
     assert!(first.status().unwrap().is_empty());
-    assert!(first.infer("hello").unwrap_err().contains("未ロード"));
+    assert!(first
+        .infer("hello")
+        .unwrap_err()
+        .message
+        .contains("未ロード"));
     second.load(Path::new(&path)).unwrap();
     assert_eq!(second.status().unwrap(), path);
     assert!(first.status().unwrap().is_empty());

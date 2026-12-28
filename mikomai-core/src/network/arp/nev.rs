@@ -2,6 +2,7 @@ use super::canonical::{
     evidence, extract, reconstruct_and_validate, validate_canonical_table, ArpEntrySelection,
     ArpSelection, CanonicalArpResult,
 };
+use crate::error::{CoreError, CoreResult};
 use crate::network::canonicalization::EvidenceLine;
 use crate::schema::arp::{ArpEntryType, ArpMetadata, UniversalArpTable};
 use chrono::{DateTime, Utc};
@@ -161,9 +162,11 @@ pub fn canonicalize_nev(
     collected_at: DateTime<Utc>,
     decision_port: &dyn crate::nev::DecisionPort,
     policy: &crate::nev::NevPolicy,
-) -> Result<CanonicalArpResult, String> {
+) -> CoreResult<CanonicalArpResult> {
     if raw.trim().is_empty() {
-        return Err("ARP取得結果が空のため、有無を判定できません。".into());
+        return Err(CoreError::internal(
+            "ARP取得結果が空のため、有無を判定できません。",
+        ));
     }
     if let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) {
         if let Ok(table) = validate_canonical_table(&value, device) {
@@ -179,7 +182,9 @@ pub fn canonicalize_nev(
     let table_decision =
         decision_port.score_choice(&arp_table_question(raw), policy.arp_table_min)?;
     if table_decision.accepted_label(policy.arp_table_min) != Some("yes") {
-        return Err("Output is not a complete ARP table (nev rejected)".into());
+        return Err(CoreError::internal(
+            "Output is not a complete ARP table (nev rejected)",
+        ));
     }
 
     // 2. Per-line stateless classification (strict error/uncertainty rejection).
@@ -192,13 +197,13 @@ pub fn canonicalize_nev(
         let line_decision =
             decision_port.score_choice(&arp_line_question(trimmed), policy.arp_line_min)?;
         let Some(kind) = line_decision.accepted_label(policy.arp_line_min) else {
-            return Err(format!(
+            return Err(CoreError::validation(format!(
                 "ARP line {} classification below confidence threshold ({:.2} < {:.2}): {}",
                 idx + 1,
                 line_decision.confidence,
                 policy.arp_line_min,
                 trimmed
-            ));
+            )));
         };
         match kind {
             "data" => {
@@ -206,23 +211,27 @@ pub fn canonicalize_nev(
             }
             "header" | "footer_or_blank" => {}
             "error" => {
-                return Err(format!(
+                return Err(CoreError::validation(format!(
                     "ARP output contains error/invalid line {}: {}",
                     idx + 1,
                     trimmed
-                ));
+                )));
             }
-            other => return Err(format!("unexpected ARP line classification: {other}")),
+            other => {
+                return Err(CoreError::internal(format!(
+                    "unexpected ARP line classification: {other}"
+                )))
+            }
         }
     }
 
     // 3. Completeness invariant: every IP-bearing line must be classified as `data`.
     for line in &extracted.evidence {
         if !line.ip_indexes.is_empty() && !data_line_numbers.contains(&line.line) {
-            return Err(format!(
+            return Err(CoreError::validation(format!(
                 "ARP IP-bearing line {} was not classified as data",
                 line.line
-            ));
+            )));
         }
     }
     let data_evidence: Vec<&EvidenceLine> = extracted
@@ -245,7 +254,9 @@ pub fn canonicalize_nev(
                 evidence: evidence(&extracted),
             });
         }
-        return Err("ARP output contains IP candidates without classified data rows".into());
+        return Err(CoreError::internal(
+            "ARP output contains IP candidates without classified data rows",
+        ));
     }
 
     // 4. Per-data-row judgment & row-scoped extraction (no cross-row batching).
@@ -254,17 +265,21 @@ pub fn canonicalize_nev(
         let type_decision = decision_port
             .score_choice(&arp_entry_type_question(&line.text), policy.arp_type_min)?;
         let Some(entry_type_label) = type_decision.accepted_label(policy.arp_type_min) else {
-            return Err(format!(
+            return Err(CoreError::validation(format!(
                 "ARP entry type on line {} below confidence threshold ({:.2} < {:.2})",
                 line.line, type_decision.confidence, policy.arp_type_min
-            ));
+            )));
         };
         let entry_type = match entry_type_label {
             "dynamic" => ArpEntryType::Dynamic,
             "static" => ArpEntryType::Static,
             "incomplete" => ArpEntryType::Incomplete,
             "permanent" => ArpEntryType::Permanent,
-            other => return Err(format!("unexpected ARP entry type: {other}")),
+            other => {
+                return Err(CoreError::internal(format!(
+                    "unexpected ARP entry type: {other}"
+                )))
+            }
         };
 
         let needs_extraction = line.ip_indexes.len() > 1
@@ -312,19 +327,26 @@ Row:\n{}",
             );
             let output =
                 decision_port.extract_structured("arp.row_extract", &prompt, &grammar, &schema)?;
-            let parsed: RowRelationSelection = serde_json::from_str(&output)
-                .map_err(|e| format!("Invalid ARP row selection on line {}: {e}", line.line))?;
+            let parsed: RowRelationSelection = serde_json::from_str(&output).map_err(|e| {
+                CoreError::internal(format!(
+                    "Invalid ARP row selection on line {}: {e}",
+                    line.line
+                ))
+            })?;
             let ip_idx = *line.ip_indexes.get(parsed.ip_idx).ok_or_else(|| {
-                format!(
+                CoreError::validation(format!(
                     "row ip_idx {} out of bounds on line {}",
                     parsed.ip_idx, line.line
-                )
+                ))
             })?;
             let mac_idx = parsed
                 .mac_idx
                 .map(|idx| {
                     line.mac_indexes.get(idx).copied().ok_or_else(|| {
-                        format!("row mac_idx {idx} out of bounds on line {}", line.line)
+                        CoreError::validation(format!(
+                            "row mac_idx {idx} out of bounds on line {}",
+                            line.line
+                        ))
                     })
                 })
                 .transpose()?;
@@ -332,10 +354,10 @@ Row:\n{}",
                 .interface_idx
                 .map(|idx| {
                     line.interface_indexes.get(idx).copied().ok_or_else(|| {
-                        format!(
+                        CoreError::validation(format!(
                             "row interface_idx {idx} out of bounds on line {}",
                             line.line
-                        )
+                        ))
                     })
                 })
                 .transpose()?;

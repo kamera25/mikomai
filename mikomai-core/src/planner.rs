@@ -1,6 +1,7 @@
 //! Portable structured planner decision DTO and JSON parser (`PlannerDecision`).
 //! Multi-step agent planning orchestration lives in `crate::agent::planner::AgentPlanner`.
 use crate::domain::ActionType;
+use crate::error::{CoreError, CoreResult};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -23,11 +24,11 @@ pub struct PlannerDecision {
 }
 
 impl PlannerDecision {
-    pub fn parse(raw: &str) -> Result<Self, String> {
+    pub fn parse(raw: &str) -> CoreResult<Self> {
         let body = extract_json(raw)
-            .ok_or_else(|| "planner did not return a JSON decision".to_string())?;
-        let mut value: serde_json::Value =
-            serde_json::from_str(body).map_err(|error| format!("invalid planner JSON: {error}"))?;
+            .ok_or_else(|| CoreError::invalid_input("planner did not return a JSON decision"))?;
+        let mut value: serde_json::Value = serde_json::from_str(body)
+            .map_err(|error| CoreError::internal(format!("invalid planner JSON: {error}")))?;
         if let Some(inner) = value.get("decision").or_else(|| value.get("Decision")) {
             if inner.is_object() {
                 value = inner.clone();
@@ -42,7 +43,7 @@ impl PlannerDecision {
             .and_then(serde_json::Value::as_str)
             .map(str::to_owned);
         let mut decision: Self = serde_json::from_value(value)
-            .map_err(|error| format!("invalid planner decision: {error}"))?;
+            .map_err(|error| CoreError::internal(format!("invalid planner decision: {error}")))?;
         if decision.objective.trim().is_empty() {
             decision.objective = "処理完了/状態確認".to_string();
         }
@@ -50,7 +51,9 @@ impl PlannerDecision {
             decision.reason.clear();
         }
         if !decision.parameters.is_null() && !decision.parameters.is_object() {
-            return Err("planner decision parameters must be an object or null".into());
+            return Err(CoreError::internal(
+                "planner decision parameters must be an object or null",
+            ));
         }
         // Some local models nest read-only probe tools alongside their arguments.
         // Recover these known tools; the normal allow-list still validates them.
@@ -209,13 +212,13 @@ impl PlannerDecision {
         Ok(decision)
     }
 
-    pub fn validate(&self, allowed_tools: &[String]) -> Result<(), String> {
+    pub fn validate(&self, allowed_tools: &[String]) -> CoreResult<()> {
         if self.objective.trim().is_empty() {
-            return Err("decision objective cannot be empty".into());
+            return Err(CoreError::internal("decision objective cannot be empty"));
         }
         if let Some(tool) = self.tool.as_deref() {
             if !allowed_tools.iter().any(|allowed| allowed == tool) {
-                return Err(format!("unknown tool: {tool}"));
+                return Err(CoreError::internal(format!("unknown tool: {tool}")));
             }
         }
         if matches!(
@@ -226,30 +229,31 @@ impl PlannerDecision {
                 .as_u64()
                 .is_some_and(|p| (1..=65535).contains(&p))
             {
-                return Err("TCP port check requires port between 1 and 65535".into());
+                return Err(CoreError::internal(
+                    "TCP port check requires port between 1 and 65535",
+                ));
             }
             if self
                 .parameters
                 .get("protocol")
                 .is_some_and(|p| p.as_str().is_none_or(|p| !p.eq_ignore_ascii_case("tcp")))
             {
-                return Err(
-                    "port check supports TCP only; UDP cannot be checked with a TCP connection"
-                        .into(),
-                );
+                return Err(CoreError::validation(
+                    "port check supports TCP only; UDP cannot be checked with a TCP connection",
+                ));
             }
             if self.parameters["host"]
                 .as_str()
                 .is_none_or(|host| host.trim().is_empty())
             {
-                return Err("TCP port check requires a host".into());
+                return Err(CoreError::internal("TCP port check requires a host"));
             }
         }
         if matches!(self.action, ActionType::Observe | ActionType::Verify)
             && self.tool.as_deref() == Some("get_state")
             && self.parameters["resource"].as_str().is_none()
         {
-            return Err("state observation requires a resource".into());
+            return Err(CoreError::internal("state observation requires a resource"));
         }
         if matches!(self.action, ActionType::Observe | ActionType::Verify)
             && self.tool.as_deref() == Some("get_state")
@@ -260,20 +264,22 @@ impl PlannerDecision {
                 .or_else(|| self.parameters["device"].as_str())
                 .is_none_or(|target| target.trim().is_empty())
         {
-            return Err("interface state requires a target device".into());
+            return Err(CoreError::internal(
+                "interface state requires a target device",
+            ));
         }
         match self.action {
             ActionType::Observe | ActionType::Verify
                 if self.tool.is_none() && self.target.is_none() =>
             {
-                Err(format!(
+                Err(CoreError::validation(format!(
                     "action {:?} requires a tool or target",
                     self.action
-                ))
+                )))
             }
-            ActionType::Configure | ActionType::Rollback if self.target.is_none() => {
-                Err(format!("action {:?} requires a target device", self.action))
-            }
+            ActionType::Configure | ActionType::Rollback if self.target.is_none() => Err(
+                CoreError::internal(format!("action {:?} requires a target device", self.action)),
+            ),
             _ => Ok(()),
         }
     }
@@ -528,6 +534,7 @@ mod tests {
         assert!(decision
             .validate(&["get_state".into()])
             .unwrap_err()
+            .message
             .contains("unknown tool"));
     }
 

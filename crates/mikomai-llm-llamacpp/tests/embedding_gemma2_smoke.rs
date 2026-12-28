@@ -21,11 +21,7 @@ fn embedding_gemma2_gguf_embeds_multilingual_text() {
         assert!(vec.iter().all(|v| v.is_finite()));
         assert!(vec.iter().any(|v| v.abs() > 1e-8));
     }
-    let dot: f32 = vectors[0]
-        .iter()
-        .zip(&vectors[1])
-        .map(|(a, b)| a * b)
-        .sum();
+    let dot: f32 = vectors[0].iter().zip(&vectors[1]).map(|(a, b)| a * b).sum();
     assert!(dot > 0.3, "expected positive cosine similarity, got {dot}");
     println!(
         "EmbeddingGemma 2 GGUF verified: {} dims, cosine={dot:.4}",

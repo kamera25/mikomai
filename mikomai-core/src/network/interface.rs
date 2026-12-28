@@ -1,5 +1,6 @@
 //! Constrained canonicalization for interface status/address output.
 
+use crate::error::{CoreError, CoreResult};
 use crate::network::canonicalization::{
     ensure_unique, extract_candidates, CandidateVectors, EvidenceLine, ExtractedCandidates,
 };
@@ -141,7 +142,7 @@ pub fn reconstruct_and_validate(
     device_name: &str,
     os_type: &str,
     generated_at: DateTime<Utc>,
-) -> Result<UniversalInterfaceTable, String> {
+) -> CoreResult<UniversalInterfaceTable> {
     reconstruct_selection(
         selection,
         extracted,
@@ -159,9 +160,11 @@ fn reconstruct_selection(
     os_type: &str,
     generated_at: DateTime<Utc>,
     check_legacy_status_tokens: bool,
-) -> Result<UniversalInterfaceTable, String> {
+) -> CoreResult<UniversalInterfaceTable> {
     if selection.entries.is_empty() {
-        return Err("interface selection contains no entries".to_string());
+        return Err(CoreError::internal(
+            "interface selection contains no entries",
+        ));
     }
     ensure_unique(
         selection.entries.iter().map(|entry| entry.line_idx),
@@ -181,27 +184,27 @@ fn reconstruct_selection(
             .map(|(index, line)| format!("[{index}] raw_line={} {:?}", line.line, line.text))
             .collect::<Vec<_>>()
             .join("; ");
-        return Err(format!(
+        return Err(CoreError::validation(format!(
             "interface selection has missing or unexpected relationships: expected {} entries, received {}; selected line_idx=[{}]; evidence={}",
             extracted.evidence.len(),
             selection.entries.len(),
             selected_indexes,
             evidence_summary
-        ));
+        )));
     }
     let mut interfaces = Vec::with_capacity(selection.entries.len());
     for selected in selection.entries {
         let line = extracted.evidence.get(selected.line_idx).ok_or_else(|| {
-            format!(
+            CoreError::validation(format!(
                 "line_idx {} is outside interface evidence",
                 selected.line_idx
-            )
+            ))
         })?;
         if !line.interface_indexes.contains(&selected.name_idx) {
-            return Err(format!(
+            return Err(CoreError::validation(format!(
                 "name_idx {} is not on evidence line {}",
                 selected.name_idx, line.line
-            ));
+            )));
         }
         let lower = line.text.to_ascii_lowercase();
         let has_up = lower
@@ -216,53 +219,53 @@ fn reconstruct_selection(
             InterfaceStatus::Unknown => !has_up && !has_down,
         };
         if check_legacy_status_tokens && !status_supported {
-            return Err(format!(
+            return Err(CoreError::validation(format!(
                 "status {:?} is not supported by evidence line {}",
                 selected.status, line.line
-            ));
+            )));
         }
         if selected.ip_idxs != line.ip_indexes {
-            return Err(format!(
+            return Err(CoreError::validation(format!(
                 "ip_idxs must select every IP on evidence line {}",
                 line.line
-            ));
+            )));
         }
         if selected
             .ip_idxs
             .iter()
             .any(|idx| !line.ip_indexes.contains(idx))
         {
-            return Err(format!(
+            return Err(CoreError::validation(format!(
                 "an IP selection is not on evidence line {}",
                 line.line
-            ));
+            )));
         }
         let observed_prefixes = observed_prefixes(line, extracted);
         if !check_legacy_status_tokens
             && observed_prefixes.len() == 1
             && selected.prefix_len != Some(observed_prefixes[0])
         {
-            return Err(format!(
+            return Err(CoreError::validation(format!(
                 "prefix_len must preserve the observed IP prefix {} on line_idx {}",
                 observed_prefixes[0], selected.line_idx
-            ));
+            )));
         }
         if let Some(prefix) = selected.prefix_len {
             if prefix > 32 {
-                return Err("prefix_len must be between 0 and 32".to_string());
+                return Err(CoreError::internal("prefix_len must be between 0 and 32"));
             }
             if !observed_prefixes.contains(&prefix) {
-                return Err(format!(
+                return Err(CoreError::validation(format!(
                     "prefix_len {prefix} is not present on evidence line {}",
                     line.line
-                ));
+                )));
             }
         }
         let name = extracted
             .candidates
             .interfaces
             .get(selected.name_idx)
-            .ok_or_else(|| "interface name index is outside candidates".to_string())?
+            .ok_or_else(|| CoreError::invalid_input("interface name index is outside candidates"))?
             .clone();
         let ipv4_addresses = selected
             .ip_idxs
@@ -273,7 +276,9 @@ fn reconstruct_selection(
                     .ip_addresses
                     .get(*idx)
                     .cloned()
-                    .ok_or_else(|| format!("ip index {idx} is outside candidates"))
+                    .ok_or_else(|| {
+                        CoreError::validation(format!("ip index {idx} is outside candidates"))
+                    })
             })
             .collect::<Result<Vec<_>, _>>()?;
         interfaces.push(InterfaceEntry {
@@ -292,9 +297,11 @@ fn reconstruct_selection(
         },
         interfaces,
     };
-    table
-        .validate()
-        .map_err(|error| format!("canonical interface schema validation failed: {error}"))?;
+    table.validate().map_err(|error| {
+        CoreError::internal(format!(
+            "canonical interface schema validation failed: {error}"
+        ))
+    })?;
     Ok(table)
 }
 
@@ -395,14 +402,19 @@ pub struct CanonicalInterfaceResult {
 pub fn validate_canonical_table(
     value: &serde_json::Value,
     device: &str,
-) -> Result<UniversalInterfaceTable, String> {
+) -> CoreResult<UniversalInterfaceTable> {
     let table: UniversalInterfaceTable =
-        serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
-    table.validate().map_err(|e| e.to_string())?;
+        serde_json::from_value(value.clone()).map_err(|e| CoreError::internal(e.to_string()))?;
+    table
+        .validate()
+        .map_err(|e| CoreError::internal(e.to_string()))?;
     if table.metadata.source_device != device || table.interfaces.is_empty() {
-        return Err("Canonicalインターフェース観測の対象または内容が不正です".into());
+        return Err(CoreError::internal(
+            "Canonicalインターフェース観測の対象または内容が不正です",
+        ));
     }
-    DateTime::parse_from_rfc3339(&table.metadata.generated_at).map_err(|e| e.to_string())?;
+    DateTime::parse_from_rfc3339(&table.metadata.generated_at)
+        .map_err(|e| CoreError::internal(e.to_string()))?;
     ensure_unique(
         table
             .interfaces
@@ -471,16 +483,16 @@ pub fn canonicalize<F>(
     os_type: &str,
     collected_at: DateTime<Utc>,
     infer: F,
-) -> Result<CanonicalInterfaceResult, String>
+) -> CoreResult<CanonicalInterfaceResult>
 where
-    F: Fn(&str, &str) -> Result<String, String>,
+    F: Fn(&str, &str) -> CoreResult<String>,
 {
     if raw.trim().is_empty() {
-        return Err("インターフェース取得結果が空です".into());
+        return Err(CoreError::internal("インターフェース取得結果が空です"));
     }
     let extracted = extract(raw);
     if extracted.evidence.is_empty() || extracted.candidates.interfaces.is_empty() {
-        return Err("インターフェース名を観測できません".into());
+        return Err(CoreError::internal("インターフェース名を観測できません"));
     }
     // Why not serialize ExtractedCandidates directly (DRY)? In AFM integration
     // tests, the model selected the one-based evidence `line` as `line_idx`,
@@ -499,12 +511,13 @@ where
     for attempt in 0..3 {
         let output = infer(&prompt, &constraints)?;
         let result = serde_json::from_str::<InterfaceSelection>(&output)
-            .map_err(|e| e.to_string())
+            .map_err(|e| CoreError::internal(e.to_string()))
             .and_then(|selection| {
                 reconstruct_selection(selection, &extracted, device, os_type, collected_at, false)
             })
             .and_then(|table| {
-                let value = serde_json::to_value(&table).map_err(|e| e.to_string())?;
+                let value =
+                    serde_json::to_value(&table).map_err(|e| CoreError::internal(e.to_string()))?;
                 validate_canonical_table(&value, device)
             });
         match result {
@@ -519,9 +532,9 @@ where
                     format!("Prior selection rejected: {error}. Return corrected JSON.\n{contract}")
             }
             Err(error) => {
-                return Err(format!(
+                return Err(CoreError::validation(format!(
                     "Interface canonicalization failed after 3 attempts: {error}"
-                ))
+                )))
             }
         }
     }

@@ -1,3 +1,4 @@
+use crate::error::{CoreError, CoreResult};
 use crate::network::canonicalization::{
     ensure_unique, extract_candidates, CandidateVectors, EvidenceLine, ExtractedCandidates,
 };
@@ -122,9 +123,9 @@ pub fn reconstruct_and_validate(
     device_name: &str,
     os_type: &str,
     generated_at: DateTime<Utc>,
-) -> Result<UniversalArpTable, String> {
+) -> CoreResult<UniversalArpTable> {
     if selection.entries.is_empty() {
-        return Err("ARP selection contains no entries".to_string());
+        return Err(CoreError::internal("ARP selection contains no entries"));
     }
     ensure_unique(
         selection
@@ -144,7 +145,9 @@ pub fn reconstruct_and_validate(
         .map(|entry| entry.ip_idx)
         .collect::<std::collections::HashSet<_>>();
     if expected_ips != selected_ips {
-        return Err("ARP selection has missing or unexpected IP relationships".to_string());
+        return Err(CoreError::internal(
+            "ARP selection has missing or unexpected IP relationships",
+        ));
     }
     for line in &extracted.evidence {
         for ip in &line.ip_indexes {
@@ -158,7 +161,9 @@ pub fn reconstruct_and_validate(
                         .is_none_or(|index| line.interface_indexes.contains(&index))
             });
             if !covered {
-                return Err("ARP selection has missing source-line relationships".into());
+                return Err(CoreError::internal(
+                    "ARP selection has missing source-line relationships",
+                ));
             }
         }
     }
@@ -168,10 +173,17 @@ pub fn reconstruct_and_validate(
             .candidates
             .ip_addresses
             .get(selected.ip_idx)
-            .ok_or_else(|| format!("ip_idx {} is outside extracted candidates", selected.ip_idx))?
+            .ok_or_else(|| {
+                CoreError::validation(format!(
+                    "ip_idx {} is outside extracted candidates",
+                    selected.ip_idx
+                ))
+            })?
             .clone();
         if selected.entry_type != ArpEntryType::Incomplete && selected.mac_idx.is_none() {
-            return Err("non-incomplete ARP entry requires mac_idx".to_string());
+            return Err(CoreError::internal(
+                "non-incomplete ARP entry requires mac_idx",
+            ));
         }
         let mac_address = selected
             .mac_idx
@@ -180,7 +192,12 @@ pub fn reconstruct_and_validate(
                     .candidates
                     .mac_addresses
                     .get(index)
-                    .ok_or_else(|| format!("mac_idx {} is outside extracted candidates", index))
+                    .ok_or_else(|| {
+                        CoreError::validation(format!(
+                            "mac_idx {} is outside extracted candidates",
+                            index
+                        ))
+                    })
                     .cloned()
             })
             .transpose()?;
@@ -192,7 +209,10 @@ pub fn reconstruct_and_validate(
                     .interfaces
                     .get(index)
                     .ok_or_else(|| {
-                        format!("interface_idx {} is outside extracted candidates", index)
+                        CoreError::validation(format!(
+                            "interface_idx {} is outside extracted candidates",
+                            index
+                        ))
                     })
                     .cloned()
             })
@@ -215,11 +235,11 @@ pub fn reconstruct_and_validate(
                 .iter()
                 .any(|line| !line.mac_indexes.is_empty())
         {
-            return Err("ARP selection drops an observed MAC".into());
+            return Err(CoreError::internal("ARP selection drops an observed MAC"));
         }
         let co_occurs = !matching_lines.is_empty();
         if !co_occurs {
-            return Err(format!("selected ARP relationship does not co-occur on a raw evidence line (ip_idx={}, mac_idx={:?}, interface_idx={:?})", selected.ip_idx, selected.mac_idx, selected.interface_idx));
+            return Err(CoreError::internal(format!("selected ARP relationship does not co-occur on a raw evidence line (ip_idx={}, mac_idx={:?}, interface_idx={:?})", selected.ip_idx, selected.mac_idx, selected.interface_idx)));
         }
         if let Some(age) = selected.age_seconds {
             if !matching_lines.iter().any(|line| {
@@ -227,9 +247,9 @@ pub fn reconstruct_and_validate(
                     .iter()
                     .any(|value| *value == age || value.checked_mul(60) == Some(age))
             }) {
-                return Err(format!(
+                return Err(CoreError::validation(format!(
                     "age_seconds {age} is not present on the selected raw evidence line"
-                ));
+                )));
             }
         }
         entries.push(ArpEntry {
@@ -249,9 +269,9 @@ pub fn reconstruct_and_validate(
         },
         arp_table: entries,
     };
-    table
-        .validate()
-        .map_err(|error| format!("canonical ARP schema validation failed: {error}"))?;
+    table.validate().map_err(|error| {
+        CoreError::internal(format!("canonical ARP schema validation failed: {error}"))
+    })?;
     Ok(table)
 }
 
@@ -315,16 +335,22 @@ ws ::= [ \t\n\r]*
 pub fn validate_canonical_table(
     value: &serde_json::Value,
     device: &str,
-) -> Result<UniversalArpTable, String> {
+) -> CoreResult<UniversalArpTable> {
     let table: UniversalArpTable = serde_json::from_value(value.clone())
-        .map_err(|e| format!("Invalid canonical ARP schema: {e}"))?;
-    table.validate().map_err(|e| e.to_string())?;
+        .map_err(|e| CoreError::internal(format!("Invalid canonical ARP schema: {e}")))?;
+    table
+        .validate()
+        .map_err(|e| CoreError::internal(e.to_string()))?;
     if table.metadata.source_device != device {
-        return Err("ARP source device does not match requested device".into());
+        return Err(CoreError::internal(
+            "ARP source device does not match requested device",
+        ));
     }
     for entry in &table.arp_table {
         if entry.r#type != ArpEntryType::Incomplete && entry.mac_address.is_none() {
-            return Err("non-incomplete ARP entry requires a MAC".into());
+            return Err(CoreError::internal(
+                "non-incomplete ARP entry requires a MAC",
+            ));
         }
     }
     Ok(table)
@@ -338,12 +364,14 @@ pub fn canonicalize<F>(
     os_type: &str,
     collected_at: DateTime<Utc>,
     mut infer: F,
-) -> Result<CanonicalArpResult, String>
+) -> CoreResult<CanonicalArpResult>
 where
-    F: FnMut(&str, &str) -> Result<String, String>,
+    F: FnMut(&str, &str) -> CoreResult<String>,
 {
     if raw.trim().is_empty() {
-        return Err("ARP取得結果が空のため、有無を判定できません。".into());
+        return Err(CoreError::internal(
+            "ARP取得結果が空のため、有無を判定できません。",
+        ));
     }
     if let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) {
         if let Ok(table) = validate_canonical_table(&value, device) {
@@ -360,10 +388,10 @@ where
     for attempt in 0..4 {
         let output = infer(&prompt, &grammar)?;
         let validated = serde_json::from_str::<ModelSelection>(&output)
-            .map_err(|e| format!("Invalid constrained ARP selection: {e}"))
+            .map_err(|e| CoreError::internal(format!("Invalid constrained ARP selection: {e}")))
             .and_then(|selection| {
                 if !selection.is_arp_table {
-                    return Err("Output is not a complete ARP table".into());
+                    return Err(CoreError::internal("Output is not a complete ARP table"));
                 }
                 if selection.entries.is_empty() && extracted.candidates.ip_addresses.is_empty() {
                     return Ok(UniversalArpTable {
@@ -389,7 +417,7 @@ where
         match validated {
             Ok(table) => return Ok(CanonicalArpResult { table, evidence: evidence(&extracted) }),
             Err(error) if attempt < 3 => prompt = format!("Prior selection rejected: {error}. Return the complete corrected JSON.\n{contract}"),
-            Err(error) => return Err(format!("ARP canonicalization failed after 4 attempts: {error}")),
+            Err(error) => return Err(CoreError::internal(format!("ARP canonicalization failed after 4 attempts: {error}"))),
         }
     }
     unreachable!()

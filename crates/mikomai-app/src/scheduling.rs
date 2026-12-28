@@ -1,4 +1,5 @@
 //! Fair execution slots, priority inference, and per-device/advisory exclusion.
+use crate::error::{AppError, AppResult};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
@@ -22,11 +23,11 @@ impl TaskScheduler {
     pub async fn acquire(
         &self,
         cancel: &mut watch::Receiver<bool>,
-    ) -> Result<OwnedSemaphorePermit, String> {
+    ) -> AppResult<OwnedSemaphorePermit> {
         if *cancel.borrow() {
-            return Err("cancelled".into());
+            return Err(AppError::internal("cancelled"));
         }
-        tokio::select! { p=self.0.clone().acquire_owned()=>p.map_err(|_|"scheduler closed".into()), _=cancel.changed()=>Err("cancelled".into()) }
+        tokio::select! { p=self.0.clone().acquire_owned()=>p.map_err(|_| AppError::internal("scheduler closed")), _=cancel.changed()=>Err(AppError::internal("cancelled")) }
     }
 }
 #[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
@@ -92,9 +93,10 @@ impl InferenceQueue {
         self: &Arc<Self>,
         priority: Priority,
         cancel: &mut watch::Receiver<bool>,
-    ) -> Result<InferenceLease, String> {
+    ) -> AppResult<InferenceLease> {
         let id = {
-            let mut s = crate::sync::lock_or_err(&self.state, "inference queue")?;
+            let mut s = crate::sync::lock_or_err(&self.state, "inference queue")
+                .map_err(AppError::internal)?;
             s.next += 1;
             let id = s.next;
             s.queued.push((id, priority));
@@ -110,10 +112,11 @@ impl InferenceQueue {
             tokio::pin!(changed);
             changed.as_mut().enable();
             if *cancel.borrow() {
-                return Err("cancelled".into());
+                return Err(AppError::internal("cancelled"));
             }
             {
-                let mut s = crate::sync::lock_or_err(&self.state, "inference queue")?;
+                let mut s = crate::sync::lock_or_err(&self.state, "inference queue")
+                    .map_err(AppError::internal)?;
                 let best = s
                     .queued
                     .iter()
@@ -127,7 +130,7 @@ impl InferenceQueue {
                     return Ok(InferenceLease(self.clone(), id, None));
                 }
             }
-            tokio::select! {_=changed.as_mut()=>{},_=cancel.changed()=>return Err("cancelled".into())}
+            tokio::select! {_=changed.as_mut()=>{},_=cancel.changed()=>return Err(AppError::cancelled("cancelled"))}
         }
     }
 }
@@ -160,16 +163,16 @@ impl DeviceLockManager {
         watch_run: bool,
         lock_root: PathBuf,
         cancel: &mut watch::Receiver<bool>,
-    ) -> Result<DeviceLease, String> {
+    ) -> AppResult<DeviceLease> {
         if *cancel.borrow() {
-            return Err("cancelled".into());
+            return Err(AppError::internal("cancelled"));
         }
         let start = Instant::now();
         let exclusive = write || serial;
         let lock = self
             .devices
             .lock()
-            .map_err(|_| "device locks poisoned")?
+            .map_err(|_| AppError::internal("device locks poisoned"))?
             .entry(key.into())
             .or_insert_with(|| Arc::new(RwLock::new(())))
             .clone();
@@ -177,25 +180,25 @@ impl DeviceLockManager {
             if exclusive {
                 LocalGuard::Write(
                     lock.try_write_owned()
-                        .map_err(|_| "watch skipped: device busy")?,
+                        .map_err(|_| AppError::internal("watch skipped: device busy"))?,
                 )
             } else {
                 LocalGuard::Read(
                     lock.try_read_owned()
-                        .map_err(|_| "watch skipped: device busy")?,
+                        .map_err(|_| AppError::internal("watch skipped: device busy"))?,
                 )
             }
         } else if exclusive {
             LocalGuard::Write(
-                tokio::select! {g=lock.write_owned()=>g,_=cancel.changed()=>return Err("cancelled".into())},
+                tokio::select! {g=lock.write_owned()=>g,_=cancel.changed()=>return Err(AppError::cancelled("cancelled"))},
             )
         } else {
             LocalGuard::Read(
-                tokio::select! {g=lock.read_owned()=>g,_=cancel.changed()=>return Err("cancelled".into())},
+                tokio::select! {g=lock.read_owned()=>g,_=cancel.changed()=>return Err(AppError::cancelled("cancelled"))},
             )
         };
         let file = if exclusive {
-            std::fs::create_dir_all(&lock_root).map_err(|e| e.to_string())?;
+            std::fs::create_dir_all(&lock_root).map_err(|e| AppError::internal(e.to_string()))?;
             let hash: String = Sha256::digest(key.as_bytes())
                 .iter()
                 .map(|b| format!("{b:02x}"))
@@ -207,17 +210,21 @@ impl DeviceLockManager {
                 .read(true)
                 .write(true)
                 .open(path)
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| AppError::internal(e.to_string()))?;
             loop {
                 match file.try_lock() {
                     Ok(()) => break,
                     Err(std::fs::TryLockError::WouldBlock) => {
                         if watch_run {
-                            return Err("watch skipped: device busy in another process".into());
+                            return Err(AppError::internal(
+                                "watch skipped: device busy in another process",
+                            ));
                         }
-                        tokio::select! {_=tokio::time::sleep(Duration::from_millis(25))=>{},_=cancel.changed()=>return Err("cancelled".into())}
+                        tokio::select! {_=tokio::time::sleep(Duration::from_millis(25))=>{},_=cancel.changed()=>return Err(AppError::cancelled("cancelled"))}
                     }
-                    Err(std::fs::TryLockError::Error(e)) => return Err(e.to_string()),
+                    Err(std::fs::TryLockError::Error(e)) => {
+                        return Err(AppError::internal(e.to_string()))
+                    }
                 }
             }
             Some(file)
@@ -232,8 +239,9 @@ impl DeviceLockManager {
     }
 }
 
-pub fn inference_lease(priority: Priority) -> Result<InferenceLease, String> {
-    let context = crate::api::TaskContext::current().ok_or("inference context missing")?;
+pub fn inference_lease(priority: Priority) -> AppResult<InferenceLease> {
+    let context = crate::api::TaskContext::current()
+        .ok_or_else(|| AppError::invalid_input("inference context missing"))?;
     let service = context.engine.service.clone();
     let queue = service.inference_queue.clone();
     let mut cancel = context.cancel.clone();
@@ -415,7 +423,7 @@ mod tests {
             .await
             .err()
             .expect("poisoned queue must return Err");
-        assert!(err.contains("unavailable"));
+        assert!(err.user_message.contains("unavailable"));
 
         // Dropping InferenceLease and WaitingInference must not panic/abort on poison.
         let lease = InferenceLease(queue.clone(), 42, None);

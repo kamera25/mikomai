@@ -1,6 +1,7 @@
 //! The only unsafe Rust boundary. Calls are synchronous; input pointers are
 //! borrowed for the call, handles are retained until destroy, and every returned
 //! string is an owned allocation released with the bridge's string_free.
+use mikomai_llm::error::{CoreError, CoreResult};
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::ptr::{self, NonNull};
 
@@ -34,12 +35,14 @@ impl NativeString {
         NonNull::new(ptr).map(Self)
     }
 
-    fn to_rust(&self) -> Result<String, String> {
+    fn to_rust(&self) -> CoreResult<String> {
         // SAFETY: bridge allocations are valid NUL-terminated strings until Drop.
         unsafe { CStr::from_ptr(self.0.as_ptr()) }
             .to_str()
             .map(str::to_owned)
-            .map_err(|e| format!("Invalid UTF-8 from Apple Foundation Models: {e}"))
+            .map_err(|e| {
+                CoreError::internal(format!("Invalid UTF-8 from Apple Foundation Models: {e}"))
+            })
     }
 }
 impl Drop for NativeString {
@@ -49,12 +52,14 @@ impl Drop for NativeString {
     }
 }
 
-fn input(value: &str) -> Result<CString, String> {
-    CString::new(value).map_err(|_| "Apple Foundation Models input contains an interior NUL".into())
+fn input(value: &str) -> CoreResult<CString> {
+    CString::new(value).map_err(|_| {
+        CoreError::invalid_input("Apple Foundation Models input contains an interior NUL")
+    })
 }
 
 impl Session {
-    pub(crate) fn new(instructions: &str) -> Result<Self, String> {
+    pub(crate) fn new(instructions: &str) -> CoreResult<Self> {
         let instructions = input(instructions)?;
         let mut error = ptr::null_mut();
         // SAFETY: input and error out-pointer live through the synchronous call.
@@ -62,10 +67,10 @@ impl Session {
         let session = NonNull::new(handle).map(Self);
         if let Some(error) = NativeString::take(error) {
             // Even an unexpected handle+error result releases both allocations.
-            return Err(error.to_rust()?);
+            return Err(CoreError::internal(error.to_rust()?));
         }
         session.ok_or_else(|| {
-            "Apple Foundation Models session creation failed without an error".into()
+            CoreError::internal("Apple Foundation Models session creation failed without an error")
         })
     }
 
@@ -73,7 +78,7 @@ impl Session {
         &mut self,
         prompt: &str,
         schema: Option<&str>,
-    ) -> Result<String, String> {
+    ) -> CoreResult<String> {
         let prompt = input(prompt)?;
         let schema = schema.map(input).transpose()?;
         let mut error = ptr::null_mut();
@@ -88,10 +93,12 @@ impl Session {
         };
         let response = NativeString::take(response);
         if let Some(error) = NativeString::take(error) {
-            return Err(error.to_rust()?);
+            return Err(CoreError::internal(error.to_rust()?));
         }
         response
-            .ok_or_else(|| "Apple Foundation Models returned no response or error".to_owned())?
+            .ok_or_else(|| {
+                CoreError::invalid_input("Apple Foundation Models returned no response or error")
+            })?
             .to_rust()
     }
 }

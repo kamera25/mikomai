@@ -3,6 +3,7 @@
 //! Extractors discover values deterministically.  A model may only return
 //! indexes into those vectors plus explicitly enumerated semantic fields.
 
+use crate::error::{CoreError, CoreResult};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -144,11 +145,11 @@ fn intern(values: &mut Vec<String>, value: &str) -> usize {
 pub fn ensure_unique<T: std::hash::Hash + Eq>(
     values: impl IntoIterator<Item = T>,
     label: &str,
-) -> Result<(), String> {
+) -> CoreResult<()> {
     let mut seen = HashSet::new();
     for value in values {
         if !seen.insert(value) {
-            return Err(format!("duplicate {label} selected"));
+            return Err(CoreError::internal(format!("duplicate {label} selected")));
         }
     }
     Ok(())

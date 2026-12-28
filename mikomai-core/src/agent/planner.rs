@@ -4,6 +4,7 @@ use super::inventory::{
     observation_succeeded, observed_request, ping_statistics_answer, ping_statistics_target,
     registered_arp_decision, registered_manual_query, single_ping_request, RegisteredDevice,
 };
+use crate::error::CoreError;
 use crate::planner::PlannerDecision;
 use crate::port::{InferencePort, OperationProposalPort, PlanDecision, PortFuture};
 use crate::{DispatchMode, TaskSnapshot};
@@ -94,7 +95,7 @@ impl AgentPlanner<'_> {
             }
             if crate::plotter::is_diagram_request(&task.task.goal) {
                 if !self.tools.iter().any(|tool| tool == "self_network_nwdiag") {
-                    return Err("NW図生成ツールが利用できません。".into());
+                    return Err(CoreError::unsupported("NW図生成ツールが利用できません。"));
                 }
                 return crate::plotter::plan(task, self.history, self.attachments, self.inference)
                     .await;
@@ -106,10 +107,10 @@ impl AgentPlanner<'_> {
                     observed_request(task, "get_state", Some("localhost"), &args, self.inventory)
                 {
                     if !observation_succeeded(observation) {
-                        return Err(format!(
+                        return Err(CoreError::internal(format!(
                             "自機のNDP取得に失敗しました: {}",
                             observation.content
-                        ));
+                        )));
                     }
                     return Ok(PlanDecision::Complete {
                         brief: crate::network::ndp::local_answer(&observation.content)?,
@@ -136,7 +137,7 @@ impl AgentPlanner<'_> {
                 }
                 let tool = route
                     .tool
-                    .ok_or_else(|| "local route shortcut missing tool".to_string())?;
+                    .ok_or_else(|| CoreError::invalid_input("local route shortcut missing tool"))?;
                 return Ok(PlanDecision::Observe {
                     tool,
                     target: route.target,
@@ -385,26 +386,25 @@ impl AgentPlanner<'_> {
                     decision.validate(&planning_tools)?;
                     if statistics_host.is_some() && decision.action == crate::ActionType::Finish {
                         // Valid measured statistics would already have completed above.
-                        return Err(
-                            "Ping statistics require a measured Ping observation before FINISH"
-                                .into(),
-                        );
+                        return Err(CoreError::validation(
+                            "Ping statistics require a measured Ping observation before FINISH",
+                        ));
                     }
                     Ok(decision)
                 }) {
                     Ok(decision) => decision,
                     Err(error)
                         if attempt == 0
-                            && (error.starts_with("invalid planner decision:")
+                            && (error.message.starts_with("invalid planner decision:")
                                 || matches!(
-                                    error.as_str(),
+                                    error.message.as_str(),
                                     "interface state requires a target device"
                                         | "state observation requires a resource"
                                 )
                                 || statistics_host.is_some()
                                 || !task.evidence.is_empty()
                                     && matches!(
-                                        error.as_str(),
+                                        error.message.as_str(),
                                         "action Observe requires a tool or target"
                                             | "action Verify requires a tool or target"
                                     )) =>
@@ -465,16 +465,16 @@ impl AgentPlanner<'_> {
                 }),
                 crate::ActionType::Observe | crate::ActionType::Verify => {
                     Ok(PlanDecision::Observe {
-                        tool: decision
-                            .tool
-                            .ok_or_else(|| "planner omitted a read-only tool".to_string())?,
+                        tool: decision.tool.ok_or_else(|| {
+                            CoreError::validation("planner omitted a read-only tool")
+                        })?,
                         target: decision.target,
                         args: decision.parameters,
                     })
                 }
                 crate::ActionType::Configure | crate::ActionType::Rollback => {
                     let target = decision.target.ok_or_else(|| {
-                        "configuration plan requires a registered target".to_string()
+                        CoreError::validation("configuration plan requires a registered target")
                     })?;
                     let tool_id = decision.tool.as_deref().unwrap_or("network_config");
                     let commands = decision
@@ -483,10 +483,12 @@ impl AgentPlanner<'_> {
                         .and_then(serde_json::Value::as_array);
                     if tool_id == "network_config" {
                         let commands = commands.ok_or_else(|| {
-                            "configuration plan requires a commands array".to_string()
+                            CoreError::validation("configuration plan requires a commands array")
                         })?;
                         if commands.is_empty() {
-                            return Err("configuration plan requires at least one command".into());
+                            return Err(CoreError::validation(
+                                "configuration plan requires at least one command",
+                            ));
                         }
                     }
                     let plan = self

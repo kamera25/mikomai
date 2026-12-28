@@ -1,4 +1,5 @@
 //! Persistent JSONL worker. Only an explicit/bundled executable is launched.
+use crate::error::{AdapterError, AdapterResult};
 use serde_json::{json, Value};
 use std::{
     path::{Path, PathBuf},
@@ -39,12 +40,12 @@ impl DeviceWorker {
         mut request: Value,
         secrets: &[String],
         mut cancel: watch::Receiver<bool>,
-    ) -> Result<WorkerResult, String> {
+    ) -> AdapterResult<WorkerResult> {
         let id = uuid::Uuid::new_v4().to_string();
         let timeout = request["timeout"]
             .as_f64()
             .filter(|n| n.is_finite() && *n > 0. && *n <= 300.)
-            .ok_or("invalid worker timeout")?;
+            .ok_or_else(|| AdapterError::invalid_input("invalid worker timeout"))?;
         request["id"] = json!(id);
         request["version"] = json!(1);
         let mut slot = tokio::select! { guard=self.process.lock()=>guard, _=cancel.changed()=>return Ok(WorkerResult{status:"cancelled".into(),payload:Value::Null}) };
@@ -56,7 +57,9 @@ impl DeviceWorker {
         }
         if slot.is_none() {
             if !self.executable.is_absolute() {
-                return Err("worker executable must be an absolute path".into());
+                return Err(AdapterError::internal(
+                    "worker executable must be an absolute path",
+                ));
             }
             let mut child = Command::new(&self.executable)
                 .stdin(Stdio::piped())
@@ -64,9 +67,17 @@ impl DeviceWorker {
                 .stderr(Stdio::null())
                 .kill_on_drop(true)
                 .spawn()
-                .map_err(|_| "could not start bundled device worker".to_string())?;
-            let input = child.stdin.take().ok_or("worker stdin unavailable")?;
-            let output = BufReader::new(child.stdout.take().ok_or("worker stdout unavailable")?);
+                .map_err(|_| AdapterError::internal("could not start bundled device worker"))?;
+            let input = child
+                .stdin
+                .take()
+                .ok_or_else(|| AdapterError::invalid_input("worker stdin unavailable"))?;
+            let output = BufReader::new(
+                child
+                    .stdout
+                    .take()
+                    .ok_or_else(|| AdapterError::invalid_input("worker stdout unavailable"))?,
+            );
             *slot = Some(Process {
                 child,
                 input,
@@ -75,8 +86,9 @@ impl DeviceWorker {
         }
         let process = slot
             .as_mut()
-            .ok_or_else(|| "worker process unavailable".to_string())?;
-        let mut wire = serde_json::to_vec(&request).map_err(|e| e.to_string())?;
+            .ok_or_else(|| AdapterError::invalid_input("worker process unavailable"))?;
+        let mut wire =
+            serde_json::to_vec(&request).map_err(|e| AdapterError::internal(e.to_string()))?;
         wire.push(b'\n');
         let change = matches!(request["op"].as_str(), Some("config" | "console"));
         let dispatched = process.input.write_all(&wire).await;
@@ -218,12 +230,14 @@ pub fn bundled_worker_filename() -> &'static str {
     }
 }
 
-pub fn bundled_path() -> Result<PathBuf, String> {
+pub fn bundled_path() -> AdapterResult<PathBuf> {
     if let Some(path) = std::env::var_os("MIKOMAI_DEVICE_WORKER") {
         return Ok(PathBuf::from(path));
     }
-    let executable = std::env::current_exe().map_err(|e| e.to_string())?;
-    let parent = executable.parent().ok_or("executable path unavailable")?;
+    let executable = std::env::current_exe().map_err(|e| AdapterError::internal(e.to_string()))?;
+    let parent = executable
+        .parent()
+        .ok_or_else(|| AdapterError::invalid_input("executable path unavailable"))?;
     let filename = bundled_worker_filename();
     #[cfg(target_os = "windows")]
     let candidates = [
@@ -240,7 +254,11 @@ pub fn bundled_path() -> Result<PathBuf, String> {
         parent.join(filename),
         parent.join("resources").join(filename),
     ];
-    candidates.into_iter().find(|p|p.is_file()).ok_or_else(||"bundled device worker is missing; configure an explicit absolute MIKOMAI_DEVICE_WORKER path for development".into())
+    candidates.into_iter().find(|p| p.is_file()).ok_or_else(|| {
+        AdapterError::unavailable(
+            "bundled device worker is missing; configure an explicit absolute MIKOMAI_DEVICE_WORKER path for development",
+        )
+    })
 }
 
 pub struct WorkerPool {

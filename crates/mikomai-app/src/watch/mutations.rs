@@ -1,4 +1,5 @@
 use super::{active_runtime_for, STORE_DOC_KEY};
+use crate::error::{AppError, AppResult};
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub enum WatchMutation {
@@ -51,23 +52,24 @@ impl WatchMutation {
             if name.trim().is_empty() {
                 return Err(invalid("Task name is required".to_owned()));
             }
-            ir.validate().map_err(invalid)?;
+            ir.validate().map_err(|e| invalid(e.to_string()))?;
         }
         Ok(())
     }
     pub(crate) fn apply_for(
         self,
         app_service: &crate::MikomaiService,
-    ) -> Result<WatchChangeRecord, String> {
+    ) -> AppResult<WatchChangeRecord> {
         let service = active_runtime_for(app_service)?.service.clone();
         let definition = match self {
             Self::Create { request } => service.create(request)?,
             Self::Update { id, request } => service.update(
-                uuid::Uuid::parse_str(&id).map_err(|e| e.to_string())?,
+                uuid::Uuid::parse_str(&id).map_err(|e| AppError::internal(e.to_string()))?,
                 request,
             )?,
             Self::SetEnabled { id, enabled } => {
-                let id = uuid::Uuid::parse_str(&id).map_err(|e| e.to_string())?;
+                let id =
+                    uuid::Uuid::parse_str(&id).map_err(|e| AppError::internal(e.to_string()))?;
                 if enabled {
                     service.enable(id)?
                 } else {
@@ -75,7 +77,8 @@ impl WatchMutation {
                 }
             }
             Self::Delete { id } => {
-                let parsed = uuid::Uuid::parse_str(&id).map_err(|e| e.to_string())?;
+                let parsed =
+                    uuid::Uuid::parse_str(&id).map_err(|e| AppError::internal(e.to_string()))?;
                 service.delete(parsed)?;
                 return Ok(WatchChangeRecord {
                     id: parsed.to_string(),
@@ -83,12 +86,15 @@ impl WatchMutation {
                 });
             }
             Self::DeleteRun { id, run_id } => {
-                let parsed_id = uuid::Uuid::parse_str(&id).map_err(|e| e.to_string())?;
-                let parsed_run = uuid::Uuid::parse_str(&run_id).map_err(|e| e.to_string())?;
+                let parsed_id =
+                    uuid::Uuid::parse_str(&id).map_err(|e| AppError::internal(e.to_string()))?;
+                let parsed_run = uuid::Uuid::parse_str(&run_id)
+                    .map_err(|e| AppError::internal(e.to_string()))?;
                 service.delete_run(parsed_id, parsed_run)?
             }
             Self::ClearUnread { id } => {
-                let parsed_id = uuid::Uuid::parse_str(&id).map_err(|e| e.to_string())?;
+                let parsed_id =
+                    uuid::Uuid::parse_str(&id).map_err(|e| AppError::internal(e.to_string()))?;
                 service.clear_unread(parsed_id)?
             }
         };

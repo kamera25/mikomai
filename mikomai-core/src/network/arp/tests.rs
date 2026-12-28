@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::{CoreError, CoreResult};
 use crate::schema::arp::ArpEntryType;
 use chrono::Utc;
 #[test]
@@ -47,6 +48,7 @@ fn rejects_unrecognized_output_and_missing_or_invented_relationships() {
     assert!(
         canonicalize(raw, "r", "unknown", Utc::now(), |_, _| Ok(output.into()))
             .unwrap_err()
+            .message
             .contains("missing")
     );
     let empty = canonicalize(
@@ -180,7 +182,7 @@ fn extracts_reconstructs_and_rejects_non_cooccurring_candidates() {
         Utc::now(),
     )
     .unwrap_err();
-    assert!(error.contains("co-occur") || error.contains("missing source-line"));
+    assert!(error.message.contains("co-occur") || error.message.contains("missing source-line"));
 }
 
 #[test]
@@ -225,7 +227,7 @@ fn nev_canonicalizes_per_line_with_strict_error_and_threshold_rejection() {
         line_override: Option<(&'static str, &'static str, f32)>,
     }
     impl DecisionPort for MockArpNev {
-        fn score_choice(&self, q: &ChoiceQuestion, _: f32) -> Result<ChoiceDecision, String> {
+        fn score_choice(&self, q: &ChoiceQuestion, _: f32) -> CoreResult<ChoiceDecision> {
             let (label, conf) = match q.task {
                 "arp.is_table" => {
                     if self.table_yes {
@@ -267,7 +269,7 @@ fn nev_canonicalizes_per_line_with_strict_error_and_threshold_rejection() {
                         ("dynamic", 0.93)
                     }
                 }
-                other => return Err(format!("unexpected task: {other}")),
+                other => return Err(CoreError::internal(format!("unexpected task: {other}"))),
             };
             Ok(ChoiceDecision {
                 task: q.task.into(),
@@ -285,7 +287,7 @@ fn nev_canonicalizes_per_line_with_strict_error_and_threshold_rejection() {
             prompt: &str,
             grammar: &str,
             _: &serde_json::Value,
-        ) -> Result<String, String> {
+        ) -> CoreResult<String> {
             assert_eq!(task, "arp.row_extract");
             assert!(grammar.contains("ip ::= \"0\""));
             if prompt.contains("192.0.2.10") {

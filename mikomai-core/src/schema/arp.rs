@@ -1,3 +1,4 @@
+use crate::error::{CoreError, CoreResult};
 use chrono::{DateTime, Utc};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -12,15 +13,15 @@ pub struct UniversalArpTable {
 }
 
 impl UniversalArpTable {
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> CoreResult<()> {
         if self.version != "1.0" {
-            return Err("version: invalid_version".to_owned());
+            return Err(CoreError::internal("version: invalid_version"));
         }
         self.metadata.validate()?;
         for (idx, entry) in self.arp_table.iter().enumerate() {
             entry
                 .validate()
-                .map_err(|err| format!("arp_table[{idx}].{err}"))?;
+                .map_err(|err| CoreError::internal(format!("arp_table[{idx}].{err}")))?;
         }
         Ok(())
     }
@@ -34,12 +35,14 @@ pub struct ArpMetadata {
 }
 
 impl ArpMetadata {
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> CoreResult<()> {
         if self.source_device.is_empty() {
-            return Err("metadata.source_device: must not be empty".to_owned());
+            return Err(CoreError::internal(
+                "metadata.source_device: must not be empty",
+            ));
         }
         if self.os_type.is_empty() {
-            return Err("metadata.os_type: must not be empty".to_owned());
+            return Err(CoreError::internal("metadata.os_type: must not be empty"));
         }
         Ok(())
     }
@@ -55,18 +58,18 @@ pub struct ArpEntry {
 }
 
 impl ArpEntry {
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> CoreResult<()> {
         if self.ip_address.parse::<IpAddr>().is_err() {
-            return Err("ip_address: invalid_ip".to_owned());
+            return Err(CoreError::internal("ip_address: invalid_ip"));
         }
         if let Some(mac) = &self.mac_address {
             if !is_valid_mac_address(mac) {
-                return Err("mac_address: invalid_mac_address".to_owned());
+                return Err(CoreError::internal("mac_address: invalid_mac_address"));
             }
         }
         if let Some(interface) = &self.interface {
             if interface.is_empty() {
-                return Err("interface: must not be empty".to_owned());
+                return Err(CoreError::internal("interface: must not be empty"));
             }
         }
         Ok(())

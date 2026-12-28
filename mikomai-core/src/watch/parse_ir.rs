@@ -1,5 +1,6 @@
 use super::step::TaskStep;
 use super::types::{ExecutionIr, StepRunRecord};
+use crate::error::{CoreError, CoreResult};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
@@ -64,11 +65,11 @@ pub enum ParseOp {
 }
 
 impl ParseOp {
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> CoreResult<()> {
         match self {
             Self::Grep { pattern, regex, .. } => {
                 if pattern.is_empty() {
-                    return Err("grep op requires a non-empty pattern".into());
+                    return Err(CoreError::internal("grep op requires a non-empty pattern"));
                 }
                 if *regex {
                     compile_safe_regex(pattern, false)?;
@@ -77,41 +78,45 @@ impl ParseOp {
             }
             Self::Field { index, .. } => {
                 if *index > MAX_FIELD_INDEX {
-                    return Err(format!(
+                    return Err(CoreError::validation(format!(
                         "field index {index} exceeds maximum {MAX_FIELD_INDEX}"
-                    ));
+                    )));
                 }
                 Ok(())
             }
             Self::RegexCapture { pattern, group, .. } => {
                 if pattern.is_empty() {
-                    return Err("regex_capture op requires a non-empty pattern".into());
+                    return Err(CoreError::internal(
+                        "regex_capture op requires a non-empty pattern",
+                    ));
                 }
                 if *group > MAX_CAPTURE_GROUP {
-                    return Err(format!(
+                    return Err(CoreError::validation(format!(
                         "regex_capture group {group} exceeds maximum {MAX_CAPTURE_GROUP}"
-                    ));
+                    )));
                 }
                 let re = compile_safe_regex(pattern, false)?;
                 if *group >= re.captures_len() {
-                    return Err(format!(
+                    return Err(CoreError::validation(format!(
                         "regex_capture group {group} out of range (pattern has {} group(s))",
                         re.captures_len().saturating_sub(1)
-                    ));
+                    )));
                 }
                 Ok(())
             }
             Self::JsonField { path } => {
                 if path.trim().is_empty() {
-                    return Err("json_field op requires a non-empty path".into());
+                    return Err(CoreError::internal(
+                        "json_field op requires a non-empty path",
+                    ));
                 }
                 Ok(())
             }
             Self::Line { index } => {
                 if *index > MAX_LINE_INDEX {
-                    return Err(format!(
+                    return Err(CoreError::validation(format!(
                         "line index {index} exceeds maximum {MAX_LINE_INDEX}"
-                    ));
+                    )));
                 }
                 Ok(())
             }
@@ -173,31 +178,34 @@ pub struct OutputExtractor {
 }
 
 impl OutputExtractor {
-    pub fn validate(&self, step_ids: &HashSet<String>) -> Result<(), String> {
+    pub fn validate(&self, step_ids: &HashSet<String>) -> CoreResult<()> {
         let name = self.name.trim();
         if name.is_empty()
             || name.len() > 64
             || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         {
-            return Err(format!("invalid extractor name '{}'", self.name));
+            return Err(CoreError::internal(format!(
+                "invalid extractor name '{}'",
+                self.name
+            )));
         }
         if !step_ids.contains(&self.step_id) {
-            return Err(format!(
+            return Err(CoreError::validation(format!(
                 "extractor '{}' references unknown step id '{}'",
                 self.name, self.step_id
-            ));
+            )));
         }
         if self.ops.is_empty() {
-            return Err(format!(
+            return Err(CoreError::validation(format!(
                 "extractor '{}' requires at least one op",
                 self.name
-            ));
+            )));
         }
         if self.ops.len() > MAX_OPS_PER_EXTRACTOR {
-            return Err(format!(
+            return Err(CoreError::validation(format!(
                 "extractor '{}' exceeds maximum {} ops",
                 self.name, MAX_OPS_PER_EXTRACTOR
-            ));
+            )));
         }
         for op in &self.ops {
             op.validate()?;
@@ -236,37 +244,40 @@ pub fn validate_extractors(
     extractors: &[OutputExtractor],
     answer_template: Option<&str>,
     step_ids: &HashSet<String>,
-) -> Result<(), String> {
+) -> CoreResult<()> {
     if extractors.len() > MAX_EXTRACTORS {
-        return Err(format!(
+        return Err(CoreError::validation(format!(
             "too many extractors (max {MAX_EXTRACTORS}, got {})",
             extractors.len()
-        ));
+        )));
     }
     let mut names = HashSet::new();
     for ext in extractors {
         ext.validate(step_ids)?;
         if !names.insert(ext.name.clone()) {
-            return Err(format!("duplicate extractor name '{}'", ext.name));
+            return Err(CoreError::internal(format!(
+                "duplicate extractor name '{}'",
+                ext.name
+            )));
         }
     }
     if let Some(tpl) = answer_template {
         if tpl.chars().count() > MAX_TEMPLATE_CHARS {
-            return Err(format!(
+            return Err(CoreError::validation(format!(
                 "answer_template exceeds maximum {MAX_TEMPLATE_CHARS} chars"
-            ));
+            )));
         }
     }
     Ok(())
 }
 
-fn compile_safe_regex(pattern: &str, case_sensitive: bool) -> Result<regex::Regex, String> {
+fn compile_safe_regex(pattern: &str, case_sensitive: bool) -> CoreResult<regex::Regex> {
     regex::RegexBuilder::new(pattern)
         .case_insensitive(!case_sensitive)
         .size_limit(MAX_REGEX_SIZE_BYTES)
         .dfa_size_limit(MAX_REGEX_SIZE_BYTES)
         .build()
-        .map_err(|e| format!("invalid regex '{pattern}': {e}"))
+        .map_err(|e| CoreError::internal(format!("invalid regex '{pattern}': {e}")))
 }
 
 fn resolve_json_path<'a>(
@@ -747,11 +758,11 @@ pub fn extract_json_object(raw: &str) -> Option<&str> {
 pub fn parse_generated_parse_ir(
     raw: &str,
     valid_step_ids: &HashSet<String>,
-) -> Result<GeneratedParseIr, String> {
+) -> CoreResult<GeneratedParseIr> {
     let json_slice = extract_json_object(raw)
-        .ok_or_else(|| "no JSON object found in parse IR output".to_owned())?;
-    let mut parsed: GeneratedParseIr =
-        serde_json::from_str(json_slice).map_err(|e| format!("invalid parse IR JSON: {e}"))?;
+        .ok_or_else(|| CoreError::invalid_input("no JSON object found in parse IR output"))?;
+    let mut parsed: GeneratedParseIr = serde_json::from_str(json_slice)
+        .map_err(|e| CoreError::internal(format!("invalid parse IR JSON: {e}")))?;
     if parsed
         .answer_template
         .as_deref()
@@ -765,7 +776,7 @@ pub fn parse_generated_parse_ir(
         valid_step_ids,
     )?;
     if parsed.extractors.is_empty() {
-        return Err("LLM returned zero extractors".into());
+        return Err(CoreError::internal("LLM returned zero extractors"));
     }
     Ok(parsed)
 }
