@@ -1,6 +1,8 @@
 //! Local text and multimodal inference. Model lifetime is infrastructure,
 //! independent of the FFI transport and the Core's response policy.
 mod context;
+pub mod embedding;
+pub use embedding::EmbeddingGemma2Gguf;
 mod inference;
 pub mod logging;
 mod mtp;

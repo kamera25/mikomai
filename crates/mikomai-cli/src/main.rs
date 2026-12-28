@@ -115,8 +115,12 @@ mod graph_path_tests {
 
 pub fn run(args: Vec<String>, json: bool) -> Result<String, String> {
     let llama = std::sync::Arc::new(mikomai_llm_llamacpp::LocalInference::default());
-    let service =
-        std::sync::Arc::new(mikomai_app::MikomaiService::default().with_local_backend(llama));
+    let embedder = std::sync::Arc::new(mikomai_llm_llamacpp::EmbeddingGemma2Gguf::new());
+    let service = std::sync::Arc::new(
+        mikomai_app::MikomaiService::default()
+            .with_local_backend(llama)
+            .with_embedder(embedder),
+    );
     let engine = std::sync::Arc::new(mikomai_app::api::Engine::new(service));
     let outcome = engine.with_scope(|| run_scoped(args, json));
     engine.shutdown();

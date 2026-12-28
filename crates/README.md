@@ -57,7 +57,7 @@ flowchart TD
 | [`mikomai-store`](mikomai-store/) | `crates/mikomai-store/` | SQLite WAL + FTS5 + ベクトル検索基盤・マイグレーション。 |
 | [`mikomai-vendors`](mikomai-vendors/) | `crates/mikomai-vendors/` | 宣言的マルチベンダードライバ・CLI コマンド・SNMP ヒント抽出。 |
 | [`mikomai-topology`](mikomai-topology/) | `crates/mikomai-topology/` | 純 Rust ネットワーク構成図パーサ・レイアウト・SVG レンダラー。 |
-| [`mikomai-adapters`](mikomai-adapters/) | `crates/mikomai-adapters/` | インフラストラクチャアダプター。SQLite WAL（`mikomai-store`）による永続化・グラフDB、FTS5 / RRF ハイブリッド RAG（ONNX は任意 feature）、Python Netmiko ワーカー連携、OS 資格情報（`keyring`）、シリアルポート制御、監査ログ、ルーター状態正規化など。 |
+| [`mikomai-adapters`](mikomai-adapters/) | `crates/mikomai-adapters/` | インフラストラクチャアダプター。SQLite WAL（`mikomai-store`）による永続化・グラフDB、FTS5 / RRF ハイブリッド RAG（ベクトル埋め込みは `mikomai-llm-llamacpp` の EmbeddingGemma 2 GGUF を注入）、Python Netmiko ワーカー連携、OS 資格情報（`keyring`）、シリアルポート制御、監査ログ、ルーター状態正規化など。 |
 | [`mikomai-app`](mikomai-app/) | `crates/mikomai-app/` | アプリケーションオーケストレーション。`MikomaiService` がアプリ全体の状態（セッション、タスク、承認計画、排他制御等）と単一 Tokio Runtime を所有。`api` モジュール（`Command` / `Query` / `TaskEvent` / `Snapshot`）および所有型ブリッジを提供。 |
 | [`mikomai-bindings`](mikomai-bindings/) | `crates/mikomai-bindings/` | UniFFI によるネイティブ UI 向けバインディング。旧手書き C ABI（`mikomai-ffi`）を置き換え、1 つの定義から Swift / C# 向けの型安全な FFI コードを生成（`uniffi-bindgen` / `uniffi-bindgen-cs`）。 |
 | [`mikomai-cli`](mikomai-cli/) | `crates/mikomai-cli/` | コマンドラインツール。`chat`、`serve` などのサブコマンドを提供。`mikomai-app` や `mikomai-adapters` に直接依存し、`--debug-jsonl` による詳細トレース出力に対応。 |

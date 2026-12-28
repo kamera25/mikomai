@@ -40,7 +40,7 @@ public static class DataPathsPolicy
     {
         get
         {
-            var overrideDir = Environment.GetEnvironmentVariable("MIKOMAI_E5_CACHE_DIR");
+            var overrideDir = Environment.GetEnvironmentVariable("MIKOMAI_EMBEDDING_CACHE_DIR");
             if (!string.IsNullOrWhiteSpace(overrideDir))
             {
                 return overrideDir;

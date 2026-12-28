@@ -32,8 +32,7 @@ pub struct MikomaiService {
     pub(crate) rag_ingested_paths: OnceLock<std::sync::Arc<Mutex<HashSet<PathBuf>>>>,
     pub(crate) portable_graph:
         OnceLock<Mutex<Option<mikomai_adapters::portable_graph::PortableGraph>>>,
-    pub(crate) embedding_gemma2:
-        OnceLock<std::sync::Arc<mikomai_adapters::embedding_gemma2::EmbeddingGemma2>>,
+    pub(crate) embedder: std::sync::Arc<dyn mikomai_llm::TextEmbedder>,
     pub(crate) device_workers:
         OnceLock<Result<std::sync::Arc<mikomai_adapters::device_worker::WorkerPool>, String>>,
     pub(crate) device_locks: OnceLock<std::sync::Arc<crate::scheduling::DeviceLockManager>>,
@@ -61,7 +60,7 @@ impl Default for MikomaiService {
             pending_agent_tasks: OnceLock::new(),
             rag_ingested_paths: OnceLock::new(),
             portable_graph: OnceLock::new(),
-            embedding_gemma2: OnceLock::new(),
+            embedder: std::sync::Arc::new(mikomai_llm::DisabledTextEmbedder::new()),
             device_workers: OnceLock::new(),
             device_locks: OnceLock::new(),
             inference_queue: std::sync::Arc::new(crate::scheduling::InferenceQueue::default()),
@@ -85,6 +84,14 @@ impl MikomaiService {
         llama: std::sync::Arc<dyn mikomai_llm::LocalModelBackend>,
     ) -> Self {
         self.llama = llama;
+        self
+    }
+    /// Inject a concrete text embedding backend (e.g. `mikomai_llm_llamacpp::EmbeddingGemma2Gguf`).
+    pub fn with_embedder(
+        mut self,
+        embedder: std::sync::Arc<dyn mikomai_llm::TextEmbedder>,
+    ) -> Self {
+        self.embedder = embedder;
         self
     }
     /// Reserve the FIFO position at submission, before the runtime can reorder jobs.

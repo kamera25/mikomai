@@ -11,7 +11,7 @@ import MikomaiDesktopCore
         setenv("MIKOMAI_ARTIFACTS_DIR", root, 1)
         setenv("MIKOMAI_DATA_DIR", "\(root)/data", 1)
         setenv("MIKOMAI_GRAPH_DB_PATH", "\(root)/graph", 1)
-        setenv("MIKOMAI_E5_CACHE_DIR", "\(root)/e5", 1)
+        setenv("MIKOMAI_EMBEDDING_CACHE_DIR", "\(root)/embedding", 1)
         let schema = "nwdiag {\n network lan {\n address = \"192.168.1.0/24\";\n router01 [address = \"192.168.1.1\"];\n switch01 [address = \"192.168.1.2\"];\n }\n}"
         var records: [String] = []
         var answer = DesktopModel.askRustStreaming("次のNW図を表示して\n```nwdiag\n\(schema)\n```", history: [], documents: documents, knowledge: documents, attachments: [], connections: [], onOperationPlan: { _ in fatalError("drawing must not request device changes") }, onDebug: { records.append($0) }, onToolResult: { _ in }, onChunk: { _, _ in })

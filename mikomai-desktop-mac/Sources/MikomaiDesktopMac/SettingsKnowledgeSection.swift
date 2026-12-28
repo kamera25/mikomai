@@ -14,7 +14,7 @@ struct SettingsKnowledgeSection: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("埋め込みモデル").font(.system(size: 14, weight: .medium))
                 HStack {
-                    Text("MultilingualE5Large (多言語対応ベクトル埋め込み)")
+                    Text("EmbeddingGemma 2 (GGUF / llama.cpp 多言語対応ベクトル埋め込み)")
                         .font(.system(size: 14, design: .monospaced))
                     Spacer()
                     Text("固定").font(.system(size: 13)).foregroundStyle(.secondary)

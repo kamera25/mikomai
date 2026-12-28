@@ -84,19 +84,25 @@ pub(super) fn portable_graph() -> Result<mikomai_adapters::portable_graph::Porta
     portable_graph_for(&shared_service()).map_err(String::from)
 }
 
-pub(super) fn portable_embedder_for(
-    service: &crate::MikomaiService,
-) -> std::sync::Arc<mikomai_adapters::embedding_gemma2::EmbeddingGemma2> {
-    service
-        .embedding_gemma2
-        .get_or_init(|| {
-            std::sync::Arc::new(mikomai_adapters::embedding_gemma2::EmbeddingGemma2::new())
-        })
-        .clone()
+struct TextEmbedderAdapter(std::sync::Arc<dyn mikomai_llm::TextEmbedder>);
+
+impl mikomai_adapters::portable_rag::RagEmbedder for TextEmbedderAdapter {
+    fn is_available(&self) -> bool {
+        self.0.is_available()
+    }
+    fn embed(&self, inputs: &[String]) -> Result<Vec<Vec<f32>>, String> {
+        self.0.embed(inputs)
+    }
 }
 
-pub(super) fn portable_embedder(
-) -> std::sync::Arc<mikomai_adapters::embedding_gemma2::EmbeddingGemma2> {
+pub(super) fn portable_embedder_for(
+    service: &crate::MikomaiService,
+) -> std::sync::Arc<dyn mikomai_adapters::portable_rag::RagEmbedder> {
+    std::sync::Arc::new(TextEmbedderAdapter(service.embedder.clone()))
+}
+
+pub(super) fn portable_embedder() -> std::sync::Arc<dyn mikomai_adapters::portable_rag::RagEmbedder>
+{
     portable_embedder_for(&shared_service())
 }
 

@@ -57,7 +57,7 @@ extern "C" fn shutdown_at_exit() {
         lifetime.backend.take();
     }
 }
-fn native_backend() -> Result<Arc<LlamaBackend>, String> {
+pub(crate) fn native_backend() -> Result<Arc<LlamaBackend>, String> {
     let mut lifetime = native_lifetime()
         .lock()
         .map_err(|_| "native lifecycle unavailable")?;

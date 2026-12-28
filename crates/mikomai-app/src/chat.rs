@@ -176,8 +176,17 @@ pub(super) fn chat_with_paths(
             }
         }
         let brand = infer_rag_brand(goal);
-        let result = if cfg!(feature = "onnx-embedding") {
-            rag.search(goal, brand).await?
+        let result = if portable_embedder().is_available() {
+            match rag.search(goal, brand).await {
+                Ok(res) => res,
+                Err(error) => {
+                    debug_trace::emit(
+                        "embedding_fallback",
+                        serde_json::json!({ "reason": error }),
+                    );
+                    rag.search_hybrid_lexical(goal, brand).await?
+                }
+            }
         } else {
             rag.search_hybrid_lexical(goal, brand).await?
         };

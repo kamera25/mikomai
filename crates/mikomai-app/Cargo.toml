@@ -6,7 +6,6 @@ rust-version.workspace = true
 
 [features]
 default = []
-onnx-embedding = ["mikomai-adapters/onnx-embedding"]
 
 [dependencies]
 mikomai-core = { path = "../../mikomai-core" }

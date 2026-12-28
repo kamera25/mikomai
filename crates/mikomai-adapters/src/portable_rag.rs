@@ -160,10 +160,15 @@ impl PortableRag {
             for batch in flat_inputs.chunks(EMBED_BATCH_SIZE) {
                 let batch_texts: Vec<String> =
                     batch.iter().map(|(_, _, text)| text.clone()).collect();
-                let batch_vecs = self
-                    .embedder
-                    .embed(&batch_texts)
-                    .map_err(|e| format!("Embedding failed: {e}"))?;
+                let batch_vecs = match self.embedder.embed(&batch_texts) {
+                    Ok(vecs) => vecs,
+                    Err(e) => {
+                        eprintln!(
+                            "mikomai: embedding unavailable during ingest ({e}); indexing text-only for SQLite FTS5"
+                        );
+                        break;
+                    }
+                };
                 validate_embedding_batch(&batch_texts, &batch_vecs, "ingest_batch")?;
                 for ((doc_idx, chunk_idx, _), vec) in batch.iter().zip(batch_vecs) {
                     doc_embeddings[*doc_idx][*chunk_idx] = vec;

@@ -137,3 +137,33 @@ impl LocalModelBackend for DisabledLocalModelBackend {
         ))
     }
 }
+
+/// Runtime-injectable text embedding backend used by vector RAG.
+/// Composition roots supply concrete implementations such as
+/// `mikomai_llm_llamacpp::EmbeddingGemma2Gguf`.
+pub trait TextEmbedder: Send + Sync {
+    fn is_available(&self) -> bool;
+    fn embed(&self, inputs: &[String]) -> Result<Vec<Vec<f32>>, String>;
+}
+
+/// Safe fallback embedder used when no embedding runtime is injected.
+#[derive(Debug, Default)]
+pub struct DisabledTextEmbedder;
+
+impl DisabledTextEmbedder {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl TextEmbedder for DisabledTextEmbedder {
+    fn is_available(&self) -> bool {
+        false
+    }
+    fn embed(&self, inputs: &[String]) -> Result<Vec<Vec<f32>>, String> {
+        if inputs.is_empty() {
+            return Ok(Vec::new());
+        }
+        Err("no GGUF embedding backend is configured".to_string())
+    }
+}
