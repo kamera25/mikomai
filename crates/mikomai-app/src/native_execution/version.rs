@@ -496,6 +496,7 @@ pub fn hydrate_yamaha_port_spec(
     spec: &mut mikomai_topology::port_diagram::PortDiagramSpec,
     raw: &str,
 ) {
+    use mikomai_topology::port_diagram::PortStatus;
     let parsed = parse_yamaha_interfaces_for_diagram(raw);
     if !parsed.ports.iter().any(|p| p.port.contains('-')) {
         return;
@@ -543,7 +544,12 @@ pub fn hydrate_yamaha_port_spec(
     } else {
         for sp in &mut spec.ports {
             if let Some(pp) = parsed.ports.iter().find(|pp| port_matches(&sp.port, &pp.port)) {
-                if sp.status.is_none() {
+                if sp.status.is_none()
+                    || (matches!(sp.status, Some(PortStatus::Unused))
+                        && sp.connected_to.is_none()
+                        && sp.color.is_none()
+                        && pp.status.is_some())
+                {
                     sp.status = pp.status;
                 }
                 if sp.ip.is_none() {
@@ -561,7 +567,12 @@ pub fn hydrate_yamaha_port_spec(
         }
     }
     for note in parsed.notes {
-        if !spec
+        if let Some(pos) = spec.notes.iter().position(|existing| {
+            let trimmed = existing.trim();
+            !trimmed.is_empty() && note != trimmed && note.contains(trimmed)
+        }) {
+            spec.notes[pos] = note;
+        } else if !spec
             .notes
             .iter()
             .any(|existing| existing == &note || existing.contains(&note))
@@ -758,5 +769,36 @@ WAN1:\n\
         assert!(custom_svg.contains("SW-01"));
         assert!(custom_svg.contains("基幹スイッチ"));
         assert!(custom_svg.contains("124.245.62.138/30 (DHCP) / So-net IPoE"));
+
+        // When Plotter emits guessed "unused" status on sub-ports (e.g. from canonical
+        // interface summaries without sub-port link state), live Yamaha raw status must
+        // still light up active physical ports like LAN1-1.
+        let mut guessed_unused_spec: mikomai_topology::port_diagram::PortDiagramSpec =
+            serde_json::from_str(
+                r#"{
+                    "hostname": "NakaokuGW",
+                    "model": "NVR510",
+                    "ports": [
+                        {"port": "LAN1-1", "status": "unused"},
+                        {"port": "LAN1-2", "status": "unused"},
+                        {"port": "LAN1-3", "status": "unused"},
+                        {"port": "LAN1-4", "status": "unused"},
+                        {"port": "WAN", "status": "up"}
+                    ],
+                    "notes": ["LAN1: 192.168.50.1/24"]
+                }"#,
+            )
+            .unwrap();
+        hydrate_yamaha_port_spec(&mut guessed_unused_spec, raw);
+        assert_eq!(guessed_unused_spec.ports[0].status, Some(PortStatus::Up));
+        assert_eq!(guessed_unused_spec.ports[1].status, Some(PortStatus::Shutdown));
+        assert_eq!(
+            guessed_unused_spec.ports[4].ip.as_deref(),
+            Some("124.245.62.138/30 (DHCP)")
+        );
+        assert_eq!(
+            guessed_unused_spec.notes,
+            vec!["LAN1: 192.168.50.1/24 (Nakaoku Home Lan)".to_string()]
+        );
     }
 }

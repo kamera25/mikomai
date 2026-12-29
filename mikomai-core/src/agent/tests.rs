@@ -1233,3 +1233,90 @@ fn failed_observation_does_not_suppress_ask_human_for_fetch_config() {
     assert!(matches!(result, PlanDecision::AskUser { .. }));
     assert_eq!(model.prompts.lock().unwrap().len(), 1);
 }
+
+#[test]
+fn port_diagram_live_ip_observes_registered_device_interfaces_instead_of_localhost_ip_info() {
+    let inventory = vec![RegisteredDevice {
+        id: Some("dev-1".into()),
+        hostname: "NakaokuGW".into(),
+        ip: Some("192.168.50.1".into()),
+        device_type: Some("yamaha".into()),
+    }];
+    let devices = vec!["NakaokuGW".into()];
+    let tools = vec![
+        "get_state".into(),
+        "network_get_ip_info".into(),
+        "self_network_port_diagram".into(),
+    ];
+    let plotter_reply = serde_json::json!({
+        "tool_name": "self_network_port_diagram",
+        "params": {
+            "hostname": "NakaokuGW",
+            "model": "NVR510",
+            "ports": [
+                {"port": "LAN1-1", "status": "unused"},
+                {"port": "WAN", "status": "up", "ip": "124.245.62.138/30"}
+            ],
+            "notes": ["LAN1: 192.168.50.1/24"]
+        }
+    })
+    .to_string();
+    let model = Model {
+        replies: Mutex::new(vec![Ok(plotter_reply)].into()),
+        prompts: Mutex::new(vec![]),
+    };
+    let approval = Approval(Mutex::new(0));
+    let planner = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &model,
+        worker: &model,
+        approval: &approval,
+    };
+
+    let mut task = TaskSnapshot::new("NakaokuGW のポート収容図に今のIPアドレスを追加して書いて");
+    task.evidence.push(crate::Evidence::from_tool(
+        r#"{"device_name":"NakaokuGW","system":{"model":"NVR510"}}"#,
+        Some("NakaokuGW".into()),
+        Some("graph_system_info".into()),
+    ));
+    // Even if a prior localhost ip info observation exists, it must not satisfy
+    // live observation for a registered remote device; get_state interfaces must run first.
+    task.evidence.push(crate::Evidence::from_tool(
+        "en0: inet 192.168.50.16",
+        Some("localhost".into()),
+        Some("network_get_ip_info".into()),
+    ));
+
+    let PlanDecision::Observe { tool, target, args } =
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected deterministic get_state interfaces observation")
+    };
+    assert_eq!(tool, "get_state");
+    assert_eq!(target.as_deref(), Some("NakaokuGW"));
+    assert_eq!(args["resource"], "interfaces");
+    assert_eq!(args["refresh"], true);
+    assert!(model.prompts.lock().unwrap().is_empty());
+
+    let mut if_ev = crate::Evidence::from_tool(
+        r#"{"interfaces":[{"name":"LAN1","status":"up","ipv4_addresses":["192.168.50.1"],"prefix_len":24},{"name":"LAN2","status":"up","ipv4_addresses":["124.245.62.138"],"prefix_len":30}]}"#,
+        Some("NakaokuGW".into()),
+        Some("get_state".into()),
+    );
+    if_ev.source.request = Some(args.to_string());
+    if_ev.source.success = Some(true);
+    task.evidence.push(if_ev);
+
+    let PlanDecision::Observe { tool, args, .. } =
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected Plotter self_network_port_diagram after get_state")
+    };
+    assert_eq!(tool, "self_network_port_diagram");
+    assert_eq!(args["hostname"], "NakaokuGW");
+}

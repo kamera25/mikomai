@@ -295,6 +295,22 @@ impl PlannerDecision {
             ));
         }
         if matches!(self.action, ActionType::Observe | ActionType::Verify)
+            && self.tool.as_deref() == Some("network_get_ip_info")
+        {
+            let non_local_target = self
+                .target
+                .as_deref()
+                .or_else(|| self.parameters.get("device").and_then(serde_json::Value::as_str))
+                .or_else(|| self.parameters.get("host").and_then(serde_json::Value::as_str))
+                .map(str::trim)
+                .is_some_and(|v| !v.is_empty() && !v.eq_ignore_ascii_case("localhost"));
+            if non_local_target {
+                return Err(CoreError::validation(
+                    "network_get_ip_info only inspects localhost; use get_state or fetch_config for remote devices",
+                ));
+            }
+        }
+        if matches!(self.action, ActionType::Observe | ActionType::Verify)
             && matches!(
                 self.tool.as_deref(),
                 Some("fetch_config" | "fetch_routing" | "fetch_arp" | "network_show")
@@ -675,5 +691,25 @@ mod tests {
             missing_target.validate(&allowed).unwrap_err().message,
             "device observation requires a target device"
         );
+    }
+
+    #[test]
+    fn network_get_ip_info_rejects_remote_device_target() {
+        let allowed = vec!["network_get_ip_info".into()];
+        let remote = PlannerDecision::parse(
+            r#"{"action_type":"OBSERVE","objective":"check gw ip","tool":"network_get_ip_info","parameters":{"device":"NakaokuGW"}}"#,
+        )
+        .unwrap();
+        assert!(remote
+            .validate(&allowed)
+            .unwrap_err()
+            .message
+            .contains("only inspects localhost"));
+
+        let local = PlannerDecision::parse(
+            r#"{"action_type":"OBSERVE","objective":"check local ip","tool":"network_get_ip_info","parameters":{}}"#,
+        )
+        .unwrap();
+        assert!(local.validate(&allowed).is_ok());
     }
 }

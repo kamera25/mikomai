@@ -39,7 +39,9 @@ pub enum PortRow {
 #[serde(rename_all = "snake_case")]
 pub enum PortStatus {
     #[default]
+    #[serde(alias = "unknown", alias = "inactive", alias = "none")]
     Unused,
+    #[serde(alias = "active", alias = "connected")]
     Up,
     #[serde(alias = "admin_down", alias = "disabled", alias = "down")]
     Shutdown,
@@ -1308,5 +1310,24 @@ mod tests {
         assert!(svg.contains("124.245.62.138/30 (DHCP) / So-net IPoE"));
         assert!(svg.contains("保守窓口: 平日9-17時"));
         assert!(svg.contains("ラック2U設置"));
+    }
+
+    #[test]
+    fn deserializes_canonical_interface_status_aliases() {
+        let spec: PortDiagramSpec = serde_json::from_str(
+            r#"{
+              "hostname": "NakaokuGW",
+              "model": "NVR510",
+              "ports": [
+                {"port": "LAN1-1", "status": "active"},
+                {"port": "WAN1", "status": "unknown"},
+                {"port": "LAN1-2", "status": "down"}
+              ]
+            }"#,
+        )
+        .expect("canonical status aliases should deserialize");
+        assert_eq!(spec.ports[0].status, Some(PortStatus::Up));
+        assert_eq!(spec.ports[1].status, Some(PortStatus::Unused));
+        assert_eq!(spec.ports[2].status, Some(PortStatus::Shutdown));
     }
 }
