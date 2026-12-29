@@ -94,15 +94,25 @@ impl AgentPlanner<'_> {
                 }
             }
             if crate::plotter::is_diagram_request(&task.task.goal) {
-                if !self.tools.iter().any(|tool| tool == "self_network_nwdiag") {
-                    return Err(CoreError::unsupported("NW図生成ツールが利用できません。"));
+                let required_tool = if crate::plotter::is_port_diagram_request(&task.task.goal) {
+                    "self_network_port_diagram"
+                } else {
+                    "self_network_nwdiag"
+                };
+                if !self.tools.iter().any(|tool| tool == required_tool) {
+                    return Err(CoreError::unsupported(format!(
+                        "図生成ツール ({required_tool}) が利用できません。"
+                    )));
                 }
                 let needs_observation = crate::plotter::requires_live_observation(&task.task.goal);
                 let has_observation = task.evidence.iter().any(|item| {
                     observation_succeeded(item)
                         && !matches!(
                             item.source.tool.as_deref(),
-                            Some("self_network_nwdiag") | Some("user_choice") | None
+                            Some("self_network_nwdiag")
+                                | Some("self_network_port_diagram")
+                                | Some("user_choice")
+                                | None
                         )
                 });
                 if !needs_observation || has_observation {

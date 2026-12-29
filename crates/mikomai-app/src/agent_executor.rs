@@ -535,7 +535,12 @@ impl ToolExecutorPort for AgentExecutor {
                 {
                     Ok(result) => result,
                     // Renderer feedback must reach Plotter's bounded repair loop.
-                    Err(error) if tool == "self_network_nwdiag" => {
+                    Err(error)
+                        if matches!(
+                            tool,
+                            "self_network_nwdiag" | "self_network_port_diagram"
+                        ) =>
+                    {
                         return Ok(ToolResult {
                             success: false,
                             output: error.to_string(),

@@ -33,6 +33,7 @@ pub enum ToolKind {
     DiffState,
     RequireHostRegistered,
     SelfNetworkNwdiag,
+    SelfNetworkPortDiagram,
     ValidateCiscoConfig,
     GetOperationPlan,
     AskUserChoice,
@@ -76,6 +77,7 @@ impl ToolKind {
             Self::DiffState => "diff_state",
             Self::RequireHostRegistered => "require_host_registered",
             Self::SelfNetworkNwdiag => "self_network_nwdiag",
+            Self::SelfNetworkPortDiagram => "self_network_port_diagram",
             Self::ValidateCiscoConfig => "validate_cisco_config",
             Self::GetOperationPlan => "get_operation_plan",
             Self::AskUserChoice => "ask_user_choice",
@@ -118,6 +120,7 @@ impl ToolKind {
             Self::DiffState => "State差分",
             Self::RequireHostRegistered => "ホスト登録要求",
             Self::SelfNetworkNwdiag => "ネットワーク図生成",
+            Self::SelfNetworkPortDiagram => "ポート収容図生成",
             Self::ValidateCiscoConfig => "Cisco設定検証",
             Self::GetOperationPlan => "変更計画照会",
             Self::AskUserChoice => "ユーザ選択",
@@ -169,6 +172,7 @@ impl ToolKind {
                 | Self::FetchArp
                 | Self::RequireHostRegistered
                 | Self::SelfNetworkNwdiag
+                | Self::SelfNetworkPortDiagram
                 | Self::ValidateCiscoConfig
                 | Self::AskUserChoice
                 | Self::AskInterfaceChoice
@@ -211,6 +215,7 @@ impl std::str::FromStr for ToolKind {
             "diff_state" => Ok(Self::DiffState),
             "require_host_registered" => Ok(Self::RequireHostRegistered),
             "self_network_nwdiag" => Ok(Self::SelfNetworkNwdiag),
+            "self_network_port_diagram" => Ok(Self::SelfNetworkPortDiagram),
             "validate_cisco_config" => Ok(Self::ValidateCiscoConfig),
             "get_operation_plan" => Ok(Self::GetOperationPlan),
             "ask_user_choice" => Ok(Self::AskUserChoice),

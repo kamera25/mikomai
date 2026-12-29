@@ -29,6 +29,23 @@ pub fn execute_tool_for(
             base64::engine::general_purpose::STANDARD.encode(svg)
         ));
     }
+    if tool == "self_network_port_diagram" {
+        let spec_value = args.get("spec").unwrap_or(args);
+        let spec: mikomai_topology::port_diagram::PortDiagramSpec =
+            serde_json::from_value(spec_value.clone())
+                .map_err(|e| AppError::invalid_input(format!("invalid port diagram spec: {e}")))?;
+        let user_catalog = service.data_dir().map(|d| d.join("port_layouts.json"));
+        let svg = mikomai_topology::port_diagram::render_port_diagram_svg_with_user_file(
+            &spec,
+            user_catalog.as_deref(),
+        )
+        .map_err(AppError::invalid_input)?;
+        use base64::Engine;
+        return Ok(format!(
+            "__PORTABLE_ARTIFACT__![Port Diagram](data:image/svg+xml;base64,{})",
+            base64::engine::general_purpose::STANDARD.encode(svg)
+        ));
+    }
     if tool == "validate_cisco_config" {
         let mut request = args.clone();
         request["op"] = json!("config_validate");

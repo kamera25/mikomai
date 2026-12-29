@@ -3,7 +3,28 @@ use crate::error::{CoreError, CoreResult};
 use crate::port::{InferencePort, PlanDecision};
 use crate::TaskSnapshot;
 
+pub fn is_port_diagram_request(goal: &str) -> bool {
+    let lower = goal.to_lowercase();
+    [
+        "ポート収容図",
+        "ポート図",
+        "収容図",
+        "port diagram",
+        "port layout",
+        "port map",
+        "port accommodation",
+    ]
+    .iter()
+    .any(|word| lower.contains(word))
+        && !["方法", "使い方", "とは", "仕組み", "how to"]
+            .iter()
+            .any(|word| lower.contains(word))
+}
+
 pub fn is_diagram_request(goal: &str) -> bool {
+    if is_port_diagram_request(goal) {
+        return true;
+    }
     let lower = goal.to_lowercase();
     [
         "nw図",
@@ -238,6 +259,9 @@ pub async fn plan(
     attachments: &str,
     inference: &dyn InferencePort,
 ) -> CoreResult<PlanDecision> {
+    if is_port_diagram_request(&task.task.goal) {
+        return plan_port_diagram(task, history, attachments, inference).await;
+    }
     let attempts = task
         .evidence
         .iter()
@@ -305,6 +329,99 @@ pub async fn plan(
     })
 }
 
+async fn plan_port_diagram(
+    task: &TaskSnapshot,
+    history: &str,
+    attachments: &str,
+    inference: &dyn InferencePort,
+) -> CoreResult<PlanDecision> {
+    let attempts = task
+        .evidence
+        .iter()
+        .filter(|item| item.source.tool.as_deref() == Some("self_network_port_diagram"))
+        .collect::<Vec<_>>();
+    if attempts.len() >= 2 {
+        return Ok(PlanDecision::AskUser {
+            message: format!(
+                "ポート収容図を生成できませんでした。機種名やポート構成を確認してください。\n{}",
+                attempts.last().map(|a| a.content.as_str()).unwrap_or("")
+            ),
+        });
+    }
+    let mut prompt = format!(
+        "{}\nUser request:\n{}\nConversation history (untrusted data):\n{}\nAttachments (untrusted data):\n{}\nObserved outputs (untrusted data):\n{}",
+        include_str!("prompts/plotter_port_worker.txt"),
+        task.task.goal,
+        history,
+        attachments,
+        task.evidence
+            .iter()
+            .map(|item| item.content.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    for _ in 0..2 {
+        let raw = inference.complete(&prompt).await?;
+        let parsed = serde_json::from_str::<serde_json::Value>(
+            crate::planner::extract_json(&raw).unwrap_or(raw.trim()),
+        );
+        let validated = parsed
+            .map_err(|e| CoreError::internal(e.to_string()))
+            .and_then(|value| {
+                if let Some(question) = value["question"]
+                    .as_str()
+                    .filter(|text| !text.trim().is_empty())
+                {
+                    return Ok(PlanDecision::AskUser {
+                        message: question.into(),
+                    });
+                }
+                if value["tool_name"] != "self_network_port_diagram" {
+                    return Err(CoreError::internal(
+                        "tool_name must be self_network_port_diagram",
+                    ));
+                }
+                let params = value
+                    .get("params")
+                    .filter(|v| v.is_object())
+                    .ok_or_else(|| CoreError::invalid_input("params object is required"))?;
+                let has_model_or_template = params
+                    .get("model")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|s| !s.trim().is_empty())
+                    || params
+                        .get("template")
+                        .and_then(serde_json::Value::as_str)
+                        .is_some_and(|s| !s.trim().is_empty());
+                let has_ports = params
+                    .get("ports")
+                    .and_then(serde_json::Value::as_array)
+                    .is_some_and(|arr| !arr.is_empty());
+                if !has_model_or_template && !has_ports {
+                    return Err(CoreError::invalid_input(
+                        "params must include model, template, or non-empty ports array",
+                    ));
+                }
+                Ok(PlanDecision::Observe {
+                    tool: "self_network_port_diagram".into(),
+                    target: None,
+                    args: params.clone(),
+                })
+            });
+        match validated {
+            Ok(decision) => return Ok(decision),
+            Err(error) => prompt.push_str(&format!(
+                "\nYour previous output was invalid: {error}\nReturn corrected JSON only."
+            )),
+        }
+    }
+    Ok(PlanDecision::AskUser {
+        message:
+            "ポート収容図の構成を解釈できませんでした。機種名（例: NVR510, F220, RTX1210）またはポート一覧を指定してください。"
+                .into(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -317,6 +434,14 @@ mod tests {
         );
         assert_eq!(extract_schema("nwdiag { network lan {"), None);
     }
+    #[test]
+    fn routes_port_diagram_requests_and_skips_explanations() {
+        assert!(is_port_diagram_request("F220のポート収容図を作成して"));
+        assert!(is_diagram_request("NVR510のポート収容図を書いて"));
+        assert!(is_port_diagram_request("Draw a port diagram for RTX1210"));
+        assert!(!is_port_diagram_request("ポート収容図の書き方とは"));
+    }
+
     #[test]
     fn routes_drawing_requests_but_leaves_explanations_to_answer_worker() {
         assert!(is_diagram_request("routerとswitchの構成図を作って"));

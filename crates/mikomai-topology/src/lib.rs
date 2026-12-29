@@ -6,6 +6,7 @@
 
 pub mod layout;
 pub mod parser;
+pub mod port_diagram;
 pub mod svg;
 
 use serde::{Deserialize, Serialize};

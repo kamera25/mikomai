@@ -1,0 +1,485 @@
+{
+  "schema_version": 1,
+  "templates": [
+    {
+      "id": "router_5p_1row",
+      "description": "4 LAN + 1 WAN RJ45 (compact 1-row router, e.g. Yamaha NVR510 / RTX830)",
+      "ports": [
+        { "index": 0, "row": "bottom", "col": 0, "kind": "rj45", "default_label": "LAN1-1", "group": "LAN" },
+        { "index": 1, "row": "bottom", "col": 1, "kind": "rj45", "default_label": "LAN1-2", "group": "LAN" },
+        { "index": 2, "row": "bottom", "col": 2, "kind": "rj45", "default_label": "LAN1-3", "group": "LAN" },
+        { "index": 3, "row": "bottom", "col": 3, "kind": "rj45", "default_label": "LAN1-4", "group": "LAN" },
+        { "index": 4, "row": "bottom", "col": 5, "kind": "rj45", "default_label": "WAN", "group": "WAN" }
+      ]
+    },
+    {
+      "id": "router_8p_2wan_1row",
+      "description": "8 LAN + 2 WAN RJ45 (shared layout: Fujitsu Si-R G210 / F220 / Yamaha RTX1210 / RTX1220)",
+      "ports": [
+        { "index": 0, "row": "bottom", "col": 0, "kind": "rj45", "default_label": "LAN1-1", "group": "LAN" },
+        { "index": 1, "row": "bottom", "col": 1, "kind": "rj45", "default_label": "LAN1-2", "group": "LAN" },
+        { "index": 2, "row": "bottom", "col": 2, "kind": "rj45", "default_label": "LAN1-3", "group": "LAN" },
+        { "index": 3, "row": "bottom", "col": 3, "kind": "rj45", "default_label": "LAN1-4", "group": "LAN" },
+        { "index": 4, "row": "bottom", "col": 4, "kind": "rj45", "default_label": "LAN1-5", "group": "LAN" },
+        { "index": 5, "row": "bottom", "col": 5, "kind": "rj45", "default_label": "LAN1-6", "group": "LAN" },
+        { "index": 6, "row": "bottom", "col": 6, "kind": "rj45", "default_label": "LAN1-7", "group": "LAN" },
+        { "index": 7, "row": "bottom", "col": 7, "kind": "rj45", "default_label": "LAN1-8", "group": "LAN" },
+        { "index": 8, "row": "bottom", "col": 9, "kind": "rj45", "default_label": "LAN2", "group": "WAN" },
+        { "index": 9, "row": "bottom", "col": 10, "kind": "rj45", "default_label": "LAN3", "group": "WAN" }
+      ]
+    },
+    {
+      "id": "router_8p_2sfp_2wan_1row",
+      "description": "8 LAN RJ45 + 2 SFP + 2 WAN (e.g. Yamaha RTX1300 / Fujitsu Si-R G220)",
+      "ports": [
+        { "index": 0, "row": "bottom", "col": 0, "kind": "rj45", "default_label": "LAN1-1", "group": "LAN" },
+        { "index": 1, "row": "bottom", "col": 1, "kind": "rj45", "default_label": "LAN1-2", "group": "LAN" },
+        { "index": 2, "row": "bottom", "col": 2, "kind": "rj45", "default_label": "LAN1-3", "group": "LAN" },
+        { "index": 3, "row": "bottom", "col": 3, "kind": "rj45", "default_label": "LAN1-4", "group": "LAN" },
+        { "index": 4, "row": "bottom", "col": 4, "kind": "rj45", "default_label": "LAN1-5", "group": "LAN" },
+        { "index": 5, "row": "bottom", "col": 5, "kind": "rj45", "default_label": "LAN1-6", "group": "LAN" },
+        { "index": 6, "row": "bottom", "col": 6, "kind": "rj45", "default_label": "LAN1-7", "group": "LAN" },
+        { "index": 7, "row": "bottom", "col": 7, "kind": "rj45", "default_label": "LAN1-8", "group": "LAN" },
+        { "index": 8, "row": "bottom", "col": 9, "kind": "rj45", "default_label": "LAN2", "group": "WAN" },
+        { "index": 9, "row": "bottom", "col": 10, "kind": "rj45", "default_label": "LAN3", "group": "WAN" },
+        { "index": 10, "row": "bottom", "col": 12, "kind": "sfp", "default_label": "SFP1", "group": "SFP" },
+        { "index": 11, "row": "bottom", "col": 13, "kind": "sfp", "default_label": "SFP2", "group": "SFP" }
+      ]
+    },
+    {
+      "id": "router_4p_2wan_1row",
+      "description": "2 WAN + 4 LAN RJ45 (e.g. NEC IX2106 / IX2215 / IX2235)",
+      "ports": [
+        { "index": 0, "row": "bottom", "col": 0, "kind": "rj45", "default_label": "GE0", "group": "WAN" },
+        { "index": 1, "row": "bottom", "col": 1, "kind": "rj45", "default_label": "GE1", "group": "WAN" },
+        { "index": 2, "row": "bottom", "col": 3, "kind": "rj45", "default_label": "GE2.0", "group": "LAN" },
+        { "index": 3, "row": "bottom", "col": 4, "kind": "rj45", "default_label": "GE2.1", "group": "LAN" },
+        { "index": 4, "row": "bottom", "col": 5, "kind": "rj45", "default_label": "GE2.2", "group": "LAN" },
+        { "index": 5, "row": "bottom", "col": 6, "kind": "rj45", "default_label": "GE2.3", "group": "LAN" }
+      ]
+    },
+    {
+      "id": "router_6p_2sfp_1row",
+      "description": "2 SFP + 4/6 RJ45 (e.g. NEC IX2310 / IX3315)",
+      "ports": [
+        { "index": 0, "row": "bottom", "col": 0, "kind": "rj45", "default_label": "GE0", "group": "WAN" },
+        { "index": 1, "row": "bottom", "col": 1, "kind": "rj45", "default_label": "GE1", "group": "WAN" },
+        { "index": 2, "row": "bottom", "col": 3, "kind": "rj45", "default_label": "GE2.0", "group": "LAN" },
+        { "index": 3, "row": "bottom", "col": 4, "kind": "rj45", "default_label": "GE2.1", "group": "LAN" },
+        { "index": 4, "row": "bottom", "col": 5, "kind": "rj45", "default_label": "GE2.2", "group": "LAN" },
+        { "index": 5, "row": "bottom", "col": 6, "kind": "rj45", "default_label": "GE2.3", "group": "LAN" },
+        { "index": 6, "row": "bottom", "col": 8, "kind": "sfp", "default_label": "SFP1", "group": "SFP" },
+        { "index": 7, "row": "bottom", "col": 9, "kind": "sfp", "default_label": "SFP2", "group": "SFP" }
+      ]
+    },
+    {
+      "id": "switch_8p_1row",
+      "description": "8-port RJ45 switch",
+      "ports": [
+        { "index": 0, "row": "bottom", "col": 0, "kind": "rj45", "default_label": "1" },
+        { "index": 1, "row": "bottom", "col": 1, "kind": "rj45", "default_label": "2" },
+        { "index": 2, "row": "bottom", "col": 2, "kind": "rj45", "default_label": "3" },
+        { "index": 3, "row": "bottom", "col": 3, "kind": "rj45", "default_label": "4" },
+        { "index": 4, "row": "bottom", "col": 4, "kind": "rj45", "default_label": "5" },
+        { "index": 5, "row": "bottom", "col": 5, "kind": "rj45", "default_label": "6" },
+        { "index": 6, "row": "bottom", "col": 6, "kind": "rj45", "default_label": "7" },
+        { "index": 7, "row": "bottom", "col": 7, "kind": "rj45", "default_label": "8" }
+      ]
+    },
+    {
+      "id": "switch_8p_2sfp_1row",
+      "description": "8-port RJ45 + 2 SFP switch",
+      "ports": [
+        { "index": 0, "row": "bottom", "col": 0, "kind": "rj45", "default_label": "1" },
+        { "index": 1, "row": "bottom", "col": 1, "kind": "rj45", "default_label": "2" },
+        { "index": 2, "row": "bottom", "col": 2, "kind": "rj45", "default_label": "3" },
+        { "index": 3, "row": "bottom", "col": 3, "kind": "rj45", "default_label": "4" },
+        { "index": 4, "row": "bottom", "col": 4, "kind": "rj45", "default_label": "5" },
+        { "index": 5, "row": "bottom", "col": 5, "kind": "rj45", "default_label": "6" },
+        { "index": 6, "row": "bottom", "col": 6, "kind": "rj45", "default_label": "7" },
+        { "index": 7, "row": "bottom", "col": 7, "kind": "rj45", "default_label": "8" },
+        { "index": 8, "row": "bottom", "col": 9, "kind": "sfp", "default_label": "9", "group": "SFP" },
+        { "index": 9, "row": "bottom", "col": 10, "kind": "sfp", "default_label": "10", "group": "SFP" }
+      ]
+    },
+    {
+      "id": "switch_16p_2sfp_2row",
+      "description": "16-port RJ45 (2-row alternating) + 2 SFP switch",
+      "ports": [
+        { "index": 0, "row": "top", "col": 0, "kind": "rj45", "default_label": "1" },
+        { "index": 1, "row": "bottom", "col": 0, "kind": "rj45", "default_label": "2" },
+        { "index": 2, "row": "top", "col": 1, "kind": "rj45", "default_label": "3" },
+        { "index": 3, "row": "bottom", "col": 1, "kind": "rj45", "default_label": "4" },
+        { "index": 4, "row": "top", "col": 2, "kind": "rj45", "default_label": "5" },
+        { "index": 5, "row": "bottom", "col": 2, "kind": "rj45", "default_label": "6" },
+        { "index": 6, "row": "top", "col": 3, "kind": "rj45", "default_label": "7" },
+        { "index": 7, "row": "bottom", "col": 3, "kind": "rj45", "default_label": "8" },
+        { "index": 8, "row": "top", "col": 4, "kind": "rj45", "default_label": "9" },
+        { "index": 9, "row": "bottom", "col": 4, "kind": "rj45", "default_label": "10" },
+        { "index": 10, "row": "top", "col": 5, "kind": "rj45", "default_label": "11" },
+        { "index": 11, "row": "bottom", "col": 5, "kind": "rj45", "default_label": "12" },
+        { "index": 12, "row": "top", "col": 6, "kind": "rj45", "default_label": "13" },
+        { "index": 13, "row": "bottom", "col": 6, "kind": "rj45", "default_label": "14" },
+        { "index": 14, "row": "top", "col": 7, "kind": "rj45", "default_label": "15" },
+        { "index": 15, "row": "bottom", "col": 7, "kind": "rj45", "default_label": "16" },
+        { "index": 16, "row": "top", "col": 9, "kind": "sfp", "default_label": "17", "group": "SFP" },
+        { "index": 17, "row": "bottom", "col": 9, "kind": "sfp", "default_label": "18", "group": "SFP" }
+      ]
+    },
+    {
+      "id": "switch_24p_4sfp_2row",
+      "description": "24-port RJ45 (2-row alternating) + 4 SFP switch",
+      "ports": [
+        { "index": 0, "row": "top", "col": 0, "kind": "rj45", "default_label": "1" },
+        { "index": 1, "row": "bottom", "col": 0, "kind": "rj45", "default_label": "2" },
+        { "index": 2, "row": "top", "col": 1, "kind": "rj45", "default_label": "3" },
+        { "index": 3, "row": "bottom", "col": 1, "kind": "rj45", "default_label": "4" },
+        { "index": 4, "row": "top", "col": 2, "kind": "rj45", "default_label": "5" },
+        { "index": 5, "row": "bottom", "col": 2, "kind": "rj45", "default_label": "6" },
+        { "index": 6, "row": "top", "col": 3, "kind": "rj45", "default_label": "7" },
+        { "index": 7, "row": "bottom", "col": 3, "kind": "rj45", "default_label": "8" },
+        { "index": 8, "row": "top", "col": 4, "kind": "rj45", "default_label": "9" },
+        { "index": 9, "row": "bottom", "col": 4, "kind": "rj45", "default_label": "10" },
+        { "index": 10, "row": "top", "col": 5, "kind": "rj45", "default_label": "11" },
+        { "index": 11, "row": "bottom", "col": 5, "kind": "rj45", "default_label": "12" },
+        { "index": 12, "row": "top", "col": 6, "kind": "rj45", "default_label": "13" },
+        { "index": 13, "row": "bottom", "col": 6, "kind": "rj45", "default_label": "14" },
+        { "index": 14, "row": "top", "col": 7, "kind": "rj45", "default_label": "15" },
+        { "index": 15, "row": "bottom", "col": 7, "kind": "rj45", "default_label": "16" },
+        { "index": 16, "row": "top", "col": 8, "kind": "rj45", "default_label": "17" },
+        { "index": 17, "row": "bottom", "col": 8, "kind": "rj45", "default_label": "18" },
+        { "index": 18, "row": "top", "col": 9, "kind": "rj45", "default_label": "19" },
+        { "index": 19, "row": "bottom", "col": 9, "kind": "rj45", "default_label": "20" },
+        { "index": 20, "row": "top", "col": 10, "kind": "rj45", "default_label": "21" },
+        { "index": 21, "row": "bottom", "col": 10, "kind": "rj45", "default_label": "22" },
+        { "index": 22, "row": "top", "col": 11, "kind": "rj45", "default_label": "23" },
+        { "index": 23, "row": "bottom", "col": 11, "kind": "rj45", "default_label": "24" },
+        { "index": 24, "row": "top", "col": 13, "kind": "sfp", "default_label": "25", "group": "SFP" },
+        { "index": 25, "row": "bottom", "col": 13, "kind": "sfp", "default_label": "26", "group": "SFP" },
+        { "index": 26, "row": "top", "col": 14, "kind": "sfp", "default_label": "27", "group": "SFP" },
+        { "index": 27, "row": "bottom", "col": 14, "kind": "sfp", "default_label": "28", "group": "SFP" }
+      ]
+    },
+    {
+      "id": "switch_48p_4sfp_2row",
+      "description": "48-port RJ45 (2-row alternating) + 4 SFP switch",
+      "ports": [
+        { "index": 0, "row": "top", "col": 0, "kind": "rj45", "default_label": "1" },
+        { "index": 1, "row": "bottom", "col": 0, "kind": "rj45", "default_label": "2" },
+        { "index": 2, "row": "top", "col": 1, "kind": "rj45", "default_label": "3" },
+        { "index": 3, "row": "bottom", "col": 1, "kind": "rj45", "default_label": "4" },
+        { "index": 4, "row": "top", "col": 2, "kind": "rj45", "default_label": "5" },
+        { "index": 5, "row": "bottom", "col": 2, "kind": "rj45", "default_label": "6" },
+        { "index": 6, "row": "top", "col": 3, "kind": "rj45", "default_label": "7" },
+        { "index": 7, "row": "bottom", "col": 3, "kind": "rj45", "default_label": "8" },
+        { "index": 8, "row": "top", "col": 4, "kind": "rj45", "default_label": "9" },
+        { "index": 9, "row": "bottom", "col": 4, "kind": "rj45", "default_label": "10" },
+        { "index": 10, "row": "top", "col": 5, "kind": "rj45", "default_label": "11" },
+        { "index": 11, "row": "bottom", "col": 5, "kind": "rj45", "default_label": "12" },
+        { "index": 12, "row": "top", "col": 6, "kind": "rj45", "default_label": "13" },
+        { "index": 13, "row": "bottom", "col": 6, "kind": "rj45", "default_label": "14" },
+        { "index": 14, "row": "top", "col": 7, "kind": "rj45", "default_label": "15" },
+        { "index": 15, "row": "bottom", "col": 7, "kind": "rj45", "default_label": "16" },
+        { "index": 16, "row": "top", "col": 8, "kind": "rj45", "default_label": "17" },
+        { "index": 17, "row": "bottom", "col": 8, "kind": "rj45", "default_label": "18" },
+        { "index": 18, "row": "top", "col": 9, "kind": "rj45", "default_label": "19" },
+        { "index": 19, "row": "bottom", "col": 9, "kind": "rj45", "default_label": "20" },
+        { "index": 20, "row": "top", "col": 10, "kind": "rj45", "default_label": "21" },
+        { "index": 21, "row": "bottom", "col": 10, "kind": "rj45", "default_label": "22" },
+        { "index": 22, "row": "top", "col": 11, "kind": "rj45", "default_label": "23" },
+        { "index": 23, "row": "bottom", "col": 11, "kind": "rj45", "default_label": "24" },
+        { "index": 24, "row": "top", "col": 12, "kind": "rj45", "default_label": "25" },
+        { "index": 25, "row": "bottom", "col": 12, "kind": "rj45", "default_label": "26" },
+        { "index": 26, "row": "top", "col": 13, "kind": "rj45", "default_label": "27" },
+        { "index": 27, "row": "bottom", "col": 13, "kind": "rj45", "default_label": "28" },
+        { "index": 28, "row": "top", "col": 14, "kind": "rj45", "default_label": "29" },
+        { "index": 29, "row": "bottom", "col": 14, "kind": "rj45", "default_label": "30" },
+        { "index": 30, "row": "top", "col": 15, "kind": "rj45", "default_label": "31" },
+        { "index": 31, "row": "bottom", "col": 15, "kind": "rj45", "default_label": "32" },
+        { "index": 32, "row": "top", "col": 16, "kind": "rj45", "default_label": "33" },
+        { "index": 33, "row": "bottom", "col": 16, "kind": "rj45", "default_label": "34" },
+        { "index": 34, "row": "top", "col": 17, "kind": "rj45", "default_label": "35" },
+        { "index": 35, "row": "bottom", "col": 17, "kind": "rj45", "default_label": "36" },
+        { "index": 36, "row": "top", "col": 18, "kind": "rj45", "default_label": "37" },
+        { "index": 37, "row": "bottom", "col": 18, "kind": "rj45", "default_label": "38" },
+        { "index": 38, "row": "top", "col": 19, "kind": "rj45", "default_label": "39" },
+        { "index": 39, "row": "bottom", "col": 19, "kind": "rj45", "default_label": "40" },
+        { "index": 40, "row": "top", "col": 20, "kind": "rj45", "default_label": "41" },
+        { "index": 41, "row": "bottom", "col": 20, "kind": "rj45", "default_label": "42" },
+        { "index": 42, "row": "top", "col": 21, "kind": "rj45", "default_label": "43" },
+        { "index": 43, "row": "bottom", "col": 21, "kind": "rj45", "default_label": "44" },
+        { "index": 44, "row": "top", "col": 22, "kind": "rj45", "default_label": "45" },
+        { "index": 45, "row": "bottom", "col": 22, "kind": "rj45", "default_label": "46" },
+        { "index": 46, "row": "top", "col": 23, "kind": "rj45", "default_label": "47" },
+        { "index": 47, "row": "bottom", "col": 23, "kind": "rj45", "default_label": "48" },
+        { "index": 48, "row": "top", "col": 25, "kind": "sfp", "default_label": "49", "group": "SFP" },
+        { "index": 49, "row": "bottom", "col": 25, "kind": "sfp", "default_label": "50", "group": "SFP" },
+        { "index": 50, "row": "top", "col": 26, "kind": "sfp", "default_label": "51", "group": "SFP" },
+        { "index": 51, "row": "bottom", "col": 26, "kind": "sfp", "default_label": "52", "group": "SFP" }
+      ]
+    }
+  ],
+  "models": [
+    {
+      "id": "yamaha-nvr510",
+      "vendor": "Yamaha",
+      "model": "NVR510",
+      "aliases": ["nvr510", "nvr 510", "yamaha nvr510"],
+      "template": "router_5p_1row",
+      "port_labels": ["LAN1-1", "LAN1-2", "LAN1-3", "LAN1-4", "WAN"]
+    },
+    {
+      "id": "yamaha-nvr500",
+      "vendor": "Yamaha",
+      "model": "NVR500",
+      "aliases": ["nvr500", "nvr 500", "yamaha nvr500"],
+      "template": "router_5p_1row",
+      "port_labels": ["LAN1-1", "LAN1-2", "LAN1-3", "LAN1-4", "WAN"]
+    },
+    {
+      "id": "yamaha-rtx830",
+      "vendor": "Yamaha",
+      "model": "RTX830",
+      "aliases": ["rtx830", "rtx 830", "yamaha rtx830"],
+      "template": "router_5p_1row",
+      "port_labels": ["LAN1-1", "LAN1-2", "LAN1-3", "LAN1-4", "LAN2"]
+    },
+    {
+      "id": "yamaha-rtx810",
+      "vendor": "Yamaha",
+      "model": "RTX810",
+      "aliases": ["rtx810", "rtx 810", "yamaha rtx810"],
+      "template": "router_5p_1row",
+      "port_labels": ["LAN1-1", "LAN1-2", "LAN1-3", "LAN1-4", "LAN2"]
+    },
+    {
+      "id": "yamaha-rtx1210",
+      "vendor": "Yamaha",
+      "model": "RTX1210",
+      "aliases": ["rtx1210", "rtx 1210", "yamaha rtx1210"],
+      "template": "router_8p_2wan_1row",
+      "port_labels": ["LAN1-1", "LAN1-2", "LAN1-3", "LAN1-4", "LAN1-5", "LAN1-6", "LAN1-7", "LAN1-8", "LAN2", "LAN3"]
+    },
+    {
+      "id": "yamaha-rtx1220",
+      "vendor": "Yamaha",
+      "model": "RTX1220",
+      "aliases": ["rtx1220", "rtx 1220", "yamaha rtx1220"],
+      "template": "router_8p_2wan_1row",
+      "port_labels": ["LAN1-1", "LAN1-2", "LAN1-3", "LAN1-4", "LAN1-5", "LAN1-6", "LAN1-7", "LAN1-8", "LAN2", "LAN3"]
+    },
+    {
+      "id": "yamaha-rtx1300",
+      "vendor": "Yamaha",
+      "model": "RTX1300",
+      "aliases": ["rtx1300", "rtx 1300", "yamaha rtx1300"],
+      "template": "router_8p_2sfp_2wan_1row",
+      "port_labels": ["LAN1-1", "LAN1-2", "LAN1-3", "LAN1-4", "LAN1-5", "LAN1-6", "LAN1-7", "LAN1-8", "LAN2-1", "LAN2-2", "LAN3", "LAN4"]
+    },
+    {
+      "id": "fujitsu-f220",
+      "vendor": "Fujitsu",
+      "model": "F220",
+      "aliases": ["f220", "fujitsu f220", "ipcom f220", "si-r f220"],
+      "template": "router_8p_2wan_1row",
+      "port_labels": ["LAN0-0", "LAN0-1", "LAN0-2", "LAN0-3", "LAN0-4", "LAN0-5", "LAN0-6", "LAN0-7", "LAN1", "LAN2"]
+    },
+    {
+      "id": "fujitsu-sir-g210",
+      "vendor": "Fujitsu",
+      "model": "Si-R G210",
+      "aliases": ["si-r g210", "sir g210", "g210", "fujitsu g210"],
+      "template": "router_8p_2wan_1row",
+      "port_labels": ["LAN0-0", "LAN0-1", "LAN0-2", "LAN0-3", "LAN0-4", "LAN0-5", "LAN0-6", "LAN0-7", "LAN1", "LAN2"]
+    },
+    {
+      "id": "fujitsu-sir-g220",
+      "vendor": "Fujitsu",
+      "model": "Si-R G220",
+      "aliases": ["si-r g220", "sir g220", "g220", "fujitsu g220"],
+      "template": "router_8p_2sfp_2wan_1row",
+      "port_labels": ["LAN0-0", "LAN0-1", "LAN0-2", "LAN0-3", "LAN0-4", "LAN0-5", "LAN0-6", "LAN0-7", "LAN1", "LAN2", "SFP1", "SFP2"]
+    },
+    {
+      "id": "nec-ix2106",
+      "vendor": "NEC",
+      "model": "UNIVERGE IX2106",
+      "aliases": ["ix2106", "ix 2106", "nec ix2106", "univerge ix2106"],
+      "template": "router_4p_2wan_1row",
+      "port_labels": ["GE0", "GE1", "GE2.0", "GE2.1", "GE2.2", "GE2.3"]
+    },
+    {
+      "id": "nec-ix2215",
+      "vendor": "NEC",
+      "model": "UNIVERGE IX2215",
+      "aliases": ["ix2215", "ix 2215", "nec ix2215", "univerge ix2215"],
+      "template": "router_4p_2wan_1row",
+      "port_labels": ["GE0", "GE1", "GE2.0", "GE2.1", "GE2.2", "GE2.3"]
+    },
+    {
+      "id": "nec-ix2235",
+      "vendor": "NEC",
+      "model": "UNIVERGE IX2235",
+      "aliases": ["ix2235", "ix 2235", "nec ix2235", "univerge ix2235"],
+      "template": "router_4p_2wan_1row",
+      "port_labels": ["GE0", "GE1", "GE2.0", "GE2.1", "GE2.2", "GE2.3"]
+    },
+    {
+      "id": "nec-ix2310",
+      "vendor": "NEC",
+      "model": "UNIVERGE IX2310",
+      "aliases": ["ix2310", "ix 2310", "nec ix2310", "univerge ix2310"],
+      "template": "router_6p_2sfp_1row",
+      "port_labels": ["GE0", "GE1", "GE2.0", "GE2.1", "GE2.2", "GE2.3", "SFP1", "SFP2"]
+    },
+    {
+      "id": "yamaha-swx2110-8g",
+      "vendor": "Yamaha",
+      "model": "SWX2110-8G",
+      "aliases": ["swx2110-8g", "swx2110-8"],
+      "template": "switch_8p_1row"
+    },
+    {
+      "id": "yamaha-swx2210-8g",
+      "vendor": "Yamaha",
+      "model": "SWX2210-8G",
+      "aliases": ["swx2210-8g", "swx2210-8"],
+      "template": "switch_8p_1row"
+    },
+    {
+      "id": "yamaha-swx2310-10g",
+      "vendor": "Yamaha",
+      "model": "SWX2310-10G",
+      "aliases": ["swx2310-10g", "swx2310p-10g"],
+      "template": "switch_8p_2sfp_1row",
+      "port_labels": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
+    },
+    {
+      "id": "yamaha-swx2210-16g",
+      "vendor": "Yamaha",
+      "model": "SWX2210-16G",
+      "aliases": ["swx2210-16g", "swx2110-16g"],
+      "template": "switch_16p_2sfp_2row"
+    },
+    {
+      "id": "yamaha-swx2310-18gt",
+      "vendor": "Yamaha",
+      "model": "SWX2310-18GT",
+      "aliases": ["swx2310-18gt", "swx2310p-18gt"],
+      "template": "switch_16p_2sfp_2row"
+    },
+    {
+      "id": "yamaha-swx2210-24g",
+      "vendor": "Yamaha",
+      "model": "SWX2210-24G",
+      "aliases": ["swx2210-24g", "swx2110-24g"],
+      "template": "switch_24p_4sfp_2row"
+    },
+    {
+      "id": "yamaha-swx2310-28gt",
+      "vendor": "Yamaha",
+      "model": "SWX2310-28GT",
+      "aliases": ["swx2310-28gt", "swx2310p-28gt", "swx3200-28gt"],
+      "template": "switch_24p_4sfp_2row"
+    },
+    {
+      "id": "yamaha-swx3200-52gt",
+      "vendor": "Yamaha",
+      "model": "SWX3200-52GT",
+      "aliases": ["swx3200-52gt"],
+      "template": "switch_48p_4sfp_2row"
+    },
+    {
+      "id": "allied-at-gs908m",
+      "vendor": "Allied Telesis",
+      "model": "AT-GS908M",
+      "aliases": ["at-gs908m", "gs908m", "at-gs910/8"],
+      "template": "switch_8p_1row"
+    },
+    {
+      "id": "allied-at-x230-10gt",
+      "vendor": "Allied Telesis",
+      "model": "AT-x230-10GT",
+      "aliases": ["at-x230-10gt", "x230-10gt", "at-x230-10gp"],
+      "template": "switch_8p_2sfp_1row"
+    },
+    {
+      "id": "allied-at-x230-18gt",
+      "vendor": "Allied Telesis",
+      "model": "AT-x230-18GT",
+      "aliases": ["at-x230-18gt", "x230-18gt", "at-x230-18gp"],
+      "template": "switch_16p_2sfp_2row"
+    },
+    {
+      "id": "allied-at-x230-28gt",
+      "vendor": "Allied Telesis",
+      "model": "AT-x230-28GT",
+      "aliases": ["at-x230-28gt", "x230-28gt", "at-x530-28gtxm"],
+      "template": "switch_24p_4sfp_2row"
+    },
+    {
+      "id": "allied-at-x530-52gtxm",
+      "vendor": "Allied Telesis",
+      "model": "AT-x530-52GTXm",
+      "aliases": ["at-x530-52gtxm", "x530-52gtxm"],
+      "template": "switch_48p_4sfp_2row"
+    },
+    {
+      "id": "buffalo-vr-u500x",
+      "vendor": "Buffalo",
+      "model": "VR-U500X",
+      "aliases": ["vr-u500x", "buffalo vr-u500x"],
+      "template": "router_5p_1row",
+      "port_labels": ["LAN1", "LAN2", "LAN3", "LAN4", "WAN"]
+    },
+    {
+      "id": "buffalo-bs-gs2008",
+      "vendor": "Buffalo",
+      "model": "BS-GS2008",
+      "aliases": ["bs-gs2008", "bs-gs2008p"],
+      "template": "switch_8p_1row"
+    },
+    {
+      "id": "buffalo-bs-gs2016",
+      "vendor": "Buffalo",
+      "model": "BS-GS2016",
+      "aliases": ["bs-gs2016", "bs-gs2016p"],
+      "template": "switch_16p_2sfp_2row"
+    },
+    {
+      "id": "buffalo-bs-gs2024",
+      "vendor": "Buffalo",
+      "model": "BS-GS2024",
+      "aliases": ["bs-gs2024", "bs-gs2024p"],
+      "template": "switch_24p_4sfp_2row"
+    },
+    {
+      "id": "alaxala-ax2530s-24t4x",
+      "vendor": "Alaxala",
+      "model": "AX2530S-24T4X",
+      "aliases": ["ax2530s-24t4x", "ax2530s-24t"],
+      "template": "switch_24p_4sfp_2row"
+    },
+    {
+      "id": "alaxala-ax2530s-48t4x",
+      "vendor": "Alaxala",
+      "model": "AX2530S-48T4X",
+      "aliases": ["ax2530s-48t4x", "ax2530s-48t"],
+      "template": "switch_48p_4sfp_2row"
+    },
+    {
+      "id": "apresia-np2000-24t4x",
+      "vendor": "Apresia",
+      "model": "ApresiaNP2000-24T4X",
+      "aliases": ["apresianp2000-24t4x", "np2000-24t4x"],
+      "template": "switch_24p_4sfp_2row"
+    },
+    {
+      "id": "apresia-np2000-48t4x",
+      "vendor": "Apresia",
+      "model": "ApresiaNP2000-48T4X",
+      "aliases": ["apresianp2000-48t4x", "np2000-48t4x"],
+      "template": "switch_48p_4sfp_2row"
+    }
+  ]
+}

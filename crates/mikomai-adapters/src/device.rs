@@ -80,6 +80,7 @@ pub enum ReadOnlyDeviceTool {
     NetworkPacketPrepare,
     NetworkPacketSafety,
     SelfNetworkNwdiag,
+    SelfNetworkPortDiagram,
     ValidateCiscoConfig,
 }
 
@@ -102,6 +103,7 @@ impl ReadOnlyDeviceTool {
             Self::NetworkPacketPrepare => "network_packet_prepare",
             Self::NetworkPacketSafety => "network_packet_safety",
             Self::SelfNetworkNwdiag => "self_network_nwdiag",
+            Self::SelfNetworkPortDiagram => "self_network_port_diagram",
             Self::ValidateCiscoConfig => "validate_cisco_config",
         }
     }
@@ -126,6 +128,7 @@ impl ReadOnlyDeviceTool {
             "network_packet_prepare" => Ok(Self::NetworkPacketPrepare),
             "network_packet_safety" => Ok(Self::NetworkPacketSafety),
             "self_network_nwdiag" => Ok(Self::SelfNetworkNwdiag),
+            "self_network_port_diagram" => Ok(Self::SelfNetworkPortDiagram),
             "validate_cisco_config" => Ok(Self::ValidateCiscoConfig),
             _ => Err(AdapterError::not_found(format!(
                 "tool is not available in the portable read-only registry: {tool}"
@@ -215,6 +218,7 @@ impl ReadOnlyToolRegistry {
             ReadOnlyDeviceTool::NetworkPacketPrepare,
             ReadOnlyDeviceTool::NetworkPacketSafety,
             ReadOnlyDeviceTool::SelfNetworkNwdiag,
+            ReadOnlyDeviceTool::SelfNetworkPortDiagram,
             ReadOnlyDeviceTool::ValidateCiscoConfig,
         ]
         .into_iter()
@@ -437,6 +441,12 @@ fn validate_tool_args(tool: ReadOnlyDeviceTool, args: &Value) -> AdapterResult<(
                 "nwdiag schema must contain 1–131,072 characters",
             ));
         }
+    } else if tool == ReadOnlyDeviceTool::SelfNetworkPortDiagram {
+        if serde_json::to_vec(args).map_or(usize::MAX, |encoded| encoded.len()) > 128 * 1024 {
+            return Err(AdapterError::invalid_input(
+                "port diagram spec exceeds the portable limit",
+            ));
+        }
     } else if tool == ReadOnlyDeviceTool::ValidateCiscoConfig {
         if args
             .get("config")
@@ -472,6 +482,7 @@ pub fn is_local_tool_id(tool_id: &str) -> bool {
             | ReadOnlyDeviceTool::NetworkPacketPrepare
             | ReadOnlyDeviceTool::NetworkPacketSafety
             | ReadOnlyDeviceTool::SelfNetworkNwdiag
+            | ReadOnlyDeviceTool::SelfNetworkPortDiagram
             | ReadOnlyDeviceTool::ValidateCiscoConfig
     )
 }

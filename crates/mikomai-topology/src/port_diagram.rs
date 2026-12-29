@@ -1,0 +1,883 @@
+//! Single-device port accommodation diagram catalog and pure-Rust SVG renderer.
+//!
+//! Layout templates (e.g. `router_8p_2wan_1row` shared by Fujitsu Si-R G210,
+//! F220, and Yamaha RTX1210/1220) are stored as structured JSON in
+//! `port_layouts.json`. Users can extend or override templates and models by
+//! placing a matching JSON file at `<data_dir>/port_layouts.json`.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::path::Path;
+
+const FONT_STACK: &str =
+    "'Hiragino Sans','Yu Gothic UI','Meiryo','Noto Sans JP',system-ui,-apple-system,sans-serif";
+
+const BUILTIN_CATALOG_JSON: &str = include_str!("port_layouts.json");
+
+pub const COLOR_UNUSED: &str = "#8C959F";
+pub const COLOR_SHUTDOWN: &str = "#374151";
+pub const COLOR_USED_DEFAULT: &str = "#3B82F6";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum PortKind {
+    #[default]
+    Rj45,
+    Sfp,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum PortRow {
+    Top,
+    #[default]
+    Bottom,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum PortStatus {
+    #[default]
+    Unused,
+    Up,
+    #[serde(alias = "admin_down", alias = "disabled", alias = "down")]
+    Shutdown,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PortSlot {
+    pub index: usize,
+    #[serde(default)]
+    pub row: PortRow,
+    pub col: usize,
+    #[serde(default)]
+    pub kind: PortKind,
+    pub default_label: String,
+    #[serde(default)]
+    pub group: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PortLayoutTemplate {
+    pub id: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    pub ports: Vec<PortSlot>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PortModelEntry {
+    pub id: String,
+    pub vendor: String,
+    pub model: String,
+    #[serde(default)]
+    pub aliases: Vec<String>,
+    pub template: String,
+    #[serde(default)]
+    pub port_labels: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PortCatalogFile {
+    #[serde(default = "default_schema_version")]
+    pub schema_version: u32,
+    #[serde(default)]
+    pub templates: Vec<PortLayoutTemplate>,
+    #[serde(default)]
+    pub models: Vec<PortModelEntry>,
+}
+
+fn default_schema_version() -> u32 {
+    1
+}
+
+#[derive(Debug, Clone)]
+pub struct PortCatalog {
+    pub templates: BTreeMap<String, PortLayoutTemplate>,
+    pub models: BTreeMap<String, PortModelEntry>,
+}
+
+impl PortCatalog {
+    pub fn builtin() -> Self {
+        let parsed: PortCatalogFile =
+            serde_json::from_str(BUILTIN_CATALOG_JSON).expect("builtin port_layouts.json is valid");
+        let mut catalog = Self {
+            templates: BTreeMap::new(),
+            models: BTreeMap::new(),
+        };
+        catalog.merge_file(parsed);
+        catalog
+    }
+
+    pub fn load_with_user_file(user_path: Option<&Path>) -> Self {
+        let mut catalog = Self::builtin();
+        if let Some(path) = user_path {
+            if let Ok(raw) = std::fs::read_to_string(path) {
+                if let Ok(parsed) = serde_json::from_str::<PortCatalogFile>(&raw) {
+                    catalog.merge_file(parsed);
+                }
+            }
+        }
+        catalog
+    }
+
+    pub fn merge_file(&mut self, file: PortCatalogFile) {
+        for tpl in file.templates {
+            self.templates.insert(tpl.id.clone(), tpl);
+        }
+        for model in file.models {
+            self.models.insert(model.id.clone(), model);
+        }
+    }
+
+    pub fn find_model(&self, query: &str) -> Option<&PortModelEntry> {
+        let needle = normalize_key(query);
+        if needle.is_empty() {
+            return None;
+        }
+        // 1. Exact id / model / alias match
+        for entry in self.models.values() {
+            if normalize_key(&entry.id) == needle
+                || normalize_key(&entry.model) == needle
+                || normalize_key(&format!("{} {}", entry.vendor, entry.model)) == needle
+                || entry.aliases.iter().any(|a| normalize_key(a) == needle)
+            {
+                return Some(entry);
+            }
+        }
+        // 2. Substring match on model name or alias (prefer longest match)
+        self.models
+            .values()
+            .filter(|entry| {
+                let model_key = normalize_key(&entry.model);
+                (!model_key.is_empty() && needle.contains(&model_key))
+                    || entry.aliases.iter().any(|a| {
+                        let ak = normalize_key(a);
+                        !ak.is_empty() && needle.contains(&ak)
+                    })
+            })
+            .max_by_key(|entry| normalize_key(&entry.model).len())
+    }
+
+    /// Resolve a model's physical slots, or synthesize a clean 1-row/2-row layout
+    /// when the model is not yet registered in the catalog.
+    pub fn resolve_slots(
+        &self,
+        spec: &PortDiagramSpec,
+    ) -> Result<(Vec<ResolvedSlot>, Option<String>), String> {
+        if let Some(model_name) = spec.model.as_deref() {
+            if let Some(entry) = self.find_model(model_name) {
+                let tpl = self.templates.get(&entry.template).ok_or_else(|| {
+                    format!(
+                        "Model '{}' references unknown template '{}'",
+                        entry.id, entry.template
+                    )
+                })?;
+                let mut slots = Vec::with_capacity(tpl.ports.len());
+                for slot in &tpl.ports {
+                    let label = entry
+                        .port_labels
+                        .as_ref()
+                        .and_then(|labels| labels.get(slot.index))
+                        .cloned()
+                        .unwrap_or_else(|| slot.default_label.clone());
+                    slots.push(ResolvedSlot {
+                        index: slot.index,
+                        row: slot.row,
+                        col: slot.col,
+                        kind: slot.kind,
+                        label,
+                    });
+                }
+                let display_model = format!("{} {}", entry.vendor, entry.model);
+                return Ok((slots, Some(display_model)));
+            }
+        }
+        // Also allow directly specifying a template id via `template` field.
+        if let Some(tpl_id) = spec.template.as_deref() {
+            if let Some(tpl) = self.templates.get(tpl_id) {
+                let slots = tpl
+                    .ports
+                    .iter()
+                    .map(|slot| ResolvedSlot {
+                        index: slot.index,
+                        row: slot.row,
+                        col: slot.col,
+                        kind: slot.kind,
+                        label: slot.default_label.clone(),
+                    })
+                    .collect();
+                return Ok((slots, spec.model.clone()));
+            }
+        }
+        // Dynamic fallback: synthesize slots from explicit ports list.
+        if spec.ports.is_empty() {
+            return Err(
+                "未登録の機種です。ポート一覧（ports）または登録済みテンプレートを指定してください。"
+                    .to_string(),
+            );
+        }
+        let use_two_rows = spec.ports.len() > 10;
+        let mut slots = Vec::with_capacity(spec.ports.len());
+        for (i, port) in spec.ports.iter().enumerate() {
+            let (row, col) = if use_two_rows {
+                (
+                    if i % 2 == 0 {
+                        PortRow::Top
+                    } else {
+                        PortRow::Bottom
+                    },
+                    i / 2,
+                )
+            } else {
+                (PortRow::Bottom, i)
+            };
+            let kind = port.kind.unwrap_or_else(|| infer_port_kind(&port.port));
+            slots.push(ResolvedSlot {
+                index: i,
+                row,
+                col,
+                kind,
+                label: port.port.clone(),
+            });
+        }
+        Ok((slots, spec.model.clone()))
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ResolvedSlot {
+    pub index: usize,
+    pub row: PortRow,
+    pub col: usize,
+    pub kind: PortKind,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PortDiagramSpec {
+    #[serde(default)]
+    pub hostname: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub template: Option<String>,
+    #[serde(default)]
+    pub ports: Vec<PortAssignment>,
+    #[serde(default)]
+    pub legend: Vec<LegendEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PortAssignment {
+    pub port: String,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub status: Option<PortStatus>,
+    #[serde(default)]
+    pub connected_to: Option<String>,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub kind: Option<PortKind>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LegendEntry {
+    pub label: String,
+    pub color: String,
+}
+
+fn normalize_key(input: &str) -> String {
+    input
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .flat_map(|c| c.to_lowercase())
+        .collect()
+}
+
+fn normalize_port_match(input: &str) -> String {
+    input
+        .trim()
+        .to_ascii_lowercase()
+        .replace([' ', '_'], "")
+        .replace("gigabitethernet", "gi")
+        .replace("fastethernet", "fa")
+        .replace("tengigabitethernet", "te")
+        .replace("port", "")
+}
+
+fn infer_port_kind(name: &str) -> PortKind {
+    let lower = name.to_ascii_lowercase();
+    if lower.contains("sfp") || lower.contains("xfp") || lower.contains("fiber") {
+        PortKind::Sfp
+    } else {
+        PortKind::Rj45
+    }
+}
+
+pub fn resolve_color(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let named = match trimmed.to_ascii_lowercase().as_str() {
+        "blue" | "青" => Some("#3B82F6"),
+        "red" | "赤" => Some("#EF4444"),
+        "green" | "緑" => Some("#10B981"),
+        "orange" | "橙" | "オレンジ" => Some("#F59E0B"),
+        "yellow" | "黄" => Some("#EAB308"),
+        "purple" | "紫" => Some("#8B5CF6"),
+        "teal" | "青緑" => Some("#14B8A6"),
+        "pink" | "ピンク" => Some("#EC4899"),
+        "cyan" | "水色" => Some("#06B6D4"),
+        "gray" | "grey" | "グレー" | "灰" => Some(COLOR_UNUSED),
+        "dark_gray" | "dark_grey" | "darkgray" | "darkgrey" | "濃いグレー" | "濃灰" => {
+            Some(COLOR_SHUTDOWN)
+        }
+        "black" | "黒" => Some("#1F2937"),
+        _ => None,
+    };
+    if let Some(hex) = named {
+        return Some(hex.to_string());
+    }
+    if let Some(hex) = trimmed.strip_prefix('#') {
+        if (hex.len() == 3 || hex.len() == 6) && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Some(format!("#{hex}"));
+        }
+    }
+    None
+}
+
+fn find_assignment<'a>(
+    spec: &'a PortDiagramSpec,
+    slot: &ResolvedSlot,
+) -> Option<&'a PortAssignment> {
+    let slot_norm = normalize_port_match(&slot.label);
+    let idx_1 = (slot.index + 1).to_string();
+    let idx_0 = slot.index.to_string();
+    spec.ports.iter().find(|p| {
+        let p_norm = normalize_port_match(&p.port);
+        p_norm == slot_norm
+            || p.port.eq_ignore_ascii_case(&slot.label)
+            || (p_norm == idx_1 && slot_norm == idx_1)
+            || (p_norm == idx_0 && slot_norm == idx_0)
+    })
+}
+
+pub fn render_port_diagram_svg(spec: &PortDiagramSpec) -> Result<String, String> {
+    render_port_diagram_svg_with_catalog(spec, &PortCatalog::builtin())
+}
+
+pub fn render_port_diagram_svg_with_user_file(
+    spec: &PortDiagramSpec,
+    user_catalog_path: Option<&Path>,
+) -> Result<String, String> {
+    let catalog = PortCatalog::load_with_user_file(user_catalog_path);
+    render_port_diagram_svg_with_catalog(spec, &catalog)
+}
+
+pub fn render_port_diagram_svg_with_catalog(
+    spec: &PortDiagramSpec,
+    catalog: &PortCatalog,
+) -> Result<String, String> {
+    let (slots, resolved_model) = catalog.resolve_slots(spec)?;
+    if slots.is_empty() {
+        return Err("ポート情報が空です。".to_string());
+    }
+
+    let has_top = slots.iter().any(|s| s.row == PortRow::Top);
+    let has_bottom = slots.iter().any(|s| s.row == PortRow::Bottom);
+    let max_col = slots.iter().map(|s| s.col).max().unwrap_or(0);
+
+    // Geometry constants
+    let col_step = 56.0_f64;
+    let pad_x = 40.0_f64;
+    let chassis_pad_x = 24.0_f64;
+    let chassis_w = (max_col as f64) * col_step + 48.0 + chassis_pad_x * 2.0;
+
+    let icon_w = 24.0_f64;
+    let icon_h = 20.0_f64;
+
+    let title_h = 46.0_f64;
+    let has_top_labels = slots.iter().any(|s| {
+        s.row == PortRow::Top
+            && find_assignment(spec, s)
+                .and_then(|a| a.connected_to.as_deref())
+                .is_some_and(|t| !t.trim().is_empty())
+    });
+    let has_bottom_labels = slots.iter().any(|s| {
+        s.row == PortRow::Bottom
+            && find_assignment(spec, s)
+                .and_then(|a| a.connected_to.as_deref())
+                .is_some_and(|t| !t.trim().is_empty())
+    });
+
+    let top_callout_space = if has_top_labels { 76.0 } else if has_top { 24.0 } else { 16.0 };
+    let bottom_callout_space = if has_bottom_labels { 76.0 } else if has_bottom { 24.0 } else { 16.0 };
+    let chassis_h = if has_top && has_bottom { 112.0 } else { 70.0 };
+
+    let chassis_x = pad_x;
+    let chassis_y = title_h + top_callout_space;
+
+    // Collect effective legend entries
+    let mut used_default_used = false;
+    let mut used_default_unused = false;
+    let mut used_default_shutdown = false;
+
+    struct PortDraw {
+        cx: f64,
+        cy: f64,
+        row: PortRow,
+        kind: PortKind,
+        label: String,
+        fill: String,
+        connected_to: Option<String>,
+        is_connected: bool,
+    }
+
+    let mut draws = Vec::with_capacity(slots.len());
+    for slot in &slots {
+        let assignment = find_assignment(spec, slot);
+        let label = assignment
+            .and_then(|a| a.label.clone())
+            .filter(|l| !l.trim().is_empty())
+            .unwrap_or_else(|| slot.label.clone());
+        let connected_to = assignment
+            .and_then(|a| a.connected_to.clone())
+            .map(|c| c.trim().to_string())
+            .filter(|c| !c.is_empty());
+        let status = assignment
+            .and_then(|a| a.status)
+            .unwrap_or(if connected_to.is_some() {
+                PortStatus::Up
+            } else {
+                PortStatus::Unused
+            });
+        let custom_color = assignment
+            .and_then(|a| a.color.as_deref())
+            .and_then(resolve_color);
+
+        let fill = if let Some(c) = custom_color {
+            c
+        } else {
+            match status {
+                PortStatus::Shutdown => {
+                    used_default_shutdown = true;
+                    COLOR_SHUTDOWN.to_string()
+                }
+                PortStatus::Up => {
+                    used_default_used = true;
+                    COLOR_USED_DEFAULT.to_string()
+                }
+                PortStatus::Unused => {
+                    used_default_unused = true;
+                    COLOR_UNUSED.to_string()
+                }
+            }
+        };
+        let is_connected = connected_to.is_some() || matches!(status, PortStatus::Up);
+        let kind = assignment.and_then(|a| a.kind).unwrap_or(slot.kind);
+
+        let cx = chassis_x + chassis_pad_x + 24.0 + (slot.col as f64) * col_step;
+        let cy = match (has_top, has_bottom, slot.row) {
+            (true, true, PortRow::Top) => chassis_y + 24.0,
+            (true, true, PortRow::Bottom) => chassis_y + chassis_h - 24.0,
+            _ => chassis_y + chassis_h - 24.0,
+        };
+
+        draws.push(PortDraw {
+            cx,
+            cy,
+            row: slot.row,
+            kind,
+            label,
+            fill,
+            connected_to,
+            is_connected,
+        });
+    }
+
+    let mut legend_items: Vec<(String, String)> = Vec::new();
+    if !spec.legend.is_empty() {
+        for item in &spec.legend {
+            let color = resolve_color(&item.color).unwrap_or_else(|| COLOR_USED_DEFAULT.to_string());
+            legend_items.push((item.label.clone(), color));
+        }
+    } else {
+        if used_default_used {
+            legend_items.push(("使用中".to_string(), COLOR_USED_DEFAULT.to_string()));
+        }
+        if used_default_unused {
+            legend_items.push(("未使用".to_string(), COLOR_UNUSED.to_string()));
+        }
+        if used_default_shutdown {
+            legend_items.push(("shutdown".to_string(), COLOR_SHUTDOWN.to_string()));
+        }
+    }
+
+    let legend_h = if legend_items.is_empty() { 20.0 } else { 44.0 };
+    let total_w = (chassis_w + pad_x * 2.0).max(380.0);
+    let total_h = chassis_y + chassis_h + bottom_callout_space + legend_h;
+
+    let mut s = String::with_capacity(6144);
+    let iw = total_w.ceil() as i32;
+    let ih = total_h.ceil() as i32;
+
+    let _ = write!(
+        s,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{iw}" height="{ih}" viewBox="0 0 {iw} {ih}" font-family="{FONT_STACK}">"##
+    );
+    let _ = write!(
+        s,
+        r##"<rect x="0" y="0" width="{iw}" height="{ih}" rx="10" fill="#ffffff"/>"##
+    );
+
+    // Header / title
+    let heading = spec
+        .title
+        .as_deref()
+        .or(spec.hostname.as_deref())
+        .or(resolved_model.as_deref())
+        .unwrap_or("ポート収容図");
+    let _ = write!(
+        s,
+        r##"<text x="{:.1}" y="28" font-size="16" font-weight="700" fill="#0f172a">{}</text>"##,
+        chassis_x,
+        xml_escape(heading)
+    );
+    if let Some(model_label) = resolved_model.as_deref() {
+        if model_label != heading {
+            let _ = write!(
+                s,
+                r##"<text x="{:.1}" y="28" text-anchor="end" font-size="11.5" font-weight="600" fill="#475569">{}</text>"##,
+                chassis_x + chassis_w,
+                xml_escape(model_label)
+            );
+        }
+    }
+
+    // Chassis rectangle (matches reference image: crisp border + corner dots)
+    let _ = write!(
+        s,
+        r##"<rect x="{chassis_x:.1}" y="{chassis_y:.1}" width="{chassis_w:.1}" height="{chassis_h:.1}" rx="3" fill="#ffffff" stroke="#0f172a" stroke-width="2"/>"##
+    );
+    for (dx, dy) in [
+        (chassis_x, chassis_y),
+        (chassis_x + chassis_w, chassis_y),
+        (chassis_x, chassis_y + chassis_h),
+        (chassis_x + chassis_w, chassis_y + chassis_h),
+    ] {
+        let _ = write!(
+            s,
+            r##"<circle cx="{dx:.1}" cy="{dy:.1}" r="2.8" fill="#0f172a"/>"##
+        );
+    }
+
+    // Connection callout lines & labels (staggered vertically to minimize overlap)
+    let mut top_tier = 0usize;
+    let mut bottom_tier = 0usize;
+    for p in &draws {
+        if !p.is_connected && p.connected_to.is_none() {
+            continue;
+        }
+        let line_color = if p.fill == COLOR_UNUSED {
+            COLOR_USED_DEFAULT
+        } else {
+            p.fill.as_str()
+        };
+        let has_label = p.connected_to.is_some();
+        match p.row {
+            PortRow::Top => {
+                let tier = if has_label {
+                    let t = top_tier % 3;
+                    top_tier += 1;
+                    t
+                } else {
+                    0
+                };
+                let y_start = p.cy - icon_h / 2.0;
+                let y_end = chassis_y - 16.0 - (tier as f64) * 18.0;
+                let _ = write!(
+                    s,
+                    r##"<line x1="{:.1}" y1="{y_start:.1}" x2="{:.1}" y2="{y_end:.1}" stroke="{}" stroke-width="1.6"/>"##,
+                    p.cx,
+                    p.cx,
+                    xml_escape(line_color)
+                );
+                if let Some(target) = &p.connected_to {
+                    let _ = write!(
+                        s,
+                        r##"<text x="{:.1}" y="{:.1}" text-anchor="middle" font-size="9.5" font-weight="600" fill="#1e293b">{}</text>"##,
+                        p.cx,
+                        y_end - 4.0,
+                        xml_escape(target)
+                    );
+                }
+            }
+            PortRow::Bottom => {
+                let tier = if has_label {
+                    let t = bottom_tier % 3;
+                    bottom_tier += 1;
+                    t
+                } else {
+                    0
+                };
+                let y_start = p.cy + icon_h / 2.0;
+                let y_end = chassis_y + chassis_h + 16.0 + (tier as f64) * 18.0;
+                let _ = write!(
+                    s,
+                    r##"<line x1="{:.1}" y1="{y_start:.1}" x2="{:.1}" y2="{y_end:.1}" stroke="{}" stroke-width="1.6"/>"##,
+                    p.cx,
+                    p.cx,
+                    xml_escape(line_color)
+                );
+                if let Some(target) = &p.connected_to {
+                    let _ = write!(
+                        s,
+                        r##"<text x="{:.1}" y="{:.1}" text-anchor="middle" font-size="9.5" font-weight="600" fill="#1e293b">{}</text>"##,
+                        p.cx,
+                        y_end + 11.0,
+                        xml_escape(target)
+                    );
+                }
+            }
+        }
+    }
+
+    // Ports & port labels
+    for p in &draws {
+        let half_w = icon_w / 2.0;
+        let half_h = icon_h / 2.0;
+        match p.kind {
+            PortKind::Rj45 => {
+                let points = match p.row {
+                    // Pentagon pointing UP (top row, matches reference image)
+                    PortRow::Top => format!(
+                        "{:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1}",
+                        p.cx,
+                        p.cy - half_h,
+                        p.cx + half_w,
+                        p.cy - half_h + 7.0,
+                        p.cx + half_w,
+                        p.cy + half_h,
+                        p.cx - half_w,
+                        p.cy + half_h,
+                        p.cx - half_w,
+                        p.cy - half_h + 7.0,
+                    ),
+                    // Pentagon pointing DOWN (bottom row, matches reference image)
+                    PortRow::Bottom => format!(
+                        "{:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1}",
+                        p.cx - half_w,
+                        p.cy - half_h,
+                        p.cx + half_w,
+                        p.cy - half_h,
+                        p.cx + half_w,
+                        p.cy + half_h - 7.0,
+                        p.cx,
+                        p.cy + half_h,
+                        p.cx - half_w,
+                        p.cy + half_h - 7.0,
+                    ),
+                };
+                let _ = write!(
+                    s,
+                    r##"<polygon points="{points}" fill="{}"/>"##,
+                    xml_escape(&p.fill)
+                );
+            }
+            PortKind::Sfp => {
+                // Outer rounded rectangle ONLY (no inner pins or "100/1000 SFP" text).
+                let _ = write!(
+                    s,
+                    r##"<rect x="{:.1}" y="{:.1}" width="{icon_w:.1}" height="{icon_h:.1}" rx="4.5" fill="{}" stroke="{}" stroke-width="1.2"/>"##,
+                    p.cx - half_w,
+                    p.cy - half_h,
+                    xml_escape(&p.fill),
+                    xml_escape(&p.fill)
+                );
+            }
+        }
+
+        let label_y = match (has_top, has_bottom, p.row) {
+            (true, true, PortRow::Top) => p.cy + half_h + 13.0,
+            _ => p.cy - half_h - 6.0,
+        };
+        let _ = write!(
+            s,
+            r##"<text x="{:.1}" y="{label_y:.1}" text-anchor="middle" font-size="9.5" font-weight="600" fill="#0f172a">{}</text>"##,
+            p.cx,
+            xml_escape(&p.label)
+        );
+    }
+
+    // Legend bar
+    if !legend_items.is_empty() {
+        let mut lx = chassis_x;
+        let ly = chassis_y + chassis_h + bottom_callout_space + 16.0;
+        for (label, color) in legend_items {
+            let _ = write!(
+                s,
+                r##"<rect x="{lx:.1}" y="{:.1}" width="12" height="12" rx="2.5" fill="{}"/>"##,
+                ly - 9.5,
+                xml_escape(&color)
+            );
+            let _ = write!(
+                s,
+                r##"<text x="{:.1}" y="{ly:.1}" font-size="11" fill="#334155">{}</text>"##,
+                lx + 17.0,
+                xml_escape(&label)
+            );
+            lx += 24.0 + (label.chars().count() as f64) * 11.5 + 16.0;
+        }
+    }
+
+    s.push_str("</svg>");
+    Ok(s)
+}
+
+fn xml_escape(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_template_resolves_f220_sir_g210_and_rtx1210() {
+        let catalog = PortCatalog::builtin();
+        let f220 = catalog.find_model("F220").expect("F220 should exist");
+        let g210 = catalog
+            .find_model("Si-R G210")
+            .expect("Si-R G210 should exist");
+        let rtx1210 = catalog
+            .find_model("RTX1210")
+            .expect("RTX1210 should exist");
+        assert_eq!(f220.template, g210.template);
+        assert_eq!(f220.template, rtx1210.template);
+        assert!(catalog.find_model("NVR510").is_some());
+    }
+
+    #[test]
+    fn renders_sfp_outer_rect_shutdown_dark_gray_and_custom_fill() {
+        let spec = PortDiagramSpec {
+            hostname: Some("core-sw01".into()),
+            title: None,
+            model: Some("SWX2310-28GT".into()),
+            template: None,
+            ports: vec![
+                PortAssignment {
+                    port: "1".into(),
+                    label: None,
+                    status: Some(PortStatus::Up),
+                    connected_to: Some("PC-01".into()),
+                    color: Some("green".into()),
+                    kind: None,
+                },
+                PortAssignment {
+                    port: "2".into(),
+                    label: None,
+                    status: Some(PortStatus::Shutdown),
+                    connected_to: None,
+                    color: None,
+                    kind: None,
+                },
+                PortAssignment {
+                    port: "25".into(),
+                    label: None,
+                    status: Some(PortStatus::Up),
+                    connected_to: Some("Uplink".into()),
+                    color: Some("#8B5CF6".into()),
+                    kind: None,
+                },
+            ],
+            legend: vec![],
+        };
+        let svg = render_port_diagram_svg(&spec).expect("svg should render");
+        assert!(svg.starts_with("<svg "));
+        assert!(svg.ends_with("</svg>"));
+        assert!(svg.contains("core-sw01"));
+        assert!(svg.contains("PC-01"));
+        assert!(svg.contains("Uplink"));
+        // Green custom fill, shutdown dark gray, purple SFP fill
+        assert!(svg.contains("#10B981"));
+        assert!(svg.contains(COLOR_SHUTDOWN));
+        assert!(svg.contains("#8B5CF6"));
+        // SFP outer shape must NOT include literal icon text
+        assert!(!svg.contains("100/1000 SFP"));
+    }
+
+    #[test]
+    fn synthesizes_layout_for_unknown_model() {
+        let spec = PortDiagramSpec {
+            hostname: Some("custom-box".into()),
+            title: None,
+            model: Some("UNKNOWN-XYZ-999".into()),
+            template: None,
+            ports: vec![
+                PortAssignment {
+                    port: "eth0".into(),
+                    label: None,
+                    status: Some(PortStatus::Up),
+                    connected_to: Some("WAN".into()),
+                    color: None,
+                    kind: None,
+                },
+                PortAssignment {
+                    port: "sfp0".into(),
+                    label: None,
+                    status: Some(PortStatus::Unused),
+                    connected_to: None,
+                    color: None,
+                    kind: None,
+                },
+            ],
+            legend: vec![],
+        };
+        let svg = render_port_diagram_svg(&spec).expect("dynamic fallback should render");
+        assert!(svg.contains("eth0"));
+        assert!(svg.contains("sfp0"));
+        assert!(svg.contains(COLOR_USED_DEFAULT));
+        assert!(svg.contains(COLOR_UNUSED));
+    }
+
+    #[test]
+    fn merges_user_catalog_override() {
+        let mut catalog = PortCatalog::builtin();
+        let custom: PortCatalogFile = serde_json::from_str(
+            r#"{
+              "schema_version": 1,
+              "templates": [],
+              "models": [
+                {
+                  "id": "custom-gw",
+                  "vendor": "Acme",
+                  "model": "AC-100",
+                  "aliases": ["ac100"],
+                  "template": "router_5p_1row"
+                }
+              ]
+            }"#,
+        )
+        .unwrap();
+        catalog.merge_file(custom);
+        assert!(catalog.find_model("ac100").is_some());
+    }
+}
