@@ -193,6 +193,20 @@ pub(crate) fn format_connection_test_result(
     (false, message)
 }
 
+pub(super) fn keyring_disabled_credential_error(
+    keyring_disabled: bool,
+    needs_password: bool,
+    needs_enable: bool,
+) -> Option<&'static str> {
+    if keyring_disabled && (needs_password || needs_enable) {
+        Some(
+            "キーリング（Keychain）が無効になっているため、保存済みの資格情報を読み込めません。設定の「キーリング（Keychain）を無効にする」（disableKeyring）または環境変数 MIKOMAI_DISABLE_KEYRING を確認してください。",
+        )
+    } else {
+        None
+    }
+}
+
 pub async fn test_connection_task(
     task_id: &str,
     request: crate::connections::ConnectionTestRequest,
@@ -200,6 +214,13 @@ pub async fn test_connection_task(
     scheduler: &crate::scheduling::TaskScheduler,
 ) -> AppResult<(bool, String)> {
     let connection = &request.connection;
+    if let Some(message) = keyring_disabled_credential_error(
+        mikomai_adapters::secrets::is_keyring_disabled(),
+        connection.has_password && request.password.is_none(),
+        connection.has_enable_password && request.enable_password.is_none(),
+    ) {
+        return Ok((false, message.to_string()));
+    }
     let protocol = normalized_protocol_label(connection.connection_type.as_deref());
     let transport = match protocol {
         "Console" => "serial",
@@ -361,6 +382,15 @@ pub(super) async fn device_locked(
     let id = connection["id"]
         .as_str()
         .ok_or_else(|| AppError::invalid_input("credential reference missing"))?;
+    let has_password = connection["hasPassword"].as_bool().unwrap_or(false);
+    let has_enable = connection["hasEnablePassword"].as_bool().unwrap_or(false);
+    if let Some(message) = keyring_disabled_credential_error(
+        mikomai_adapters::secrets::is_keyring_disabled(),
+        has_password,
+        matches!(op, "config" | "console") && has_enable,
+    ) {
+        return Err(AppError::invalid_state(message));
+    }
     let loaded = mikomai_adapters::secrets::load(id)?;
     let secrets = zeroize::Zeroizing::new(loaded.secret_values());
     let mut credentials = loaded.to_worker_json();

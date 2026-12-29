@@ -250,3 +250,14 @@ fn terminal_escape_sequences_are_stripped_from_output() {
     );
     assert_eq!(cleaned, "show macshow macro address-table\nok\tvalue\n");
 }
+
+#[test]
+fn keyring_disabled_guard_rejects_stored_credential_dependencies() {
+    assert!(keyring_disabled_credential_error(false, true, true).is_none());
+    assert!(keyring_disabled_credential_error(true, false, false).is_none());
+    let pw_err = keyring_disabled_credential_error(true, true, false).unwrap();
+    assert!(pw_err.contains("disableKeyring"));
+    assert!(pw_err.contains("MIKOMAI_DISABLE_KEYRING"));
+    let enable_err = keyring_disabled_credential_error(true, false, true).unwrap();
+    assert!(enable_err.contains("キーリング"));
+}

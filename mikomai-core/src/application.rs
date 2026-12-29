@@ -245,6 +245,8 @@ fn read_only_tool_error(tool: &str, output: &str) -> String {
     let normalized = output.to_ascii_lowercase();
     if normalized.contains("authentication failed")
         || normalized.contains("authentication to device failed")
+        || normalized.contains("auth_failed")
+        || normalized.contains("netmikoauthenticationexception")
     {
         message.push_str("\n\n認証に失敗しました。設定情報のベンダー（機器種別）が接続先の実機と一致しているか確認してください。併せて、ユーザー名・パスワードやSSH鍵の設定も確認してください。");
     }
@@ -500,6 +502,7 @@ mod tests {
             "INFO: Connecting to device 192.168.50.1 (cisco_ios)...\nNetmiko Error: Authentication to device failed.\nDevice settings: cisco_ios 192.168.50.1:22\n\nAuthentication failed.\n",
             "Netmiko Error: Authentication to device failed.",
             "AUTHENTICATION FAILED.",
+            r#"{"error":"Worker operation failed","error_code":"NetmikoAuthenticationException","op":"show","reason":"auth_failed","success":false}"#,
             "Connection timed out",
         ] {
             let planner = ScriptedPlanner(Mutex::new(0));
