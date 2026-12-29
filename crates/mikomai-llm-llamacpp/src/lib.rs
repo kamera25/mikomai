@@ -176,7 +176,7 @@ impl LocalInference {
         Ok("推論パラメータを更新しました".into())
     }
     pub fn infer(&self, prompt: &str) -> CoreResult<String> {
-        self.infer_streaming(prompt, |_, _| {})
+        self.infer_inner(prompt, None, None, false, |_, _| {})
     }
 
     pub fn infer_streaming<F: FnMut(&str, bool)>(
@@ -184,11 +184,11 @@ impl LocalInference {
         prompt: &str,
         on_token: F,
     ) -> CoreResult<String> {
-        self.infer_inner(prompt, None, None, on_token)
+        self.infer_inner(prompt, None, None, true, on_token)
     }
     /// Enforce the grammar at token sampling, independently of prompt compliance.
     pub fn infer_constrained(&self, prompt: &str, grammar: &str) -> CoreResult<String> {
-        self.infer_inner(prompt, None, Some(grammar), |_, _| {})
+        self.infer_inner(prompt, None, Some(grammar), false, |_, _| {})
     }
 
     /// Evaluate a single prefill pass and return raw last-token logits for each
@@ -208,9 +208,10 @@ impl LocalInference {
         prompt: &str,
         vision: Option<&mikomai_core::vision::VisionRequest>,
         grammar: Option<&str>,
+        streaming: bool,
         on_token: F,
     ) -> CoreResult<String> {
-        self.worker()?.infer(prompt, vision, grammar, on_token)
+        self.worker()?.infer(prompt, vision, grammar, streaming, on_token)
     }
 }
 

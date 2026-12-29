@@ -14,14 +14,29 @@ enum Request {
         prompt: String,
         vision: Option<mikomai_core::vision::VisionRequest>,
         grammar: Option<String>,
+        streaming: bool,
+        retried_cpu: bool,
         reply: Sender<Event>,
     },
     ScoreChoice {
         system: String,
         prompt: String,
         option_keys: Vec<String>,
+        retried_cpu: bool,
         reply: Sender<CoreResult<Vec<f32>>>,
     },
+}
+
+fn fail_request(request: Request, err: CoreError) {
+    match request {
+        Request::Infer { reply, .. } => {
+            let _ = reply.send(Event::Done(Err(err)));
+        }
+        Request::ScoreChoice { reply, .. } => {
+            let _ = reply.send(Err(err));
+        }
+        _ => {}
+    }
 }
 
 // llama.cpp permits exactly one native backend initialization per process.
@@ -152,6 +167,7 @@ impl Worker {
         prompt: &str,
         vision: Option<&mikomai_core::vision::VisionRequest>,
         grammar: Option<&str>,
+        streaming: bool,
         mut on_token: F,
     ) -> CoreResult<String> {
         let (tx, rx) = mpsc::channel();
@@ -163,6 +179,8 @@ impl Worker {
                     images: v.images.clone(),
                 }),
                 grammar: grammar.map(str::to_owned),
+                streaming,
+                retried_cpu: false,
                 reply: tx,
             })
             .map_err(|_| CoreError::internal("inference worker stopped"))?;
@@ -186,6 +204,7 @@ impl Worker {
                 system: system.to_owned(),
                 prompt: prompt.to_owned(),
                 option_keys: option_keys.to_vec(),
+                retried_cpu: false,
                 reply: tx,
             })
             .map_err(|_| CoreError::internal("inference worker stopped"))?;
@@ -397,13 +416,15 @@ fn run(rx: Receiver<Request>, state: Arc<InferenceState>) {
                     }
                 }
                 let active_mtp_path = loaded_mtp.as_ref().map(|m| m.path.clone());
-                // Three bounded slots keep answer, constrained JSON and Nev
-                // decision prefixes separate. Vision is never token-only cached.
-                let mut answer = None;
-                let mut constrained = None;
-                let mut decision = None;
-                let mut cached_mtmd: Option<CachedMtmd> = None;
-                let mut next = Some(request);
+                let force_cpu_reload = {
+                    // Three bounded slots keep answer, constrained JSON and Nev
+                    // decision prefixes separate. Vision is never token-only cached.
+                    let mut answer = None;
+                    let mut constrained = None;
+                    let mut decision = None;
+                    let mut cached_mtmd: Option<CachedMtmd> = None;
+                    let mut force_cpu_reload = false;
+                    let mut next = Some(request);
                 loop {
                     let Some(request) = next.take().or_else(|| rx.recv().ok()) else {
                         return;
@@ -419,6 +440,7 @@ fn run(rx: Receiver<Request>, state: Arc<InferenceState>) {
                             system,
                             prompt,
                             option_keys,
+                            retried_cpu,
                             reply,
                         } => {
                             let result = score_choice_loaded(
@@ -431,6 +453,27 @@ fn run(rx: Receiver<Request>, state: Arc<InferenceState>) {
                             );
                             if result.is_err() || state.cancelled.load(Ordering::Relaxed) {
                                 decision = None;
+                            }
+                            if let Err(ref err) = result {
+                                if !retried_cpu
+                                    && model.gpu_layers > 0
+                                    && std::env::var_os("MIKOMAI_N_GPU_LAYERS").is_none()
+                                    && crate::policy::is_recoverable_gpu_decode_error(err)
+                                    && !state.cancelled.load(Ordering::Relaxed)
+                                {
+                                    eprintln!(
+                                        "mikomai-llm-llamacpp: GPU decision decode failed ({err}); reloading model on CPU"
+                                    );
+                                    pending = Some(Request::ScoreChoice {
+                                        system,
+                                        prompt,
+                                        option_keys,
+                                        retried_cpu: true,
+                                        reply,
+                                    });
+                                    force_cpu_reload = true;
+                                    break;
+                                }
                             }
                             let _ = reply.send(result);
                         }
@@ -446,6 +489,8 @@ fn run(rx: Receiver<Request>, state: Arc<InferenceState>) {
                                 prompt,
                                 vision,
                                 grammar,
+                                streaming,
+                                retried_cpu,
                                 reply,
                             } = req
                             else {
@@ -464,6 +509,7 @@ fn run(rx: Receiver<Request>, state: Arc<InferenceState>) {
                             } else {
                                 None
                             };
+                            let mut streamed_any = false;
                             let result = infer_loaded(
                                 &state,
                                 model,
@@ -474,8 +520,12 @@ fn run(rx: Receiver<Request>, state: Arc<InferenceState>) {
                                     prompt: &prompt,
                                     vision: vision.as_ref(),
                                     grammar: grammar.as_deref(),
+                                    streaming,
                                 },
                                 |text, done| {
+                                    if !text.is_empty() {
+                                        streamed_any = true;
+                                    }
                                     let _ = reply.send(Event::Token(text.to_owned(), done));
                                 },
                             );
@@ -483,12 +533,63 @@ fn run(rx: Receiver<Request>, state: Arc<InferenceState>) {
                             if result.is_err() || state.cancelled.load(Ordering::Relaxed) {
                                 *cache = None;
                             }
+                            if let Err(ref err) = result {
+                                if !retried_cpu
+                                    && (!streaming || !streamed_any)
+                                    && model.gpu_layers > 0
+                                    && std::env::var_os("MIKOMAI_N_GPU_LAYERS").is_none()
+                                    && crate::policy::is_recoverable_gpu_decode_error(err)
+                                    && !state.cancelled.load(Ordering::Relaxed)
+                                {
+                                    eprintln!(
+                                        "mikomai-llm-llamacpp: GPU decode failed ({err}); reloading model on CPU"
+                                    );
+                                    pending = Some(Request::Infer {
+                                        prompt,
+                                        vision,
+                                        grammar,
+                                        streaming,
+                                        retried_cpu: true,
+                                        reply,
+                                    });
+                                    force_cpu_reload = true;
+                                    break;
+                                }
+                            }
                             let _ = reply.send(Event::Done(result));
                         }
                     }
-                }
-                drop(cached_mtmd);
+                    }
+                    drop(cached_mtmd);
+                    force_cpu_reload
+                };
                 // Borrowed contexts drop here, before model replacement.
+                if force_cpu_reload {
+                    failed_mtp_path = loaded_mtp.take().map(|m| m.path).or(failed_mtp_path);
+                    if let Some(prev) = loaded.take() {
+                        let path = prev.path.clone();
+                        let active_backend = prev.backend.clone();
+                        drop(prev);
+                        match load_model_with_layers(&active_backend, &path, 0) {
+                            Ok(cpu_model) => {
+                                if let Ok(mut active) = state.active_backend.lock() {
+                                    *active = Some("cpu".to_string());
+                                }
+                                loaded = Some(LoadedModel {
+                                    backend: active_backend,
+                                    model: Arc::new(cpu_model),
+                                    path,
+                                    gpu_layers: 0,
+                                });
+                            }
+                            Err(reload_err) => {
+                                if let Some(req) = pending.take() {
+                                    fail_request(req, reload_err);
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

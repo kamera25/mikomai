@@ -15,6 +15,7 @@ pub(super) enum CachedContext<'a> {
         tokens: Vec<LlamaToken>,
         n_ctx: u32,
         flash_attn: bool,
+        gpu_offload: bool,
     },
     Mtp {
         spec: MtpSpeculative<'a>,
@@ -77,12 +78,14 @@ pub(super) fn create_standard_context<'a>(
     n_ctx: u32,
     is_vision: bool,
     flash_attn: bool,
+    gpu_offload: bool,
 ) -> CoreResult<LlamaContext<'a>> {
+    let effective_gpu_offload = gpu_offload && loaded.gpu_layers > 0;
     let params = make_context_params(
         n_ctx,
         is_vision,
         flash_attn,
-        loaded.gpu_layers > 0,
+        effective_gpu_offload,
         LlamaContextType::Default,
     );
     match loaded.model.new_context(loaded.backend.as_ref(), params) {
@@ -92,7 +95,7 @@ pub(super) fn create_standard_context<'a>(
                 n_ctx,
                 is_vision,
                 false,
-                loaded.gpu_layers > 0,
+                effective_gpu_offload,
                 LlamaContextType::Default,
             );
             loaded

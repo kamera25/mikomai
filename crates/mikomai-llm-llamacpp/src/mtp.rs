@@ -139,7 +139,13 @@ pub(super) fn infer_with_mtp<'a, F: FnMut(&str, bool)>(
     })?;
 
     let mut pos = tokens.len() as i32;
-    let actual_max_new = max_new.min(n_ctx_val.saturating_sub(pos as usize)).max(1);
+    let actual_max_new = max_new.min(n_ctx_val.saturating_sub(pos as usize));
+    if actual_max_new == 0 {
+        return Err(MtpAttemptError::Retryable {
+            reason: "prompt filled entire context window".into(),
+            emitted_any: false,
+        });
+    }
     let mut sampler = build_sampler(model, None, temperature, repetition_penalty)
         .map_err(MtpAttemptError::Fatal)?;
     let vocab = model.vocab();

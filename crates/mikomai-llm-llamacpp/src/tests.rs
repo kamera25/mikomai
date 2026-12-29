@@ -150,3 +150,29 @@ fn gemma_vision_prompt_format_is_preserved() {
     );
     assert!(format_vision_chat("unsupported", "system", "image").is_err());
 }
+
+#[test]
+fn recoverable_gpu_decode_error_classifier_matches_decode_and_context_failures() {
+    use policy::is_recoverable_gpu_decode_error;
+    assert!(is_recoverable_gpu_decode_error(&CoreError::internal(
+        "token generation failed: Decode Error -3: unknown"
+    )));
+    assert!(is_recoverable_gpu_decode_error(&CoreError::internal(
+        "prompt evaluation failed: Decode Error 1: NoKvCacheSlot"
+    )));
+    assert!(is_recoverable_gpu_decode_error(&CoreError::internal(
+        "inference context creation failed: failed to allocate buffer"
+    )));
+    assert!(is_recoverable_gpu_decode_error(&CoreError::internal(
+        "Vision evaluation failed: Decode Error -3: unknown"
+    )));
+    assert!(!is_recoverable_gpu_decode_error(&CoreError::internal(
+        "model returned an empty response"
+    )));
+    assert!(!is_recoverable_gpu_decode_error(&CoreError::internal(
+        "ARP canonicalization cancelled"
+    )));
+    assert!(!is_recoverable_gpu_decode_error(&CoreError::invalid_input(
+        "Canonicalization input exceeds model context; source evidence must not be truncated"
+    )));
+}

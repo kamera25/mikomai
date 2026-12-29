@@ -31,6 +31,14 @@ pub(super) fn flash_attn_policy(explicit: Option<&str>) -> FlashAttnPolicy {
     }
 }
 
+pub(super) fn is_recoverable_gpu_decode_error(err: &CoreError) -> bool {
+    let msg = err.message.as_str();
+    msg.contains("Decode Error")
+        || msg.contains("Encode Error")
+        || msg.starts_with("inference context creation failed:")
+        || msg.starts_with("Vision evaluation failed:")
+}
+
 fn model_size_tag(path: &Path) -> Option<String> {
     let lower = path
         .file_name()

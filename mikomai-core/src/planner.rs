@@ -451,6 +451,20 @@ impl PlannerDecision {
                 ));
             }
         }
+        if matches!(self.action, ActionType::Observe | ActionType::Verify)
+            && self.tool.as_deref() == Some("get_operation_plan")
+            && self
+                .parameters
+                .get("id")
+                .or_else(|| self.parameters.get("plan_id"))
+                .or_else(|| self.parameters.get("planId"))
+                .and_then(serde_json::Value::as_str)
+                .is_none_or(|id| id.trim().is_empty())
+        {
+            return Err(CoreError::validation(
+                "get_operation_plan requires an existing operation plan id",
+            ));
+        }
         match self.action {
             ActionType::Observe | ActionType::Verify if self.tool.is_none() => {
                 Err(CoreError::validation(format!(
@@ -978,5 +992,17 @@ mod tests {
         .unwrap();
         assert_eq!(with_command.tool.as_deref(), Some("network_show"));
         assert!(with_command.validate(&allowed).is_ok());
+
+        let op_plan = PlannerDecision::parse(
+            r#"{"action_type":"OBSERVE","objective":"plan checks","tool":"get_operation_plan","target":"NakaokuGW","parameters":{"device":"NakaokuGW"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            op_plan
+                .validate(&["get_operation_plan".into()])
+                .unwrap_err()
+                .message,
+            "get_operation_plan requires an existing operation plan id"
+        );
     }
 }
