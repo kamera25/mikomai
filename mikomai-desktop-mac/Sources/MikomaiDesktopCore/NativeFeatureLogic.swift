@@ -28,10 +28,9 @@ public struct ChatMessage: Identifiable, Codable, Equatable {
             return summary
         }
         if hasProbeResults,
-           ProbeResultPresentation.legacyResult(from: text, messageID: id) != nil
-            || (probeResults ?? []).contains(where: {
-                $0.output.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed
-            }) {
+           (probeResults ?? []).contains(where: {
+               $0.output.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed
+           }) {
             return ""
         }
         return text
@@ -55,10 +54,6 @@ public struct ChatMessage: Identifiable, Codable, Equatable {
         agentProgress = try values.decodeIfPresent([AgentProgressEntry].self, forKey: .agentProgress)
         attachments = try values.decodeIfPresent([String].self, forKey: .attachments) ?? []
         probeResults = try values.decodeIfPresent([AgentToolResult].self, forKey: .probeResults)
-        if role == .assistant, probeResults == nil,
-           let legacy = ProbeResultPresentation.legacyResult(from: text, messageID: id) {
-            probeResults = [legacy]
-        }
     }
 }
 

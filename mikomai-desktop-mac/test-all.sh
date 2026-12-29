@@ -179,7 +179,6 @@ run_app_harness() {
     check_source="$2"
     check_dir="$WORK_ROOT/$suite_name"
     mkdir -p "$check_dir"
-    printf '%s' '{"modelPath":null}' > "$check_dir/settings.json"
 
     products_dir="$(resolve_products_dir)"
     lib_dir="$(resolve_lib_dir)"

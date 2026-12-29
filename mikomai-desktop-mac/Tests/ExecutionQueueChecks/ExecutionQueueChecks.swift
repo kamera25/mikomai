@@ -49,9 +49,6 @@ private struct ExecutionCheckView: View {
 
     @MainActor static func check() async throws {
         let root = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MIKOMAI_EXECUTION_CHECK_DIR"]!)
-        let settings = root.appendingPathComponent("settings.json")
-        try Data(#"{"modelPath":null}"#.utf8).write(to: settings)
-        setenv("MIKOMAI_SETTINGS_PATH", settings.path, 1)
         setenv("MIKOMAI_DATA_DIR", root.appendingPathComponent("data").path, 1)
         setenv("MIKOMAI_GRAPH_DB_PATH", root.appendingPathComponent("graph").path, 1)
         let suite = "mikomai.execution-queue-check.\(UUID().uuidString)"

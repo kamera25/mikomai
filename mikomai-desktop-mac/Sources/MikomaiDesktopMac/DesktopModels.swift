@@ -76,31 +76,12 @@ enum SerialPortDetector {
 
 enum AppDataPaths {
     static let canonicalDirectoryName = "Mikomai"
-    static let legacyDirectoryName = "MikomaiDesktopMac"
-    private static let dataMarkers = [
-        "mikomai.sqlite3",
-        "settings.json",
-        "watches.json",
-        "artifacts",
-        "knowledge",
-        "models",
-        "agent-events",
-    ]
 
     static func appDataDirectory(
         base: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true),
-        fileManager: FileManager = .default
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
     ) -> URL {
-        let canonical = base.appendingPathComponent(canonicalDirectoryName, isDirectory: true)
-        let legacy = base.appendingPathComponent(legacyDirectoryName, isDirectory: true)
-        let canonicalHasData = dataMarkers.contains { marker in
-            fileManager.fileExists(atPath: canonical.appendingPathComponent(marker).path)
-        }
-        if !canonicalHasData && fileManager.fileExists(atPath: legacy.path) {
-            return legacy
-        }
-        return canonical
+        base.appendingPathComponent(canonicalDirectoryName, isDirectory: true)
     }
 }
 

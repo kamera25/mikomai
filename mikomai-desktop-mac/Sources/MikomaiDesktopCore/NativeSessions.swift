@@ -27,8 +27,6 @@ extension ChatSessionState {
                     result.isHistorical = t.isHistorical
                     return result
                 }
-                if message.role == .assistant, message.probeResults == nil,
-                   let legacy = ProbeResultPresentation.legacyResult(from: message.text, messageID: message.id) { message.probeResults = [legacy] }
                 return message
             }
             return ChatSession(id: try sessionUUID(session.id), title: session.title, messages: messages, updatedAt: Date(timeIntervalSinceReferenceDate: session.updatedAt))

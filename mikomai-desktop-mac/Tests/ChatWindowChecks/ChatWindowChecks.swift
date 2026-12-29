@@ -2,8 +2,6 @@ import MikomaiDesktopCore
 
 @main struct FullCheck {
  @MainActor static func main() {
- let checkDir = ProcessInfo.processInfo.environment["MIKOMAI_CHECK_DIR"] ?? "/private/tmp/mikomai-full-check"
- setenv("MIKOMAI_SETTINGS_PATH", "\(checkDir)/settings.json", 1)
  let app = NSApplication.shared
  let model = DesktopModel()
  let host = NSHostingView(rootView: DesktopWindow(model:model))

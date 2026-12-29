@@ -2,8 +2,6 @@ import MikomaiDesktopCore
 
 @main struct ChatScrollChecks {
     @MainActor static func main() {
-        let checkDir = ProcessInfo.processInfo.environment["MIKOMAI_CHECK_DIR"] ?? "/private/tmp/mikomai-full-check"
-        setenv("MIKOMAI_SETTINGS_PATH", "\(checkDir)/settings.json", 1)
         let app = NSApplication.shared
         app.accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
         let domain = "Mikomai.ChatScrollChecks.\(UUID().uuidString)"

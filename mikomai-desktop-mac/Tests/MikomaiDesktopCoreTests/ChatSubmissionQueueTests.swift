@@ -113,19 +113,6 @@ struct ExecutionTerminalPresentationTests {
         }
     }
 
-    @Test func recoversSavedPingAndTracerouteWithoutMatchingGreetingOrExplanation() throws {
-        for output in ["PING 8.8.8.8: 56 data bytes 4 packets transmitted, 4 packets received",
-                       "1 router 3 ms\ntraceroute to 8.8.8.8, 15 hops max, 40 byte packets"] {
-            let old = ChatMessage(role: .assistant, text: output)
-            let migrated = try JSONDecoder().decode(ChatMessage.self, from: JSONEncoder().encode(old))
-            #expect(migrated.conversationText.isEmpty)
-            #expect(migrated.probeResults?.first?.output == output)
-            #expect(migrated.probeResults?.first?.isHistorical == true)
-        }
-        #expect(ProbeResultPresentation.legacyResult(from: "こんにちは！PingやTracerouteを支援します。", messageID: UUID()) == nil)
-        #expect(ProbeResultPresentation.legacyResult(from: "Pingの使い方：\nPING localhost\n1 packets transmitted", messageID: UUID()) == nil)
-    }
-
 }
 
 struct GreetingPresentationTests {

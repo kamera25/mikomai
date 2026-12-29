@@ -77,24 +77,6 @@ public enum ProbeResultPresentation {
         return "パケット損失率は\(values[2])%です（\(sent)回送信、\(received)回応答）。"
     }
 
-    /// Older sessions stored terminal output as assistant prose. Recover that
-    /// output without classifying ordinary explanations or greetings as probes.
-    public static func legacyResult(from text: String, messageID: UUID) -> AgentToolResult? {
-        let output = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let tool: String
-        if output.hasPrefix("PING ") && output.contains("packets transmitted") {
-            tool = "self_network_ping"
-        } else if output.contains("traceroute to ") && output.contains("hops max") {
-            tool = "self_network_traceroute"
-        } else {
-            return nil
-        }
-        var result = AgentToolResult(tool: tool, output: output, succeeded: false,
-                                     command: "保存済みの実行結果", messageID: messageID)
-        result.isHistorical = true // The old transcript has no reliable exit status.
-        return result
-    }
-
 }
 
 /// Converts persisted Rust Agent events into short, readable progress entries.
