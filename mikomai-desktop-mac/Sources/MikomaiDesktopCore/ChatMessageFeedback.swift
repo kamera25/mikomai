@@ -121,6 +121,68 @@ public enum ChatMessageFeedbackLogger {
         return messages[..<index].last(where: { $0.role == .user })
     }
 
+    public static func copyableText(for message: ChatMessage) -> String {
+        let conversation = message.conversationText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !conversation.isEmpty {
+            return message.conversationText
+        }
+        var lines: [String] = []
+        if let goal = message.agentGoal?.trimmingCharacters(in: .whitespacesAndNewlines), !goal.isEmpty {
+            lines.append("目的: \(goal)")
+        }
+        if let progress = message.agentProgress, !progress.isEmpty {
+            for (idx, entry) in progress.enumerated() {
+                var header = "\(idx + 1). \(entry.phase)"
+                let next = entry.nextAction.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !next.isEmpty {
+                    header += " - \(next)"
+                }
+                lines.append(header)
+                let detail = entry.detail.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !detail.isEmpty {
+                    lines.append(detail)
+                }
+            }
+        }
+        if !lines.isEmpty {
+            return lines.joined(separator: "\n")
+        }
+        if let probes = message.probeResults, !probes.isEmpty {
+            let probeLines = probes.map { result -> String in
+                var parts = [result.tool]
+                if !result.command.isEmpty {
+                    parts.append(result.command)
+                }
+                let output = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !output.isEmpty {
+                    parts.append(output)
+                }
+                return parts.joined(separator: "\n")
+            }
+            let joined = probeLines.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !joined.isEmpty {
+                return joined
+            }
+        }
+        return message.text
+    }
+
+    public static func canSubmitFeedback(for message: ChatMessage) -> Bool {
+        if !copyableText(for: message).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return true
+        }
+        if message.hasProbeResults {
+            return true
+        }
+        if let progress = message.agentProgress, !progress.isEmpty {
+            return true
+        }
+        if let goal = message.agentGoal?.trimmingCharacters(in: .whitespacesAndNewlines), !goal.isEmpty {
+            return true
+        }
+        return false
+    }
+
     public static func makeEntry(
         rating: MessageFeedbackRating,
         message: ChatMessage,
@@ -161,7 +223,7 @@ public enum ChatMessageFeedbackLogger {
             comment: normalizedComment?.isEmpty == true ? nil : normalizedComment,
             userPrompt: precedingUserMessage?.text,
             userAttachments: precedingUserMessage?.attachments ?? [],
-            assistantResponse: message.conversationText,
+            assistantResponse: message.conversationText.isEmpty ? message.text : message.conversationText,
             agentGoal: message.agentGoal,
             agentProgress: progress,
             probeResults: probes,

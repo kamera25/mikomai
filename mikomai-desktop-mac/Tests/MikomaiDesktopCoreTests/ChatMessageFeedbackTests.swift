@@ -109,4 +109,23 @@ struct ChatMessageFeedbackTests {
         let blankLine = try ChatMessageFeedbackLogger.encodeJSONLine(blankCommentEntry)
         #expect(!blankLine.contains("\"comment\""))
     }
+
+    @Test func progressOnlyAgentMessageSupportsCopyAndFeedback() {
+        var message = ChatMessage(role: .assistant, text: "")
+        message.agentGoal = "NakaokuGW でDownになっているインターフェースをポート収容図で書いて"
+        message.agentProgress = [
+            AgentProgressEntry(phase: "準備", nextAction: "", detail: "Agentを起動しています"),
+            AgentProgressEntry(phase: "確認待ち", nextAction: "確認事項に回答", detail: "追加の情報が必要です"),
+        ]
+
+        let copyText = ChatMessageFeedbackLogger.copyableText(for: message)
+        #expect(copyText.contains("目的: NakaokuGW でDownになっているインターフェースをポート収容図で書いて"))
+        #expect(copyText.contains("1. 準備"))
+        #expect(copyText.contains("2. 確認待ち - 確認事項に回答"))
+        #expect(copyText.contains("追加の情報が必要です"))
+        #expect(ChatMessageFeedbackLogger.canSubmitFeedback(for: message))
+
+        let emptyMessage = ChatMessage(role: .assistant, text: "")
+        #expect(!ChatMessageFeedbackLogger.canSubmitFeedback(for: emptyMessage))
+    }
 }

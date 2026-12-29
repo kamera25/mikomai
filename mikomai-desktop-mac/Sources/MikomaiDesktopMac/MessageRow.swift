@@ -94,8 +94,10 @@ struct MessageRow: View {
                 }
             }
             HStack(spacing: 4) {
+                let copyText = ChatMessageFeedbackLogger.copyableText(for: message)
+                let canSendFeedback = ChatMessageFeedbackLogger.canSubmitFeedback(for: message)
                 AccessibleButton("メッセージをコピー") {
-                    guard ChatMessageClipboard.copy(text: message.conversationText) else { return }
+                    guard ChatMessageClipboard.copy(text: copyText) else { return }
                     showsCopyConfirmation = true
                     copyFeedbackGeneration += 1
                 } label: {
@@ -108,7 +110,7 @@ struct MessageRow: View {
                 .accessibleButtonStyle(.plain)
                 .help("メッセージをコピー")
                 .accessibilityLabel("メッセージをコピー")
-                .disabled(message.conversationText.isEmpty)
+                .disabled(copyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .overlay(alignment: message.role == .user ? .topTrailing : .topLeading) {
                     if showsCopyConfirmation {
                         feedbackBubble("コピーしました", alignment: message.role == .user ? .trailing : .leading)
@@ -166,7 +168,7 @@ struct MessageRow: View {
                     .accessibleButtonStyle(.plain)
                     .help("Goodとしてログに記録")
                     .accessibilityLabel("Goodとしてログに記録")
-                    .disabled(isRunning || (message.conversationText.isEmpty && !message.hasProbeResults))
+                    .disabled(isRunning || !canSendFeedback)
 
                     AccessibleButton("Badとしてログに記録") {
                         badFeedbackComment = ""
@@ -181,7 +183,7 @@ struct MessageRow: View {
                     .accessibleButtonStyle(.plain)
                     .help("Badとしてコメント付きでログに記録")
                     .accessibilityLabel("Badとしてログに記録")
-                    .disabled(isRunning || (message.conversationText.isEmpty && !message.hasProbeResults))
+                    .disabled(isRunning || !canSendFeedback)
                     .sheet(isPresented: $showsBadFeedbackSheet) {
                         BadFeedbackCommentSheet(
                             comment: $badFeedbackComment,
