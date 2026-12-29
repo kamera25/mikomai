@@ -24,9 +24,9 @@ resolve_sdk() {
 }
 
 SDK="$(resolve_sdk)"
-SCRATCH="${MIKOMAI_SWIFT_SCRATCH_PATH:-/private/tmp/mikomai-swift-app-build}"
-CLANG_CACHE="${MIKOMAI_CLANG_MODULE_CACHE:-/private/tmp/mikomai-clang-cache}"
-SWIFTPM_CACHE="${MIKOMAI_SWIFTPM_MODULE_CACHE:-/private/tmp/mikomai-swiftpm-cache}"
+SCRATCH="${MIKOMAI_SWIFT_SCRATCH_PATH:-$ROOT/target/swift-build}"
+CLANG_CACHE="${MIKOMAI_CLANG_MODULE_CACHE:-$ROOT/target/clang-module-cache}"
+SWIFTPM_CACHE="${MIKOMAI_SWIFTPM_MODULE_CACHE:-$ROOT/target/swiftpm-module-cache}"
 MODULE_MAP="$APP/Sources/MikomaiGeneratedFFI/include/module.modulemap"
 
 WORK_ROOT="$(mktemp -d "${TMPDIR:-/private/tmp}/mikomai-check.XXXXXX")"
@@ -139,25 +139,20 @@ run_local_routing() {
     "$check_dir/check"
 }
 
-run_app_harness() {
-    suite_name="$1"
-    check_source="$2"
-    check_dir="$WORK_ROOT/$suite_name"
-    mkdir -p "$check_dir"
-    printf '%s' '{"modelPath":null}' > "$check_dir/settings.json"
+APP_SHARED_READY=0
 
+ensure_app_shared() {
+    if [ "$APP_SHARED_READY" -eq 1 ]; then
+        return 0
+    fi
+    shared_dir="$WORK_ROOT/app-shared"
+    mkdir -p "$shared_dir"
     products_dir="$(resolve_products_dir)"
     lib_dir="$(resolve_lib_dir)"
     accessor="$(resolve_resource_accessor)"
 
-    export MIKOMAI_CHECK_DIR="$check_dir"
-    export MIKOMAI_EXECUTION_CHECK_DIR="$check_dir"
-    export MIKOMAI_DIAGRAM_CHECK_DIR="$check_dir"
-
-    sed '/^@main$/d' "$APP/Sources/MikomaiDesktopMac/MikomaiDesktopMac.swift" > "$check_dir/full.swift"
-    cat "$check_source" >> "$check_dir/full.swift"
-
-    set -- "$check_dir/full.swift"
+    sed '/^@main$/d' "$APP/Sources/MikomaiDesktopMac/MikomaiDesktopMac.swift" > "$shared_dir/MikomaiDesktopMac.swift"
+    set -- "$shared_dir/MikomaiDesktopMac.swift"
     for source in "$APP"/Sources/MikomaiDesktopMac/*.swift; do
         case "$source" in
             */MikomaiDesktopMac.swift) ;;
@@ -168,14 +163,50 @@ run_app_harness() {
         set -- "$@" "$accessor"
     fi
 
-    swiftc -suppress-warnings -sdk "$SDK" -module-cache-path "$CLANG_CACHE" \
+    swiftc -suppress-warnings -enable-testing -parse-as-library -whole-module-optimization \
+        -sdk "$SDK" -module-cache-path "$CLANG_CACHE" \
         -I "$products_dir" \
+        -Xcc "-fmodule-map-file=$MODULE_MAP" \
+        -emit-object -emit-module -module-name MikomaiAppShared \
+        -emit-module-path "$shared_dir/MikomaiAppShared.swiftmodule" \
+        -o "$shared_dir/MikomaiAppShared.o" \
+        "$@"
+    APP_SHARED_READY=1
+}
+
+run_app_harness() {
+    suite_name="$1"
+    check_source="$2"
+    check_dir="$WORK_ROOT/$suite_name"
+    mkdir -p "$check_dir"
+    printf '%s' '{"modelPath":null}' > "$check_dir/settings.json"
+
+    products_dir="$(resolve_products_dir)"
+    lib_dir="$(resolve_lib_dir)"
+    shared_dir="$WORK_ROOT/app-shared"
+    ensure_app_shared
+
+    export MIKOMAI_CHECK_DIR="$check_dir"
+    export MIKOMAI_EXECUTION_CHECK_DIR="$check_dir"
+    export MIKOMAI_DIAGRAM_CHECK_DIR="$check_dir"
+
+    {
+        printf 'import Foundation\n'
+        printf 'import AppKit\n'
+        printf 'import SwiftUI\n'
+        printf '@testable import MikomaiAppShared\n'
+        cat "$check_source"
+    } > "$check_dir/check.swift"
+
+    swiftc -suppress-warnings -sdk "$SDK" -module-cache-path "$CLANG_CACHE" \
+        -I "$products_dir" -I "$shared_dir" \
         -Xcc "-fmodule-map-file=$MODULE_MAP" \
         -L "$lib_dir" -lmikomai_bindings \
         -Xlinker -rpath -Xlinker "$lib_dir" \
         "$products_dir/MikomaiDesktopCore.o" \
         "$products_dir/MikomaiBindings.o" \
-        "$@" \
+        "$shared_dir/MikomaiAppShared.o" \
+        "$check_dir/check.swift" \
         -o "$check_dir/check"
 
     if [ -d "$products_dir/Mikomai_Mikomai.bundle" ]; then

@@ -7,7 +7,11 @@ if (-not (Test-Path $Python)) {
 }
 $env:PYINSTALLER_CONFIG_DIR = Join-Path $Root "target\device-worker-cache"
 $OutDir = if ($env:MIKOMAI_WORKER_DIST_DIR) { $env:MIKOMAI_WORKER_DIST_DIR } else { Join-Path $Root "target\debug" }
-& $Python -m PyInstaller --noconfirm --clean `
+$CleanArgs = @()
+if ($env:MIKOMAI_WORKER_CLEAN -eq "1") {
+    $CleanArgs += "--clean"
+}
+& $Python -m PyInstaller --noconfirm @CleanArgs `
     --distpath $OutDir `
     --workpath (Join-Path $Root "target\device-worker-build") `
     (Join-Path $Root "workers\device-worker\worker.spec")

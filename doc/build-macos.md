@@ -65,12 +65,16 @@ MIKOMAI_BUILD_PROFILE=debug ./mikomai-desktop-mac/run.sh
 
 | 変数 | 既定値 | 説明 |
 | --- | --- | --- |
-| `MIKOMAI_BUILD_PROFILE` | `release` | `debug` または `release` |
+| `MIKOMAI_BUILD_PROFILE` | `run.sh`: `dev-release` / `build-app.sh`: `release` | `debug`、`dev-release`（並列・インクリメンタル最適化）、または `release`（ThinLTO・strip） |
 | `MIKOMAI_BUILD_PYTHON` | `venv/bin/python`（無ければ `python3`） | device-worker ビルドに使う Python 実行ファイル |
+| `MIKOMAI_DEV_PYTHON_WORKER` | `0` | `1` にすると `run.sh` で PyInstaller をスキップし `worker.py` を直接起動 |
+| `MIKOMAI_FORCE_WORKER_BUILD` | `0` | `1` にするとスタンプ一致時でも device-worker を強制リビルド |
+| `MIKOMAI_WORKER_CLEAN` | `0` | `1` にすると PyInstaller に `--clean` を付与 |
+| `MIKOMAI_VERIFY_CODESIGN` | `0`（ad-hoc 署名時） | `1` にすると ad-hoc 署名でも `codesign --verify --deep --strict` を実行 |
 | `MIKOMAI_MACOS_SDK` | `MacOSX26.5.sdk` または `xcrun --sdk macosx` | Swift ビルドで使用する macOS SDK パス |
-| `MIKOMAI_SWIFT_SCRATCH_PATH` | `/private/tmp/mikomai-swift-app-build` | SwiftPM ビルド成果物キャッシュ先 |
-| `MIKOMAI_CLANG_MODULE_CACHE` | `/private/tmp/mikomai-clang-cache` | Clang モジュールキャッシュ先 |
-| `MIKOMAI_SWIFTPM_MODULE_CACHE` | `/private/tmp/mikomai-swiftpm-cache` | SwiftPM モジュールキャッシュ先 |
+| `MIKOMAI_SWIFT_SCRATCH_PATH` | `target/swift-build` | SwiftPM ビルド成果物キャッシュ先（永続） |
+| `MIKOMAI_CLANG_MODULE_CACHE` | `target/clang-module-cache` | Clang モジュールキャッシュ先（永続） |
+| `MIKOMAI_SWIFTPM_MODULE_CACHE` | `target/swiftpm-module-cache` | SwiftPM モジュールキャッシュ先（永続） |
 | `MIKOMAI_CODESIGN_IDENTITY` | `-`（ad-hoc 署名） | `build-app.sh` でのコード署名 ID |
 | `MIKOMAI_PROVISIONING_PROFILE` | 未指定 | 署名付きビルド時に埋め込むプロビジョニングプロファイル |
 
