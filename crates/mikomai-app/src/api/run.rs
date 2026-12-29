@@ -204,9 +204,11 @@ impl Engine {
                     },
                 )
                 .map_err(AppError::storage)?;
-                let has_show_version = commands
-                    .iter()
-                    .any(|c| c.trim().eq_ignore_ascii_case("show version"));
+                let has_show_version = commands.iter().any(|c| {
+                    let cmd = c.trim();
+                    cmd.eq_ignore_ascii_case("show version")
+                        || cmd.eq_ignore_ascii_case("show environment")
+                });
                 let result = crate::native_execution::read_task(
                     id,
                     &connection,

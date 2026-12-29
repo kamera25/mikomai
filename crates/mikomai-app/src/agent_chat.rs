@@ -435,16 +435,18 @@ fn run_agent_chat_inner(
                     if let Some((device_name, info)) =
                         crate::native_execution::latest_system_info_for(&app_service, &candidates)
                     {
-                        let evidence = mikomai_core::Evidence::from_tool(
-                            serde_json::json!({
-                                "device_name": device_name,
-                                "system": info.to_canonical_json(),
-                            })
-                            .to_string(),
-                            Some(device_name),
-                            Some("graph_system_info".into()),
-                        );
-                        task.evidence.push(evidence);
+                        if info.model.is_some() {
+                            let evidence = mikomai_core::Evidence::from_tool(
+                                serde_json::json!({
+                                    "device_name": device_name,
+                                    "system": info.to_canonical_json(),
+                                })
+                                .to_string(),
+                                Some(device_name),
+                                Some("graph_system_info".into()),
+                            );
+                            task.evidence.push(evidence);
+                        }
                     }
                 }
             }

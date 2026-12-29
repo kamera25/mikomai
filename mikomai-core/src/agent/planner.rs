@@ -111,6 +111,7 @@ impl AgentPlanner<'_> {
                             item.source.tool.as_deref(),
                             Some("self_network_nwdiag")
                                 | Some("self_network_port_diagram")
+                                | Some("graph_system_info")
                                 | Some("user_choice")
                                 | None
                         )

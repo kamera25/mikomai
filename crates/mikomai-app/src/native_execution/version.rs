@@ -185,6 +185,13 @@ pub fn ingest_show_version_for(
     let redacted = mikomai_core::redaction::redact_network_secrets(&sanitized);
     let device_type = connection["deviceType"].as_str();
     let parsed = parse_show_version(&redacted, device_type);
+    if parsed.model.is_none()
+        && parsed.version.is_none()
+        && parsed.serial.is_none()
+        && parsed.hostname.is_none()
+    {
+        return Ok(parsed);
+    }
     let device_name = connection["name"]
         .as_str()
         .filter(|s| !s.trim().is_empty())
@@ -370,6 +377,26 @@ mod tests {
         .expect("utf8 svg");
         assert!(svg.contains("RTX1210"), "SVG should contain model from graph DB");
         assert!(svg.contains("branch-rtx"), "SVG should contain device hostname");
+
+        // Error output must not pollute the graph DB with an empty system observation.
+        let err_conn = json!({
+            "id": uuid::Uuid::new_v4().to_string(),
+            "name": "bad-yamaha",
+            "host": "192.0.2.11",
+            "deviceType": "yamaha",
+        });
+        service
+            .save_document("connections", &json!([connection, err_conn]))
+            .expect("store connections");
+        let empty = ingest_show_version_for(
+            &service,
+            &err_conn,
+            "エラー: コマンド名を確認してください",
+            "read_device",
+        )
+        .expect("should return empty without error");
+        assert!(empty.model.is_none());
+        assert!(latest_system_info_for(&service, &["bad-yamaha"]).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

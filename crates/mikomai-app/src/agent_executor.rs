@@ -735,7 +735,7 @@ fn graph_observation(
                 "routing"
             } else if command.contains("interface") {
                 "interfaces"
-            } else if command.contains("version") {
+            } else if command.contains("version") || command.contains("environment") {
                 "system"
             } else {
                 return None;

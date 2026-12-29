@@ -192,6 +192,17 @@ pub(crate) fn cpu_command(connection: &Value) -> &str {
     mikomai_vendors::driver_for_device_type(connection["deviceType"].as_str().unwrap_or(""))
         .cpu_command()
 }
+pub(crate) fn version_command(connection: &Value) -> &str {
+    let device_type = connection["deviceType"]
+        .as_str()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if device_type.contains("yamaha") {
+        "show environment"
+    } else {
+        "show version"
+    }
+}
 pub(super) fn resource_commands(
     resource: &str,
     connection: &Value,
@@ -227,7 +238,7 @@ pub(super) fn resource_command(
         "mac_table" | "mac_entry" => {
             mikomai_vendors::driver_for_device_type(device_type).mac_table_command()
         }
-        "system" => "show version",
+        "system" => version_command(connection),
         "bgp" => "show ip bgp summary",
         "ospf" => "show ip ospf",
         "ospf_neighbor" => "show ip ospf neighbor detail",

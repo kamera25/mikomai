@@ -87,18 +87,22 @@ public enum NativeConnections {
     public static func cancelTest(taskID: String, service: any MikomaiServiceProtocol = desktopService) {
         try? service.cancel(taskId: taskID)
     }
-    /// Execute `show version` for a saved device so Rust ingests its system info into the graph DB.
+    /// Execute `show version` (or `show environment` on Yamaha) for a saved device
+    /// so Rust ingests its system info into the graph DB.
     @discardableResult
     public static func fetchVersion(
         for connection: SavedConnection,
         timeoutSeconds: UInt32 = 20,
         service: any MikomaiServiceProtocol = desktopService
     ) async -> Result<String, Error> {
+        let command = connection.deviceType.lowercased().contains("yamaha")
+            ? "show environment"
+            : "show version"
         let taskID: String
         do {
             taskID = try service.submit(command: .readDevice(
                 target: connection.id.uuidString,
-                commands: ["show version"],
+                commands: [command],
                 timeoutSeconds: timeoutSeconds
             ))
         } catch {
