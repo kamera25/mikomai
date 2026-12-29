@@ -1951,3 +1951,187 @@ fn large_reference_material_is_bounded_and_arp_ndp_falls_back_on_repeated_non_js
     assert!(prompts[1].contains("(omitted on retry to preserve planner context)"));
     assert!(!prompts[1].contains("Furukawa Fitelnet manual detail line"));
 }
+
+#[test]
+fn mac_diagram_with_ip_request_fetches_arp_and_embeds_resolved_addresses() {
+    let model = Model {
+        replies: Mutex::new(
+            vec![Ok(
+                r#"{"action_type":"OBSERVE","objective":"MACアドレステーブル取得","tool":"get_state","target":"NakaokuGW","parameters":{"device":"NakaokuGW","resource":"mac_entry"}}"#.into(),
+            )]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let approval = Approval(Mutex::new(0));
+    let inventory = vec![RegisteredDevice {
+        id: Some("dev-1".into()),
+        hostname: "NakaokuGW".into(),
+        ip: Some("192.0.2.1".into()),
+        device_type: Some("yamaha".into()),
+    }];
+    let devices = vec!["NakaokuGW".into()];
+    let tools = vec!["get_state".into(), "self_network_nwdiag".into()];
+    let planner = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &model,
+        worker: &model,
+        approval: &approval,
+    };
+    let mut task = TaskSnapshot::new(
+        "NakaokuGW のMACアドレステーブルを元に、接続されている端末のIPアドレスを追記したネットワーク図を書いて",
+    );
+
+    // Step 1: Requests mac_entry.
+    let PlanDecision::Observe { tool, target, args } =
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected initial get_state observation")
+    };
+    assert_eq!(tool, "get_state");
+    assert_eq!(target.as_deref(), Some("NakaokuGW"));
+    assert_eq!(args["resource"], "mac_entry");
+
+    let mut mac_ev = crate::Evidence::from_tool(
+        r#"{"mac_entry":[{"interface":"LAN1 port 1","mac_address":"00:00:5e:00:53:10","vlan":1},{"interface":"LAN1 port 1","mac_address":"00:00:5e:00:53:11","vlan":1}],"metadata":{"source_device":"NakaokuGW","resource":"mac_entry"}}"#,
+        Some("NakaokuGW".into()),
+        Some("get_state".into()),
+    );
+    mac_ev.source.request = Some(r#"{"device":"NakaokuGW","resource":"mac_entry"}"#.into());
+    mac_ev.source.success = Some(true);
+    task.evidence.push(mac_ev);
+
+    // Step 2: Must deterministically request ARP before plotting.
+    let PlanDecision::Observe { tool, target, args } =
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected get_state(arp) observation before plotting")
+    };
+    assert_eq!(tool, "get_state");
+    assert_eq!(target.as_deref(), Some("NakaokuGW"));
+    assert_eq!(args["resource"], "arp");
+
+    let mut arp_ev = crate::Evidence::from_tool(
+        r#"{"arp_table":[{"interface":"LAN1(port1)","ip_address":"192.0.2.20","mac_address":"00:00:5e:00:53:10","type":"dynamic"}],"metadata":{"source_device":"NakaokuGW","resource":"arp"}}"#,
+        Some("NakaokuGW".into()),
+        Some("get_state".into()),
+    );
+    arp_ev.source.request = Some(r#"{"device":"NakaokuGW","resource":"arp"}"#.into());
+    arp_ev.source.success = Some(true);
+    task.evidence.push(arp_ev);
+
+    // Step 3: Produces nwdiag with resolved IP address on matching MAC node.
+    let PlanDecision::Observe { tool, args, .. } =
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected deterministic self_network_nwdiag")
+    };
+    assert_eq!(tool, "self_network_nwdiag");
+    let schema = args["schema"].as_str().unwrap();
+    assert!(
+        schema.contains("\"00:00:5e:00:53:10\" [address = \"192.0.2.20\"];"),
+        "{schema}"
+    );
+    assert!(schema.contains("\"00:00:5e:00:53:11\";"), "{schema}");
+    crate::nwdiag::validate_nwdiag_schema(schema).unwrap();
+}
+
+#[test]
+fn observe_with_null_tool_retries_on_attempt_zero_and_falls_back_on_exhaustion() {
+    let inventory = vec![RegisteredDevice {
+        id: Some("dev-1".into()),
+        hostname: "NakaokuGW".into(),
+        ip: Some("192.0.2.1".into()),
+        device_type: Some("yamaha".into()),
+    }];
+    let devices = vec!["NakaokuGW".into()];
+    let tools = vec![
+        "get_state".into(),
+        "fetch_routing".into(),
+        "fetch_config".into(),
+        "network_show".into(),
+    ];
+
+    let mut task = TaskSnapshot::new(
+        "NakaokuGW について、現在のシステム稼働状況、全インターフェースのリンク状態とIPv4/IPv6アドレス構成、IPv4およびIPv6のルーティングテーブル、さらにARPテーブルとNDPネイバーテーブルを確認してください。設定変更は行わないでください。",
+    );
+    let mut sys_ev = crate::Evidence::from_tool(
+        r#"{"system":[{"model":"NVR510","name":"NakaokuGW"}]}"#,
+        Some("NakaokuGW".into()),
+        Some("get_state".into()),
+    );
+    sys_ev.source.request = Some(r#"{"device":"NakaokuGW","resource":"system"}"#.into());
+    sys_ev.source.success = Some(true);
+    task.evidence.push(sys_ev);
+
+    // Case 1: Planner returns OBSERVE with tool=null on attempt 0 -> retries and succeeds on attempt 1.
+    let model_retry = Model {
+        replies: Mutex::new(
+            vec![
+                Ok(r#"{"action_type":"OBSERVE","objective":"check interfaces","tool":null,"target":"NakaokuGW","parameters":{}}"#.into()),
+                Ok(r#"{"action_type":"OBSERVE","objective":"check interfaces","tool":"get_state","target":"NakaokuGW","parameters":{"device":"NakaokuGW","resource":"interfaces"}}"#.into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let approval = Approval(Mutex::new(0));
+    let planner_retry = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &model_retry,
+        worker: &model_retry,
+        approval: &approval,
+    };
+    let PlanDecision::Observe { tool, target, args } =
+        crate::block_on(planner_retry.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected retry to produce concrete get_state observation")
+    };
+    assert_eq!(tool, "get_state");
+    assert_eq!(target.as_deref(), Some("NakaokuGW"));
+    assert_eq!(args["resource"], "interfaces");
+    let prompts = model_retry.prompts.lock().unwrap();
+    assert_eq!(prompts.len(), 2);
+    assert!(prompts[1].contains("action Observe requires a tool"));
+
+    // Case 2: Both attempts omit tool -> falls back deterministically instead of failing.
+    let model_exhausted = Model {
+        replies: Mutex::new(
+            vec![
+                Ok(r#"{"action_type":"OBSERVE","objective":"next step","tool":null,"target":"NakaokuGW","parameters":{}}"#.into()),
+                Ok(r#"{"action_type":"OBSERVE","objective":"next step","tool":null,"target":"NakaokuGW","parameters":{}}"#.into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let planner_exhausted = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &model_exhausted,
+        worker: &model_exhausted,
+        approval: &approval,
+    };
+    let PlanDecision::Observe { tool, target, args } =
+        crate::block_on(planner_exhausted.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected deterministic fallback after repeated tool=null")
+    };
+    assert_eq!(tool, "get_state");
+    assert_eq!(target.as_deref(), Some("NakaokuGW"));
+    assert_eq!(args["resource"], "ndp");
+}

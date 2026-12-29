@@ -44,6 +44,46 @@ pub fn is_diagram_request(goal: &str) -> bool {
             .any(|word| lower.contains(word))
 }
 
+pub(crate) fn asks_mac_table(goal: &str) -> bool {
+    let lower = goal.to_lowercase();
+    [
+        "macアドレス",
+        "mac アドレス",
+        "macテーブル",
+        "mac テーブル",
+        "mac_entry",
+        "mac_table",
+        "mac address",
+        "mac table",
+        "fdb",
+    ]
+    .iter()
+    .any(|word| lower.contains(word))
+}
+
+pub(crate) fn asks_ip_resolution_for_diagram(goal: &str) -> bool {
+    let lower = goal.to_lowercase();
+    [
+        "ipアドレス",
+        "ip アドレス",
+        "ipaddress",
+        "ip情報",
+        "ipを追記",
+        "ip追記",
+        "ipを付与",
+        "ip付き",
+        "ipも",
+        "arp",
+        "今のip",
+        "現在のip",
+        "アドレスを追記",
+        "アドレス付き",
+        "ip address",
+    ]
+    .iter()
+    .any(|word| lower.contains(word))
+}
+
 /// Returns true when a diagram request asks to derive topology from live or
 /// canonical device state (such as a MAC address table, ARP, or LLDP) rather
 /// than from nodes and networks already supplied in the prompt or attachments.
@@ -138,30 +178,91 @@ pub fn extract_schema(text: &str) -> Option<&str> {
     None
 }
 
+fn normalize_mac_key(mac: &str) -> String {
+    let hex: String = mac
+        .chars()
+        .filter(char::is_ascii_hexdigit)
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    if hex.len() == 12 {
+        hex
+    } else {
+        mac.trim().to_ascii_lowercase()
+    }
+}
+
+fn collect_arp_ips_by_mac(
+    task: &TaskSnapshot,
+) -> std::collections::BTreeMap<String, std::collections::BTreeSet<String>> {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let mut map: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for item in &task.evidence {
+        if item.source.success == Some(false) {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&item.content) else {
+            continue;
+        };
+        let Some(entries) = value.get("arp_table").and_then(serde_json::Value::as_array) else {
+            continue;
+        };
+        for entry in entries {
+            let Some(mac) = entry
+                .get("mac_address")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            let Some(ip) = entry
+                .get("ip_address")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && *s != "-" && !s.eq_ignore_ascii_case("incomplete"))
+            else {
+                continue;
+            };
+            map.entry(normalize_mac_key(mac))
+                .or_default()
+                .insert(ip.to_string());
+        }
+    }
+    map
+}
+
+fn quote_nwdiag_string(value: &str) -> String {
+    let escaped = value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace(['\r', '\n'], " ");
+    format!("\"{escaped}\"")
+}
+
+fn node_decl_with_address(name: &str, address: Option<&str>) -> String {
+    let ident = if !name.is_empty()
+        && name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+    {
+        name.to_string()
+    } else {
+        quote_nwdiag_string(name)
+    };
+    match address.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(addr) => format!("{ident} [address = {}];", quote_nwdiag_string(addr)),
+        None => format!("{ident};"),
+    }
+}
+
 /// Build a deterministic `nwdiag` schema from observed canonical `mac_entry`
-/// JSON without asking the LLM to transcribe MAC addresses or invent subnets.
+/// JSON (enriched with IP addresses from observed `arp_table` entries when present)
+/// without asking the LLM to transcribe MAC addresses or invent subnets.
 fn nwdiag_from_mac_entry(task: &TaskSnapshot) -> Option<String> {
     use std::collections::{BTreeMap, BTreeSet};
 
-    let quote = |value: &str| {
-        let escaped = value
-            .replace('\\', "\\\\")
-            .replace('"', "\\\"")
-            .replace(['\r', '\n'], " ");
-        format!("\"{escaped}\"")
-    };
-    let node_decl = |name: &str| {
-        if !name.is_empty()
-            && name
-                .chars()
-                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
-        {
-            format!("{name};")
-        } else {
-            format!("{};", quote(name))
-        }
-    };
-
+    let arp_ips = collect_arp_ips_by_mac(task);
     let mut groups: BTreeMap<(String, String, Option<u64>), BTreeSet<String>> = BTreeMap::new();
     for item in &task.evidence {
         if item.source.success == Some(false) {
@@ -222,10 +323,99 @@ fn nwdiag_from_mac_entry(task: &TaskSnapshot) -> Option<String> {
             (true, Some(v)) => format!("VLAN {v}"),
             (true, None) => format!("{source_device} LAN"),
         };
-        lines.push(format!("  network {} {{", quote(&network_name)));
-        lines.push(format!("    {}", node_decl(&source_device)));
+        lines.push(format!("  network {} {{", quote_nwdiag_string(&network_name)));
+        lines.push(format!("    {}", node_decl_with_address(&source_device, None)));
         for mac in macs {
-            lines.push(format!("    {}", node_decl(&mac)));
+            let resolved = arp_ips.get(&normalize_mac_key(&mac)).map(|ips| {
+                ips.iter().cloned().collect::<Vec<_>>().join(", ")
+            });
+            lines.push(format!(
+                "    {}",
+                node_decl_with_address(&mac, resolved.as_deref())
+            ));
+        }
+        lines.push("  }".to_string());
+    }
+    lines.push("}".to_string());
+    Some(lines.join("\n"))
+}
+
+/// Build a deterministic `nwdiag` schema from observed canonical `arp_table`
+/// JSON when no `mac_entry` observation is present.
+fn nwdiag_from_arp_table(task: &TaskSnapshot) -> Option<String> {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let mut groups: BTreeMap<(String, String), BTreeMap<String, BTreeSet<String>>> = BTreeMap::new();
+    for item in &task.evidence {
+        if item.source.success == Some(false) {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&item.content) else {
+            continue;
+        };
+        let Some(entries) = value.get("arp_table").and_then(serde_json::Value::as_array) else {
+            continue;
+        };
+        let source_device = value
+            .pointer("/metadata/source_device")
+            .and_then(serde_json::Value::as_str)
+            .or(item.source.target.as_deref())
+            .unwrap_or("device")
+            .trim()
+            .to_string();
+        for entry in entries {
+            let ip = entry
+                .get("ip_address")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("");
+            let mac = entry
+                .get("mac_address")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let node_name = match mac {
+                Some(m) => m.to_string(),
+                None if !ip.is_empty() => ip.to_string(),
+                None => continue,
+            };
+            let interface = entry
+                .get("interface")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .unwrap_or("")
+                .to_string();
+            let ips = groups
+                .entry((source_device.clone(), interface))
+                .or_default()
+                .entry(node_name)
+                .or_default();
+            if mac.is_some() && !ip.is_empty() {
+                ips.insert(ip.to_string());
+            }
+        }
+    }
+    if groups.is_empty() {
+        return None;
+    }
+
+    let mut lines = vec!["nwdiag {".to_string()];
+    for ((source_device, interface), nodes) in groups {
+        let network_name = if interface.is_empty() {
+            format!("{source_device} LAN")
+        } else {
+            interface
+        };
+        lines.push(format!("  network {} {{", quote_nwdiag_string(&network_name)));
+        lines.push(format!("    {}", node_decl_with_address(&source_device, None)));
+        for (node_name, ips) in nodes {
+            let joined = (!ips.is_empty())
+                .then(|| ips.iter().cloned().collect::<Vec<_>>().join(", "));
+            lines.push(format!(
+                "    {}",
+                node_decl_with_address(&node_name, joined.as_deref())
+            ));
         }
         lines.push("  }".to_string());
     }
@@ -310,7 +500,7 @@ pub async fn plan(
                 args: serde_json::json!({"schema":schema}),
             });
         }
-        if let Some(schema) = nwdiag_from_mac_entry(task) {
+        if let Some(schema) = nwdiag_from_mac_entry(task).or_else(|| nwdiag_from_arp_table(task)) {
             if crate::nwdiag::validate_nwdiag_schema(&schema).is_ok() {
                 return Ok(PlanDecision::Observe {
                     tool: "self_network_nwdiag".into(),
@@ -517,6 +707,27 @@ port 4:0";
         assert!(schema.contains("NakaokuGW;"));
         assert!(schema.contains("\"00:2b:f5:3c:cc:7c\";"));
         assert!(schema.contains("\"1c:7c:98:eb:49:f0\";"));
+        crate::nwdiag::validate_nwdiag_schema(&schema).expect("generated schema must validate");
+    }
+
+    #[test]
+    fn builds_valid_nwdiag_with_arp_resolved_ip_addresses_from_mac_entry() {
+        let mut task = TaskSnapshot::new(
+            "NakaokuGW のMACアドレステーブルを元に、接続されている端末のIPアドレスを追記したネットワーク図を書いて",
+        );
+        task.evidence.push(crate::Evidence::from_tool(
+            r#"{"mac_entry":[{"interface":"LAN1 port 1","mac_address":"00:00:5e:00:53:10","vlan":1},{"interface":"LAN1 port 1","mac_address":"00:00:5e:00:53:11","vlan":1}],"metadata":{"source_device":"NakaokuGW","resource":"mac_entry"}}"#,
+            Some("NakaokuGW".into()),
+            Some("get_state".into()),
+        ));
+        task.evidence.push(crate::Evidence::from_tool(
+            r#"{"arp_table":[{"interface":"LAN1(port1)","ip_address":"192.0.2.20","mac_address":"00:00:5E:00:53:10","type":"dynamic"}],"metadata":{"source_device":"NakaokuGW","resource":"arp"}}"#,
+            Some("NakaokuGW".into()),
+            Some("get_state".into()),
+        ));
+        let schema = nwdiag_from_mac_entry(&task).expect("schema should be generated");
+        assert!(schema.contains("\"00:00:5e:00:53:10\" [address = \"192.0.2.20\"];"), "{schema}");
+        assert!(schema.contains("\"00:00:5e:00:53:11\";"), "{schema}");
         crate::nwdiag::validate_nwdiag_schema(&schema).expect("generated schema must validate");
     }
 }

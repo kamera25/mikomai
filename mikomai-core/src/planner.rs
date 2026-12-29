@@ -4,6 +4,45 @@ use crate::domain::ActionType;
 use crate::error::{CoreError, CoreResult};
 use serde::{Deserialize, Serialize};
 
+const GET_STATE_RESOURCES: &[&str] = &[
+    "arp",
+    "ndp",
+    "routes",
+    "interfaces",
+    "lldp",
+    "mac_table",
+    "mac_entry",
+    "bgp",
+    "ospf",
+    "ospf_neighbor",
+    "isis",
+    "bfd",
+    "vrrp",
+    "lacp",
+    "tunnel",
+    "routing_policy",
+    "prefix_set",
+    "policy_forwarding",
+    "acl_entry",
+    "acl_binding",
+    "nat",
+    "dhcp_relay",
+    "qos",
+    "qos_interface",
+    "pim",
+    "igmp",
+    "mpls",
+    "dns_server",
+    "syslog_server",
+    "aaa_server",
+    "snmp",
+    "telemetry_subscription",
+    "platform_component",
+    "system",
+    "ipsec_connection",
+    "ike_sa",
+];
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PlannerDecision {
     #[serde(rename = "action_type")]
@@ -105,12 +144,44 @@ impl PlannerDecision {
                             | "self_network_ping"
                             | "self_network_traceroute"
                             | "get_state"
+                            | "fetch_config"
+                            | "fetch_routing"
+                            | "fetch_arp"
+                            | "network_show"
                     )
                 )
             {
                 decision.tool = nested.map(str::to_owned);
                 if let Some(map) = decision.parameters.as_object_mut() {
                     map.remove("tool");
+                }
+            }
+            if decision.tool.is_none() {
+                let param_resource = decision
+                    .parameters
+                    .get("resource")
+                    .and_then(serde_json::Value::as_str)
+                    .or(top_resource.as_deref())
+                    .map(str::trim);
+                if param_resource.is_some_and(|r| GET_STATE_RESOURCES.contains(&r)) {
+                    decision.tool = Some("get_state".to_string());
+                } else if decision
+                    .parameters
+                    .get("command")
+                    .and_then(serde_json::Value::as_str)
+                    .or(top_command.as_deref())
+                    .map(str::trim)
+                    .is_some_and(|c| c.to_ascii_lowercase().starts_with("show "))
+                {
+                    decision.tool = Some("network_show".to_string());
+                } else if decision
+                    .parameters
+                    .get("family")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::trim)
+                    .is_some_and(|f| !f.is_empty())
+                {
+                    decision.tool = Some("fetch_routing".to_string());
                 }
             }
             if decision.tool.as_deref() == Some("get_state")
@@ -128,19 +199,7 @@ impl PlannerDecision {
                 && decision.parameters.get("resource").is_none()
             {
                 if let Some(resource) = top_resource {
-                    if [
-                        "arp",
-                        "ndp",
-                        "routes",
-                        "interfaces",
-                        "lldp",
-                        "mac_table",
-                        "mac_entry",
-                        "bgp",
-                        "ospf",
-                    ]
-                    .contains(&resource.as_str())
-                    {
+                    if GET_STATE_RESOURCES.contains(&resource.as_str()) {
                         if decision.parameters.is_null() {
                             decision.parameters = serde_json::json!({});
                         }
@@ -393,11 +452,9 @@ impl PlannerDecision {
             }
         }
         match self.action {
-            ActionType::Observe | ActionType::Verify
-                if self.tool.is_none() && self.target.is_none() =>
-            {
+            ActionType::Observe | ActionType::Verify if self.tool.is_none() => {
                 Err(CoreError::validation(format!(
-                    "action {:?} requires a tool or target",
+                    "action {:?} requires a tool",
                     self.action
                 )))
             }
@@ -890,5 +947,36 @@ mod tests {
         )
         .unwrap();
         assert!(valid.validate(&allowed).is_ok());
+    }
+
+    #[test]
+    fn observe_without_tool_rejects_even_with_target_and_recovers_when_resource_present() {
+        let allowed = vec![
+            "get_state".into(),
+            "network_show".into(),
+            "fetch_routing".into(),
+        ];
+        let missing_tool = PlannerDecision::parse(
+            r#"{"action_type":"OBSERVE","objective":"check device","tool":null,"target":"NakaokuGW","parameters":{}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            missing_tool.validate(&allowed).unwrap_err().message,
+            "action Observe requires a tool"
+        );
+
+        let with_resource = PlannerDecision::parse(
+            r#"{"action_type":"OBSERVE","objective":"check interfaces","tool":null,"target":"NakaokuGW","parameters":{"resource":"interfaces"}}"#,
+        )
+        .unwrap();
+        assert_eq!(with_resource.tool.as_deref(), Some("get_state"));
+        assert!(with_resource.validate(&allowed).is_ok());
+
+        let with_command = PlannerDecision::parse(
+            r#"{"action_type":"OBSERVE","objective":"check ipv6 route","tool":null,"target":"NakaokuGW","parameters":{"command":"show ipv6 route"}}"#,
+        )
+        .unwrap();
+        assert_eq!(with_command.tool.as_deref(), Some("network_show"));
+        assert!(with_command.validate(&allowed).is_ok());
     }
 }
