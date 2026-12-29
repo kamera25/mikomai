@@ -13,6 +13,7 @@ Rules:
   - Alaxala: AX2530S-24T4X, AX2530S-48T4X
   - Apresia: ApresiaNP2000-24T4X, ApresiaNP2000-48T4X
 - For unlisted models, provide the full `ports` array (each with `port` name, optional `kind`: `"rj45"` or `"sfp"`). The renderer dynamically creates a 1-row or 2-row layout.
+- When Observed outputs already contain interface/port names and states from a live device, NEVER ask the user for the exact model name. Omit `model` (or use the hostname/observed model if shown) and generate the diagram directly from the observed ports (`status`: `"up"`, `"unused"`, or `"shutdown"`).
 - Port status & fill color:
   - `status`: `"up"` (connected/in use, default blue), `"unused"` (default gray), `"shutdown"` (default dark gray).
   - Optional `color`: named color (`blue`, `red`, `green`, `orange`, `yellow`, `purple`, `teal`, `pink`, `cyan`, `gray`, `dark_gray`, `black`) or `#RRGGBB`.

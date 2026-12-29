@@ -71,6 +71,25 @@ pub fn requires_live_observation(goal: &str) -> bool {
         "接続端末",
         "接続機器",
         "実機",
+        "インターフェース",
+        "ポート状態",
+        "ポートの状態",
+        "リンク状態",
+        "リンクダウン",
+        "リンクアップ",
+        "downになって",
+        "downしている",
+        "downの",
+        "ダウンして",
+        "ダウンになって",
+        "接続状況",
+        "収容状況",
+        "現在のポート",
+        "if_table",
+        "show interface",
+        "interface status",
+        "link status",
+        "link down",
     ]
     .iter()
     .any(|word| lower.contains(word))
@@ -455,6 +474,9 @@ mod tests {
             "NakaokuGW のMACアドレステーブルを元に、接続されている端末のネットワーク図を書いて"
         ));
         assert!(requires_live_observation("Draw an ARP topology diagram"));
+        assert!(requires_live_observation(
+            "NakaokuGW でDownになっているインターフェースをポート収容図で書いて"
+        ));
         assert!(!requires_live_observation(
             "LAN 192.168.1.0/24にrouter01とswitch01を接続したNW図を作成して"
         ));
