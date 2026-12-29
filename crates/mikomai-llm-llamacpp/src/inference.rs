@@ -194,8 +194,9 @@ pub(super) fn infer_loaded<'a, F: FnMut(&str, bool)>(
     );
 
     let n_ctx_val = (n_ctx as usize).max(512);
-    // Reserve minimum generation room: at least 64 tokens, up to 1/4 context
-    let min_generation_room = 64.min(n_ctx_val / 4);
+    // Reserve sufficient generation room so planner JSON decisions and replies
+    // are not cut off mid-output when prompts approach the context limit.
+    let min_generation_room = 512.min(max_new.max(64)).min(n_ctx_val / 4);
     let max_prompt_budget = n_ctx_val.saturating_sub(min_generation_room);
 
     // If total prompt tokens exceed prompt budget, truncate gracefully instead of hard failing

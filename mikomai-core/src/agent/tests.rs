@@ -1897,3 +1897,57 @@ fn network_show_validation_invalid_json_and_cli_error_replan_to_get_state_system
     assert_eq!(tool, "get_state");
     assert_eq!(args["resource"], "system");
 }
+
+#[test]
+fn large_reference_material_is_bounded_and_arp_ndp_falls_back_on_repeated_non_json() {
+    let inventory = vec![RegisteredDevice {
+        id: Some("dev-1".into()),
+        hostname: "NakaokuGW".into(),
+        ip: Some("192.0.2.1".into()),
+        device_type: Some("yamaha".into()),
+    }];
+    let devices = vec!["NakaokuGW".into()];
+    let tools = vec!["get_state".into(), "network_show".into()];
+    let huge_reference = "Furukawa Fitelnet manual detail line\n".repeat(600);
+    assert!(huge_reference.len() > 18000);
+    let model = Model {
+        replies: Mutex::new(
+            vec![
+                Ok("どのような診断、操作、トラブルシューティングが必要ですか？".into()),
+                Ok("```json\n{\"action_type\":\"OBSERVE\"".into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let approval = Approval(Mutex::new(0));
+    let planner = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        history: "",
+        attachments: "",
+        reference_material: &huge_reference,
+        inference: &model,
+        worker: &model,
+        approval: &approval,
+    };
+    let task = TaskSnapshot::new(
+        "NakaokuGW の ARP / NDP テーブルを確認し、現在認識されている隣接デバイス（IPアドレス、MACアドレス、インターフェース、状態）の一覧を教えてください。",
+    );
+    let PlanDecision::Observe { tool, target, args } =
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected deterministic fallback to get_state(ndp)")
+    };
+    assert_eq!(tool, "get_state");
+    assert_eq!(target.as_deref(), Some("NakaokuGW"));
+    assert_eq!(args["resource"], "ndp");
+
+    let prompts = model.prompts.lock().unwrap();
+    assert_eq!(prompts.len(), 2);
+    assert!(prompts[0].contains("[reference material truncated for planner context]"));
+    assert!(prompts[0].len() < huge_reference.len());
+    assert!(prompts[1].contains("(omitted on retry to preserve planner context)"));
+    assert!(!prompts[1].contains("Furukawa Fitelnet manual detail line"));
+}
