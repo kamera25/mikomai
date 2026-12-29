@@ -42,6 +42,28 @@ impl PlannerDecision {
             .get("resource")
             .and_then(serde_json::Value::as_str)
             .map(str::to_owned);
+        // Local models occasionally emit structured final_answer objects/arrays
+        // (e.g. per-interface maps) instead of a string. Preserve the content as
+        // compact JSON text so downstream presentation can format it safely.
+        if let Some(map) = value.as_object_mut() {
+            if let Some(answer) = map.get_mut("final_answer") {
+                match answer {
+                    serde_json::Value::Null | serde_json::Value::String(_) => {}
+                    serde_json::Value::Object(obj) if obj.is_empty() => {
+                        *answer = serde_json::Value::Null;
+                    }
+                    serde_json::Value::Array(arr) if arr.is_empty() => {
+                        *answer = serde_json::Value::Null;
+                    }
+                    ref other => {
+                        let serialized = serde_json::to_string(other).map_err(|error| {
+                            CoreError::internal(format!("invalid final_answer JSON: {error}"))
+                        })?;
+                        *answer = serde_json::Value::String(serialized);
+                    }
+                }
+            }
+        }
         let mut decision: Self = serde_json::from_value(value)
             .map_err(|error| CoreError::internal(format!("invalid planner decision: {error}")))?;
         if decision.objective.trim().is_empty() {
@@ -711,5 +733,39 @@ mod tests {
         )
         .unwrap();
         assert!(local.validate(&allowed).is_ok());
+    }
+
+    #[test]
+    fn normalizes_structured_final_answer_to_string() {
+        let map_decision = PlannerDecision::parse(
+            r#"{"action_type":"FINISH","objective":"IPv6 config summary","tool":null,"target":null,"parameters":{},"final_answer":{"lan1":"dhcp-prefix@lan2::1/64","lan2":"dhcp"}}"#,
+        )
+        .unwrap();
+        assert_eq!(map_decision.action, ActionType::Finish);
+        let parsed: serde_json::Value =
+            serde_json::from_str(map_decision.final_answer.as_deref().unwrap()).unwrap();
+        assert_eq!(parsed["lan1"], "dhcp-prefix@lan2::1/64");
+        assert_eq!(parsed["lan2"], "dhcp");
+
+        let arr_decision = PlannerDecision::parse(
+            r#"{"action_type":"FINISH","objective":"list","final_answer":["lan1","lan2"]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            arr_decision.final_answer.as_deref(),
+            Some(r#"["lan1","lan2"]"#)
+        );
+
+        let empty_obj = PlannerDecision::parse(
+            r#"{"action_type":"FINISH","objective":"done","final_answer":{}}"#,
+        )
+        .unwrap();
+        assert_eq!(empty_obj.final_answer, None);
+
+        let empty_arr = PlannerDecision::parse(
+            r#"{"action_type":"FINISH","objective":"done","final_answer":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(empty_arr.final_answer, None);
     }
 }
