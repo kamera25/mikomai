@@ -764,7 +764,17 @@ fn graph_observation(
             ))
         }
         "system" => {
+            if mikomai_adapters::router_canonicalization::is_cli_error(output) {
+                return None;
+            }
             let parsed = crate::native_execution::parse_show_version(output, None);
+            if parsed.model.is_none()
+                && parsed.version.is_none()
+                && parsed.serial.is_none()
+                && parsed.hostname.is_none()
+            {
+                return None;
+            }
             Some((GraphDataKind::System, None, Some(parsed.to_canonical_json())))
         }
         "config" => Some((GraphDataKind::Config, None, None)),

@@ -1422,6 +1422,26 @@
         "name": "cpus",
         "type": "array<object>",
         "required": false
+      },
+      {
+        "name": "model",
+        "type": "string",
+        "required": false
+      },
+      {
+        "name": "software_version",
+        "type": "string",
+        "required": false
+      },
+      {
+        "name": "serial",
+        "type": "string",
+        "required": false
+      },
+      {
+        "name": "uptime",
+        "type": "string",
+        "required": false
       }
     ],
     "yang_file": "system/openconfig-system.yang",

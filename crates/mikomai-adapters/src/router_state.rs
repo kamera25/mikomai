@@ -66,7 +66,10 @@ impl GraphRouterState<'_> {
         };
         let latest = latest.filter(|o| {
             let age = Utc::now() - o.collected_at;
-            age >= Duration::zero() && age <= Duration::minutes(GRAPH_TTL_MINUTES)
+            let fresh = age >= Duration::zero() && age <= Duration::minutes(GRAPH_TTL_MINUTES);
+            let poisoned_side_effect =
+                o.source_id.starts_with("swift-agent:") && canonical::is_cli_error(&o.raw);
+            fresh && !poisoned_side_effect
         });
         let mut observation = match latest {
             Some(observation) => observation,
@@ -224,6 +227,22 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(calls.load(Ordering::Relaxed), 3);
+
+        // A side-effect `swift-agent:*` row holding a CLI error must not poison `get_state`.
+        let poisoned = RouterObservation {
+            raw: "エラー: コマンド名を確認してください".into(),
+            canonical: Some(json!({"hostname": null, "model": null})),
+            collected_at: Utc::now(),
+            source_id: "swift-agent:test".into(),
+        };
+        state
+            .store("r", "dns_server", &poisoned, None, None)
+            .await
+            .unwrap();
+        let refreshed = state.get_state("r", "dns_server", false).await.unwrap();
+        assert_eq!(refreshed["dns_server"][0]["address"], "192.0.2.53");
+        assert_eq!(calls.load(Ordering::Relaxed), 4);
+
         drop(graph);
         let _ = std::fs::remove_dir_all(path);
     }

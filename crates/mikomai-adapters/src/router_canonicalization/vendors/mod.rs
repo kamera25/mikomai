@@ -13,10 +13,11 @@ pub(super) struct VendorParsed {
 /// schema-driven LLM candidate selection.
 pub(super) fn try_parse(
     table: &str,
+    device: &str,
     os_type: &str,
     raw: &str,
 ) -> AdapterResult<Option<VendorParsed>> {
-    if let Some(parsed) = yamaha::try_parse(table, os_type, raw)? {
+    if let Some(parsed) = yamaha::try_parse(table, device, os_type, raw)? {
         return Ok(Some(parsed));
     }
     Ok(None)
