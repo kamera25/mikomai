@@ -255,7 +255,7 @@ pub struct ResolvedSlot {
     pub label: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PortDiagramSpec {
     #[serde(default)]
     pub hostname: Option<String>,
@@ -269,9 +269,18 @@ pub struct PortDiagramSpec {
     pub ports: Vec<PortAssignment>,
     #[serde(default)]
     pub legend: Vec<LegendEntry>,
+    #[serde(
+        default,
+        alias = "remarks",
+        alias = "note",
+        alias = "remark",
+        alias = "memo",
+        deserialize_with = "deserialize_string_or_vec"
+    )]
+    pub notes: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PortAssignment {
     pub port: String,
     #[serde(default)]
@@ -284,6 +293,129 @@ pub struct PortAssignment {
     pub color: Option<String>,
     #[serde(default)]
     pub kind: Option<PortKind>,
+    #[serde(default, alias = "ip_address")]
+    pub ip: Option<String>,
+    #[serde(
+        default,
+        alias = "notes",
+        alias = "remark",
+        alias = "remarks",
+        alias = "memo",
+        alias = "description"
+    )]
+    pub note: Option<String>,
+}
+
+fn deserialize_string_or_vec<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let val = Option::<serde_json::Value>::deserialize(deserializer)?;
+    let Some(val) = val else {
+        return Ok(Vec::new());
+    };
+    match val {
+        serde_json::Value::Null => Ok(Vec::new()),
+        serde_json::Value::String(s) => Ok(s
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(ToOwned::to_owned)
+            .collect()),
+        serde_json::Value::Array(arr) => {
+            let mut out = Vec::new();
+            for item in arr {
+                if let Some(s) = item.as_str() {
+                    let trimmed = s.trim();
+                    if !trimmed.is_empty() {
+                        out.push(trimmed.to_owned());
+                    }
+                } else if let Some(obj) = item.as_object() {
+                    let text = obj
+                        .get("note")
+                        .or_else(|| obj.get("remark"))
+                        .or_else(|| obj.get("text"))
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    let port = obj
+                        .get("port")
+                        .or_else(|| obj.get("label"))
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    match (port, text) {
+                        (Some(p), Some(t)) => out.push(format!("{p}: {t}")),
+                        (None, Some(t)) => out.push(t.to_owned()),
+                        _ => {}
+                    }
+                }
+            }
+            Ok(out)
+        }
+        _ => Err(serde::de::Error::custom(
+            "notes must be a string or array of strings",
+        )),
+    }
+}
+
+fn format_port_remark(ip: Option<&str>, note: Option<&str>) -> Option<String> {
+    let ip = ip.map(str::trim).filter(|s| !s.is_empty());
+    let note = note.map(str::trim).filter(|s| !s.is_empty());
+    match (ip, note) {
+        (Some(ip), Some(note)) => {
+            if note.contains(ip) {
+                Some(note.to_string())
+            } else {
+                Some(format!("{ip} / {note}"))
+            }
+        }
+        (Some(ip), None) => Some(ip.to_string()),
+        (None, Some(note)) => Some(note.to_string()),
+        (None, None) => None,
+    }
+}
+
+fn estimate_text_px(text: &str, font_size: f64) -> f64 {
+    text.chars()
+        .map(|c| {
+            if c.is_ascii() {
+                font_size * 0.60
+            } else {
+                font_size * 1.05
+            }
+        })
+        .sum()
+}
+
+fn wrap_text_by_px(text: &str, font_size: f64, max_px: f64) -> Vec<String> {
+    let mut lines = Vec::new();
+    for raw_line in text.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut current = String::new();
+        let mut width = 0.0_f64;
+        for ch in trimmed.chars() {
+            let cw = if ch.is_ascii() {
+                font_size * 0.60
+            } else {
+                font_size * 1.05
+            };
+            if !current.is_empty() && width + cw > max_px {
+                lines.push(current);
+                current = String::new();
+                width = 0.0;
+            }
+            current.push(ch);
+            width += cw;
+        }
+        if !current.is_empty() {
+            lines.push(current);
+        }
+    }
+    lines
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -353,22 +485,22 @@ pub fn resolve_color(raw: &str) -> Option<String> {
     None
 }
 
-fn find_assignment<'a>(
+fn find_assignment_with_index<'a>(
     spec: &'a PortDiagramSpec,
     slot: &ResolvedSlot,
     all_slots: &[ResolvedSlot],
-) -> Option<&'a PortAssignment> {
+) -> Option<(usize, &'a PortAssignment)> {
     let slot_norm = normalize_port_match(&slot.label);
     let idx_1 = (slot.index + 1).to_string();
     let idx_0 = slot.index.to_string();
-    if let Some(exact) = spec.ports.iter().find(|p| {
+    if let Some((idx, exact)) = spec.ports.iter().enumerate().find(|(_, p)| {
         let p_norm = normalize_port_match(&p.port);
         p_norm == slot_norm
             || p.port.eq_ignore_ascii_case(&slot.label)
             || (p_norm == idx_1 && slot_norm == idx_1)
             || (p_norm == idx_0 && slot_norm == idx_0)
     }) {
-        return Some(exact);
+        return Some((idx, exact));
     }
     // On compact Yamaha routers (e.g. NVR510 / RTX830), the physical WAN RJ45
     // port is reported by the OS as `LAN2` while the faceplate template labels it `WAN`.
@@ -377,15 +509,24 @@ fn find_assignment<'a>(
             .iter()
             .any(|s| normalize_port_match(&s.label) == "lan2")
     {
-        if let Some(lan2) = spec
+        if let Some((idx, lan2)) = spec
             .ports
             .iter()
-            .find(|p| normalize_port_match(&p.port) == "lan2")
+            .enumerate()
+            .find(|(_, p)| normalize_port_match(&p.port) == "lan2")
         {
-            return Some(lan2);
+            return Some((idx, lan2));
         }
     }
     None
+}
+
+fn find_assignment<'a>(
+    spec: &'a PortDiagramSpec,
+    slot: &ResolvedSlot,
+    all_slots: &[ResolvedSlot],
+) -> Option<&'a PortAssignment> {
+    find_assignment_with_index(spec, slot, all_slots).map(|(_, assignment)| assignment)
 }
 
 pub fn render_port_diagram_svg(spec: &PortDiagramSpec) -> Result<String, String> {
@@ -440,7 +581,6 @@ pub fn render_port_diagram_svg_with_catalog(
     let bottom_callout_space = if has_bottom_labels { 76.0 } else if has_bottom { 24.0 } else { 16.0 };
     let chassis_h = if has_top && has_bottom { 112.0 } else { 70.0 };
 
-    let chassis_x = pad_x;
     let chassis_y = title_h + top_callout_space;
 
     // Collect effective legend entries
@@ -449,7 +589,7 @@ pub fn render_port_diagram_svg_with_catalog(
     let mut used_default_shutdown = false;
 
     struct PortDraw {
-        cx: f64,
+        rel_cx: f64,
         cy: f64,
         row: PortRow,
         kind: PortKind,
@@ -457,11 +597,17 @@ pub fn render_port_diagram_svg_with_catalog(
         fill: String,
         connected_to: Option<String>,
         is_connected: bool,
+        remark: Option<String>,
     }
 
+    let mut matched_indices = vec![false; spec.ports.len()];
     let mut draws = Vec::with_capacity(slots.len());
     for slot in &slots {
-        let assignment = find_assignment(spec, slot, &slots);
+        let matched = find_assignment_with_index(spec, slot, &slots);
+        if let Some((idx, _)) = matched {
+            matched_indices[idx] = true;
+        }
+        let assignment = matched.map(|(_, a)| a);
         let label = assignment
             .and_then(|a| a.label.clone())
             .filter(|l| !l.trim().is_empty())
@@ -501,8 +647,9 @@ pub fn render_port_diagram_svg_with_catalog(
         };
         let is_connected = connected_to.is_some() || matches!(status, PortStatus::Up);
         let kind = assignment.and_then(|a| a.kind).unwrap_or(slot.kind);
+        let remark = assignment.and_then(|a| format_port_remark(a.ip.as_deref(), a.note.as_deref()));
 
-        let cx = chassis_x + chassis_pad_x + 24.0 + (slot.col as f64) * col_step;
+        let rel_cx = chassis_pad_x + 24.0 + (slot.col as f64) * col_step;
         let cy = match (has_top, has_bottom, slot.row) {
             (true, true, PortRow::Top) => chassis_y + 24.0,
             (true, true, PortRow::Bottom) => chassis_y + chassis_h - 24.0,
@@ -510,7 +657,7 @@ pub fn render_port_diagram_svg_with_catalog(
         };
 
         draws.push(PortDraw {
-            cx,
+            rel_cx,
             cy,
             row: slot.row,
             kind,
@@ -518,8 +665,108 @@ pub fn render_port_diagram_svg_with_catalog(
             fill,
             connected_to,
             is_connected,
+            remark,
         });
     }
+
+    struct RemarkRow {
+        dot_color: Option<String>,
+        prefix: Option<String>,
+        text: String,
+    }
+
+    let mut raw_remarks: Vec<RemarkRow> = Vec::new();
+    for p in &draws {
+        if let Some(text) = &p.remark {
+            raw_remarks.push(RemarkRow {
+                dot_color: Some(p.fill.clone()),
+                prefix: Some(p.label.clone()),
+                text: text.clone(),
+            });
+        }
+    }
+    for (idx, p) in spec.ports.iter().enumerate() {
+        if matched_indices[idx] {
+            continue;
+        }
+        if let Some(text) = format_port_remark(p.ip.as_deref(), p.note.as_deref()) {
+            let label = p
+                .label
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(p.port.trim());
+            raw_remarks.push(RemarkRow {
+                dot_color: None,
+                prefix: if label.is_empty() {
+                    None
+                } else {
+                    Some(label.to_string())
+                },
+                text,
+            });
+        }
+    }
+    for line in &spec.notes {
+        let trimmed = line.trim();
+        if !trimmed.is_empty() {
+            raw_remarks.push(RemarkRow {
+                dot_color: None,
+                prefix: None,
+                text: trimmed.to_string(),
+            });
+        }
+    }
+
+    let remark_font_size = 10.5_f64;
+    let remark_box_pad_x = 12.0_f64;
+    let remark_box_pad_y = 10.0_f64;
+    let remark_row_h = 18.0_f64;
+    let remark_max_text_px = 520.0_f64;
+
+    let mut remark_rows: Vec<RemarkRow> = Vec::new();
+    for row in raw_remarks {
+        let prefix_px = match (&row.dot_color, &row.prefix) {
+            (Some(_), Some(lbl)) => 14.0 + estimate_text_px(&format!("{lbl}: "), remark_font_size),
+            (None, Some(lbl)) => 12.0 + estimate_text_px(&format!("{lbl}: "), remark_font_size),
+            _ => 12.0,
+        };
+        let available_px = (remark_max_text_px - prefix_px).max(220.0);
+        let wrapped = wrap_text_by_px(&row.text, remark_font_size, available_px);
+        for (i, part) in wrapped.into_iter().enumerate() {
+            if i == 0 {
+                remark_rows.push(RemarkRow {
+                    dot_color: row.dot_color.clone(),
+                    prefix: row.prefix.clone(),
+                    text: part,
+                });
+            } else {
+                remark_rows.push(RemarkRow {
+                    dot_color: None,
+                    prefix: None,
+                    text: part,
+                });
+            }
+        }
+    }
+
+    let mut max_remark_row_w = 0.0_f64;
+    for row in &remark_rows {
+        let prefix_px = match (&row.dot_color, &row.prefix) {
+            (Some(_), Some(lbl)) => 14.0 + estimate_text_px(&format!("{lbl}: "), remark_font_size),
+            (None, Some(lbl)) => 12.0 + estimate_text_px(&format!("{lbl}: "), remark_font_size),
+            _ => 12.0,
+        };
+        let row_w = prefix_px + estimate_text_px(&row.text, remark_font_size);
+        if row_w > max_remark_row_w {
+            max_remark_row_w = row_w;
+        }
+    }
+    let needed_remarks_w = if remark_rows.is_empty() {
+        0.0
+    } else {
+        max_remark_row_w.max(estimate_text_px("備考", 11.0)) + remark_box_pad_x * 2.0
+    };
 
     let mut legend_items: Vec<(String, String)> = Vec::new();
     if !spec.legend.is_empty() {
@@ -539,9 +786,29 @@ pub fn render_port_diagram_svg_with_catalog(
         }
     }
 
-    let legend_h = if legend_items.is_empty() { 20.0 } else { 44.0 };
-    let total_w = (chassis_w + pad_x * 2.0).max(380.0);
-    let total_h = chassis_y + chassis_h + bottom_callout_space + legend_h;
+    let total_w = (chassis_w + pad_x * 2.0)
+        .max(needed_remarks_w + pad_x * 2.0)
+        .max(380.0);
+    let chassis_x = (total_w - chassis_w) / 2.0;
+
+    let remarks_section_h = if remark_rows.is_empty() {
+        0.0
+    } else {
+        let box_h = remark_box_pad_y * 2.0 + (remark_rows.len() as f64) * remark_row_h - 4.0;
+        18.0 + box_h + 16.0
+    };
+    let legend_h = if remark_rows.is_empty() {
+        if legend_items.is_empty() {
+            20.0
+        } else {
+            44.0
+        }
+    } else if legend_items.is_empty() {
+        10.0
+    } else {
+        38.0
+    };
+    let total_h = chassis_y + chassis_h + bottom_callout_space + legend_h + remarks_section_h;
 
     let mut s = String::with_capacity(6144);
     let iw = total_w.ceil() as i32;
@@ -566,7 +833,7 @@ pub fn render_port_diagram_svg_with_catalog(
     let _ = write!(
         s,
         r##"<text x="{:.1}" y="28" font-size="16" font-weight="700" fill="#0f172a">{}</text>"##,
-        chassis_x,
+        pad_x,
         xml_escape(heading)
     );
     if let Some(model_label) = resolved_model.as_deref() {
@@ -574,7 +841,7 @@ pub fn render_port_diagram_svg_with_catalog(
             let _ = write!(
                 s,
                 r##"<text x="{:.1}" y="28" text-anchor="end" font-size="11.5" font-weight="600" fill="#475569">{}</text>"##,
-                chassis_x + chassis_w,
+                total_w - pad_x,
                 xml_escape(model_label)
             );
         }
@@ -604,6 +871,7 @@ pub fn render_port_diagram_svg_with_catalog(
         if !p.is_connected && p.connected_to.is_none() {
             continue;
         }
+        let cx = chassis_x + p.rel_cx;
         let line_color = if p.fill == COLOR_UNUSED {
             COLOR_USED_DEFAULT
         } else {
@@ -623,16 +891,13 @@ pub fn render_port_diagram_svg_with_catalog(
                 let y_end = chassis_y - 16.0 - (tier as f64) * 18.0;
                 let _ = write!(
                     s,
-                    r##"<line x1="{:.1}" y1="{y_start:.1}" x2="{:.1}" y2="{y_end:.1}" stroke="{}" stroke-width="1.6"/>"##,
-                    p.cx,
-                    p.cx,
+                    r##"<line x1="{cx:.1}" y1="{y_start:.1}" x2="{cx:.1}" y2="{y_end:.1}" stroke="{}" stroke-width="1.6"/>"##,
                     xml_escape(line_color)
                 );
                 if let Some(target) = &p.connected_to {
                     let _ = write!(
                         s,
-                        r##"<text x="{:.1}" y="{:.1}" text-anchor="middle" font-size="9.5" font-weight="600" fill="#1e293b">{}</text>"##,
-                        p.cx,
+                        r##"<text x="{cx:.1}" y="{:.1}" text-anchor="middle" font-size="9.5" font-weight="600" fill="#1e293b">{}</text>"##,
                         y_end - 4.0,
                         xml_escape(target)
                     );
@@ -650,16 +915,13 @@ pub fn render_port_diagram_svg_with_catalog(
                 let y_end = chassis_y + chassis_h + 16.0 + (tier as f64) * 18.0;
                 let _ = write!(
                     s,
-                    r##"<line x1="{:.1}" y1="{y_start:.1}" x2="{:.1}" y2="{y_end:.1}" stroke="{}" stroke-width="1.6"/>"##,
-                    p.cx,
-                    p.cx,
+                    r##"<line x1="{cx:.1}" y1="{y_start:.1}" x2="{cx:.1}" y2="{y_end:.1}" stroke="{}" stroke-width="1.6"/>"##,
                     xml_escape(line_color)
                 );
                 if let Some(target) = &p.connected_to {
                     let _ = write!(
                         s,
-                        r##"<text x="{:.1}" y="{:.1}" text-anchor="middle" font-size="9.5" font-weight="600" fill="#1e293b">{}</text>"##,
-                        p.cx,
+                        r##"<text x="{cx:.1}" y="{:.1}" text-anchor="middle" font-size="9.5" font-weight="600" fill="#1e293b">{}</text>"##,
                         y_end + 11.0,
                         xml_escape(target)
                     );
@@ -670,6 +932,7 @@ pub fn render_port_diagram_svg_with_catalog(
 
     // Ports & port labels
     for p in &draws {
+        let cx = chassis_x + p.rel_cx;
         let half_w = icon_w / 2.0;
         let half_h = icon_h / 2.0;
         match p.kind {
@@ -683,57 +946,57 @@ pub fn render_port_diagram_svg_with_catalog(
                     // Stepped clip pointing UP (top row, inverted orientation)
                     PortRow::Top => format!(
                         "{:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1}",
-                        p.cx - step2_hw,
+                        cx - step2_hw,
                         p.cy - half_h,
-                        p.cx + step2_hw,
+                        cx + step2_hw,
                         p.cy - half_h,
-                        p.cx + step2_hw,
+                        cx + step2_hw,
                         p.cy - half_h + tab_h,
-                        p.cx + step1_hw,
+                        cx + step1_hw,
                         p.cy - half_h + tab_h,
-                        p.cx + step1_hw,
+                        cx + step1_hw,
                         p.cy + half_h - body_h,
-                        p.cx + half_w,
+                        cx + half_w,
                         p.cy + half_h - body_h,
-                        p.cx + half_w,
+                        cx + half_w,
                         p.cy + half_h,
-                        p.cx - half_w,
+                        cx - half_w,
                         p.cy + half_h,
-                        p.cx - half_w,
+                        cx - half_w,
                         p.cy + half_h - body_h,
-                        p.cx - step1_hw,
+                        cx - step1_hw,
                         p.cy + half_h - body_h,
-                        p.cx - step1_hw,
+                        cx - step1_hw,
                         p.cy - half_h + tab_h,
-                        p.cx - step2_hw,
+                        cx - step2_hw,
                         p.cy - half_h + tab_h,
                     ),
                     // Stepped clip pointing DOWN (bottom row, matches reference image)
                     PortRow::Bottom => format!(
                         "{:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1}",
-                        p.cx - half_w,
+                        cx - half_w,
                         p.cy - half_h,
-                        p.cx + half_w,
+                        cx + half_w,
                         p.cy - half_h,
-                        p.cx + half_w,
+                        cx + half_w,
                         p.cy - half_h + body_h,
-                        p.cx + step1_hw,
+                        cx + step1_hw,
                         p.cy - half_h + body_h,
-                        p.cx + step1_hw,
+                        cx + step1_hw,
                         p.cy + half_h - tab_h,
-                        p.cx + step2_hw,
+                        cx + step2_hw,
                         p.cy + half_h - tab_h,
-                        p.cx + step2_hw,
+                        cx + step2_hw,
                         p.cy + half_h,
-                        p.cx - step2_hw,
+                        cx - step2_hw,
                         p.cy + half_h,
-                        p.cx - step2_hw,
+                        cx - step2_hw,
                         p.cy + half_h - tab_h,
-                        p.cx - step1_hw,
+                        cx - step1_hw,
                         p.cy + half_h - tab_h,
-                        p.cx - step1_hw,
+                        cx - step1_hw,
                         p.cy - half_h + body_h,
-                        p.cx - half_w,
+                        cx - half_w,
                         p.cy - half_h + body_h,
                     ),
                 };
@@ -748,7 +1011,7 @@ pub fn render_port_diagram_svg_with_catalog(
                 let _ = write!(
                     s,
                     r##"<rect x="{:.1}" y="{:.1}" width="{icon_w:.1}" height="{icon_h:.1}" rx="4.5" fill="{}" stroke="{}" stroke-width="1.2"/>"##,
-                    p.cx - half_w,
+                    cx - half_w,
                     p.cy - half_h,
                     xml_escape(&p.fill),
                     xml_escape(&p.fill)
@@ -762,15 +1025,14 @@ pub fn render_port_diagram_svg_with_catalog(
         };
         let _ = write!(
             s,
-            r##"<text x="{:.1}" y="{label_y:.1}" text-anchor="middle" font-size="9.5" font-weight="600" fill="#0f172a">{}</text>"##,
-            p.cx,
+            r##"<text x="{cx:.1}" y="{label_y:.1}" text-anchor="middle" font-size="9.5" font-weight="600" fill="#0f172a">{}</text>"##,
             xml_escape(&p.label)
         );
     }
 
     // Legend bar
     if !legend_items.is_empty() {
-        let mut lx = chassis_x;
+        let mut lx = pad_x;
         let ly = chassis_y + chassis_h + bottom_callout_space + 16.0;
         for (label, color) in legend_items {
             let _ = write!(
@@ -786,6 +1048,72 @@ pub fn render_port_diagram_svg_with_catalog(
                 xml_escape(&label)
             );
             lx += 24.0 + (label.chars().count() as f64) * 11.5 + 16.0;
+        }
+    }
+
+    // Remarks / notes section (備考)
+    if !remark_rows.is_empty() {
+        let remarks_top = chassis_y + chassis_h + bottom_callout_space + legend_h;
+        let box_x = pad_x;
+        let box_w = total_w - pad_x * 2.0;
+        let box_y = remarks_top + 18.0;
+        let box_h = remark_box_pad_y * 2.0 + (remark_rows.len() as f64) * remark_row_h - 4.0;
+
+        let _ = write!(
+            s,
+            r##"<text x="{box_x:.1}" y="{:.1}" font-size="11" font-weight="700" fill="#0f172a">備考</text>"##,
+            remarks_top + 11.0
+        );
+        let _ = write!(
+            s,
+            r##"<rect x="{box_x:.1}" y="{box_y:.1}" width="{box_w:.1}" height="{box_h:.1}" rx="6" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>"##
+        );
+
+        for (idx, row) in remark_rows.iter().enumerate() {
+            let ry = box_y + remark_box_pad_y + 10.5 + (idx as f64) * remark_row_h;
+            let text_x = box_x + remark_box_pad_x;
+            if let Some(color) = &row.dot_color {
+                let _ = write!(
+                    s,
+                    r##"<circle cx="{:.1}" cy="{:.1}" r="3.5" fill="{}"/>"##,
+                    text_x + 3.5,
+                    ry - 3.5,
+                    xml_escape(color)
+                );
+            } else if row.prefix.is_some() {
+                let _ = write!(
+                    s,
+                    r##"<text x="{text_x:.1}" y="{ry:.1}" font-size="{remark_font_size}" fill="#64748b">•</text>"##
+                );
+            }
+            let content_x = if row.dot_color.is_some() {
+                text_x + 14.0
+            } else if row.prefix.is_some() {
+                text_x + 12.0
+            } else if !row.text.is_empty() {
+                let _ = write!(
+                    s,
+                    r##"<text x="{text_x:.1}" y="{ry:.1}" font-size="{remark_font_size}" fill="#64748b">•</text>"##
+                );
+                text_x + 12.0
+            } else {
+                text_x
+            };
+            if let Some(prefix) = &row.prefix {
+                let prefix_str = format!("{prefix}: ");
+                let _ = write!(
+                    s,
+                    r##"<text x="{content_x:.1}" y="{ry:.1}" font-size="{remark_font_size}" fill="#334155"><tspan font-weight="600" fill="#0f172a">{}</tspan>{}</text>"##,
+                    xml_escape(&prefix_str),
+                    xml_escape(&row.text)
+                );
+            } else {
+                let _ = write!(
+                    s,
+                    r##"<text x="{content_x:.1}" y="{ry:.1}" font-size="{remark_font_size}" fill="#334155">{}</text>"##,
+                    xml_escape(&row.text)
+                );
+            }
         }
     }
 
@@ -842,6 +1170,7 @@ mod tests {
                     connected_to: Some("PC-01".into()),
                     color: Some("green".into()),
                     kind: None,
+                    ..Default::default()
                 },
                 PortAssignment {
                     port: "2".into(),
@@ -850,6 +1179,7 @@ mod tests {
                     connected_to: None,
                     color: None,
                     kind: None,
+                    ..Default::default()
                 },
                 PortAssignment {
                     port: "25".into(),
@@ -858,9 +1188,11 @@ mod tests {
                     connected_to: Some("Uplink".into()),
                     color: Some("#8B5CF6".into()),
                     kind: None,
+                    ..Default::default()
                 },
             ],
             legend: vec![],
+            notes: vec![],
         };
         let svg = render_port_diagram_svg(&spec).expect("svg should render");
         assert!(svg.starts_with("<svg "));
@@ -898,6 +1230,7 @@ mod tests {
                     connected_to: Some("WAN".into()),
                     color: None,
                     kind: None,
+                    ..Default::default()
                 },
                 PortAssignment {
                     port: "sfp0".into(),
@@ -906,9 +1239,11 @@ mod tests {
                     connected_to: None,
                     color: None,
                     kind: None,
+                    ..Default::default()
                 },
             ],
             legend: vec![],
+            notes: vec![],
         };
         let svg = render_port_diagram_svg(&spec).expect("dynamic fallback should render");
         assert!(svg.contains("eth0"));
@@ -938,5 +1273,40 @@ mod tests {
         .unwrap();
         catalog.merge_file(custom);
         assert!(catalog.find_model("ac100").is_some());
+    }
+
+    #[test]
+    fn renders_per_port_and_diagram_remarks_in_notes_box() {
+        let spec: PortDiagramSpec = serde_json::from_str(
+            r#"{
+              "hostname": "NakaokuGW",
+              "model": "NVR510",
+              "ports": [
+                {
+                  "port": "LAN1-1",
+                  "status": "up",
+                  "connected_to": "SW-01",
+                  "ip": "192.168.50.1/24",
+                  "remark": "Nakaoku Home Lan"
+                },
+                {
+                  "port": "LAN2",
+                  "status": "up",
+                  "ip_address": "124.245.62.138/30 (DHCP)",
+                  "note": "So-net IPoE"
+                }
+              ],
+              "remarks": "保守窓口: 平日9-17時\nラック2U設置"
+            }"#,
+        )
+        .expect("spec with remarks should deserialize");
+        let svg = render_port_diagram_svg(&spec).expect("svg should render");
+        assert!(svg.contains("備考"), "SVG should include 備考 header");
+        assert!(svg.contains("LAN1-1: "), "SVG should include port prefix");
+        assert!(svg.contains("192.168.50.1/24 / Nakaoku Home Lan"));
+        assert!(svg.contains("WAN: "));
+        assert!(svg.contains("124.245.62.138/30 (DHCP) / So-net IPoE"));
+        assert!(svg.contains("保守窓口: 平日9-17時"));
+        assert!(svg.contains("ラック2U設置"));
     }
 }

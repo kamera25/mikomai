@@ -90,6 +90,12 @@ pub fn requires_live_observation(goal: &str) -> bool {
         "interface status",
         "link status",
         "link down",
+        "ipアドレス",
+        "ip アドレス",
+        "ipaddress",
+        "ip情報",
+        "今のip",
+        "現在のip",
     ]
     .iter()
     .any(|word| lower.contains(word))
@@ -476,6 +482,9 @@ mod tests {
         assert!(requires_live_observation("Draw an ARP topology diagram"));
         assert!(requires_live_observation(
             "NakaokuGW でDownになっているインターフェースをポート収容図で書いて"
+        ));
+        assert!(requires_live_observation(
+            "NakaokuGW のポート収容図に今のIPアドレスを追加して書いて"
         ));
         assert!(!requires_live_observation(
             "LAN 192.168.1.0/24にrouter01とswitch01を接続したNW図を作成して"

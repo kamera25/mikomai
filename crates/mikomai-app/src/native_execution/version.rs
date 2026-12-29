@@ -332,37 +332,58 @@ pub fn latest_interfaces_raw_for(
     None
 }
 
-/// Parse physical switch/WAN port link states from Yamaha `show status lan*` output.
-/// Example:
-/// - `LAN1` followed by `PORT1: Auto Negotiation (1000BASE-T Full Duplex)` -> `LAN1-1` (`Up`)
-/// - `LAN1` followed by `PORT2: Auto Negotiation (Link Down)` -> `LAN1-2` (`Unused`)
-/// - `LAN2` followed by `動作モード設定: Auto Negotiation (1000BASE-T Full Duplex)` -> `LAN2` (`Up`)
-pub fn parse_yamaha_physical_ports(
-    raw: &str,
-) -> Vec<mikomai_topology::port_diagram::PortAssignment> {
+#[derive(Debug, Clone, Default)]
+pub struct ParsedYamahaPorts {
+    pub ports: Vec<mikomai_topology::port_diagram::PortAssignment>,
+    pub notes: Vec<String>,
+}
+
+/// Parse physical switch/WAN port link states, IP addresses, and interface
+/// descriptions from Yamaha `show status lan*` / `show interfaces` output.
+pub fn parse_yamaha_interfaces_for_diagram(raw: &str) -> ParsedYamahaPorts {
     use mikomai_topology::port_diagram::{PortAssignment, PortStatus};
 
     let section_re = regex::Regex::new(r"(?i)^(LAN\d+|WAN\d*):?$").ok();
     let subport_re = regex::Regex::new(r"(?i)^PORT(\d+)\s*:\s*(.+)$").ok();
     let link_re = regex::Regex::new(r"(?i)^動作モード設定\s*:\s*(.+)$").ok();
+    let desc_re = regex::Regex::new(r"(?i)^(?:説明|Description)\s*:\s*(.+)$").ok();
+    let ip_re = regex::Regex::new(r"(?i)^(?:IPアドレス|IP\s+Address)\s*:\s*(.+)$").ok();
 
     let mut ports = Vec::<PortAssignment>::new();
+    let mut notes = Vec::<String>::new();
     let mut current_iface: Option<String> = None;
     let mut current_iface_has_subports = false;
     let mut current_iface_single_status: Option<PortStatus> = None;
+    let mut current_desc: Option<String> = None;
+    let mut current_ip: Option<String> = None;
 
-    let flush_single = |iface: &Option<String>,
-                        has_sub: bool,
-                        single: Option<PortStatus>,
-                        out: &mut Vec<PortAssignment>| {
-        if let (Some(name), false, Some(status)) = (iface, has_sub, single) {
-            out.push(PortAssignment {
+    let flush_section = |iface: &Option<String>,
+                         has_sub: bool,
+                         single: Option<PortStatus>,
+                         desc: &Option<String>,
+                         ip: &Option<String>,
+                         out_ports: &mut Vec<PortAssignment>,
+                         out_notes: &mut Vec<String>| {
+        let Some(name) = iface.as_ref() else {
+            return;
+        };
+        if has_sub {
+            match (ip.as_deref(), desc.as_deref()) {
+                (Some(ip), Some(desc)) => out_notes.push(format!("{name}: {ip} ({desc})")),
+                (Some(ip), None) => out_notes.push(format!("{name}: {ip}")),
+                (None, Some(desc)) => out_notes.push(format!("{name}: {desc}")),
+                (None, None) => {}
+            }
+        } else if single.is_some() || ip.is_some() || desc.is_some() {
+            out_ports.push(PortAssignment {
                 port: name.clone(),
                 label: None,
-                status: Some(status),
+                status: single,
                 connected_to: None,
                 color: None,
                 kind: None,
+                ip: ip.clone(),
+                note: desc.clone(),
             });
         }
     };
@@ -389,21 +410,44 @@ pub fn parse_yamaha_physical_ports(
         let trimmed = line.trim();
         if let Some(re) = &section_re {
             if let Some(caps) = re.captures(trimmed) {
-                flush_single(
+                flush_section(
                     &current_iface,
                     current_iface_has_subports,
                     current_iface_single_status,
+                    &current_desc,
+                    &current_ip,
                     &mut ports,
+                    &mut notes,
                 );
                 current_iface = Some(caps[1].to_ascii_uppercase());
                 current_iface_has_subports = false;
                 current_iface_single_status = None;
+                current_desc = None;
+                current_ip = None;
                 continue;
             }
         }
         let Some(iface) = current_iface.as_deref() else {
             continue;
         };
+        if let Some(re) = &desc_re {
+            if let Some(caps) = re.captures(trimmed) {
+                let val = caps[1].trim();
+                if !val.is_empty() {
+                    current_desc = Some(val.to_string());
+                }
+                continue;
+            }
+        }
+        if let Some(re) = &ip_re {
+            if let Some(caps) = re.captures(trimmed) {
+                let val = caps[1].trim();
+                if !val.is_empty() {
+                    current_ip = Some(val.to_string());
+                }
+                continue;
+            }
+        }
         if let Some(re) = &subport_re {
             if let Some(caps) = re.captures(trimmed) {
                 let port_num = &caps[1];
@@ -417,6 +461,8 @@ pub fn parse_yamaha_physical_ports(
                         connected_to: None,
                         color: None,
                         kind: None,
+                        ip: None,
+                        note: None,
                     });
                 }
                 continue;
@@ -430,13 +476,99 @@ pub fn parse_yamaha_physical_ports(
             }
         }
     }
-    flush_single(
+    flush_section(
         &current_iface,
         current_iface_has_subports,
         current_iface_single_status,
+        &current_desc,
+        &current_ip,
         &mut ports,
+        &mut notes,
     );
-    ports
+    ParsedYamahaPorts { ports, notes }
+}
+
+/// Hydrate or enrich a `PortDiagramSpec` from raw Yamaha `interfaces` output.
+/// Preserves explicit Plotter metadata (`connected_to`, `color`, `label`, `note`, `ip`, `status`)
+/// on matching ports while replacing mismatched placeholder ports (e.g. `LAN0-0`) or
+/// logical-only ports (`LAN1`, `LAN2`) with parsed physical ports and remarks.
+pub fn hydrate_yamaha_port_spec(
+    spec: &mut mikomai_topology::port_diagram::PortDiagramSpec,
+    raw: &str,
+) {
+    let parsed = parse_yamaha_interfaces_for_diagram(raw);
+    if !parsed.ports.iter().any(|p| p.port.contains('-')) {
+        return;
+    }
+    let port_matches = |a: &str, b: &str| {
+        a.eq_ignore_ascii_case(b)
+            || (a.eq_ignore_ascii_case("WAN") && b.eq_ignore_ascii_case("LAN2"))
+            || (a.eq_ignore_ascii_case("LAN2") && b.eq_ignore_ascii_case("WAN"))
+    };
+    let has_matching_subport = spec.ports.iter().any(|sp| {
+        sp.port.contains('-')
+            && parsed
+                .ports
+                .iter()
+                .any(|pp| pp.port.eq_ignore_ascii_case(&sp.port))
+    });
+    if !has_matching_subport {
+        let mut hydrated = parsed.ports;
+        for pp in &mut hydrated {
+            if let Some(existing) = spec.ports.iter().find(|sp| port_matches(&sp.port, &pp.port)) {
+                if existing.label.is_some() {
+                    pp.label = existing.label.clone();
+                }
+                if existing.connected_to.is_some() {
+                    pp.connected_to = existing.connected_to.clone();
+                }
+                if existing.color.is_some() {
+                    pp.color = existing.color.clone();
+                }
+                if existing.kind.is_some() {
+                    pp.kind = existing.kind;
+                }
+                if existing.ip.is_some() {
+                    pp.ip = existing.ip.clone();
+                }
+                if existing.note.is_some() {
+                    pp.note = existing.note.clone();
+                }
+                if existing.status.is_some() {
+                    pp.status = existing.status;
+                }
+            }
+        }
+        spec.ports = hydrated;
+    } else {
+        for sp in &mut spec.ports {
+            if let Some(pp) = parsed.ports.iter().find(|pp| port_matches(&sp.port, &pp.port)) {
+                if sp.status.is_none() {
+                    sp.status = pp.status;
+                }
+                if sp.ip.is_none() {
+                    sp.ip = pp.ip.clone();
+                }
+                if sp.note.is_none() {
+                    sp.note = pp.note.clone();
+                }
+            }
+        }
+        for pp in parsed.ports {
+            if !spec.ports.iter().any(|sp| port_matches(&sp.port, &pp.port)) {
+                spec.ports.push(pp);
+            }
+        }
+    }
+    for note in parsed.notes {
+        if !spec
+            .notes
+            .iter()
+            .any(|existing| existing == &note || existing.contains(&note))
+        {
+            spec.notes.push(note);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -566,9 +698,10 @@ IPアドレス:                     124.245.62.138/30 (DHCP)\n\
 動作モード設定:                 Auto Negotiation (1000BASE-T Full Duplex)\n\
 WAN1:\n\
 携帯端末は一度も継っていません\n";
-        let ports = parse_yamaha_physical_ports(raw);
+        let parsed = parse_yamaha_interfaces_for_diagram(raw);
         let status_of = |name: &str| {
-            ports
+            parsed
+                .ports
                 .iter()
                 .find(|p| p.port == name)
                 .and_then(|p| p.status)
@@ -579,18 +712,51 @@ WAN1:\n\
         assert_eq!(status_of("LAN1-3"), Some(PortStatus::Shutdown));
         assert_eq!(status_of("LAN1-4"), Some(PortStatus::Shutdown));
         assert_eq!(status_of("LAN2"), Some(PortStatus::Up));
+        assert_eq!(
+            parsed.notes,
+            vec!["LAN1: 192.168.50.1/24 (Nakaoku Home Lan)".to_string()]
+        );
 
-        let spec = mikomai_topology::port_diagram::PortDiagramSpec {
-            hostname: Some("NakaokuGW".into()),
-            title: None,
-            model: Some("NVR510".into()),
-            template: None,
-            ports,
-            legend: vec![],
-        };
+        let mut spec: mikomai_topology::port_diagram::PortDiagramSpec = serde_json::from_str(
+            r#"{
+                "hostname": "NakaokuGW",
+                "model": "NVR510",
+                "ports": [
+                    {"port": "LAN0-0", "status": "unused"},
+                    {"port": "LAN0-1", "status": "unused"}
+                ],
+                "notes": ["現地設置ルータ"]
+            }"#,
+        )
+        .unwrap();
+        hydrate_yamaha_port_spec(&mut spec, raw);
         let svg = mikomai_topology::port_diagram::render_port_diagram_svg(&spec)
             .expect("NVR510 svg should render");
         assert!(svg.contains("#3B82F6"), "UP ports (LAN1-1, WAN) must be blue");
         assert!(svg.contains("#374151"), "Link Down ports must be dark gray");
+        assert!(svg.contains("備考"), "SVG should include 備考 section");
+        assert!(svg.contains("192.168.50.1/24"));
+        assert!(svg.contains("124.245.62.138/30 (DHCP)"));
+        assert!(svg.contains("So-net IPoE"));
+        assert!(svg.contains("現地設置ルータ"));
+
+        // Preserves explicit Plotter metadata on matching sub-ports while enriching missing state.
+        let mut custom_spec: mikomai_topology::port_diagram::PortDiagramSpec =
+            serde_json::from_str(
+                r#"{
+                    "hostname": "NakaokuGW",
+                    "model": "NVR510",
+                    "ports": [
+                        {"port": "LAN1-1", "connected_to": "SW-01", "note": "基幹スイッチ"}
+                    ]
+                }"#,
+            )
+            .unwrap();
+        hydrate_yamaha_port_spec(&mut custom_spec, raw);
+        let custom_svg = mikomai_topology::port_diagram::render_port_diagram_svg(&custom_spec)
+            .expect("custom enriched svg should render");
+        assert!(custom_svg.contains("SW-01"));
+        assert!(custom_svg.contains("基幹スイッチ"));
+        assert!(custom_svg.contains("124.245.62.138/30 (DHCP) / So-net IPoE"));
     }
 }

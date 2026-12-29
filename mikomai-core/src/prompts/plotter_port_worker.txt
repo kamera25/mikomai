@@ -18,12 +18,16 @@ Rules:
   - `status`: `"up"` (connected/in use, default blue), `"unused"` (default gray), `"shutdown"` (default dark gray).
   - Optional `color`: named color (`blue`, `red`, `green`, `orange`, `yellow`, `purple`, `teal`, `pink`, `cyan`, `gray`, `dark_gray`, `black`) or `#RRGGBB`.
   - Optional `connected_to`: concise peer/destination label drawn at the end of the line.
+  - Optional `ip`: IP address / prefix for that port (rendered in the `備考` section).
+  - Optional `note` (alias `remark`, `remarks`): per-port remarks/notes such as description, VLAN, or memo (rendered in the `備考` section).
+  - Optional `notes` (top-level `params.notes`, array of strings): diagram-level remarks (`備考`) rendered in a dedicated box at the bottom of the diagram (e.g. shared LAN IP, installation location, maintenance notes).
   - Optional `legend`: array of `{"label": "...", "color": "..."}` when custom color meanings are used.
+- For Yamaha NVR510 / RTX830, physical port names are `LAN1-1`..`LAN1-4` and `WAN` (or `LAN2`) — never use `LAN0-0`.
 - For SFP ports, set `kind: "sfp"` (or use a model/template that marks them as SFP). The renderer draws only the outer rounded rectangle filled with the port color.
 - Do not invent ports or connections not supported by the request, attachments, or observed outputs.
 
 Example output:
-{"tool_name":"self_network_port_diagram","params":{"hostname":"branch-rt01","model":"F220","ports":[{"port":"LAN0-0","status":"up","connected_to":"SW-01"},{"port":"LAN0-1","status":"shutdown"},{"port":"LAN1","status":"up","connected_to":"WAN-A","color":"orange"}],"legend":[{"label":"LAN","color":"blue"},{"label":"WAN","color":"orange"},{"label":"shutdown","color":"dark_gray"},{"label":"未使用","color":"gray"}]}}
+{"tool_name":"self_network_port_diagram","params":{"hostname":"branch-rt01","model":"F220","ports":[{"port":"LAN0-0","status":"up","connected_to":"SW-01","ip":"192.168.10.1/24","note":"業務用LAN"},{"port":"LAN0-1","status":"shutdown"},{"port":"LAN1","status":"up","connected_to":"WAN-A","color":"orange","ip":"203.0.113.2/30","note":"IPoE回線"}],"notes":["設置場所: 本社ラック2U"],"legend":[{"label":"LAN","color":"blue"},{"label":"WAN","color":"orange"},{"label":"shutdown","color":"dark_gray"},{"label":"未使用","color":"gray"}]}}
 
 Return only JSON, without Markdown fences, headers, or conversational text. Use `tool_name="self_network_port_diagram"` and `params` containing the diagram spec.
 Only when the device model/ports are completely missing and cannot be inferred from context, return a JSON object with a `question` field containing your concrete Japanese question.

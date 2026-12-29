@@ -67,18 +67,13 @@ pub fn execute_tool_for(
                 }
             }
         }
-        // When Plotter sends logical Yamaha interface names (e.g. `LAN1`, `LAN2`, `WAN1`)
-        // without physical sub-ports (`LAN1-1`..`LAN1-4`), hydrate them from the latest raw
-        // `interfaces` observation stored in the graph DB.
-        let has_subports = spec.ports.iter().any(|p| p.port.contains('-'));
-        if !has_subports && !candidate_refs.is_empty() {
+        // Hydrate/enrich Yamaha physical sub-ports, IP addresses, and descriptions
+        // from the latest raw `interfaces` observation stored in the graph DB.
+        if !candidate_refs.is_empty() {
             if let Some(raw_if) =
                 super::version::latest_interfaces_raw_for(service, &candidate_refs)
             {
-                let parsed_ports = super::version::parse_yamaha_physical_ports(&raw_if);
-                if parsed_ports.iter().any(|p| p.port.contains('-')) {
-                    spec.ports = parsed_ports;
-                }
+                super::version::hydrate_yamaha_port_spec(&mut spec, &raw_if);
             }
         }
         let user_catalog = service.data_dir().map(|d| d.join("port_layouts.json"));
