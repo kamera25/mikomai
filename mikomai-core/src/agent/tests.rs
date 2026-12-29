@@ -2134,4 +2134,124 @@ fn observe_with_null_tool_retries_on_attempt_zero_and_falls_back_on_exhaustion()
     assert_eq!(tool, "get_state");
     assert_eq!(target.as_deref(), Some("NakaokuGW"));
     assert_eq!(args["resource"], "ndp");
+
+    // Case 3: Attempt 0 omits tool, attempt 1 repeats an already-completed observation -> falls back deterministically.
+    let mut iface_ev = crate::Evidence::from_tool(
+        r#"{"interfaces":[{"name":"LAN1","status":"up"}]}"#,
+        Some("NakaokuGW".into()),
+        Some("get_state".into()),
+    );
+    iface_ev.source.request = Some(r#"{"device":"NakaokuGW","resource":"interfaces"}"#.into());
+    iface_ev.source.success = Some(true);
+    task.evidence.push(iface_ev);
+    let model_dup = Model {
+        replies: Mutex::new(
+            vec![
+                Ok(r#"{"action_type":"OBSERVE","objective":"next step","tool":null,"target":"NakaokuGW","parameters":{}}"#.into()),
+                Ok(r#"{"action_type":"OBSERVE","objective":"repeat interfaces","tool":"get_state","target":"NakaokuGW","parameters":{"resource":"interfaces"}}"#.into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let planner_dup = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &model_dup,
+        worker: &model_dup,
+        approval: &approval,
+    };
+    let PlanDecision::Observe { tool, target, args } =
+        crate::block_on(planner_dup.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected deterministic fallback after attempt-1 duplicate")
+    };
+    assert_eq!(tool, "get_state");
+    assert_eq!(target.as_deref(), Some("NakaokuGW"));
+    assert_eq!(args["resource"], "ndp");
+}
+
+#[test]
+fn compound_readonly_goal_replans_premature_finish_and_bounds_multi_evidence_prompt() {
+    let inventory = vec![RegisteredDevice {
+        id: Some("dev-1".into()),
+        hostname: "NakaokuGW".into(),
+        ip: Some("192.0.2.1".into()),
+        device_type: Some("yamaha".into()),
+    }];
+    let devices = vec!["NakaokuGW".into()];
+    let tools = vec![
+        "get_state".into(),
+        "fetch_routing".into(),
+        "fetch_config".into(),
+    ];
+    let mut task = TaskSnapshot::new(
+        "NakaokuGW のシステム稼働状況、全インターフェースのリンク状態とIPv4/IPv6アドレス構成、IPv4/IPv6ルーティングテーブル、ARP/NDPテーブルを確認してください。",
+    );
+    let mut sys_ev = crate::Evidence::from_tool(
+        &format!("{{\"system\":[{{\"model\":\"NVR510\",\"note\":\"{}\"}}]}}", "x".repeat(3000)),
+        Some("NakaokuGW".into()),
+        Some("get_state".into()),
+    );
+    sys_ev.source.request = Some(r#"{"device":"NakaokuGW","resource":"system"}"#.into());
+    sys_ev.source.success = Some(true);
+    task.evidence.push(sys_ev);
+
+    let mut ndp_ev = crate::Evidence::from_tool(
+        &format!("{{\"ndp\":[{{\"interface\":\"LAN1\",\"ip_address\":\"fe80::1\",\"neighbor_state\":\"STALE\",\"extra\":\"{}\"}}]}}", "y".repeat(3000)),
+        Some("NakaokuGW".into()),
+        Some("get_state".into()),
+    );
+    ndp_ev.source.request = Some(r#"{"device":"NakaokuGW","resource":"ndp"}"#.into());
+    ndp_ev.source.success = Some(true);
+    task.evidence.push(ndp_ev);
+
+    let mut arp_ev = crate::Evidence::from_tool(
+        r#"{"arp_table":[{"interface":"LAN1","ip_address":"192.0.2.2","mac_address":"00:00:5e:00:53:20"}]}"#,
+        Some("NakaokuGW".into()),
+        Some("get_state".into()),
+    );
+    arp_ev.source.request = Some(r#"{"device":"NakaokuGW","resource":"arp"}"#.into());
+    arp_ev.source.success = Some(true);
+    task.evidence.push(arp_ev);
+
+    let model = Model {
+        replies: Mutex::new(
+            vec![
+                Ok(r#"{"action_type":"FINISH","objective":"完了","final_answer":"システムとNDPを確認しました"}"#.into()),
+                Ok(r#"{"action_type":"OBSERVE","objective":"インターフェース確認","tool":"get_state","target":"NakaokuGW","parameters":{"device":"NakaokuGW","resource":"interfaces"}}"#.into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let approval = Approval(Mutex::new(0));
+    let planner = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &model,
+        worker: &model,
+        approval: &approval,
+    };
+    let PlanDecision::Observe { tool, target, args } =
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected premature FINISH to replan to missing resource")
+    };
+    assert_eq!(tool, "get_state");
+    assert_eq!(target.as_deref(), Some("NakaokuGW"));
+    assert_eq!(args["resource"], "interfaces");
+
+    let prompts = model.prompts.lock().unwrap();
+    assert_eq!(prompts.len(), 2);
+    assert!(prompts[0].contains("[truncated for planner context; total"));
+    assert!(prompts[1].contains("This compound request still has unobserved items"));
 }
