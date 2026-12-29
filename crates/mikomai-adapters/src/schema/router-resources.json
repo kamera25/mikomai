@@ -528,6 +528,21 @@
         "required": true
       },
       {
+        "name": "status",
+        "type": "string",
+        "required": false
+      },
+      {
+        "name": "encapsulation",
+        "type": "string",
+        "required": false
+      },
+      {
+        "name": "description",
+        "type": "string",
+        "required": false
+      },
+      {
         "name": "src",
         "type": "string",
         "required": false

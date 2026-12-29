@@ -17,7 +17,7 @@ use guards::{
     deterministic_missing_observation_fallback, is_multi_section_compound_goal,
     missing_arp_or_ndp_target, missing_compound_readonly_target,
     missing_config_target_before_ask_human, missing_ipv6_routing_target,
-    missing_system_state_after_network_show_error,
+    missing_system_state_after_network_show_error, missing_tunnel_endpoint_config_target,
 };
 use prompt::{build_planner_prompt, compact_reference_for_planner, format_evidence_for_planner};
 use shortcuts::{
@@ -311,6 +311,19 @@ impl AgentPlanner<'_> {
             {
                 return Some(format!(
                     "\nThe previous network_show command failed on {target_device}. Do not guess another CLI command or give up yet. Use tool=\"get_state\", target=\"{target_device}\", parameters={{\"device\":\"{target_device}\",\"resource\":\"system\"}} for version, uptime, CPU, and memory (and resource=\"interfaces\" for interface link states)."
+                ));
+            }
+        }
+        if let Some(target_device) =
+            missing_tunnel_endpoint_config_target(task, self.inventory, planning_tools)
+        {
+            if matches!(
+                proposed.action,
+                crate::ActionType::Finish | crate::ActionType::AskHuman
+            ) || is_duplicate_observe
+            {
+                return Some(format!(
+                    "\nThe observed tunnel state for {target_device} does not include peer endpoint (`dst`) addresses. Do not finish, ask the user, or repeat get_state yet. Inspect tunnel endpoint configuration on {target_device} using tool=\"fetch_config\", target=\"{target_device}\", parameters={{}}."
                 ));
             }
         }

@@ -9,6 +9,7 @@
       "default_netmiko_ssh": "furukawa_fitelnet",
       "cpu_command": "show cpu",
       "mac_table_command": "show mac-address-table",
+      "tunnel_commands": ["show interface tunnel"],
       "snmp_hint_style": "cisco"
     },
     {
@@ -49,6 +50,7 @@
       "path_markers": ["/nec_ix", "nec_ix", "univerge_ix"],
       "default_netmiko_ssh": "nec_ix",
       "cpu_command": "show cpu",
+      "tunnel_commands": ["show tunnel status"],
       "snmp_hint_style": "cisco"
     },
     {
@@ -63,6 +65,7 @@
       "ndp_command": "show ipv6 neighbor cache",
       "cpu_command": "show status cpu",
       "mac_table_command": "show status switching-hub macaddress",
+      "tunnel_commands": ["show status ipip"],
       "interface_command": {
         "all_commands": [
           "show status lan1",

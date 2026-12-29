@@ -67,9 +67,8 @@ impl GraphRouterState<'_> {
         let latest = latest.filter(|o| {
             let age = Utc::now() - o.collected_at;
             let fresh = age >= Duration::zero() && age <= Duration::minutes(GRAPH_TTL_MINUTES);
-            let poisoned_side_effect =
-                o.source_id.starts_with("swift-agent:") && canonical::is_cli_error(&o.raw);
-            fresh && !poisoned_side_effect
+            let poisoned_cli_error = canonical::is_cli_error(&o.raw);
+            fresh && !poisoned_cli_error
         });
         let mut observation = match latest {
             Some(observation) => observation,
@@ -242,6 +241,21 @@ mod tests {
         let refreshed = state.get_state("r", "dns_server", false).await.unwrap();
         assert_eq!(refreshed["dns_server"][0]["address"], "192.0.2.53");
         assert_eq!(calls.load(Ordering::Relaxed), 4);
+
+        // A failed `get_state.*` row holding a CLI error must also not poison `get_state`.
+        let poisoned_get_state = RouterObservation {
+            raw: "エラー: コマンド名を確認してください".into(),
+            canonical: None,
+            collected_at: Utc::now(),
+            source_id: "get_state.dns_server".into(),
+        };
+        state
+            .store("r", "dns_server", &poisoned_get_state, None, None)
+            .await
+            .unwrap();
+        let recovered = state.get_state("r", "dns_server", false).await.unwrap();
+        assert_eq!(recovered["dns_server"][0]["address"], "192.0.2.53");
+        assert_eq!(calls.load(Ordering::Relaxed), 5);
 
         drop(graph);
         let _ = std::fs::remove_dir_all(path);

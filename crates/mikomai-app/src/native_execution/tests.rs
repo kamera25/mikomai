@@ -267,6 +267,14 @@ fn mac_table_command_is_selected_per_vendor() {
         super::commands::resource_commands("routes", &junos, &json!({})).unwrap(),
         vec!["show route table inet.0", "show route table inet6.0"]
     );
+    assert_eq!(
+        super::commands::resource_commands("tunnel", &yamaha, &json!({})).unwrap(),
+        vec!["show status ipip"]
+    );
+    assert_eq!(
+        super::commands::resource_commands("tunnel", &cisco, &json!({})).unwrap(),
+        vec!["show interfaces tunnel"]
+    );
 }
 #[test]
 fn terminal_escape_sequences_are_stripped_from_output() {

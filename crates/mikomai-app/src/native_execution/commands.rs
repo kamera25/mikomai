@@ -209,6 +209,10 @@ pub(crate) fn routing_commands(connection: &Value, args: &Value) -> Vec<String> 
     mikomai_vendors::driver_for_device_type(connection["deviceType"].as_str().unwrap_or(""))
         .routing_commands(family)
 }
+pub(crate) fn tunnel_commands(connection: &Value) -> Vec<String> {
+    mikomai_vendors::driver_for_device_type(connection["deviceType"].as_str().unwrap_or(""))
+        .tunnel_commands()
+}
 pub(crate) fn cpu_command(connection: &Value) -> &str {
     mikomai_vendors::driver_for_device_type(connection["deviceType"].as_str().unwrap_or(""))
         .cpu_command()
@@ -237,6 +241,9 @@ pub(super) fn resource_commands(
     }
     if resource == "routes" {
         return Ok(routing_commands(connection, args));
+    }
+    if resource == "tunnel" {
+        return Ok(tunnel_commands(connection));
     }
     Ok(vec![resource_command(resource, connection, args)?])
 }
@@ -271,7 +278,7 @@ pub(super) fn resource_command(
         "bfd" => "show bfd neighbors details",
         "vrrp" => "show vrrp",
         "lacp" => "show lacp neighbor",
-        "tunnel" => "show interfaces tunnel",
+        "tunnel" => mikomai_vendors::driver_for_device_type(device_type).tunnel_command(),
         "routing_policy" => "show route-map",
         "prefix_set" => "show ip prefix-list",
         "policy_forwarding" => "show ip policy",

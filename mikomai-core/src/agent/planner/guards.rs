@@ -24,13 +24,15 @@ pub(super) fn missing_config_target_before_ask_human(
         return None;
     }
     let goal_lower = task.task.goal.to_lowercase();
-    let has_successful_interface_state = task.evidence.iter().any(|item| {
+    let has_successful_interface_or_tunnel_state = task.evidence.iter().any(|item| {
         item.source.tool.as_deref() == Some("get_state")
             && observation_succeeded(item)
             && item.source.request.as_deref().is_some_and(|raw| {
                 serde_json::from_str::<serde_json::Value>(raw)
                     .ok()
-                    .is_some_and(|args| args["resource"] == "interfaces")
+                    .is_some_and(|args| {
+                        matches!(args["resource"].as_str(), Some("interfaces" | "tunnel"))
+                    })
             })
     });
     let asks_config_or_ipv6 = [
@@ -49,13 +51,18 @@ pub(super) fn missing_config_target_before_ask_human(
         "route",
         "vpn",
         "ipsec",
+        "tunnel",
+        "トンネル",
+        "エンドポイント",
+        "endpoint",
+        "対向",
         "snmp",
         "ospf",
         "bgp",
     ]
     .iter()
     .any(|keyword| goal_lower.contains(keyword));
-    if !has_successful_interface_state && !asks_config_or_ipv6 {
+    if !has_successful_interface_or_tunnel_state && !asks_config_or_ipv6 {
         return None;
     }
     let goal_matches = matching_registered_devices(&task.task.goal, inventory);
@@ -433,6 +440,18 @@ pub(super) fn deterministic_missing_observation_fallback(
             return Some(candidate);
         }
     }
+    if let Some(target_device) =
+        missing_tunnel_endpoint_config_target(task, inventory, planning_tools)
+    {
+        let candidate = PlanDecision::Observe {
+            tool: "fetch_config".into(),
+            target: Some(target_device),
+            args: serde_json::json!({}),
+        };
+        if not_already_observed(&candidate) {
+            return Some(candidate);
+        }
+    }
     if let Some(fallback) = missing_compound_readonly_target(task, inventory, planning_tools) {
         if not_already_observed(&fallback) {
             return Some(fallback);
@@ -650,6 +669,62 @@ pub(super) fn missing_compound_readonly_target(
     }
 
     None
+}
+
+/// Identifies a registered device whose `fetch_config` should be inspected when
+/// the goal asks for tunnel endpoints (`対向` / `endpoint`) and an existing
+/// `get_state(resource="tunnel")` observation lacks `dst` endpoint data.
+pub(super) fn missing_tunnel_endpoint_config_target(
+    task: &TaskSnapshot,
+    inventory: &[RegisteredDevice],
+    planning_tools: &[String],
+) -> Option<String> {
+    if !planning_tools.iter().any(|tool| tool == "fetch_config")
+        || crate::intent::is_configuration_change_request(&task.task.goal)
+        || task
+            .evidence
+            .iter()
+            .any(|item| item.source.tool.as_deref() == Some("fetch_config") || !observation_succeeded(item))
+    {
+        return None;
+    }
+    let goal_lower = task.task.goal.to_lowercase();
+    let asks_tunnel = ["tunnel", "トンネル", "ipip", "gre"]
+        .iter()
+        .any(|kw| goal_lower.contains(kw));
+    let asks_endpoint = ["エンドポイント", "endpoint", "対向", "相手先"]
+        .iter()
+        .any(|kw| goal_lower.contains(kw));
+    if !asks_tunnel || !asks_endpoint {
+        return None;
+    }
+    let target_device = {
+        let goal_matches = matching_registered_devices(&task.task.goal, inventory);
+        if goal_matches.len() == 1 {
+            Some(goal_matches[0].hostname.clone())
+        } else {
+            unique_evidence_target(task, inventory, |item| {
+                item.source.tool.as_deref() == Some("get_state")
+            })
+        }
+    }?;
+    let tunnel_obs = task.evidence.iter().find(|item| {
+        observation_succeeded(item)
+            && evidence_device_target(item, inventory)
+                .is_some_and(|t| t.eq_ignore_ascii_case(&target_device))
+            && evidence_matches_resource(item, "tunnel")
+    })?;
+    let has_dst = serde_json::from_str::<serde_json::Value>(&tunnel_obs.content)
+        .ok()
+        .and_then(|val| val["tunnel"].as_array().cloned())
+        .is_some_and(|entries| {
+            entries.iter().any(|entry| {
+                entry["dst"]
+                    .as_str()
+                    .is_some_and(|s| !s.trim().is_empty())
+            })
+        });
+    (!has_dst).then_some(target_device)
 }
 
 pub(super) fn evidence_matches_resource(item: &Evidence, resource: &str) -> bool {

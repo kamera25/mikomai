@@ -15,6 +15,7 @@ const DEFAULT_IPV4_ROUTE: &str = "show ip route";
 const DEFAULT_IPV6_ROUTE: &str = "show ipv6 route";
 const DEFAULT_CPU: &str = "show processes cpu";
 const DEFAULT_MAC_TABLE: &str = "show mac address-table";
+const DEFAULT_TUNNEL: &str = "show interfaces tunnel";
 const DEFAULT_FORBIDDEN: &[&str] = &[
     "erase ",
     "format ",
@@ -162,6 +163,15 @@ pub trait VendorDriver: Send + Sync {
         DEFAULT_MAC_TABLE
     }
 
+    /// Read-only command(s) that inspect tunnel interfaces/status.
+    fn tunnel_command(&self) -> &'static str {
+        DEFAULT_TUNNEL
+    }
+
+    fn tunnel_commands(&self) -> Vec<String> {
+        vec![self.tunnel_command().into()]
+    }
+
     fn interface_command(&self, _interface: Option<&str>) -> Result<String, VendorError> {
         Ok("show interfaces".into())
     }
@@ -237,6 +247,7 @@ struct RawVendorProfile {
     ipv6_route_command: Option<String>,
     cpu_command: Option<String>,
     mac_table_command: Option<String>,
+    tunnel_commands: Option<Vec<String>>,
     interface_command: Option<InterfaceCommandProfile>,
     forbidden_config_patterns: Option<Vec<String>>,
     #[serde(default)]
@@ -264,6 +275,7 @@ struct DataDrivenDriver {
     ipv6_route_command: &'static str,
     cpu_command: &'static str,
     mac_table_command: &'static str,
+    tunnel_commands: &'static [&'static str],
     interface_command: Option<CompiledInterfaceCommand>,
     forbidden_config_patterns: &'static [&'static str],
     snmp_hint_style: SnmpHintStyle,
@@ -309,6 +321,18 @@ impl VendorDriver for DataDrivenDriver {
 
     fn mac_table_command(&self) -> &'static str {
         self.mac_table_command
+    }
+
+    fn tunnel_command(&self) -> &'static str {
+        self.tunnel_commands.first().copied().unwrap_or(DEFAULT_TUNNEL)
+    }
+
+    fn tunnel_commands(&self) -> Vec<String> {
+        if self.tunnel_commands.is_empty() {
+            vec![DEFAULT_TUNNEL.into()]
+        } else {
+            self.tunnel_commands.iter().map(|s| (*s).into()).collect()
+        }
     }
 
     fn interface_command(&self, interface: Option<&str>) -> Result<String, VendorError> {
@@ -471,6 +495,11 @@ fn load_catalog() -> &'static [&'static dyn VendorDriver] {
                     .mac_table_command
                     .map(leak_str)
                     .unwrap_or(DEFAULT_MAC_TABLE),
+                tunnel_commands: raw
+                    .tunnel_commands
+                    .filter(|cmds| !cmds.is_empty())
+                    .map(leak_str_slice)
+                    .unwrap_or(&[DEFAULT_TUNNEL]),
                 interface_command,
                 forbidden_config_patterns: raw
                     .forbidden_config_patterns
@@ -680,6 +709,22 @@ mod tests {
         assert_eq!(
             driver_for_device_type("furukawa_fitelnet").mac_table_command(),
             "show mac-address-table"
+        );
+        assert_eq!(
+            driver_for_device_type("yamaha").tunnel_commands(),
+            vec!["show status ipip"]
+        );
+        assert_eq!(
+            driver_for_device_type("nec_ix").tunnel_commands(),
+            vec!["show tunnel status"]
+        );
+        assert_eq!(
+            driver_for_device_type("furukawa_fitelnet").tunnel_commands(),
+            vec!["show interface tunnel"]
+        );
+        assert_eq!(
+            driver_for_device_type("cisco_ios").tunnel_commands(),
+            vec!["show interfaces tunnel"]
         );
         assert_eq!(
             driver_for_device_type("yamaha")

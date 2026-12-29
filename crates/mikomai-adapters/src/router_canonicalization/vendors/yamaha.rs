@@ -13,6 +13,7 @@ pub(super) fn try_parse(
         "mac_entry" => parse_mac_table(os_type, raw),
         "ndp" => parse_ndp_table(os_type, raw),
         "system" => parse_system(device, os_type, raw),
+        "tunnel" => parse_tunnel(os_type, raw),
         _ => Ok(None),
     }
 }
@@ -499,5 +500,270 @@ fn parse_system(
                 .collect(),
         ),
         mode: "yamaha_system_parser",
+    }))
+}
+
+fn canonical_yamaha_tunnel_name(line: &str) -> Option<(String, Option<&'static str>)> {
+    let trimmed = line.trim().trim_end_matches(':').trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix("tunnel[") {
+        if let Some((num, trailing)) = rest.split_once(']') {
+            if !num.is_empty() && num.chars().all(|c| c.is_ascii_digit()) && trailing.trim().is_empty() {
+                return Some((format!("TUNNEL[{num}]"), None));
+            }
+        }
+    }
+    if let Some(rest) = lower.strip_prefix("ipip tunnel") {
+        let num = rest.trim();
+        if !num.is_empty() && num.chars().all(|c| c.is_ascii_digit()) {
+            return Some((format!("TUNNEL[{num}]"), None));
+        }
+    }
+    if let Some(rest) = lower.strip_prefix("tunnel") {
+        let mut parts = rest.split_whitespace();
+        if let Some(num) = parts.next() {
+            if !num.is_empty() && num.chars().all(|c| c.is_ascii_digit()) {
+                let tail: Vec<&str> = parts.collect();
+                let status = if tail == ["is", "up"] {
+                    Some("up")
+                } else if tail == ["is", "down"] {
+                    Some("down")
+                } else {
+                    None
+                };
+                if tail.is_empty() || status.is_some() {
+                    return Some((format!("TUNNEL[{num}]"), status));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn normalize_yamaha_tunnel_status(raw_status: &str) -> Option<String> {
+    let lower = raw_status.trim().to_ascii_lowercase();
+    if lower.is_empty() || lower == "-" {
+        return None;
+    }
+    if lower.contains("接続されていません")
+        || lower.contains("切断")
+        || lower.contains("現在使用できません")
+        || lower.contains("使用できません")
+        || lower.contains("offline")
+        || lower == "down"
+        || lower.contains("is down")
+        || lower.contains("無効")
+    {
+        return Some("down".into());
+    }
+    if lower.contains("接続されています")
+        || lower.contains("online")
+        || lower == "up"
+        || lower.contains("is up")
+    {
+        return Some("up".into());
+    }
+    Some(raw_status.trim().to_owned())
+}
+
+/// Parses Yamaha `show status tunnel` and `show status ipip` output into
+/// canonical `tunnel` records, merging per-tunnel details by `name`.
+fn parse_tunnel(os_type: &str, raw: &str) -> AdapterResult<Option<VendorParsed>> {
+    let lines: Vec<&str> = raw
+        .lines()
+        .map(str::trim)
+        .filter(|line| {
+            if line.is_empty() {
+                return false;
+            }
+            let lower = line.to_ascii_lowercase();
+            !((line.starts_with('>') || line.starts_with('#'))
+                && (lower.contains("show status tunnel") || lower.contains("show status ipip")))
+        })
+        .collect();
+    if lines.is_empty() {
+        return Ok(None);
+    }
+
+    let joined = lines.join("\n");
+    let looks_like_yamaha_tunnel = os_type.to_ascii_lowercase().contains("yamaha")
+        || joined.contains("TUNNEL[")
+        || joined.contains("IPIP INFORMATION")
+        || joined.contains("インタフェースの種類")
+        || joined.contains("トンネルインタフェースは")
+        || joined.contains("トンネルは設定されていません")
+        || joined.contains("IPIPトンネル");
+    if !looks_like_yamaha_tunnel {
+        return Ok(None);
+    }
+    // Reject non-Yamaha JSON/synthetic inputs even if os_type happens to be yamaha.
+    if joined.trim_start().starts_with('{') {
+        return Ok(None);
+    }
+
+    let mut order: Vec<String> = Vec::new();
+    let mut records: std::collections::HashMap<String, serde_json::Map<String, Value>> =
+        std::collections::HashMap::new();
+    let mut current_name: Option<String> = None;
+    let mut in_ipip_section = false;
+    let mut saw_yamaha_marker = joined.contains("TUNNEL[")
+        || joined.contains("IPIP INFORMATION")
+        || joined.contains("インタフェースの種類")
+        || joined.contains("トンネルインタフェースは")
+        || joined.contains("トンネルは設定されていません")
+        || joined.contains("IPIPトンネル")
+        || joined.to_ascii_lowercase().contains("number of ipip tunnels");
+
+    for line in &lines {
+        let lower = line.to_ascii_lowercase();
+        if lower.contains("ipip information") {
+            in_ipip_section = true;
+            current_name = None;
+            saw_yamaha_marker = true;
+            continue;
+        }
+        if lower.starts_with("number of ipip tunnels")
+            || line.contains("IPIPトンネル数")
+            || line.contains("トンネルは設定されていません")
+        {
+            saw_yamaha_marker = true;
+            continue;
+        }
+        if let Some((name, inline_status)) = canonical_yamaha_tunnel_name(line) {
+            saw_yamaha_marker = true;
+            if !records.contains_key(&name) {
+                let mut map = serde_json::Map::new();
+                map.insert("name".into(), json!(name));
+                records.insert(name.clone(), map);
+                order.push(name.clone());
+            }
+            if let Some(entry) = records.get_mut(&name) {
+                if let Some(status) = inline_status {
+                    entry.entry("status").or_insert_with(|| json!(status));
+                }
+                if in_ipip_section {
+                    entry
+                        .entry("encapsulation")
+                        .or_insert_with(|| json!("IPIP"));
+                }
+            }
+            current_name = Some(name);
+            continue;
+        }
+        let Some(name) = current_name.as_deref() else {
+            continue;
+        };
+        let Some(entry) = records.get_mut(name) else {
+            continue;
+        };
+        if let Some(desc) = strip_label_prefix(line, &["説明", "Description"]) {
+            if !desc.is_empty() {
+                entry.entry("description").or_insert_with(|| json!(desc));
+            }
+            continue;
+        }
+        if let Some(encap) = strip_label_prefix(
+            line,
+            &[
+                "インタフェースの種類",
+                "Interface type",
+                "Encapsulation",
+                "カプセル化",
+            ],
+        ) {
+            if !encap.is_empty() {
+                entry.insert("encapsulation".into(), json!(encap));
+            }
+            continue;
+        }
+        if let Some(src) = strip_label_prefix(
+            line,
+            &[
+                "Local address",
+                "ローカルエンドポイントアドレス",
+                "ローカルアドレス",
+                "自局アドレス",
+            ],
+        ) {
+            let val = src.split_whitespace().next().unwrap_or("");
+            if !val.is_empty() && val != "-" {
+                entry.insert("src".into(), json!(val));
+            }
+            continue;
+        }
+        if let Some(dst) = strip_label_prefix(
+            line,
+            &[
+                "Remote address",
+                "リモートエンドポイントアドレス",
+                "リモートアドレス",
+                "対向エンドポイントアドレス",
+                "対向アドレス",
+                "相手先アドレス",
+            ],
+        ) {
+            let val = dst.split_whitespace().next().unwrap_or("");
+            if !val.is_empty() && val != "-" {
+                entry.insert("dst".into(), json!(val));
+            }
+            continue;
+        }
+        if let Some(status_raw) = strip_label_prefix(line, &["Status", "Current status", "状態"]) {
+            if let Some(status) = normalize_yamaha_tunnel_status(status_raw) {
+                entry.insert("status".into(), json!(status));
+            }
+            continue;
+        }
+        if let Some(mtu_raw) = strip_label_prefix(line, &["MTU"]) {
+            if let Some(num) = mtu_raw
+                .split_whitespace()
+                .next()
+                .and_then(|t| t.parse::<i64>().ok())
+                .filter(|&n| (68..=65535).contains(&n))
+            {
+                entry.entry("mtu").or_insert_with(|| json!(num));
+            }
+            continue;
+        }
+        if let Some(ttl_raw) = strip_label_prefix(line, &["TTL"]) {
+            if let Some(num) = ttl_raw
+                .split_whitespace()
+                .next()
+                .and_then(|t| t.parse::<i64>().ok())
+                .filter(|&n| (1..=255).contains(&n))
+            {
+                entry.entry("ttl").or_insert_with(|| json!(num));
+            }
+            continue;
+        }
+        if let Some(status) = normalize_yamaha_tunnel_status(line) {
+            if line.contains("トンネルインタフェースは")
+                || line.contains("使用できません")
+                || lower.contains("current status is")
+            {
+                entry.insert("status".into(), json!(status));
+            }
+        }
+    }
+
+    if !saw_yamaha_marker {
+        return Ok(None);
+    }
+
+    let entries: Vec<Value> = order
+        .into_iter()
+        .filter_map(|name| records.remove(&name).map(Value::Object))
+        .collect();
+
+    Ok(Some(VendorParsed {
+        normalized: Value::Object(
+            [(String::from("tunnel"), Value::Array(entries))]
+                .into_iter()
+                .collect(),
+        ),
+        mode: "yamaha_tunnel_parser",
     }))
 }

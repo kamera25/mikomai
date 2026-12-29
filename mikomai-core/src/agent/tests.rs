@@ -2573,3 +2573,56 @@ fn routing_ipv6_config_arp_ndp_recognizes_device_param_target_and_redirects_dupl
     assert_eq!(tool, "get_state");
     assert_eq!(target.as_deref(), Some("NakaokuGW"));
 }
+
+#[test]
+fn tunnel_endpoint_query_redirects_to_fetch_config_when_tunnel_observation_lacks_dst() {
+    let inventory = vec![RegisteredDevice {
+        id: Some("dev-1".into()),
+        hostname: "NakaokuGW".into(),
+        ip: Some("192.0.2.1".into()),
+        device_type: Some("yamaha".into()),
+    }];
+    let devices = vec!["NakaokuGW".into()];
+    let tools = vec!["get_state".into(), "fetch_config".into()];
+    let mut task = TaskSnapshot::new(
+        "NakaokuGW のIPIPトンネル1の現在の稼働状態と対向エンドポイントを読み取り専用で確認してください。",
+    );
+    let mut tunnel_ev = crate::Evidence::from_tool(
+        r#"{"tunnel":[{"name":"TUNNEL[1]","status":"up","encapsulation":"IPIP"}]}"#,
+        Some("NakaokuGW".into()),
+        Some("get_state".into()),
+    );
+    tunnel_ev.source.request = Some(r#"{"device":"NakaokuGW","resource":"tunnel"}"#.into());
+    tunnel_ev.source.success = Some(true);
+    task.evidence.push(tunnel_ev);
+
+    let approval = Approval(Mutex::new(0));
+    let model = Model {
+        replies: Mutex::new(
+            vec![
+                Ok(r#"{"action_type":"FINISH","objective":"done","tool":null,"target":null,"parameters":{},"final_answer":"upです"}"#.into()),
+                Ok(r#"{"action_type":"FINISH","objective":"done","tool":null,"target":null,"parameters":{},"final_answer":"upです"}"#.into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let planner = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &model,
+        worker: &model,
+        approval: &approval,
+    };
+    let PlanDecision::Observe { tool, target, .. } =
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected deterministic fallback to fetch_config")
+    };
+    assert_eq!(tool, "fetch_config");
+    assert_eq!(target.as_deref(), Some("NakaokuGW"));
+}

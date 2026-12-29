@@ -364,7 +364,7 @@ fn resource_hint(table: &str) -> &'static str {
         "ndp" => "One IPv6 neighbor per VRF/interface/IP. link_layer_address is a MAC; preserve neighbor_state, origin and router indication only when observed.",
         "vrrp" => "One VRF/interface/address-family/virtual-router-ID group. address_family is ipv4 or ipv6; advertisement_interval is centiseconds, not seconds.",
         "lacp" => "One local aggregate/member pair. Keep actor and partner identifiers separate; collecting/distributing must be explicit booleans.",
-        "tunnel" => "One named tunnel. src/dst are endpoints; TTL is hop count, not age.",
+        "tunnel" => "One named tunnel. status is operational state (up/down); src/dst are endpoints; TTL is hop count, not age.",
         "routing_policy" => "One named policy; statements must preserve structured matches/actions and ordering.",
         "prefix_set" => "One named set; preserve prefix and mask-length constraints inside structured prefixes.",
         "policy_forwarding" => "One VRF/named policy; preserve rule ordering and interface bindings.",
@@ -945,5 +945,100 @@ CPU:    0%(5sec)   0%(1min)   0%(5min)    メモリ: 20% used
             |_, _| panic!("Yamaha CLI error must fail before LLM canonicalization")
         )
         .is_err());
+    }
+
+    #[test]
+    fn canonicalizes_yamaha_tunnel_and_ipip_status() {
+        let raw = "\
+TUNNEL[1]:
+  説明: So-net_v6plus
+  インタフェースの種類: IPIP
+  トンネルインタフェースは接続されています
+  開始: 2026/12/29 10:00:00
+  通信時間: 10時間00分00秒
+  受信: (IPv4) 105 パケット [9660 オクテット]
+  送信: (IPv4) 105 パケット [9660 オクテット]
+------------------- IPIP INFORMATION -------------------
+Number of IPIP tunnels: 1
+
+TUNNEL[1]:
+  Current status is Online.
+  Tunnel endpoint:
+    Local address:  2001:db8:1::1
+    Remote address: 2001:db8:2::6
+  Received:
+    105 packets [9660 octets]
+  Transmitted:
+    105 packets [9660 octets]";
+        let result = canonicalize(
+            raw,
+            "tunnel",
+            "NakaokuGW",
+            "yamaha",
+            Utc::now(),
+            |_, _| panic!("Yamaha tunnel parser must not invoke LLM"),
+        )
+        .unwrap();
+        let records = result.canonical["tunnel"].as_array().unwrap();
+        assert_eq!(records.len(), 1);
+        let rec = &records[0];
+        assert_eq!(rec["name"], "TUNNEL[1]");
+        assert_eq!(rec["status"], "up");
+        assert_eq!(rec["encapsulation"], "IPIP");
+        assert_eq!(rec["description"], "So-net_v6plus");
+        assert_eq!(rec["src"], "2001:db8:1::1");
+        assert_eq!(rec["dst"], "2001:db8:2::6");
+        assert_eq!(result.evidence["mode"], "yamaha_tunnel_parser");
+
+        let empty = canonicalize(
+            "トンネルは設定されていません\nNumber of IPIP tunnels: 0",
+            "tunnel",
+            "NakaokuGW",
+            "yamaha",
+            Utc::now(),
+            |_, _| panic!("Yamaha empty tunnel parser must not invoke LLM"),
+        )
+        .unwrap();
+        assert_eq!(empty.canonical["tunnel"], json!([]));
+        assert_eq!(empty.evidence["mode"], "yamaha_tunnel_parser");
+
+        let real_nvr510_ipip = "\
+------------------- IPIP INFORMATION -------------------
+IPIPトンネル数: 4
+TUNNEL[1]: 
+  トンネルインタフェースは接続されています
+  開始: 2025/05/08 15:01:17
+  通信時間: 600日5時間21分46秒
+  受信: (IPv4) 1971172246 パケット [1532659983 オクテット]
+        (IPv6) 217 パケット [12432 オクテット]
+  送信: (IPv4) 1121235472 パケット [2203916253 オクテット]
+        (IPv6) 0 パケット [0 オクテット]
+  ローカルエンドポイントアドレス: 2001:db8:1::1
+  リモートエンドポイントアドレス: 2001:db8:2::64
+TUNNEL[2]: 
+  トンネルインタフェースは現在使用できません
+TUNNEL[3]: 
+  トンネルインタフェースは現在使用できません
+TUNNEL[4]: 
+  トンネルインタフェースは現在使用できません";
+        let real_res = canonicalize(
+            real_nvr510_ipip,
+            "tunnel",
+            "NakaokuGW",
+            "yamaha",
+            Utc::now(),
+            |_, _| panic!("Real NVR510 show status ipip parser must not invoke LLM"),
+        )
+        .unwrap();
+        let real_tunnels = real_res.canonical["tunnel"].as_array().unwrap();
+        assert_eq!(real_tunnels.len(), 4);
+        assert_eq!(real_tunnels[0]["name"], "TUNNEL[1]");
+        assert_eq!(real_tunnels[0]["status"], "up");
+        assert_eq!(real_tunnels[0]["encapsulation"], "IPIP");
+        assert_eq!(real_tunnels[0]["src"], "2001:db8:1::1");
+        assert_eq!(real_tunnels[0]["dst"], "2001:db8:2::64");
+        assert_eq!(real_tunnels[1]["name"], "TUNNEL[2]");
+        assert_eq!(real_tunnels[1]["status"], "down");
+        assert_eq!(real_res.evidence["mode"], "yamaha_tunnel_parser");
     }
 }
