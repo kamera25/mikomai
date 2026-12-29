@@ -34,3 +34,16 @@ npm run cli -- rag-search "VLAN 設定"
 `./ingest.sh` は `nw-docs/` を取り込むショートカットです。
 
 `query-state '<JSON>'` と `diff-state '<JSON>'` は実機アクセスを行わず保存済み観測を検索・比較します。入力・出力・上限は [保存済み状態API](stored-state.md) を参照してください。
+
+## フィードバック記録 (`--bad` / `bad`)
+
+直前に実行した `chat` の応答が期待通りでなかった場合、`--bad` オプションまたは `bad` サブコマンドで、デスクトップ版の Bad ボタンと同じ形式のフィードバックを `feedback-logs.jsonl`（`~/Library/Application Support/Mikomai/feedback-logs.jsonl`、Windowsは `%APPDATA%\Mikomai\feedback-logs.jsonl`）に追記できます。
+
+```bash
+npm run cli -- --bad
+npm run cli -- --bad "VLAN番号が想定と異なっていた"
+npm run cli -- bad "理由コメント"
+npm run cli -- --json --bad "理由コメント"
+```
+
+直前タスクの情報は `cli-last-task.json` に保存されます（`MIKOMAI_LAST_TASK_PATH` / `MIKOMAI_FEEDBACK_LOG_PATH` で保存先を変更できます）。

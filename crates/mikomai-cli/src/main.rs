@@ -8,6 +8,7 @@ use mikomai_core::TaskManager;
 use std::path::PathBuf;
 
 mod debug_trace;
+mod feedback;
 
 fn main() {
     // GUI and CLI use the same canonical path; an explicit override still wins.
@@ -484,6 +485,18 @@ fn run_scoped(
             let (attachments, goal_parts) = extract_attach_flags(&args[1..])?;
             chat(engine, goal_parts.join(" "), attachments, json, debug_jsonl)
         }
+        Some("bad" | "--bad") => {
+            let comment = if args.len() > 1 {
+                Some(args[1..].join(" "))
+            } else {
+                None
+            };
+            let last_task = feedback::last_task_path()?;
+            let log_path = feedback::feedback_log_path()?;
+            let entry =
+                feedback::record_bad_from_last_task(&last_task, &log_path, comment.as_deref())?;
+            feedback::format_bad_output(&entry, &log_path, json)
+        }
         Some("rag-ingest") => {
             let path = args.get(1).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("nw-docs"));
             let store = knowledge_store();
@@ -628,7 +641,7 @@ fn run_scoped(
             ?;
             Ok(output)
         }
-        _ => Err(AppError::invalid_input("usage: mikomai-cli [--json] [--debug|-d] [--debug-jsonl] <chat|rag-ingest|rag-search|rag-validate|rag-lint|rag-tree|devices|resources|get-state|query-state|diff-state|device-register|operation-create|operation-approve|operation-reject|operation-execute> ...")),
+        _ => Err(AppError::invalid_input("usage: mikomai-cli [--json] [--debug|-d] [--debug-jsonl] <chat|bad|--bad|rag-ingest|rag-search|rag-validate|rag-lint|rag-tree|devices|resources|get-state|query-state|diff-state|device-register|operation-create|operation-approve|operation-reject|operation-execute> ...")),
     }
 }
 
@@ -738,6 +751,14 @@ fn chat(
         || (!registered_devices.is_empty()
             && mikomai_core::dispatch::select_dispatch_mode_for_devices(&goal, &device_names)
                 == mikomai_core::DispatchMode::Agent);
+    let attachment_names = attachments
+        .iter()
+        .map(|attachment| match attachment {
+            mikomai_app::chat_input::ChatAttachment::File { name, .. }
+            | mikomai_app::chat_input::ChatAttachment::Text { name, .. }
+            | mikomai_app::chat_input::ChatAttachment::Image { name, .. } => name.clone(),
+        })
+        .collect::<Vec<_>>();
     let devices_json = serde_json::to_string(&registered_devices).unwrap_or_else(|_| "[]".into());
     let mut trace = debug_trace::Trace::journaled(std::io::stdout(), debug_jsonl, engine.clone());
     trace.emit(
@@ -1086,6 +1107,25 @@ fn chat(
             "core_response",
             serde_json::json!({"status": 1, "text": error}),
         ),
+    }
+    let last_task_record = feedback::LastTaskRecord {
+        agent_goal: use_agent.then(|| goal.clone()),
+        agent_progress: trace.agent_progress(),
+        assistant_response: match &result {
+            Ok(answer) => answer.clone(),
+            Err(error) => error.user_message.clone(),
+        },
+        message_id: uuid::Uuid::new_v4().to_string().to_uppercase(),
+        probe_results: trace.probe_results(),
+        task_id: trace.task_id().to_owned(),
+        timestamp: feedback::now_iso8601(),
+        user_attachments: attachment_names,
+        user_prompt: goal,
+    };
+    if let Ok(path) = feedback::last_task_path() {
+        if let Err(err) = feedback::save_last_task(&path, &last_task_record) {
+            eprintln!("mikomai-cli: failed to save last task record: {err}");
+        }
     }
     trace.finish()?;
     let answer = result?;

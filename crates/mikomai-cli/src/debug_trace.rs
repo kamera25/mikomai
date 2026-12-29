@@ -9,6 +9,8 @@ pub struct Trace<W> {
     task_id: String,
     seq: u64,
     engine: Option<std::sync::Arc<mikomai_app::api::Engine>>,
+    probe_results: Vec<crate::feedback::ProbeResultSnapshot>,
+    agent_progress: Vec<crate::feedback::AgentProgressSnapshot>,
 }
 
 impl<W: Write> Trace<W> {
@@ -20,7 +22,21 @@ impl<W: Write> Trace<W> {
             task_id: uuid::Uuid::new_v4().to_string(),
             seq: 0,
             engine: None,
+            probe_results: Vec::new(),
+            agent_progress: Vec::new(),
         }
+    }
+
+    pub fn task_id(&self) -> &str {
+        &self.task_id
+    }
+
+    pub fn probe_results(&self) -> Vec<crate::feedback::ProbeResultSnapshot> {
+        self.probe_results.clone()
+    }
+
+    pub fn agent_progress(&self) -> Vec<crate::feedback::AgentProgressSnapshot> {
+        self.agent_progress.clone()
     }
 
     pub fn journaled(
@@ -45,7 +61,59 @@ impl<W: Write> Trace<W> {
         }
     }
 
+    fn capture_feedback_snapshot(&mut self, kind: &str, payload: &Value) {
+        if !matches!(kind, "agent_event" | "fast_route_result") {
+            return;
+        }
+        let event_type = payload["event_type"].as_str().unwrap_or("");
+        if event_type == "observation" {
+            let tool = payload["tool"].as_str().unwrap_or(kind).to_owned();
+            let command = payload["command"].as_str().map(str::to_owned).or_else(|| {
+                let args = &payload["args"];
+                if args.is_null() {
+                    None
+                } else {
+                    Some(args.to_string())
+                }
+            });
+            let output = payload["output"]
+                .as_str()
+                .map(str::to_owned)
+                .or_else(|| payload["evidence"].as_str().map(str::to_owned))
+                .unwrap_or_else(|| payload["output"].to_string());
+            let succeeded = payload["success"].as_bool().unwrap_or(true);
+            self.probe_results.push(crate::feedback::ProbeResultSnapshot {
+                command,
+                output,
+                succeeded,
+                tool,
+            });
+        } else if matches!(event_type, "task_started" | "state_updated" | "finished") {
+            let detail = payload["answer"]
+                .as_str()
+                .or_else(|| payload["status"].as_str())
+                .or_else(|| payload["message"].as_str())
+                .unwrap_or("")
+                .to_owned();
+            let next_action = payload["next_action"].as_str().unwrap_or("").to_owned();
+            self.agent_progress
+                .push(crate::feedback::AgentProgressSnapshot {
+                    detail,
+                    next_action,
+                    phase: event_type.to_owned(),
+                });
+        } else if let Some(phase) = payload["phase"].as_str() {
+            self.agent_progress
+                .push(crate::feedback::AgentProgressSnapshot {
+                    detail: payload["detail"].as_str().unwrap_or("").to_owned(),
+                    next_action: payload["next_action"].as_str().unwrap_or("").to_owned(),
+                    phase: phase.to_owned(),
+                });
+        }
+    }
+
     pub fn emit(&mut self, kind: &str, payload: Value) {
+        self.capture_feedback_snapshot(kind, &payload);
         if self.enabled {
             if let Some(engine) = &self.engine {
                 let event_kind = mikomai_app::api::TaskEventKind::from_wire(kind)
