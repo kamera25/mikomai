@@ -181,6 +181,17 @@ impl PortableGraph {
         self.store.save_document(table, value).map_err(Into::into)
     }
 
+    /// Record the latest successful connection timestamp for a saved device.
+    pub async fn touch_connection_last_connected(
+        &self,
+        id: &str,
+        timestamp: &str,
+    ) -> AdapterResult<()> {
+        self.store
+            .touch_connection_last_connected(id, timestamp)
+            .map_err(Into::into)
+    }
+
     /// Merge disjoint process updates inside an IMMEDIATE transaction; reject conflicts.
     pub async fn merge_app_document(
         &self,

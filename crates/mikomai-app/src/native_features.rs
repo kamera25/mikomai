@@ -70,6 +70,7 @@ pub fn validate_connection(connection: &Value) -> Option<String> {
             .filter(|v| !v.is_null())
             .and_then(|v| serde_json::from_value(v.clone()).ok()),
         snmp_prompted: connection["snmpPrompted"].as_bool().unwrap_or(false),
+        last_connected_at: connection["lastConnectedAt"].as_str().map(str::to_owned),
     }
     .issue()
     .map(|issue| issue.message)

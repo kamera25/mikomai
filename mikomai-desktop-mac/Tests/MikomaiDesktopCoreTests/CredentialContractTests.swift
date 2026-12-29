@@ -8,7 +8,7 @@ struct CredentialContractTests {
     @Test func updatesAreEphemeralAndOmittedFieldsArePreserved() async throws {
         let service = MikomaiService()
         let id = UUID().uuidString
-        let connection = ConnectionRecord(id: id, sourceId: nil, name: "credential-contract", host: "192.0.2.10", port: "22", connectionType: "SSH", username: "admin", deviceType: "furukawa_fitelnet", hasPassword: false, hasEnablePassword: false)
+        let connection = ConnectionRecord(id: id, sourceId: nil, name: "credential-contract", host: "192.0.2.10", port: "22", connectionType: "SSH", username: "admin", deviceType: "furukawa_fitelnet", hasPassword: false, hasEnablePassword: false, snmp: nil, snmpPrompted: false, lastConnectedAt: nil)
         let saveID = try service.submit(command: .saveConnections(connections: [connection]))
         while try service.taskSnapshot(taskId: saveID).state != .completed { try await Task.sleep(nanoseconds: 5_000_000) }
         func fingerprint() async throws -> String {

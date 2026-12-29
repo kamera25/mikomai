@@ -250,7 +250,13 @@ pub async fn test_connection_task(
     if result.status == "cancelled" {
         return Err(AppError::internal("cancelled"));
     }
-    Ok(format_connection_test_result(connection, &result))
+    let formatted = format_connection_test_result(connection, &result);
+    if formatted.0 {
+        let _ = crate::api::current_engine()
+            .service()
+            .touch_connection_last_connected(&connection.id);
+    }
+    Ok(formatted)
 }
 pub async fn device(
     connection: &Value,
@@ -367,11 +373,17 @@ pub(super) async fn device_locked(
     let request = json!({"op":op,"transport":transport,"device_type":crate::native_features::canonical_device_id(connection["deviceType"].as_str().unwrap_or("cisco_ios")),"host":connection["host"],"username":connection["username"],"port":connection["port"].as_str().and_then(|s|s.parse::<u16>().ok()).unwrap_or(if transport=="telnet" {23} else {22}),"commands":commands,"credentials":credentials,"timeout":timeout});
     mikomai_adapters::secrets::wipe(&mut credentials);
     drop(loaded);
-    pool()?
+    let result: WorkerResult = pool()?
         .next()
         .execute(request, &secrets, cancel)
         .await
-        .map_err(Into::into)
+        .map_err(AppError::from)?;
+    if result.status == "completed" {
+        let _ = crate::api::current_engine()
+            .service()
+            .touch_connection_last_connected(id);
+    }
+    Ok(result)
 }
 
 /// Shared stored-state entry point with explicit service ownership.

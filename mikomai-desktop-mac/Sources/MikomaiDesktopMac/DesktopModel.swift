@@ -164,6 +164,7 @@ final class DesktopModel: ObservableObject {
 
     var watches: [NativeWatch] { watchStore.watches }
     var updatingWatches: Bool { watchStore.updatingWatches }
+    var watchRunning: Bool { watchStore.watchRunning }
     var watchStatus: String {
         get { watchStore.watchStatus }
         set { watchStore.watchStatus = newValue }

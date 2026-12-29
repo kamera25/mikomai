@@ -137,7 +137,7 @@ pub fn evaluate_deterministic(
         reason: if ir.success_rules.is_empty() {
             "全ステップがエラーなく完了しました".into()
         } else {
-            "すべての決定論的成功条件を満たしました".into()
+            String::new()
         },
     }
 }

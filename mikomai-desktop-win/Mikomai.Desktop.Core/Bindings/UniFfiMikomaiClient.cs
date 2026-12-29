@@ -154,7 +154,8 @@ public sealed class UniFfiMikomaiClient : IMikomaiClient, EventListener
             c.Snmp.HasCommunity,
             c.Snmp.HasAuthPassphrase,
             c.Snmp.HasPrivPassphrase),
-        c.SnmpPrompted);
+        c.SnmpPrompted,
+        null);
 
     private static ConnectionItem FromConnectionRecord(ConnectionRecord c) => new(
         c.Id,

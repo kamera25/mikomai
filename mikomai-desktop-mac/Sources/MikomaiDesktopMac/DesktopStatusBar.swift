@@ -18,6 +18,24 @@ struct DesktopStatusBar: View {
         return .orange
     }
 
+    private var schedulerStatusColor: Color {
+        if model.watchRunning || model.watchStatus.hasPrefix("スケジューラ稼働中") {
+            return .green
+        }
+        if model.watchStatus.hasPrefix("スケジューラ停止中") {
+            return .secondary
+        }
+        return .orange
+    }
+
+    private var schedulerStatusText: String {
+        let trimmed = model.watchStatus.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            return trimmed
+        }
+        return model.watchRunning ? "スケジューラ稼働中" : "スケジューラ未起動"
+    }
+
     var body: some View {
         HStack(spacing: 14) {
             HStack(spacing: 5) {
@@ -32,21 +50,42 @@ struct DesktopStatusBar: View {
 
             Divider().frame(height: 12)
 
-            HStack(spacing: 4) {
-                Image(systemName: "books.vertical").font(.system(size: 10)).foregroundStyle(.secondary)
-                Text(URL(fileURLWithPath: model.documentsDirectory).lastPathComponent)
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(.secondary)
+            if model.workspace == .monitoring {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(schedulerStatusColor)
+                        .frame(width: 7, height: 7)
+                    Text(schedulerStatusText)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            } else {
+                HStack(spacing: 4) {
+                    Image(systemName: "books.vertical").font(.system(size: 10)).foregroundStyle(.secondary)
+                    Text(URL(fileURLWithPath: model.documentsDirectory).lastPathComponent)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
             }
 
             Spacer()
 
             if !isTiled {
-                HStack(spacing: 4) {
-                    Image(systemName: "point.3.connected.trianglepath.dotted").font(.system(size: 10)).foregroundStyle(.secondary)
-                    Text("登録機器: \(model.connections.count)台")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
+                if model.workspace == .monitoring {
+                    HStack(spacing: 4) {
+                        Image(systemName: "checklist").font(.system(size: 10)).foregroundStyle(.secondary)
+                        Text("タスク: \(model.watches.count)件")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    HStack(spacing: 4) {
+                        Image(systemName: "point.3.connected.trianglepath.dotted").font(.system(size: 10)).foregroundStyle(.secondary)
+                        Text("登録機器: \(model.connections.count)台")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 if model.workspace == .chat, let count = model.activeSession?.messages.count {

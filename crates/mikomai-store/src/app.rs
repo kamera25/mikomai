@@ -30,14 +30,40 @@ pub fn sync_connections_on(conn: &Connection, value: &Value) -> StoreResult<()> 
         return Ok(());
     };
     let now = Utc::now().to_rfc3339();
+    let mut existing_last_connected: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    {
+        let mut prev = conn
+            .prepare("SELECT id, last_connected_at FROM connections WHERE last_connected_at IS NOT NULL")
+            .map_err(|e| {
+                StoreError::sqlite(format!(
+                    "Failed to read existing connection timestamps: {e}"
+                ))
+            })?;
+        let rows = prev
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(|e| {
+                StoreError::sqlite(format!(
+                    "Failed to query existing connection timestamps: {e}"
+                ))
+            })?;
+        for row in rows {
+            let (id, ts) = row.map_err(|e| {
+                StoreError::sqlite(format!(
+                    "Failed to decode existing connection timestamp: {e}"
+                ))
+            })?;
+            existing_last_connected.insert(id, ts);
+        }
+    }
     conn.execute("DELETE FROM connections", [])
         .map_err(|e| StoreError::sqlite(format!("Failed to clear connections table: {e}")))?;
     let mut stmt = conn
         .prepare(
             "INSERT OR REPLACE INTO connections
              (id, source_id, name, host, port, connection_type, device_type, username,
-              has_password, has_enable, snmp_json, snmp_prompted, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+              has_password, has_enable, snmp_json, snmp_prompted, last_connected_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         )
         .map_err(|e| StoreError::sqlite(format!("Failed to prepare connections insert: {e}")))?;
     for (idx, item) in items.iter().enumerate() {
@@ -122,6 +148,12 @@ pub fn sync_connections_on(conn: &Connection, value: &Value) -> StoreResult<()> 
             .or_else(|| obj.get("snmp_prompted"))
             .and_then(Value::as_bool)
             .unwrap_or(false) as i64;
+        let last_connected_at = obj
+            .get("lastConnectedAt")
+            .or_else(|| obj.get("last_connected_at"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .or_else(|| existing_last_connected.get(&id).cloned());
         stmt.execute(params![
             id,
             source_id,
@@ -135,6 +167,7 @@ pub fn sync_connections_on(conn: &Connection, value: &Value) -> StoreResult<()> 
             has_enable,
             snmp_json,
             snmp_prompted,
+            last_connected_at,
             now
         ])
         .map_err(|e| StoreError::sqlite(format!("Failed to upsert connection '{id}': {e}")))?;
@@ -505,9 +538,15 @@ pub fn load_normalized_collection_on(
 pub fn load_connections_on(conn: &Connection) -> StoreResult<Option<Value>> {
     let mut stmt = conn
         .prepare(
-            "SELECT id, source_id, name, host, port, connection_type, device_type,
-                    username, has_password, has_enable, snmp_json, snmp_prompted
-             FROM connections ORDER BY rowid ASC",
+            "SELECT c.id, c.source_id, c.name, c.host, c.port, c.connection_type, c.device_type,
+                    c.username, c.has_password, c.has_enable, c.snmp_json, c.snmp_prompted,
+                    COALESCE(
+                        c.last_connected_at,
+                        (SELECT MAX(o.collected_at) FROM observations o
+                         WHERE (c.source_id IS NOT NULL AND o.source_id = c.source_id)
+                            OR o.device_name = c.name)
+                    ) AS last_connected_at
+             FROM connections c ORDER BY c.rowid ASC",
         )
         .map_err(|e| StoreError::sqlite(format!("Failed to prepare connections query: {e}")))?;
     let rows = stmt
@@ -525,6 +564,7 @@ pub fn load_connections_on(conn: &Connection) -> StoreResult<Option<Value>> {
                 r.get::<_, i64>(9)? != 0,
                 r.get::<_, Option<String>>(10)?,
                 r.get::<_, i64>(11)? != 0,
+                r.get::<_, Option<String>>(12)?,
             ))
         })
         .map_err(|e| StoreError::sqlite(format!("Failed to query connections: {e}")))?;
@@ -543,6 +583,7 @@ pub fn load_connections_on(conn: &Connection) -> StoreResult<Option<Value>> {
             has_enable,
             snmp_json,
             snmp_prompted,
+            last_connected_at,
         ) = row.map_err(|e| StoreError::sqlite(format!("Failed to read connection row: {e}")))?;
         let snmp: Option<Value> = snmp_json
             .map(|s| serde_json::from_str(&s))
@@ -563,6 +604,7 @@ pub fn load_connections_on(conn: &Connection) -> StoreResult<Option<Value>> {
             "hasEnablePassword": has_enable,
             "snmp": snmp,
             "snmpPrompted": snmp_prompted,
+            "lastConnectedAt": last_connected_at,
         }));
     }
     if out.is_empty() {

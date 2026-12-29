@@ -24,10 +24,13 @@ use std::time::Duration;
 const INITIAL_SCHEMA_SQL: &str = include_str!("../migrations/0001_initial.sql");
 const NORMALIZED_APP_SQL: &str = include_str!("../migrations/0002_normalized_app.sql");
 const COMPLETE_NORMALIZED_SQL: &str = include_str!("../migrations/0003_complete_normalized.sql");
+const CONNECTION_LAST_CONNECTED_SQL: &str =
+    include_str!("../migrations/0004_connection_last_connected.sql");
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, INITIAL_SCHEMA_SQL),
     (2, NORMALIZED_APP_SQL),
     (3, COMPLETE_NORMALIZED_SQL),
+    (4, CONNECTION_LAST_CONNECTED_SQL),
 ];
 
 /// Thread-safe handle to a SQLite database opened in WAL mode.
@@ -127,6 +130,22 @@ impl SqliteStore {
     /// Atomically persist `operations` and derived `approvals` in one transaction.
     pub fn commit_operation_state(&self, plans: &Value, approvals: &Value) -> StoreResult<()> {
         self.with_transaction(|conn| commit_operation_state_on(conn, plans, approvals))
+    }
+
+    /// Update `last_connected_at` for a saved connection without replacing the table.
+    pub fn touch_connection_last_connected(&self, id: &str, timestamp: &str) -> StoreResult<()> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE connections SET last_connected_at = ?2 WHERE id = ?1",
+                params![id, timestamp],
+            )
+            .map_err(|e| {
+                StoreError::sqlite(format!(
+                    "Failed to update last_connected_at for connection '{id}': {e}"
+                ))
+            })?;
+            Ok(())
+        })
     }
 
     /// Returns all user table names (useful for diagnostics & schema tests).

@@ -66,6 +66,7 @@ fn connection_test_result_formats_success_and_error_reasons_clearly() {
         has_enable_password: false,
         snmp: None,
         snmp_prompted: false,
+        last_connected_at: None,
     };
     let ok = WorkerResult {
         status: "completed".into(),

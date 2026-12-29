@@ -217,6 +217,13 @@ impl MikomaiService {
             .map_err(Into::into)
     }
 
+    pub fn touch_connection_last_connected(&self, id: &str) -> AppResult<()> {
+        let graph = self.graph()?;
+        let timestamp = chrono::Utc::now().to_rfc3339();
+        self.run(graph.touch_connection_last_connected(id, &timestamp))?
+            .map_err(Into::into)
+    }
+
     pub(crate) fn run<F: std::future::Future + Send>(&self, future: F) -> AppResult<F::Output>
     where
         F::Output: Send,

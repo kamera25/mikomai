@@ -2543,7 +2543,8 @@ internal record ConnectionRecord (
     bool HasPassword,
     bool HasEnablePassword,
     SnmpConfig? Snmp,
-    bool SnmpPrompted
+    bool SnmpPrompted,
+    string? LastConnectedAt
 ) {
 }
 
@@ -2563,7 +2564,8 @@ class FfiConverterTypeConnectionRecord: FfiConverterRustBuffer<ConnectionRecord>
             HasPassword: FfiConverterBoolean.INSTANCE.Read(stream),
             HasEnablePassword: FfiConverterBoolean.INSTANCE.Read(stream),
             Snmp: FfiConverterOptionalTypeSnmpConfig.INSTANCE.Read(stream),
-            SnmpPrompted: FfiConverterBoolean.INSTANCE.Read(stream)
+            SnmpPrompted: FfiConverterBoolean.INSTANCE.Read(stream),
+            LastConnectedAt: FfiConverterOptionalString.INSTANCE.Read(stream)
         );
     }
 
@@ -2580,7 +2582,8 @@ class FfiConverterTypeConnectionRecord: FfiConverterRustBuffer<ConnectionRecord>
             + FfiConverterBoolean.INSTANCE.AllocationSize(value.HasPassword)
             + FfiConverterBoolean.INSTANCE.AllocationSize(value.HasEnablePassword)
             + FfiConverterOptionalTypeSnmpConfig.INSTANCE.AllocationSize(value.Snmp)
-            + FfiConverterBoolean.INSTANCE.AllocationSize(value.SnmpPrompted);
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.SnmpPrompted)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.LastConnectedAt);
     }
 
     public override void Write(ConnectionRecord value, BigEndianStream stream) {
@@ -2596,6 +2599,7 @@ class FfiConverterTypeConnectionRecord: FfiConverterRustBuffer<ConnectionRecord>
             FfiConverterBoolean.INSTANCE.Write(value.HasEnablePassword, stream);
             FfiConverterOptionalTypeSnmpConfig.INSTANCE.Write(value.Snmp, stream);
             FfiConverterBoolean.INSTANCE.Write(value.SnmpPrompted, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.LastConnectedAt, stream);
     }
 }
 

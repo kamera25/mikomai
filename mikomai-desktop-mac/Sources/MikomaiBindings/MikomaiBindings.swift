@@ -1447,10 +1447,11 @@ public struct ConnectionRecord: Equatable, Hashable {
     public var hasEnablePassword: Bool
     public var snmp: SnmpConfig?
     public var snmpPrompted: Bool
+    public var lastConnectedAt: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, sourceId: String?, name: String, host: String, port: String, connectionType: String?, username: String, deviceType: String, hasPassword: Bool, hasEnablePassword: Bool, snmp: SnmpConfig?, snmpPrompted: Bool) {
+    public init(id: String, sourceId: String?, name: String, host: String, port: String, connectionType: String?, username: String, deviceType: String, hasPassword: Bool, hasEnablePassword: Bool, snmp: SnmpConfig?, snmpPrompted: Bool, lastConnectedAt: String?) {
         self.id = id
         self.sourceId = sourceId
         self.name = name
@@ -1463,6 +1464,7 @@ public struct ConnectionRecord: Equatable, Hashable {
         self.hasEnablePassword = hasEnablePassword
         self.snmp = snmp
         self.snmpPrompted = snmpPrompted
+        self.lastConnectedAt = lastConnectedAt
     }
 
 
@@ -1492,7 +1494,8 @@ public struct FfiConverterTypeConnectionRecord: FfiConverterRustBuffer {
                 hasPassword: FfiConverterBool.read(from: &buf),
                 hasEnablePassword: FfiConverterBool.read(from: &buf),
                 snmp: FfiConverterOptionTypeSnmpConfig.read(from: &buf),
-                snmpPrompted: FfiConverterBool.read(from: &buf)
+                snmpPrompted: FfiConverterBool.read(from: &buf),
+                lastConnectedAt: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -1509,6 +1512,7 @@ public struct FfiConverterTypeConnectionRecord: FfiConverterRustBuffer {
         FfiConverterBool.write(value.hasEnablePassword, into: &buf)
         FfiConverterOptionTypeSnmpConfig.write(value.snmp, into: &buf)
         FfiConverterBool.write(value.snmpPrompted, into: &buf)
+        FfiConverterOptionString.write(value.lastConnectedAt, into: &buf)
     }
 }
 

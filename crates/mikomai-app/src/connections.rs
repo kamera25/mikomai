@@ -169,6 +169,8 @@ pub struct ConnectionRecord {
     pub snmp: Option<SnmpConfig>,
     #[serde(default)]
     pub snmp_prompted: bool,
+    #[serde(default)]
+    pub last_connected_at: Option<String>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ConnectionIssueCode {
@@ -377,6 +379,7 @@ mod tests {
             has_enable_password: false,
             snmp: None,
             snmp_prompted: false,
+            last_connected_at: None,
         }
     }
     #[test]

@@ -62,6 +62,7 @@ pub struct ConnectionRecord {
     pub has_enable_password: bool,
     pub snmp: Option<SnmpConfig>,
     pub snmp_prompted: bool,
+    pub last_connected_at: Option<String>,
 }
 impl From<ConnectionRecord> for mikomai_app::connections::ConnectionRecord {
     fn from(v: ConnectionRecord) -> Self {
@@ -78,6 +79,7 @@ impl From<ConnectionRecord> for mikomai_app::connections::ConnectionRecord {
             has_enable_password: v.has_enable_password,
             snmp: v.snmp.map(Into::into),
             snmp_prompted: v.snmp_prompted,
+            last_connected_at: v.last_connected_at,
         }
     }
 }
@@ -96,6 +98,7 @@ impl From<mikomai_app::connections::ConnectionRecord> for ConnectionRecord {
             has_enable_password: v.has_enable_password,
             snmp: v.snmp.map(Into::into),
             snmp_prompted: v.snmp_prompted,
+            last_connected_at: v.last_connected_at,
         }
     }
 }

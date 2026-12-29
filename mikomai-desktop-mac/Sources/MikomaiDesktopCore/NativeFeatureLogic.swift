@@ -305,11 +305,13 @@ public struct SavedConnection: Identifiable, Codable, Equatable, Sendable {
     public var hasEnablePassword: Bool
     public var snmp: SavedSnmpConfig?
     public var snmpPrompted: Bool
+    public var lastConnectedAt: String?
 
     public init(
         id: UUID = UUID(), sourceID: String? = nil, name: String, host: String, port: String = "22",
         connectionType: String? = "SSH", username: String = "", deviceType: String = "cisco_ios", hasPassword: Bool = false,
-        hasEnablePassword: Bool = false, snmp: SavedSnmpConfig? = nil, snmpPrompted: Bool = false
+        hasEnablePassword: Bool = false, snmp: SavedSnmpConfig? = nil, snmpPrompted: Bool = false,
+        lastConnectedAt: String? = nil
     ) {
         self.id = id
         self.sourceID = sourceID
@@ -323,13 +325,14 @@ public struct SavedConnection: Identifiable, Codable, Equatable, Sendable {
         self.hasEnablePassword = hasEnablePassword
         self.snmp = snmp
         self.snmpPrompted = snmpPrompted
+        self.lastConnectedAt = lastConnectedAt
     }
 
     var nativeRecord: ConnectionRecord {
         ConnectionRecord(id: id.uuidString, sourceId: sourceID, name: name, host: host, port: port,
             connectionType: connectionType, username: username, deviceType: deviceType,
             hasPassword: hasPassword, hasEnablePassword: hasEnablePassword,
-            snmp: snmp?.nativeRecord, snmpPrompted: snmpPrompted)
+            snmp: snmp?.nativeRecord, snmpPrompted: snmpPrompted, lastConnectedAt: lastConnectedAt)
     }
     public init(record: ConnectionRecord) throws {
         guard let id = UUID(uuidString: record.id) else {
@@ -338,7 +341,8 @@ public struct SavedConnection: Identifiable, Codable, Equatable, Sendable {
         self.init(id: id, sourceID: record.sourceId, name: record.name, host: record.host,
             port: record.port, connectionType: record.connectionType, username: record.username,
             deviceType: record.deviceType, hasPassword: record.hasPassword, hasEnablePassword: record.hasEnablePassword,
-            snmp: record.snmp.map(SavedSnmpConfig.init(record:)), snmpPrompted: record.snmpPrompted)
+            snmp: record.snmp.map(SavedSnmpConfig.init(record:)), snmpPrompted: record.snmpPrompted,
+            lastConnectedAt: record.lastConnectedAt)
     }
     static func policyRecord(_ record: ConnectionRecord) -> SavedConnection {
         do { return try SavedConnection(record: record) }

@@ -152,18 +152,6 @@ enum ScheduledTaskPresentation {
         return "通知オン\(suffix)"
     }
 
-    static func judgmentBadge(_ record: WatchRunRecord) -> String {
-        switch record.judgmentSource {
-        case .deterministic:
-            return "決定論判定"
-        case .nev:
-            if let confidence = record.confidence {
-                return String(format: "Nev判定 (%.0f%%)", confidence * 100)
-            }
-            return "Nev判定"
-        }
-    }
-
     static func proposalActionLabel(_ action: TaskProposalAction) -> String {
         switch action {
         case .create: "新規タスク起票"

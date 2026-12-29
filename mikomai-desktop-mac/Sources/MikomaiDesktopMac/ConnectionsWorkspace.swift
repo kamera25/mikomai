@@ -60,21 +60,46 @@ struct ConnectionsWorkspace: View {
                             .keyboardReadable("\(connection.name)の機器タイプ", text: DeviceTypeCatalog.displayName(for: connection.deviceType))
                     }
                     TableColumn("パスワード") { connection in
-                        Text(verbatim: connection.hasPassword ? "*****" : "未設定")
-                            .font(.system(size: 13))
-                            .foregroundStyle(connection.hasPassword ? Color.primary : Color.secondary)
-                            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
-                            .keyboardReadable("\(connection.name)のパスワード", text: connection.hasPassword ? "*****" : "未設定")
-                            .help(connection.hasPassword ? "パスワードを登録済み" : "パスワード未設定")
-                    }.width(90)
+                        Group {
+                            if connection.hasPassword {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(.primary)
+                            } else {
+                                Text("未設定")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 36, alignment: .center)
+                        .keyboardReadable("\(connection.name)のパスワード", text: connection.hasPassword ? "設定済み" : "未設定")
+                        .help(connection.hasPassword ? "パスワードを登録済み" : "パスワード未設定")
+                    }.width(72)
                     TableColumn("Enable") { connection in
-                        Text(verbatim: connection.hasEnablePassword ? "*****" : "未設定")
-                            .font(.system(size: 13))
-                            .foregroundStyle(connection.hasEnablePassword ? Color.primary : Color.secondary)
+                        Group {
+                            if connection.hasEnablePassword {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(.primary)
+                            } else {
+                                Text("未設定")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 36, alignment: .center)
+                        .keyboardReadable("\(connection.name)のEnableパスワード", text: connection.hasEnablePassword ? "設定済み" : "未設定")
+                        .help(connection.hasEnablePassword ? "Enableパスワードを登録済み" : "Enableパスワード未設定")
+                    }.width(64)
+                    TableColumn("最終接続日時") { connection in
+                        let displayText = connection.lastConnectedAt.flatMap {
+                            $0.isEmpty ? nil : ScheduledTaskPresentation.formatTimestamp($0)
+                        } ?? "未接続"
+                        Text(displayText)
+                            .foregroundStyle(displayText == "未接続" ? Color.secondary : Color.primary)
                             .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
-                            .keyboardReadable("\(connection.name)のEnableパスワード", text: connection.hasEnablePassword ? "*****" : "未設定")
-                            .help(connection.hasEnablePassword ? "Enableパスワードを登録済み" : "Enableパスワード未設定")
-                    }.width(90)
+                            .keyboardReadable("\(connection.name)の最終接続日時", text: displayText)
+                    }.width(142)
                     TableColumn("操作") { connection in
                         HStack(spacing: 6) {
                             AccessibleButton("機器を編集: \(connection.name)") {

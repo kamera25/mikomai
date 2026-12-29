@@ -13,12 +13,6 @@ struct MonitoringWorkspace: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if !model.watchStatus.isEmpty {
-                Text(model.watchStatus)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
             HStack {
                 Text("タスク実行履歴")
                     .font(.system(size: 16, weight: .semibold))
@@ -230,11 +224,6 @@ struct MonitoringWorkspace: View {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(ScheduledTaskPresentation.outcomeLabel(record.outcome))
                         .font(.system(size: 14, weight: .semibold))
-                    Text(ScheduledTaskPresentation.judgmentBadge(record))
-                        .font(.system(size: 11, weight: .medium))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.secondary.opacity(0.14), in: Capsule())
                     Spacer(minLength: 8)
                     Text(ScheduledTaskPresentation.formatTimestamp(record.completedAt))
                         .font(.system(size: 12, design: .monospaced))
@@ -255,17 +244,26 @@ struct MonitoringWorkspace: View {
                     .help("この実行ログを削除")
                 }
 
+                let displayReason: String? = {
+                    let trimmed = record.judgmentReason.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed.isEmpty || trimmed == "すべての決定論的成功条件を満たしました" {
+                        return nil
+                    }
+                    return trimmed
+                }()
                 if let answer = record.answer, !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Text(answer)
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(Color.primary)
                         .textSelection(.enabled)
-                    Text(record.judgmentReason)
-                        .font(.system(size: 12))
-                        .foregroundStyle(record.outcome == .failed ? Color.red : Color.secondary)
-                        .textSelection(.enabled)
-                } else {
-                    Text(record.judgmentReason)
+                    if let reason = displayReason {
+                        Text(reason)
+                            .font(.system(size: 12))
+                            .foregroundStyle(record.outcome == .failed ? Color.red : Color.secondary)
+                            .textSelection(.enabled)
+                    }
+                } else if let reason = displayReason {
+                    Text(reason)
                         .font(.system(size: 13))
                         .foregroundStyle(record.outcome == .failed ? Color.red : Color.primary)
                         .textSelection(.enabled)
