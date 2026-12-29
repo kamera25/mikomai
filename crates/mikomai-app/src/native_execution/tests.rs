@@ -250,6 +250,23 @@ fn mac_table_command_is_selected_per_vendor() {
         super::commands::resource_command("ndp", &cisco, &json!({})).unwrap(),
         "show ipv6 neighbors"
     );
+    assert_eq!(
+        super::commands::routing_commands(&yamaha, &json!({})),
+        vec!["show ip route", "show ipv6 route"]
+    );
+    assert_eq!(
+        super::commands::routing_commands(&yamaha, &json!({"family": "ipv4"})),
+        vec!["show ip route"]
+    );
+    assert_eq!(
+        super::commands::routing_commands(&yamaha, &json!({"family": "ipv6"})),
+        vec!["show ipv6 route"]
+    );
+    let junos = json!({"deviceType":"juniper_junos"});
+    assert_eq!(
+        super::commands::resource_commands("routes", &junos, &json!({})).unwrap(),
+        vec!["show route table inet.0", "show route table inet6.0"]
+    );
 }
 #[test]
 fn terminal_escape_sequences_are_stripped_from_output() {

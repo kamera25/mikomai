@@ -42,6 +42,12 @@ impl PlannerDecision {
             .get("resource")
             .and_then(serde_json::Value::as_str)
             .map(str::to_owned);
+        let top_command = value
+            .get("command")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
         // Local models occasionally emit structured final_answer objects/arrays
         // (e.g. per-interface maps) instead of a string. Preserve the content as
         // compact JSON text so downstream presentation can format it safely.
@@ -140,6 +146,16 @@ impl PlannerDecision {
                     if let Some(map) = decision.parameters.as_object_mut() {
                         map.remove("target");
                     }
+                }
+            }
+            if decision.tool.as_deref() == Some("network_show")
+                && decision.parameters.get("command").is_none()
+            {
+                if let Some(command) = top_command {
+                    if decision.parameters.is_null() {
+                        decision.parameters = serde_json::json!({});
+                    }
+                    decision.parameters["command"] = command.into();
                 }
             }
             if matches!(
@@ -429,7 +445,7 @@ pub fn build_decision_schema(devices: &[String], tools: &[String]) -> String {
                 "service":{"type":"string"},"query":{"type":"string"},"ip":{"type":"string"},"mac":{"type":"string"},
                 "port":{"type":["integer","string"],"minimum":1,"maximum":65535,"description":"Port number or service name; e.g. ssh, dns, tcp/22"},
                 "protocol":{"type":"string","enum":["tcp"]},
-                "command":{"type":"string"},"commands":{"type":"array","items":{"type":"string","minLength":1}},"host":{"type":"string"},"id":{"type":"string"},
+                "command":{"type":"string"},"commands":{"type":"array","items":{"type":"string","minLength":1}},"family":{"type":"string","enum":["ipv4","ipv6","all"]},"host":{"type":"string"},"id":{"type":"string"},
                 "intent":{"type":"string","enum":["analyze_broadcast","analyze_dhcp_response","prepare_dhcp_request","dhcp_request_probe"]},
                 "frame_hex":{"type":"string"},"client_mac":{"type":"string"},"transaction_id":{"type":"string"},
                 "requested_ip":{"type":"string"},"server_identifier":{"type":"string"},"interface":{"type":"string"},

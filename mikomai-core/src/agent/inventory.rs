@@ -223,6 +223,21 @@ pub(crate) fn resolve_registered_hostname(name: &str, inventory: &[RegisteredDev
     }
 }
 
+pub(crate) fn normalize_routing_family(args: &serde_json::Value) -> &'static str {
+    let raw = args
+        .get("family")
+        .or_else(|| args.get("ip_version"))
+        .or_else(|| args.get("protocol"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .map(str::to_ascii_lowercase);
+    match raw.as_deref() {
+        Some("ipv4" | "v4" | "ip") => "ipv4",
+        Some("ipv6" | "v6") => "ipv6",
+        _ => "all",
+    }
+}
+
 /// Compare operations, not just tool names. Local probes may use a saved
 /// display name, its address, or either historical TCP tool ID.
 pub(crate) fn observed_request<'a>(
@@ -277,11 +292,32 @@ pub(crate) fn observed_request<'a>(
                     object.insert("interface".into(), interface.into());
                 }
             }
-        } else if matches!(tool, "fetch_config" | "fetch_routing" | "fetch_arp") {
+        } else if matches!(tool, "fetch_config" | "fetch_arp") {
             canonical_target = target
                 .or_else(|| args["device"].as_str())
                 .map(|name| resolve_registered_hostname(name, inventory));
             args = serde_json::json!({});
+        } else if tool == "fetch_routing" {
+            canonical_target = target
+                .or_else(|| args["device"].as_str())
+                .map(|name| resolve_registered_hostname(name, inventory));
+            let family = normalize_routing_family(&args);
+            args = serde_json::json!({"family": family});
+        } else if tool == "network_show" {
+            canonical_target = target
+                .or_else(|| args["device"].as_str())
+                .map(|name| resolve_registered_hostname(name, inventory));
+            if let Some(object) = args.as_object_mut() {
+                object.remove("device");
+                object.remove("target");
+                if let Some(cmd) = object
+                    .get("command")
+                    .and_then(serde_json::Value::as_str)
+                    .map(|s| s.trim().to_ascii_lowercase())
+                {
+                    object.insert("command".into(), cmd.into());
+                }
+            }
         }
         if local {
             if let Some(host) = args["host"].as_str() {
@@ -327,12 +363,17 @@ pub(crate) fn observed_request<'a>(
                     .as_deref()
                     .and_then(|request| serde_json::from_str::<serde_json::Value>(request).ok())
                     .is_some_and(|executed_args| {
-                        key(
+                        let executed = key(
                             executed_tool,
                             item.source.target.as_deref(),
                             &executed_args,
                             inventory,
-                        ) == proposed
+                        );
+                        executed == proposed
+                            || (proposed["tool"] == "fetch_routing"
+                                && executed["tool"] == "fetch_routing"
+                                && executed["target"] == proposed["target"]
+                                && executed["args"]["family"] == "all")
                     })
             })
     })

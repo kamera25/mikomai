@@ -138,7 +138,7 @@ pub fn execute_tool_for(
             .ok_or_else(|| AppError::invalid_input("show command missing"))?
             .to_owned()],
         "fetch_config" => vec![show_config(&connection).into()],
-        "fetch_routing" => vec!["show ip route".into()],
+        "fetch_routing" => routing_commands(&connection, args),
         "fetch_arp" => vec![arp_command(&connection).into()],
         "get_state" => resource_commands(resource, &connection, args)?,
         _ => return Err(AppError::internal("unsupported read-only tool")),
@@ -200,6 +200,15 @@ pub(crate) fn ndp_command(connection: &Value) -> &str {
     mikomai_vendors::driver_for_device_type(connection["deviceType"].as_str().unwrap_or(""))
         .ndp_command()
 }
+pub(crate) fn routing_commands(connection: &Value, args: &Value) -> Vec<String> {
+    let family = args
+        .get("family")
+        .or_else(|| args.get("ip_version"))
+        .or_else(|| args.get("protocol"))
+        .and_then(Value::as_str);
+    mikomai_vendors::driver_for_device_type(connection["deviceType"].as_str().unwrap_or(""))
+        .routing_commands(family)
+}
 pub(crate) fn cpu_command(connection: &Value) -> &str {
     mikomai_vendors::driver_for_device_type(connection["deviceType"].as_str().unwrap_or(""))
         .cpu_command()
@@ -225,6 +234,9 @@ pub(super) fn resource_commands(
             connection["deviceType"].as_str().unwrap_or(""),
             args["interface"].as_str(),
         );
+    }
+    if resource == "routes" {
+        return Ok(routing_commands(connection, args));
     }
     Ok(vec![resource_command(resource, connection, args)?])
 }

@@ -11,6 +11,8 @@ use std::sync::LazyLock;
 const DEFAULT_SHOW_CONFIG: &str = "show running-config";
 const DEFAULT_ARP: &str = "show ip arp";
 const DEFAULT_NDP: &str = "show ipv6 neighbors";
+const DEFAULT_IPV4_ROUTE: &str = "show ip route";
+const DEFAULT_IPV6_ROUTE: &str = "show ipv6 route";
 const DEFAULT_CPU: &str = "show processes cpu";
 const DEFAULT_MAC_TABLE: &str = "show mac address-table";
 const DEFAULT_FORBIDDEN: &[&str] = &[
@@ -123,6 +125,34 @@ pub trait VendorDriver: Send + Sync {
         DEFAULT_NDP
     }
 
+    fn ipv4_route_command(&self) -> &'static str {
+        DEFAULT_IPV4_ROUTE
+    }
+
+    fn ipv6_route_command(&self) -> &'static str {
+        DEFAULT_IPV6_ROUTE
+    }
+
+    fn routing_commands(&self, family: Option<&str>) -> Vec<String> {
+        match family
+            .map(str::trim)
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            Some("ipv4" | "v4" | "ip") => vec![self.ipv4_route_command().into()],
+            Some("ipv6" | "v6") => vec![self.ipv6_route_command().into()],
+            _ => {
+                let v4 = self.ipv4_route_command();
+                let v6 = self.ipv6_route_command();
+                if v4 == v6 {
+                    vec![v4.into()]
+                } else {
+                    vec![v4.into(), v6.into()]
+                }
+            }
+        }
+    }
+
     fn cpu_command(&self) -> &'static str {
         DEFAULT_CPU
     }
@@ -203,6 +233,8 @@ struct RawVendorProfile {
     show_config_command: Option<String>,
     arp_command: Option<String>,
     ndp_command: Option<String>,
+    ipv4_route_command: Option<String>,
+    ipv6_route_command: Option<String>,
     cpu_command: Option<String>,
     mac_table_command: Option<String>,
     interface_command: Option<InterfaceCommandProfile>,
@@ -228,6 +260,8 @@ struct DataDrivenDriver {
     show_config_command: &'static str,
     arp_command: &'static str,
     ndp_command: &'static str,
+    ipv4_route_command: &'static str,
+    ipv6_route_command: &'static str,
     cpu_command: &'static str,
     mac_table_command: &'static str,
     interface_command: Option<CompiledInterfaceCommand>,
@@ -259,6 +293,14 @@ impl VendorDriver for DataDrivenDriver {
 
     fn ndp_command(&self) -> &'static str {
         self.ndp_command
+    }
+
+    fn ipv4_route_command(&self) -> &'static str {
+        self.ipv4_route_command
+    }
+
+    fn ipv6_route_command(&self) -> &'static str {
+        self.ipv6_route_command
     }
 
     fn cpu_command(&self) -> &'static str {
@@ -416,6 +458,14 @@ fn load_catalog() -> &'static [&'static dyn VendorDriver] {
                     .unwrap_or(DEFAULT_SHOW_CONFIG),
                 arp_command: raw.arp_command.map(leak_str).unwrap_or(DEFAULT_ARP),
                 ndp_command: raw.ndp_command.map(leak_str).unwrap_or(DEFAULT_NDP),
+                ipv4_route_command: raw
+                    .ipv4_route_command
+                    .map(leak_str)
+                    .unwrap_or(DEFAULT_IPV4_ROUTE),
+                ipv6_route_command: raw
+                    .ipv6_route_command
+                    .map(leak_str)
+                    .unwrap_or(DEFAULT_IPV6_ROUTE),
                 cpu_command: raw.cpu_command.map(leak_str).unwrap_or(DEFAULT_CPU),
                 mac_table_command: raw
                     .mac_table_command
@@ -610,6 +660,22 @@ mod tests {
         assert_eq!(
             driver_for_device_type("cisco_ios").ndp_command(),
             "show ipv6 neighbors"
+        );
+        assert_eq!(
+            driver_for_device_type("yamaha").routing_commands(None),
+            vec!["show ip route", "show ipv6 route"]
+        );
+        assert_eq!(
+            driver_for_device_type("yamaha").routing_commands(Some("ipv4")),
+            vec!["show ip route"]
+        );
+        assert_eq!(
+            driver_for_device_type("yamaha").routing_commands(Some("ipv6")),
+            vec!["show ipv6 route"]
+        );
+        assert_eq!(
+            driver_for_device_type("juniper_junos").routing_commands(None),
+            vec!["show route table inet.0", "show route table inet6.0"]
         );
         assert_eq!(
             driver_for_device_type("furukawa_fitelnet").mac_table_command(),

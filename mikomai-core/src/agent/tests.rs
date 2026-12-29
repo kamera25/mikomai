@@ -1472,3 +1472,190 @@ fn structured_final_answer_object_after_fetch_config_completes_without_error() {
     assert_eq!(prompts.len(), 2);
     assert!(prompts[0].contains("Always set final_answer to a plain string"));
 }
+
+#[test]
+fn ipv4_only_fetch_routing_replans_to_network_show_ipv6_instead_of_repeating_or_finishing() {
+    let inventory = vec![RegisteredDevice {
+        id: Some("dev-1".into()),
+        hostname: "NakaokuGW".into(),
+        ip: Some("192.168.50.1".into()),
+        device_type: Some("yamaha".into()),
+    }];
+    let devices = vec!["NakaokuGW".into()];
+    let tools = vec![
+        "fetch_routing".into(),
+        "network_show".into(),
+        "fetch_config".into(),
+    ];
+    let ipv4_only_output = "宛先ネットワーク    ゲートウェイ     インタフェース  種別  付加情報\ndefault             -                 TUNNEL[1]    static\n192.168.50.0/24     192.168.50.1           LAN1  implicit";
+
+    // Case 1: Planner repeats fetch_routing after IPv4-only result -> replans to network_show show ipv6 route.
+    let model = Model {
+        replies: Mutex::new(
+            vec![
+                Ok(r#"{"action_type":"OBSERVE","objective":"再確認","tool":"fetch_routing","target":"NakaokuGW","parameters":{}}"#.into()),
+                Ok(r#"{"action_type":"OBSERVE","objective":"IPv6経路確認","tool":"network_show","target":"NakaokuGW","parameters":{"command":"show ipv6 route"}}"#.into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let approval = Approval(Mutex::new(0));
+    let planner = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &model,
+        worker: &model,
+        approval: &approval,
+    };
+    let mut task = TaskSnapshot::new(
+        "NakaokuGW の現在のルーティングテーブル（IPv4/IPv6）とデフォルトルートの状態を確認してください。",
+    );
+    let mut v4_ev = crate::Evidence::from_tool(
+        ipv4_only_output,
+        Some("NakaokuGW".into()),
+        Some("fetch_routing".into()),
+    );
+    v4_ev.source.request = Some("{}".into());
+    v4_ev.source.success = Some(true);
+    task.evidence.push(v4_ev);
+
+    let PlanDecision::Observe { tool, target, args } =
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected replan to network_show for IPv6 routing")
+    };
+    assert_eq!(tool, "network_show");
+    assert_eq!(target.as_deref(), Some("NakaokuGW"));
+    assert_eq!(args["command"], "show ipv6 route");
+    assert_eq!(model.prompts.lock().unwrap().len(), 2);
+    assert!(model.prompts.lock().unwrap()[1].contains("show ipv6 route"));
+
+    // Case 2: Planner tries premature FINISH with missing IPv6 -> replans to network_show.
+    let model_finish = Model {
+        replies: Mutex::new(
+            vec![
+                Ok(r#"{"action_type":"FINISH","objective":"完了","tool":null,"target":null,"parameters":{},"final_answer":"IPv6ルーティングテーブルに関する情報は提供されていません。"}"#.into()),
+                Ok(r#"{"action_type":"OBSERVE","objective":"IPv6経路確認","tool":"network_show","target":"NakaokuGW","parameters":{"command":"show ipv6 route"}}"#.into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let planner_finish = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &model_finish,
+        worker: &model_finish,
+        approval: &approval,
+    };
+    let PlanDecision::Observe { tool, args, .. } =
+        crate::block_on(planner_finish.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected premature FINISH to replan to network_show")
+    };
+    assert_eq!(tool, "network_show");
+    assert_eq!(args["command"], "show ipv6 route");
+
+    // Case 3: When fetch_routing already includes IPv6 routes, FINISH completes immediately.
+    let mut task_with_v6 = TaskSnapshot::new(
+        "NakaokuGW の現在のルーティングテーブル（IPv4/IPv6）とデフォルトルートの状態を確認してください。",
+    );
+    let mut both_ev = crate::Evidence::from_tool(
+        format!("{ipv4_only_output}\ndefault fe80::1 LAN2 static\n2001:db8::/64 - LAN1 implicit"),
+        Some("NakaokuGW".into()),
+        Some("fetch_routing".into()),
+    );
+    both_ev.source.request = Some("{}".into());
+    both_ev.source.success = Some(true);
+    task_with_v6.evidence.push(both_ev);
+    let model_done = Model {
+        replies: Mutex::new(
+            vec![
+                Ok(r#"{"action_type":"FINISH","objective":"完了","tool":null,"target":null,"parameters":{},"final_answer":"IPv4/IPv6両方の経路を確認しました。"}"#.into()),
+                Ok("IPv4/IPv6両方の経路を確認しました。".into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let planner_done = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &model_done,
+        worker: &model_done,
+        approval: &approval,
+    };
+    let PlanDecision::Complete { brief } =
+        crate::block_on(planner_done.plan_with_cancellation(&task_with_v6, false)).unwrap()
+    else {
+        panic!("expected Complete when fetch_routing includes both IPv4 and IPv6")
+    };
+    assert!(brief.contains("IPv4/IPv6"));
+}
+
+#[test]
+fn observed_request_tracks_fetch_routing_family_and_covers_subfamilies_when_all() {
+    let inventory = vec![RegisteredDevice {
+        id: Some("dev-1".into()),
+        hostname: "NakaokuGW".into(),
+        ip: Some("192.168.50.1".into()),
+        device_type: Some("yamaha".into()),
+    }];
+    let mut task_v4 = TaskSnapshot::new("route check");
+    let mut ev_v4 = crate::Evidence::from_tool(
+        "192.168.50.0/24",
+        Some("NakaokuGW".into()),
+        Some("fetch_routing".into()),
+    );
+    ev_v4.source.request = Some(r#"{"family":"ipv4"}"#.into());
+    ev_v4.source.success = Some(true);
+    task_v4.evidence.push(ev_v4);
+
+    assert!(observed_request(
+        &task_v4,
+        "fetch_routing",
+        Some("NakaokuGW"),
+        &serde_json::json!({"family": "ipv4"}),
+        &inventory
+    )
+    .is_some());
+    assert!(observed_request(
+        &task_v4,
+        "fetch_routing",
+        Some("NakaokuGW"),
+        &serde_json::json!({"family": "ipv6"}),
+        &inventory
+    )
+    .is_none());
+
+    let mut task_all = TaskSnapshot::new("route check");
+    let mut ev_all = crate::Evidence::from_tool(
+        "192.168.50.0/24\nfe80::/64",
+        Some("NakaokuGW".into()),
+        Some("fetch_routing".into()),
+    );
+    ev_all.source.request = Some("{}".into());
+    ev_all.source.success = Some(true);
+    task_all.evidence.push(ev_all);
+    assert!(observed_request(
+        &task_all,
+        "fetch_routing",
+        Some("NakaokuGW"),
+        &serde_json::json!({"family": "ipv6"}),
+        &inventory
+    )
+    .is_some());
+}
