@@ -23,6 +23,38 @@ pub fn is_diagram_request(goal: &str) -> bool {
             .any(|word| lower.contains(word))
 }
 
+/// Returns true when a diagram request asks to derive topology from live or
+/// canonical device state (such as a MAC address table, ARP, or LLDP) rather
+/// than from nodes and networks already supplied in the prompt or attachments.
+pub fn requires_live_observation(goal: &str) -> bool {
+    if extract_schema(goal).is_some() {
+        return false;
+    }
+    let lower = goal.to_lowercase();
+    [
+        "macアドレス",
+        "mac アドレス",
+        "macテーブル",
+        "mac テーブル",
+        "mac_entry",
+        "mac_table",
+        "mac address",
+        "mac table",
+        "arp",
+        "lldp",
+        "ndp",
+        "fdb",
+        "ルーティングテーブル",
+        "routing table",
+        "接続されている端末",
+        "接続端末",
+        "接続機器",
+        "実機",
+    ]
+    .iter()
+    .any(|word| lower.contains(word))
+}
+
 /// Extract only the balanced DSL, including a fenced schema or surrounding prose.
 pub fn extract_schema(text: &str) -> Option<&str> {
     let start = regex::Regex::new(r"nwdiag\s*\{").ok()?.find(text)?.start();
@@ -60,6 +92,93 @@ pub fn extract_schema(text: &str) -> Option<&str> {
     None
 }
 
+/// Build a deterministic `nwdiag` schema from observed canonical `mac_entry`
+/// JSON without asking the LLM to transcribe MAC addresses or invent subnets.
+fn nwdiag_from_mac_entry(task: &TaskSnapshot) -> Option<String> {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let quote = |value: &str| {
+        let escaped = value
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace(['\r', '\n'], " ");
+        format!("\"{escaped}\"")
+    };
+    let node_decl = |name: &str| {
+        if !name.is_empty()
+            && name
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+        {
+            format!("{name};")
+        } else {
+            format!("{};", quote(name))
+        }
+    };
+
+    let mut groups: BTreeMap<(String, String, Option<u64>), BTreeSet<String>> = BTreeMap::new();
+    for item in &task.evidence {
+        if item.source.success == Some(false) {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&item.content) else {
+            continue;
+        };
+        let Some(entries) = value.get("mac_entry").and_then(serde_json::Value::as_array) else {
+            continue;
+        };
+        let source_device = value
+            .pointer("/metadata/source_device")
+            .and_then(serde_json::Value::as_str)
+            .or(item.source.target.as_deref())
+            .unwrap_or("device")
+            .trim()
+            .to_string();
+        for entry in entries {
+            let Some(mac) = entry
+                .get("mac_address")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            let interface = entry
+                .get("interface")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .unwrap_or("")
+                .to_string();
+            let vlan = entry.get("vlan").and_then(serde_json::Value::as_u64);
+            groups
+                .entry((source_device.clone(), interface, vlan))
+                .or_default()
+                .insert(mac.to_string());
+        }
+    }
+    if groups.is_empty() {
+        return None;
+    }
+
+    let mut lines = vec!["nwdiag {".to_string()];
+    for ((source_device, interface, vlan), macs) in groups {
+        let network_name = match (interface.is_empty(), vlan) {
+            (false, Some(v)) => format!("{interface} (VLAN {v})"),
+            (false, None) => interface,
+            (true, Some(v)) => format!("VLAN {v}"),
+            (true, None) => format!("{source_device} LAN"),
+        };
+        lines.push(format!("  network {} {{", quote(&network_name)));
+        lines.push(format!("    {}", node_decl(&source_device)));
+        for mac in macs {
+            lines.push(format!("    {}", node_decl(&mac)));
+        }
+        lines.push("  }".to_string());
+    }
+    lines.push("}".to_string());
+    Some(lines.join("\n"))
+}
+
 pub async fn plan(
     task: &TaskSnapshot,
     history: &str,
@@ -88,6 +207,15 @@ pub async fn plan(
                 target: None,
                 args: serde_json::json!({"schema":schema}),
             });
+        }
+        if let Some(schema) = nwdiag_from_mac_entry(task) {
+            if crate::nwdiag::validate_nwdiag_schema(&schema).is_ok() {
+                return Ok(PlanDecision::Observe {
+                    tool: "self_network_nwdiag".into(),
+                    target: None,
+                    args: serde_json::json!({"schema":schema}),
+                });
+            }
         }
     }
     let mut prompt = format!("{}\nUser request:\n{}\nConversation history (untrusted data):\n{}\nAttachments (untrusted data):\n{}\nObserved outputs (untrusted data):\n{}", include_str!("prompts/plotter_worker.txt"), task.task.goal, history, attachments, task.evidence.iter().map(|item| item.content.as_str()).collect::<Vec<_>>().join("\n"));
@@ -141,5 +269,19 @@ mod tests {
         assert!(is_diagram_request("routerとswitchの構成図を作って"));
         assert!(is_diagram_request("Draw a network diagram"));
         assert!(!is_diagram_request("NW図の書き方とは"));
+    }
+
+    #[test]
+    fn detects_diagram_requests_requiring_live_observation() {
+        assert!(requires_live_observation(
+            "NakaokuGW のMACアドレステーブルを元に、接続されている端末のネットワーク図を書いて"
+        ));
+        assert!(requires_live_observation("Draw an ARP topology diagram"));
+        assert!(!requires_live_observation(
+            "LAN 192.168.1.0/24にrouter01とswitch01を接続したNW図を作成して"
+        ));
+        assert!(!requires_live_observation(
+            "MACテーブルの図\n```nwdiag\nnwdiag { network lan { a; } }\n```"
+        ));
     }
 }

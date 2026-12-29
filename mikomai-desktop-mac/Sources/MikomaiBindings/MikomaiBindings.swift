@@ -7788,6 +7788,7 @@ public enum TaskEventKind: Equatable, Hashable {
     case referenceContext
     case referenceContextCompaction
     case workerFallback
+    case embeddingFallback
     case toolResponse
     case agentQuery
     case llmRequest
@@ -7882,43 +7883,45 @@ public struct FfiConverterTypeTaskEventKind: FfiConverterRustBuffer {
 
         case 27: return .workerFallback
 
-        case 28: return .toolResponse
+        case 28: return .embeddingFallback
 
-        case 29: return .agentQuery
+        case 29: return .toolResponse
 
-        case 30: return .llmRequest
+        case 30: return .agentQuery
 
-        case 31: return .llmResponse
+        case 31: return .llmRequest
 
-        case 32: return .ragTranslationRequest
+        case 32: return .llmResponse
 
-        case 33: return .ragTranslationResponse
+        case 33: return .ragTranslationRequest
 
-        case 34: return .llmContextRequest
+        case 34: return .ragTranslationResponse
 
-        case 35: return .interfaceStateRequest
+        case 35: return .llmContextRequest
 
-        case 36: return .interfaceGraphState
+        case 36: return .interfaceStateRequest
 
-        case 37: return .routerStateRequest
+        case 37: return .interfaceGraphState
 
-        case 38: return .routerGraphState
+        case 38: return .routerStateRequest
 
-        case 39: return .attachmentRoute
+        case 39: return .routerGraphState
 
-        case 40: return .attachmentTransfer
+        case 40: return .attachmentRoute
 
-        case 41: return .routerCanonicalizationRequest
+        case 41: return .attachmentTransfer
 
-        case 42: return .routerCanonicalizationResponse
+        case 42: return .routerCanonicalizationRequest
 
-        case 43: return .interfaceCanonicalizationRequest
+        case 43: return .routerCanonicalizationResponse
 
-        case 44: return .interfaceCanonicalizationResponse
+        case 44: return .interfaceCanonicalizationRequest
 
-        case 45: return .arpCanonicalizationRequest
+        case 45: return .interfaceCanonicalizationResponse
 
-        case 46: return .arpCanonicalizationResponse
+        case 46: return .arpCanonicalizationRequest
+
+        case 47: return .arpCanonicalizationResponse
 
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -8036,80 +8039,84 @@ public struct FfiConverterTypeTaskEventKind: FfiConverterRustBuffer {
             writeInt(&buf, Int32(27))
 
 
-        case .toolResponse:
+        case .embeddingFallback:
             writeInt(&buf, Int32(28))
 
 
-        case .agentQuery:
+        case .toolResponse:
             writeInt(&buf, Int32(29))
 
 
-        case .llmRequest:
+        case .agentQuery:
             writeInt(&buf, Int32(30))
 
 
-        case .llmResponse:
+        case .llmRequest:
             writeInt(&buf, Int32(31))
 
 
-        case .ragTranslationRequest:
+        case .llmResponse:
             writeInt(&buf, Int32(32))
 
 
-        case .ragTranslationResponse:
+        case .ragTranslationRequest:
             writeInt(&buf, Int32(33))
 
 
-        case .llmContextRequest:
+        case .ragTranslationResponse:
             writeInt(&buf, Int32(34))
 
 
-        case .interfaceStateRequest:
+        case .llmContextRequest:
             writeInt(&buf, Int32(35))
 
 
-        case .interfaceGraphState:
+        case .interfaceStateRequest:
             writeInt(&buf, Int32(36))
 
 
-        case .routerStateRequest:
+        case .interfaceGraphState:
             writeInt(&buf, Int32(37))
 
 
-        case .routerGraphState:
+        case .routerStateRequest:
             writeInt(&buf, Int32(38))
 
 
-        case .attachmentRoute:
+        case .routerGraphState:
             writeInt(&buf, Int32(39))
 
 
-        case .attachmentTransfer:
+        case .attachmentRoute:
             writeInt(&buf, Int32(40))
 
 
-        case .routerCanonicalizationRequest:
+        case .attachmentTransfer:
             writeInt(&buf, Int32(41))
 
 
-        case .routerCanonicalizationResponse:
+        case .routerCanonicalizationRequest:
             writeInt(&buf, Int32(42))
 
 
-        case .interfaceCanonicalizationRequest:
+        case .routerCanonicalizationResponse:
             writeInt(&buf, Int32(43))
 
 
-        case .interfaceCanonicalizationResponse:
+        case .interfaceCanonicalizationRequest:
             writeInt(&buf, Int32(44))
 
 
-        case .arpCanonicalizationRequest:
+        case .interfaceCanonicalizationResponse:
             writeInt(&buf, Int32(45))
 
 
-        case .arpCanonicalizationResponse:
+        case .arpCanonicalizationRequest:
             writeInt(&buf, Int32(46))
+
+
+        case .arpCanonicalizationResponse:
+            writeInt(&buf, Int32(47))
 
         }
     }

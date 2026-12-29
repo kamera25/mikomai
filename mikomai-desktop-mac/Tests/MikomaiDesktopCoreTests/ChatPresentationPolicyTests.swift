@@ -132,6 +132,40 @@ struct ChatPresentationPolicyTests {
         #expect(String(attributed.characters) == "状態: up\n観測時刻: 2026-10-04")
     }
 
+    @Test func markdownParsesGFMTableWithAlignmentsAndInlineCode() {
+        let source = """
+        NakaokuGWのMACアドレステーブルは以下の通りです。
+
+        | Entry Type | Interface | MAC Address | VLAN | VRF |
+        | :--- | :---: | ---: | :--- | :--- |
+        | dynamic | LAN1 port 1 | `00:2b:f5:3c:cc:7c` | 1 | global |
+        | dynamic | LAN1 port 1 | `1c:7c:98:eb:49:f0` | 1 | global |
+        """
+        let blocks = ChatMarkdownParser.parse(source)
+        #expect(blocks.map(\.kind) == [
+            .paragraph("NakaokuGWのMACアドレステーブルは以下の通りです。"),
+            .table(
+                headers: ["Entry Type", "Interface", "MAC Address", "VLAN", "VRF"],
+                rows: [
+                    ["dynamic", "LAN1 port 1", "`00:2b:f5:3c:cc:7c`", "1", "global"],
+                    ["dynamic", "LAN1 port 1", "`1c:7c:98:eb:49:f0`", "1", "global"]
+                ],
+                alignments: [.leading, .center, .trailing, .leading, .leading]
+            )
+        ])
+    }
+
+    @Test func tableCopyTextFormatsAsTSVAndSanitizesControlWhitespace() {
+        let tsv = ChatMarkdownParser.tableCopyText(
+            headers: ["Name", "Note\tExtra"],
+            rows: [
+                ["LAN1", "line1\nline2"],
+                ["LAN2", "ok"]
+            ]
+        )
+        #expect(tsv == "Name\tNote Extra\nLAN1\tline1 line2\nLAN2\tok")
+    }
+
     @MainActor @Test func clipboardCopiesJapaneseMarkdownAndReplacesExistingContents() {
         let pasteboard = TestClipboardBoard(contents: "古い内容")
 

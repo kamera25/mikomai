@@ -97,8 +97,23 @@ impl AgentPlanner<'_> {
                 if !self.tools.iter().any(|tool| tool == "self_network_nwdiag") {
                     return Err(CoreError::unsupported("NW図生成ツールが利用できません。"));
                 }
-                return crate::plotter::plan(task, self.history, self.attachments, self.inference)
+                let needs_observation = crate::plotter::requires_live_observation(&task.task.goal);
+                let has_observation = task.evidence.iter().any(|item| {
+                    observation_succeeded(item)
+                        && !matches!(
+                            item.source.tool.as_deref(),
+                            Some("self_network_nwdiag") | Some("user_choice") | None
+                        )
+                });
+                if !needs_observation || has_observation {
+                    return crate::plotter::plan(
+                        task,
+                        self.history,
+                        self.attachments,
+                        self.inference,
+                    )
                     .await;
+                }
             }
             if self.attachments.is_empty() && crate::network::ndp::is_local_request(&task.task.goal)
             {

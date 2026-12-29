@@ -623,6 +623,105 @@ fn plotter_direct_dsl_needs_no_model_and_stops_after_two_render_failures() {
     assert!(model.prompts.lock().unwrap().is_empty());
 }
 
+#[test]
+fn diagram_request_from_mac_table_observes_before_calling_plotter() {
+    let observe_reply = serde_json::json!({
+        "action_type": "OBSERVE",
+        "objective": "NakaokuGWのMACアドレステーブルを取得",
+        "tool": "get_state",
+        "target": "NakaokuGW",
+        "parameters": { "resource": "mac_entry" }
+    })
+    .to_string();
+    let failed_followup = serde_json::json!({
+        "action_type": "ASK_HUMAN",
+        "objective": "取得失敗を報告",
+        "tool": null,
+        "target": null,
+        "parameters": {},
+        "final_answer": "MACアドレステーブルの取得に失敗しました。"
+    })
+    .to_string();
+    let model = Model {
+        replies: Mutex::new(vec![Ok(observe_reply), Ok(failed_followup)].into()),
+        prompts: Mutex::new(vec![]),
+    };
+    let approval = Approval(Mutex::new(0));
+    let inventory = vec![RegisteredDevice {
+        id: Some("dev-1".into()),
+        hostname: "NakaokuGW".into(),
+        ip: Some("192.168.50.1".into()),
+        device_type: Some("yamaha".into()),
+    }];
+    let devices = vec!["NakaokuGW".into(), "192.168.50.1".into()];
+    let tools = vec!["get_state".into(), "self_network_nwdiag".into()];
+    let planner = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &model,
+        worker: &model,
+        approval: &approval,
+    };
+    let mut task =
+        TaskSnapshot::new("NakaokuGW のMACアドレステーブルを元に、接続されている端末のネットワーク図を書いて");
+
+    // Step 1: Must route to AgentPlanner (not Plotter) and request mac_entry.
+    let PlanDecision::Observe { tool, target, args } =
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected get_state observation before plotting")
+    };
+    assert_eq!(tool, "get_state");
+    assert_eq!(target.as_deref(), Some("NakaokuGW"));
+    assert_eq!(args["resource"], "mac_entry");
+
+    // Step 2: Failed observation must stay in AgentPlanner, not invoke Plotter.
+    let mut failed = crate::Evidence::from_tool(
+        "SSH connection failed",
+        Some("NakaokuGW".into()),
+        Some("get_state".into()),
+    );
+    failed.source.success = Some(false);
+    task.evidence.push(failed);
+    let PlanDecision::AskUser { message } =
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected agent to handle failed observation")
+    };
+    assert!(message.contains("失敗"));
+
+    // Step 3: Successful observation must build nwdiag deterministically without calling Plotter LLM.
+    let mac_json = r#"{"mac_entry":[{"vrf":"global","mac_address":"aa:bb:cc:dd:ee:01","vlan":1,"interface":"LAN1 port 1"},{"vrf":"global","mac_address":"11:22:33:44:55:66","vlan":1,"interface":"LAN1 port 1"}],"metadata":{"source_device":"NakaokuGW","resource":"mac_entry"}}"#;
+    let mut ok = crate::Evidence::from_tool(
+        mac_json,
+        Some("NakaokuGW".into()),
+        Some("get_state".into()),
+    );
+    ok.source.success = Some(true);
+    task.evidence.push(ok);
+    let PlanDecision::Observe { tool, args, .. } =
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected deterministic self_network_nwdiag after mac_entry observation")
+    };
+    assert_eq!(tool, "self_network_nwdiag");
+    let generated = args["schema"].as_str().unwrap();
+    assert!(generated.contains("network \"LAN1 port 1 (VLAN 1)\""));
+    assert!(generated.contains("NakaokuGW;"));
+    assert!(generated.contains("\"aa:bb:cc:dd:ee:01\";"));
+    assert!(generated.contains("\"11:22:33:44:55:66\";"));
+
+    let prompts = model.prompts.lock().unwrap();
+    assert_eq!(prompts.len(), 2);
+    assert!(prompts[0].contains("You are a Network Agent Planner."));
+    assert!(prompts[1].contains("You are a Network Agent Planner."));
+    assert_eq!(*approval.0.lock().unwrap(), 0);
+}
+
 const PORT22: &str = r#"{"action_type":"VERIFY","objective":"SSH確認","tool":"self_network_test_connection","parameters":{"host":"NakaokuGW","port":22}}"#;
 const REPEAT22: &str = r#"{"action_type":"VERIFY","objective":"SSH確認","tool":"self_network_test_net_connection","target":"localhost","parameters":{"host":"192.168.50.1","port":22,"protocol":"tcp"}}"#;
 const PORT443: &str = r#"{"action_type":"VERIFY","objective":"HTTPS確認","tool":"self_network_test_connection","parameters":{"host":"NakaokuGW","port":443}}"#;

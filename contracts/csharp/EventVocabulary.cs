@@ -24,6 +24,7 @@ static class EventVocabulary {
         TaskEventKind.ReferenceContext => "reference_context",
         TaskEventKind.ReferenceContextCompaction => "reference_context_compaction",
         TaskEventKind.WorkerFallback => "worker_fallback",
+        TaskEventKind.EmbeddingFallback => "embedding_fallback",
         TaskEventKind.ToolResponse => "tool_response",
         TaskEventKind.AgentQuery => "agent_query",
         TaskEventKind.LlmRequest => "llm_request",

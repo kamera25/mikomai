@@ -1,12 +1,19 @@
 import Foundation
 
 public struct ChatMarkdownBlock: Equatable {
+    public enum TableAlignment: Equatable {
+        case leading
+        case center
+        case trailing
+    }
+
     public enum Kind: Equatable {
         case heading(Int, String)
         case paragraph(String)
         case code(String, String)
         case bullet(String)
         case quote(String)
+        case table(headers: [String], rows: [[String]], alignments: [TableAlignment])
         case image(String, String)
         case imageFile(URL)
         case separator
@@ -18,6 +25,75 @@ public struct ChatMarkdownBlock: Equatable {
 }
 
 public enum ChatMarkdownParser {
+    private static func splitTableCells(_ line: String) -> [String] {
+        var trimmed = line.trimmingCharacters(in: .whitespaces)
+        if trimmed.hasPrefix("|") { trimmed.removeFirst() }
+        if trimmed.hasSuffix("|") && !trimmed.hasSuffix("\\|") { trimmed.removeLast() }
+        var cells: [String] = []
+        var current = ""
+        var escaped = false
+        for char in trimmed {
+            if escaped {
+                if char == "|" {
+                    current.append("|")
+                } else {
+                    current.append("\\")
+                    current.append(char)
+                }
+                escaped = false
+            } else if char == "\\" {
+                escaped = true
+            } else if char == "|" {
+                cells.append(current.trimmingCharacters(in: .whitespaces))
+                current.removeAll(keepingCapacity: true)
+            } else {
+                current.append(char)
+            }
+        }
+        if escaped { current.append("\\") }
+        cells.append(current.trimmingCharacters(in: .whitespaces))
+        return cells
+    }
+
+    private static func parseTableAlignments(_ separatorLine: String, columnCount: Int) -> [ChatMarkdownBlock.TableAlignment]? {
+        guard separatorLine.contains("|") || separatorLine.contains("-") else { return nil }
+        let cells = splitTableCells(separatorLine)
+        guard cells.count == columnCount, !cells.isEmpty else { return nil }
+        var alignments: [ChatMarkdownBlock.TableAlignment] = []
+        alignments.reserveCapacity(cells.count)
+        for cell in cells {
+            guard !cell.isEmpty else { return nil }
+            let startsWithColon = cell.hasPrefix(":")
+            let endsWithColon = cell.hasSuffix(":")
+            var inner = cell[...]
+            if startsWithColon { inner = inner.dropFirst() }
+            if endsWithColon { inner = inner.dropLast() }
+            guard !inner.isEmpty, inner.allSatisfy({ $0 == "-" }) else { return nil }
+            if startsWithColon && endsWithColon {
+                alignments.append(.center)
+            } else if endsWithColon {
+                alignments.append(.trailing)
+            } else {
+                alignments.append(.leading)
+            }
+        }
+        return alignments
+    }
+
+    /// Formats a parsed Markdown table as TSV so pasting into spreadsheets or plain text preserves columns and rows.
+    public static func tableCopyText(headers: [String], rows: [[String]]) -> String {
+        func sanitizeCell(_ cell: String) -> String {
+            cell
+                .replacingOccurrences(of: "\r\n", with: " ")
+                .replacingOccurrences(of: "\n", with: " ")
+                .replacingOccurrences(of: "\r", with: " ")
+                .replacingOccurrences(of: "\t", with: " ")
+        }
+        let headerLine = headers.map(sanitizeCell).joined(separator: "\t")
+        let rowLines = rows.map { $0.map(sanitizeCell).joined(separator: "\t") }
+        return ([headerLine] + rowLines).joined(separator: "\n")
+    }
+
     public static func parse(_ source: String) -> [ChatMarkdownBlock] {
         let lines = source.components(separatedBy: .newlines)
         var result: [ChatMarkdownBlock] = []
@@ -83,6 +159,30 @@ public enum ChatMarkdownParser {
             }
             if ["- ", "* ", "+ "].contains(where: { trimmed.hasPrefix($0) }) {
                 flushParagraph(); result.append(ChatMarkdownBlock(kind: .bullet(String(trimmed.dropFirst(2))))); index += 1; continue
+            }
+            if trimmed.contains("|"), index + 1 < lines.count {
+                let headerCells = splitTableCells(trimmed)
+                let nextTrimmed = lines[index + 1].trimmingCharacters(in: .whitespaces)
+                if headerCells.count >= 2 || trimmed.hasPrefix("|"),
+                   let alignments = parseTableAlignments(nextTrimmed, columnCount: headerCells.count) {
+                    flushParagraph()
+                    index += 2
+                    var rows: [[String]] = []
+                    while index < lines.count {
+                        let rowTrimmed = lines[index].trimmingCharacters(in: .whitespaces)
+                        if rowTrimmed.isEmpty || !rowTrimmed.contains("|") { break }
+                        var cells = splitTableCells(rowTrimmed)
+                        if cells.count < headerCells.count {
+                            cells.append(contentsOf: Array(repeating: "", count: headerCells.count - cells.count))
+                        } else if cells.count > headerCells.count {
+                            cells = Array(cells.prefix(headerCells.count))
+                        }
+                        rows.append(cells)
+                        index += 1
+                    }
+                    result.append(ChatMarkdownBlock(kind: .table(headers: headerCells, rows: rows, alignments: alignments)))
+                    continue
+                }
             }
             paragraph.append(trimmed)
             index += 1

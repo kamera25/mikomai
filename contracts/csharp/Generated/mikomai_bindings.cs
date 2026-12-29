@@ -7919,6 +7919,7 @@ internal enum TaskEventKind: int {
     ReferenceContext,
     ReferenceContextCompaction,
     WorkerFallback,
+    EmbeddingFallback,
     ToolResponse,
     AgentQuery,
     LlmRequest,
@@ -7973,25 +7974,26 @@ class FfiConverterTypeTaskEventKind: FfiConverterRustBuffer<TaskEventKind> {
             case 25: return TaskEventKind.ReferenceContext;
             case 26: return TaskEventKind.ReferenceContextCompaction;
             case 27: return TaskEventKind.WorkerFallback;
-            case 28: return TaskEventKind.ToolResponse;
-            case 29: return TaskEventKind.AgentQuery;
-            case 30: return TaskEventKind.LlmRequest;
-            case 31: return TaskEventKind.LlmResponse;
-            case 32: return TaskEventKind.RagTranslationRequest;
-            case 33: return TaskEventKind.RagTranslationResponse;
-            case 34: return TaskEventKind.LlmContextRequest;
-            case 35: return TaskEventKind.InterfaceStateRequest;
-            case 36: return TaskEventKind.InterfaceGraphState;
-            case 37: return TaskEventKind.RouterStateRequest;
-            case 38: return TaskEventKind.RouterGraphState;
-            case 39: return TaskEventKind.AttachmentRoute;
-            case 40: return TaskEventKind.AttachmentTransfer;
-            case 41: return TaskEventKind.RouterCanonicalizationRequest;
-            case 42: return TaskEventKind.RouterCanonicalizationResponse;
-            case 43: return TaskEventKind.InterfaceCanonicalizationRequest;
-            case 44: return TaskEventKind.InterfaceCanonicalizationResponse;
-            case 45: return TaskEventKind.ArpCanonicalizationRequest;
-            case 46: return TaskEventKind.ArpCanonicalizationResponse;
+            case 28: return TaskEventKind.EmbeddingFallback;
+            case 29: return TaskEventKind.ToolResponse;
+            case 30: return TaskEventKind.AgentQuery;
+            case 31: return TaskEventKind.LlmRequest;
+            case 32: return TaskEventKind.LlmResponse;
+            case 33: return TaskEventKind.RagTranslationRequest;
+            case 34: return TaskEventKind.RagTranslationResponse;
+            case 35: return TaskEventKind.LlmContextRequest;
+            case 36: return TaskEventKind.InterfaceStateRequest;
+            case 37: return TaskEventKind.InterfaceGraphState;
+            case 38: return TaskEventKind.RouterStateRequest;
+            case 39: return TaskEventKind.RouterGraphState;
+            case 40: return TaskEventKind.AttachmentRoute;
+            case 41: return TaskEventKind.AttachmentTransfer;
+            case 42: return TaskEventKind.RouterCanonicalizationRequest;
+            case 43: return TaskEventKind.RouterCanonicalizationResponse;
+            case 44: return TaskEventKind.InterfaceCanonicalizationRequest;
+            case 45: return TaskEventKind.InterfaceCanonicalizationResponse;
+            case 46: return TaskEventKind.ArpCanonicalizationRequest;
+            case 47: return TaskEventKind.ArpCanonicalizationResponse;
             default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeTaskEventKind.Read()", value));
         }
     }
@@ -8029,25 +8031,26 @@ class FfiConverterTypeTaskEventKind: FfiConverterRustBuffer<TaskEventKind> {
             case TaskEventKind.ReferenceContext: stream.WriteInt(25); break;
             case TaskEventKind.ReferenceContextCompaction: stream.WriteInt(26); break;
             case TaskEventKind.WorkerFallback: stream.WriteInt(27); break;
-            case TaskEventKind.ToolResponse: stream.WriteInt(28); break;
-            case TaskEventKind.AgentQuery: stream.WriteInt(29); break;
-            case TaskEventKind.LlmRequest: stream.WriteInt(30); break;
-            case TaskEventKind.LlmResponse: stream.WriteInt(31); break;
-            case TaskEventKind.RagTranslationRequest: stream.WriteInt(32); break;
-            case TaskEventKind.RagTranslationResponse: stream.WriteInt(33); break;
-            case TaskEventKind.LlmContextRequest: stream.WriteInt(34); break;
-            case TaskEventKind.InterfaceStateRequest: stream.WriteInt(35); break;
-            case TaskEventKind.InterfaceGraphState: stream.WriteInt(36); break;
-            case TaskEventKind.RouterStateRequest: stream.WriteInt(37); break;
-            case TaskEventKind.RouterGraphState: stream.WriteInt(38); break;
-            case TaskEventKind.AttachmentRoute: stream.WriteInt(39); break;
-            case TaskEventKind.AttachmentTransfer: stream.WriteInt(40); break;
-            case TaskEventKind.RouterCanonicalizationRequest: stream.WriteInt(41); break;
-            case TaskEventKind.RouterCanonicalizationResponse: stream.WriteInt(42); break;
-            case TaskEventKind.InterfaceCanonicalizationRequest: stream.WriteInt(43); break;
-            case TaskEventKind.InterfaceCanonicalizationResponse: stream.WriteInt(44); break;
-            case TaskEventKind.ArpCanonicalizationRequest: stream.WriteInt(45); break;
-            case TaskEventKind.ArpCanonicalizationResponse: stream.WriteInt(46); break;
+            case TaskEventKind.EmbeddingFallback: stream.WriteInt(28); break;
+            case TaskEventKind.ToolResponse: stream.WriteInt(29); break;
+            case TaskEventKind.AgentQuery: stream.WriteInt(30); break;
+            case TaskEventKind.LlmRequest: stream.WriteInt(31); break;
+            case TaskEventKind.LlmResponse: stream.WriteInt(32); break;
+            case TaskEventKind.RagTranslationRequest: stream.WriteInt(33); break;
+            case TaskEventKind.RagTranslationResponse: stream.WriteInt(34); break;
+            case TaskEventKind.LlmContextRequest: stream.WriteInt(35); break;
+            case TaskEventKind.InterfaceStateRequest: stream.WriteInt(36); break;
+            case TaskEventKind.InterfaceGraphState: stream.WriteInt(37); break;
+            case TaskEventKind.RouterStateRequest: stream.WriteInt(38); break;
+            case TaskEventKind.RouterGraphState: stream.WriteInt(39); break;
+            case TaskEventKind.AttachmentRoute: stream.WriteInt(40); break;
+            case TaskEventKind.AttachmentTransfer: stream.WriteInt(41); break;
+            case TaskEventKind.RouterCanonicalizationRequest: stream.WriteInt(42); break;
+            case TaskEventKind.RouterCanonicalizationResponse: stream.WriteInt(43); break;
+            case TaskEventKind.InterfaceCanonicalizationRequest: stream.WriteInt(44); break;
+            case TaskEventKind.InterfaceCanonicalizationResponse: stream.WriteInt(45); break;
+            case TaskEventKind.ArpCanonicalizationRequest: stream.WriteInt(46); break;
+            case TaskEventKind.ArpCanonicalizationResponse: stream.WriteInt(47); break;
             default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeTaskEventKind.Write()", value));
         }
     }

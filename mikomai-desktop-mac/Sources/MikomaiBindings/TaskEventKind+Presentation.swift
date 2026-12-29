@@ -29,6 +29,7 @@ public extension TaskEventKind {
         case .referenceContext: "reference_context"
         case .referenceContextCompaction: "reference_context_compaction"
         case .workerFallback: "worker_fallback"
+        case .embeddingFallback: "embedding_fallback"
         case .toolResponse: "tool_response"
         case .agentQuery: "agent_query"
         case .llmRequest: "llm_request"

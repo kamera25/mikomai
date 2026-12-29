@@ -17,6 +17,9 @@ struct MessageRow: View {
                 }
                 return content
             case let .code(language, content): return "コード \(language)\n\(content)"
+            case let .table(headers, rows, _):
+                let lines = [headers.joined(separator: " | ")] + rows.map { $0.joined(separator: " | ") }
+                return lines.joined(separator: "\n")
             case let .image(title, _): return title.isEmpty ? "ネットワーク構成図" : title
             case let .imageFile(url): return "画像ファイル: \(url.lastPathComponent)"
             case .separator: return nil

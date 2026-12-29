@@ -22,6 +22,15 @@ run_case() {
 
 run_case "Rust workspace suite" cargo test --workspace
 
+run_case "Executor args.device fallback for MAC/device observation" \
+  cargo test -p mikomai-app device_observation_falls_back_to_args_device_when_target_is_omitted
+
+run_case "Yamaha MAC table canonicalization (vrf=global, vlan=1)" \
+  cargo test -p mikomai-adapters router_canonicalization::tests::canonicalizes_yamaha_mac_address_cache_with_default_vrf_and_vlan
+
+run_case "Truncated Yamaha MAC table rejection" \
+  cargo test -p mikomai-adapters router_canonicalization::tests::rejects_truncated_yamaha_mac_address_cache
+
 run_case "Greeting and Ping/Traceroute presentation" bash -c '
   ./mikomai-desktop-mac/test-core.sh --filter GreetingPresentationTests &&
   ./mikomai-desktop-mac/test-core.sh --filter ExecutionTerminalPresentationTests

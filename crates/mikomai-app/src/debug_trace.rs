@@ -149,6 +149,59 @@ mod tests {
     }
 
     #[test]
+    fn embedding_fallback_emits_typed_diagnostic_without_stream_prefix() {
+        struct RecordingListener {
+            streamed: std::sync::Mutex<Vec<String>>,
+            typed: std::sync::Mutex<
+                Vec<(
+                    crate::event_kind::TaskEventKind,
+                    crate::event_payload::TaskEventPayload,
+                )>,
+            >,
+        }
+        impl crate::chat::ChatListener for RecordingListener {
+            fn stream(&self, text: &str, _done: bool) {
+                self.streamed.lock().unwrap().push(text.to_owned());
+            }
+            fn emit_typed(
+                &self,
+                kind: crate::event_kind::TaskEventKind,
+                payload: crate::event_payload::TaskEventPayload,
+            ) -> bool {
+                self.typed.lock().unwrap().push((kind, payload));
+                true
+            }
+        }
+        let listener = std::sync::Arc::new(RecordingListener {
+            streamed: std::sync::Mutex::new(Vec::new()),
+            typed: std::sync::Mutex::new(Vec::new()),
+        });
+        let reason = "EmbeddingGemma 2 GGUF architecture 'gemma-embedding2' is not supported";
+        with_listener(Some(listener.clone()), || {
+            emit(
+                "embedding_fallback",
+                serde_json::json!({ "reason": reason }),
+            );
+        });
+        assert!(listener.streamed.lock().unwrap().is_empty());
+        let typed = listener.typed.lock().unwrap();
+        assert_eq!(typed.len(), 1);
+        assert_eq!(typed[0].0, crate::event_kind::TaskEventKind::Debug);
+        match &typed[0].1 {
+            crate::event_payload::TaskEventPayload::Diagnostic { record } => {
+                assert_eq!(
+                    record.kind,
+                    crate::event_kind::TaskEventKind::EmbeddingFallback
+                );
+                let data: serde_json::Value = record.data.clone().into();
+                assert_eq!(data["reason"], reason);
+                assert!(record.timestamp.is_some());
+            }
+            other => panic!("expected Diagnostic payload, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn scope_cannot_leak_to_other_threads_or_after_return() {
         let test_engine = crate::api::test_engine();
         test_engine.with_scope(|| {
