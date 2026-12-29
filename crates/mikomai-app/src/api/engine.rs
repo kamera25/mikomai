@@ -175,10 +175,15 @@ impl Engine {
                     .service
                     .load_document("settings")
                     .map_err(AppError::storage)?;
-                let settings = value
+                let settings: Option<crate::settings::SettingsRecord> = value
                     .map(serde_json::from_value)
                     .transpose()
                     .map_err(|e| AppError::storage(format!("invalid settings: {e}")))?;
+                if let Some(ref s) = settings {
+                    s.sync_runtime_flags();
+                } else {
+                    mikomai_adapters::secrets::set_keyring_disabled(false);
+                }
                 Ok(crate::queries::QueryResponse::Settings { settings })
             }
             crate::queries::Query::LoadSessions => {

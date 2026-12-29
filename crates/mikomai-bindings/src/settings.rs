@@ -49,6 +49,7 @@ pub struct SettingsRecord {
     pub mmproj_path: Option<String>,
     pub mtp_enabled: bool,
     pub mtp_model_path: Option<String>,
+    pub disable_keyring: bool,
 }
 impl From<SettingsRecord> for mikomai_app::settings::SettingsRecord {
     fn from(v: SettingsRecord) -> Self {
@@ -80,6 +81,7 @@ impl From<SettingsRecord> for mikomai_app::settings::SettingsRecord {
             mmproj_path: v.mmproj_path,
             mtp_enabled: v.mtp_enabled,
             mtp_model_path: v.mtp_model_path,
+            disable_keyring: v.disable_keyring,
         }
     }
 }
@@ -113,6 +115,7 @@ impl From<mikomai_app::settings::SettingsRecord> for SettingsRecord {
             mmproj_path: v.mmproj_path,
             mtp_enabled: v.mtp_enabled,
             mtp_model_path: v.mtp_model_path,
+            disable_keyring: v.disable_keyring,
         }
     }
 }

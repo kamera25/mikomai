@@ -3,7 +3,44 @@ use crate::error::{AdapterError, AdapterResult};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::sync::atomic::{AtomicBool, Ordering};
 use zeroize::{Zeroize, Zeroizing};
+
+/// Environment variable that disables OS keyring (Keychain / Credential Manager) access.
+pub const DISABLE_KEYRING_ENV: &str = "MIKOMAI_DISABLE_KEYRING";
+
+static KEYRING_DISABLED_BY_SETTING: AtomicBool = AtomicBool::new(false);
+
+fn parse_env_truthy(raw: &str) -> bool {
+    matches!(
+        raw.trim().to_ascii_lowercase().as_str(),
+        "1" | "true" | "yes" | "on"
+    )
+}
+
+/// Enable or disable OS keyring access via application settings.
+pub fn set_keyring_disabled(disabled: bool) {
+    KEYRING_DISABLED_BY_SETTING.store(disabled, Ordering::Relaxed);
+}
+
+/// Returns true when OS keyring access is disabled by `MIKOMAI_DISABLE_KEYRING`.
+pub fn is_keyring_disabled_by_env() -> bool {
+    std::env::var(DISABLE_KEYRING_ENV)
+        .map(|raw| parse_env_truthy(&raw))
+        .unwrap_or(false)
+}
+
+/// Returns true when OS keyring access is disabled by environment variable or settings.
+pub fn is_keyring_disabled() -> bool {
+    is_keyring_disabled_by_env() || KEYRING_DISABLED_BY_SETTING.load(Ordering::Relaxed)
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn keyring_disabled_error() -> AdapterError {
+    AdapterError::unavailable(format!(
+        "keyring is disabled by configuration or {DISABLE_KEYRING_ENV}"
+    ))
+}
 
 /// Zeroized-on-drop device login credentials loaded from the OS credential store.
 #[derive(Clone, Default)]
@@ -225,6 +262,9 @@ fn write_bundle(id: &str, bundle: &CredentialBundle) -> AdapterResult<()> {
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn update(id: &str, password: Option<&str>, enable: Option<&str>) -> AdapterResult<()> {
+    if is_keyring_disabled() {
+        return Err(keyring_disabled_error());
+    }
     let id = parse_id(id)?;
     let mut bundle = load_bundle_parsed(&id)?;
     bundle.apply_device(password, enable);
@@ -233,6 +273,9 @@ pub fn update(id: &str, password: Option<&str>, enable: Option<&str>) -> Adapter
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn load(id: &str) -> AdapterResult<DeviceSecrets> {
+    if is_keyring_disabled() {
+        return Ok(DeviceSecrets::default());
+    }
     Ok(load_bundle(id)?.into_device())
 }
 
@@ -243,6 +286,9 @@ pub fn update_snmp(
     auth_passphrase: Option<&str>,
     priv_passphrase: Option<&str>,
 ) -> AdapterResult<()> {
+    if is_keyring_disabled() {
+        return Err(keyring_disabled_error());
+    }
     let id = parse_id(id)?;
     let mut bundle = load_bundle_parsed(&id)?;
     bundle.apply_snmp(community, auth_passphrase, priv_passphrase);
@@ -251,11 +297,17 @@ pub fn update_snmp(
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn load_snmp(id: &str) -> AdapterResult<SnmpSecrets> {
+    if is_keyring_disabled() {
+        return Ok(SnmpSecrets::default());
+    }
     Ok(load_bundle(id)?.into_snmp())
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn fingerprint(id: &str) -> AdapterResult<String> {
+    if is_keyring_disabled() {
+        return Ok(CredentialBundle::default().fingerprint());
+    }
     Ok(load_bundle(id)?.fingerprint())
 }
 
@@ -473,5 +525,34 @@ mod tests {
             .err()
             .unwrap();
         assert!(!err.message.contains("super-secret"));
+    }
+
+    #[test]
+    fn parse_env_truthy_accepts_expected_values() {
+        for raw in ["1", "true", "TRUE", " yes ", "On"] {
+            assert!(parse_env_truthy(raw), "expected truthy for {raw:?}");
+        }
+        for raw in ["0", "false", "no", "off", "", "invalid"] {
+            assert!(!parse_env_truthy(raw), "expected falsy for {raw:?}");
+        }
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[test]
+    fn disabled_keyring_skips_os_reads_and_rejects_writes() {
+        set_keyring_disabled(true);
+        let id = "00000000-0000-0000-0000-000000000001";
+        let device = load(id).unwrap();
+        let snmp = load_snmp(id).unwrap();
+        let fp = fingerprint(id).unwrap();
+        let write_err = update(id, Some("pw"), None).unwrap_err();
+        let snmp_write_err = update_snmp(id, Some("public"), None, None).unwrap_err();
+        set_keyring_disabled(false);
+
+        assert!(device.password.is_empty() && device.enable_password.is_empty());
+        assert!(snmp.community.is_empty() && snmp.auth_passphrase.is_empty() && snmp.priv_passphrase.is_empty());
+        assert_eq!(fp, CredentialBundle::default().fingerprint());
+        assert!(write_err.message.contains(DISABLE_KEYRING_ENV));
+        assert!(snmp_write_err.message.contains(DISABLE_KEYRING_ENV));
     }
 }

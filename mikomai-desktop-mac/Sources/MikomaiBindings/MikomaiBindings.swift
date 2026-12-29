@@ -3298,10 +3298,11 @@ public struct SettingsRecord: Equatable, Hashable {
     public var mmprojPath: String?
     public var mtpEnabled: Bool
     public var mtpModelPath: String?
+    public var disableKeyring: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(historyLimit: Int64, temperature: Double, repetitionPenalty: Double, documentsDirectory: String?, knowledgeDirectory: String?, modelPath: String?, llmBackend: RuntimeLlmBackend, recentIps: [String], mcpTimeout: Int64?, ipVersion: String?, consolePort: String?, consoleBaudRate: Int64?, preloadKnowledge: Bool, preloadAnalysis: Bool, preloadRag: Bool, preloadPlotter: Bool, preloadBuilder: Bool, preloadSummarization: Bool, cacheExpiryMinutes: Int64?, nCtx: Int64, maxGen: Int64, promptKeepTokens: Int64, visionEnabled: Bool, autoDryRun: Bool, mmprojPath: String?, mtpEnabled: Bool, mtpModelPath: String?) {
+    public init(historyLimit: Int64, temperature: Double, repetitionPenalty: Double, documentsDirectory: String?, knowledgeDirectory: String?, modelPath: String?, llmBackend: RuntimeLlmBackend, recentIps: [String], mcpTimeout: Int64?, ipVersion: String?, consolePort: String?, consoleBaudRate: Int64?, preloadKnowledge: Bool, preloadAnalysis: Bool, preloadRag: Bool, preloadPlotter: Bool, preloadBuilder: Bool, preloadSummarization: Bool, cacheExpiryMinutes: Int64?, nCtx: Int64, maxGen: Int64, promptKeepTokens: Int64, visionEnabled: Bool, autoDryRun: Bool, mmprojPath: String?, mtpEnabled: Bool, mtpModelPath: String?, disableKeyring: Bool) {
         self.historyLimit = historyLimit
         self.temperature = temperature
         self.repetitionPenalty = repetitionPenalty
@@ -3329,6 +3330,7 @@ public struct SettingsRecord: Equatable, Hashable {
         self.mmprojPath = mmprojPath
         self.mtpEnabled = mtpEnabled
         self.mtpModelPath = mtpModelPath
+        self.disableKeyring = disableKeyring
     }
 
 
@@ -3373,7 +3375,8 @@ public struct FfiConverterTypeSettingsRecord: FfiConverterRustBuffer {
                 autoDryRun: FfiConverterBool.read(from: &buf),
                 mmprojPath: FfiConverterOptionString.read(from: &buf),
                 mtpEnabled: FfiConverterBool.read(from: &buf),
-                mtpModelPath: FfiConverterOptionString.read(from: &buf)
+                mtpModelPath: FfiConverterOptionString.read(from: &buf),
+                disableKeyring: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -3405,6 +3408,7 @@ public struct FfiConverterTypeSettingsRecord: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.mmprojPath, into: &buf)
         FfiConverterBool.write(value.mtpEnabled, into: &buf)
         FfiConverterOptionString.write(value.mtpModelPath, into: &buf)
+        FfiConverterBool.write(value.disableKeyring, into: &buf)
     }
 }
 

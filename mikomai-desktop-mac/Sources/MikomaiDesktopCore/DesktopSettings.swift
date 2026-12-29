@@ -33,6 +33,7 @@ public struct DesktopSettings: Codable, Equatable, Sendable {
     public var mmprojPath: String?
     public var mtpEnabled: Bool
     public var mtpModelPath: String?
+    public var disableKeyring: Bool
 
     public init(
         historyLimit: Int = 5, temperature: Double = 0.0, repetitionPenalty: Double = 1.1,
@@ -44,7 +45,7 @@ public struct DesktopSettings: Codable, Equatable, Sendable {
         promptKeepTokens: Int = 500, visionEnabled: Bool = false, autoDryRun: Bool = false,
         mmprojPath: String? = nil, llmBackend: LLMBackend = .llamacpp,
         documentsDirectory: String? = nil, knowledgeDirectory: String? = nil,
-        mtpEnabled: Bool = true, mtpModelPath: String? = nil
+        mtpEnabled: Bool = true, mtpModelPath: String? = nil, disableKeyring: Bool = false
     ) {
         self.historyLimit = historyLimit
         self.temperature = temperature
@@ -73,6 +74,7 @@ public struct DesktopSettings: Codable, Equatable, Sendable {
         self.mmprojPath = mmprojPath
         self.mtpEnabled = mtpEnabled
         self.mtpModelPath = mtpModelPath
+        self.disableKeyring = disableKeyring
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -80,7 +82,7 @@ public struct DesktopSettings: Codable, Equatable, Sendable {
         case consolePort, consoleBaudRate, preloadKnowledge, preloadAnalysis, preloadRag, preloadPlotter
         case preloadBuilder, preloadSummarization, cacheExpiryMinutes, nCtx, maxGen, promptKeepTokens
         case visionEnabled, autoDryRun, mmprojPath, llmBackend, documentsDirectory, knowledgeDirectory
-        case mtpEnabled, mtpModelPath
+        case mtpEnabled, mtpModelPath, disableKeyring
     }
 
     public init(from decoder: Decoder) throws {
@@ -112,7 +114,8 @@ public struct DesktopSettings: Codable, Equatable, Sendable {
             documentsDirectory: try values.decodeIfPresent(String.self, forKey: .documentsDirectory),
             knowledgeDirectory: try values.decodeIfPresent(String.self, forKey: .knowledgeDirectory),
             mtpEnabled: try values.decodeIfPresent(Bool.self, forKey: .mtpEnabled) ?? true,
-            mtpModelPath: try values.decodeIfPresent(String.self, forKey: .mtpModelPath)
+            mtpModelPath: try values.decodeIfPresent(String.self, forKey: .mtpModelPath),
+            disableKeyring: try values.decodeIfPresent(Bool.self, forKey: .disableKeyring) ?? false
         )
     }
 
@@ -142,6 +145,7 @@ public struct DesktopSettings: Codable, Equatable, Sendable {
         apply(patch.mmprojPath, to: \.mmprojPath)
         apply(patch.mtpEnabled, to: \.mtpEnabled)
         apply(patch.mtpModelPath, to: \.mtpModelPath)
+        apply(patch.disableKeyring, to: \.disableKeyring)
     }
 
     private mutating func apply<Value>(_ update: SettingUpdate<Value>, to keyPath: WritableKeyPath<DesktopSettings, Value>) {
@@ -180,6 +184,7 @@ public struct DesktopSettingsPatch {
     public var mmprojPath: SettingUpdate<String?> = .unchanged
     public var mtpEnabled: SettingUpdate<Bool> = .unchanged
     public var mtpModelPath: SettingUpdate<String?> = .unchanged
+    public var disableKeyring: SettingUpdate<Bool> = .unchanged
 
     public init(temperature: SettingUpdate<Double> = .unchanged) {
         self.temperature = temperature

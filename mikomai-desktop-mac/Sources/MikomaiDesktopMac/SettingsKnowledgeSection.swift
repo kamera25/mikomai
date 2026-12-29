@@ -271,6 +271,28 @@ struct SettingsNativeSection: View {
 
             Divider()
 
+            let keyringDisabledByEnv: Bool = {
+                guard let raw = ProcessInfo.processInfo.environment["MIKOMAI_DISABLE_KEYRING"] else { return false }
+                return ["1", "true", "yes", "on"].contains(raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+            }()
+
+            AccessibleToggle("キーリング（Keychain）を無効にする", isOn: Binding(
+                get: { model.settings.disableKeyring || keyringDisabledByEnv },
+                set: { model.settings.disableKeyring = $0; model.saveSettings() }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("キーリング（Keychain）を無効にする").font(.system(size: 15, weight: .medium))
+                    Text(keyringDisabledByEnv
+                         ? "環境変数 MIKOMAI_DISABLE_KEYRING により無効化されています。起動時や監視時の Keychain アクセスをスキップし、資格情報の保存は無効になります。"
+                         : "開発・動作確認向けに Keychain の読み書きをスキップします（有効中は資格情報の保存が拒否されます）。")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .disabled(keyringDisabledByEnv)
+
+            Divider()
+
             VStack(alignment: .leading, spacing: 8) {
                 Text("同期される項目一覧").font(.system(size: 15, weight: .medium))
                 Text("設定は Swift版のApplication Support配下へ保存され、起動時に読み込まれます。")
@@ -284,6 +306,7 @@ struct SettingsNativeSection: View {
                     Text("• 自動 Dry-Run (`autoDryRun`), シリアルポート (`consolePort`), ボーレート (`consoleBaudRate`)")
                     Text("• 6種のワーカー別 KV プリロード (`preloadKnowledge`, `preloadAnalysis` など)")
                     Text("• Vision 有効化 (`visionEnabled`) およびプロジェクターパス (`mmprojPath`)")
+                    Text("• キーリング無効化 (`disableKeyring`) / 環境変数 `MIKOMAI_DISABLE_KEYRING`")
                 }
                 .font(.system(size: 13, design: .monospaced))
                 .foregroundStyle(.secondary)

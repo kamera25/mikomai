@@ -3722,7 +3722,8 @@ internal record SettingsRecord (
     bool AutoDryRun,
     string? MmprojPath,
     bool MtpEnabled,
-    string? MtpModelPath
+    string? MtpModelPath,
+    bool DisableKeyring
 ) {
 }
 
@@ -3757,7 +3758,8 @@ class FfiConverterTypeSettingsRecord: FfiConverterRustBuffer<SettingsRecord> {
             AutoDryRun: FfiConverterBoolean.INSTANCE.Read(stream),
             MmprojPath: FfiConverterOptionalString.INSTANCE.Read(stream),
             MtpEnabled: FfiConverterBoolean.INSTANCE.Read(stream),
-            MtpModelPath: FfiConverterOptionalString.INSTANCE.Read(stream)
+            MtpModelPath: FfiConverterOptionalString.INSTANCE.Read(stream),
+            DisableKeyring: FfiConverterBoolean.INSTANCE.Read(stream)
         );
     }
 
@@ -3789,7 +3791,8 @@ class FfiConverterTypeSettingsRecord: FfiConverterRustBuffer<SettingsRecord> {
             + FfiConverterBoolean.INSTANCE.AllocationSize(value.AutoDryRun)
             + FfiConverterOptionalString.INSTANCE.AllocationSize(value.MmprojPath)
             + FfiConverterBoolean.INSTANCE.AllocationSize(value.MtpEnabled)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.MtpModelPath);
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.MtpModelPath)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.DisableKeyring);
     }
 
     public override void Write(SettingsRecord value, BigEndianStream stream) {
@@ -3820,6 +3823,7 @@ class FfiConverterTypeSettingsRecord: FfiConverterRustBuffer<SettingsRecord> {
             FfiConverterOptionalString.INSTANCE.Write(value.MmprojPath, stream);
             FfiConverterBoolean.INSTANCE.Write(value.MtpEnabled, stream);
             FfiConverterOptionalString.INSTANCE.Write(value.MtpModelPath, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.DisableKeyring, stream);
     }
 }
 

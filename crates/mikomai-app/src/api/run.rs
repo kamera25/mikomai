@@ -108,10 +108,11 @@ impl Engine {
                 self.service
                     .save_document(
                         "settings",
-                        &serde_json::to_value(settings)
+                        &serde_json::to_value(&settings)
                             .map_err(|e| AppError::internal(e.to_string()))?,
                     )
                     .map_err(AppError::storage)?;
+                settings.sync_runtime_flags();
                 Ok((TaskEventKind::Completed, String::new()))
             }
             Command::SaveSessions { state } => {

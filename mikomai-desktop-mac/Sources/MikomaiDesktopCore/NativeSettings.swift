@@ -29,7 +29,8 @@ extension DesktopSettings {
    autoDryRun: autoDryRun,
    mmprojPath: mmprojPath,
    mtpEnabled: mtpEnabled,
-   mtpModelPath: mtpModelPath)
+   mtpModelPath: mtpModelPath,
+   disableKeyring: disableKeyring)
  }
  init(record: SettingsRecord) {
   historyLimit = Int(record.historyLimit)
@@ -59,6 +60,7 @@ extension DesktopSettings {
   mmprojPath = record.mmprojPath
   mtpEnabled = record.mtpEnabled
   mtpModelPath = record.mtpModelPath
+  disableKeyring = record.disableKeyring
  }
 }
 public enum NativeSettings {

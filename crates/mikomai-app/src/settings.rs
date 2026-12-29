@@ -36,6 +36,7 @@ pub struct SettingsRecord {
     pub mmproj_path: Option<String>,
     pub mtp_enabled: bool,
     pub mtp_model_path: Option<String>,
+    pub disable_keyring: bool,
 }
 impl Default for SettingsRecord {
     fn default() -> Self {
@@ -67,6 +68,7 @@ impl Default for SettingsRecord {
             mmproj_path: None,
             mtp_enabled: true,
             mtp_model_path: None,
+            disable_keyring: false,
         }
     }
 }
@@ -81,6 +83,11 @@ impl SettingsRecord {
         }
         Ok(())
     }
+
+    /// Synchronize process-wide runtime flags derived from persisted settings.
+    pub fn sync_runtime_flags(&self) {
+        mikomai_adapters::secrets::set_keyring_disabled(self.disable_keyring);
+    }
 }
 
 #[cfg(test)]
@@ -94,11 +101,15 @@ mod tests {
         assert_eq!(value.mcp_timeout, Some(30));
         assert_eq!(value.llm_backend, RuntimeLlmBackend::Apple);
         assert_eq!(value.temperature, 0.5);
+        assert!(!value.disable_keyring);
         assert_eq!(
             serde_json::from_value::<SettingsRecord>(serde_json::to_value(&value).unwrap())
                 .unwrap(),
             value
         );
+        let disabled: SettingsRecord =
+            serde_json::from_value(serde_json::json!({"disableKeyring": true})).unwrap();
+        assert!(disabled.disable_keyring);
         assert!(serde_json::from_value::<SettingsRecord>(
             serde_json::json!({"password":"forbidden"})
         )
