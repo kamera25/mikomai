@@ -28,6 +28,7 @@ const EMBED_CACHE_CAPACITY: usize = 64;
 #[derive(Default)]
 struct EmbedderState {
     runtime: Option<LoadedEmbedder>,
+    unavailable_reason: Option<String>,
     cache: HashMap<String, Vec<f32>>,
     cache_order: VecDeque<String>,
 }
@@ -205,8 +206,91 @@ fn embedding_n_gpu_layers(backend: &LlamaBackend) -> u32 {
     }
 }
 
+fn read_gguf_string<R: std::io::Read>(reader: &mut R) -> Option<String> {
+    let mut len_buf = [0u8; 8];
+    reader.read_exact(&mut len_buf).ok()?;
+    let len = u64::from_le_bytes(len_buf);
+    if len > 1024 * 1024 {
+        return None;
+    }
+    let mut buf = vec![0u8; len as usize];
+    reader.read_exact(&mut buf).ok()?;
+    String::from_utf8(buf).ok()
+}
+
+fn skip_gguf_bytes<R: std::io::Read>(reader: &mut R, n: u64) -> Option<()> {
+    let mut limited = std::io::Read::take(reader, n);
+    let copied = std::io::copy(&mut limited, &mut std::io::sink()).ok()?;
+    (copied == n).then_some(())
+}
+
+fn skip_gguf_value<R: std::io::Read>(reader: &mut R, value_type: u32) -> Option<()> {
+    match value_type {
+        0 | 1 | 7 => skip_gguf_bytes(reader, 1),   // u8, i8, bool
+        2 | 3 => skip_gguf_bytes(reader, 2),       // u16, i16
+        4 | 5 | 6 => skip_gguf_bytes(reader, 4),   // u32, i32, f32
+        10 | 11 | 12 => skip_gguf_bytes(reader, 8), // u64, i64, f64
+        8 => {
+            read_gguf_string(reader)?;
+            Some(())
+        }
+        9 => {
+            // Array: element_type (u32), count (u64), elements...
+            let mut hdr = [0u8; 12];
+            reader.read_exact(&mut hdr).ok()?;
+            let elem_type = u32::from_le_bytes(hdr[0..4].try_into().ok()?);
+            let count = u64::from_le_bytes(hdr[4..12].try_into().ok()?);
+            if count > 1_000_000 {
+                return None;
+            }
+            for _ in 0..count {
+                skip_gguf_value(reader, elem_type)?;
+            }
+            Some(())
+        }
+        _ => None,
+    }
+}
+
+/// Reads `general.architecture` from a GGUF v2/v3 header in pure Rust so we can
+/// reject architectures unsupported by the bundled `llama.cpp` before calling
+/// C++ code that throws an uncaught exception across the FFI boundary.
+fn read_gguf_architecture(path: &std::path::Path) -> Option<String> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).ok()?;
+    let mut reader = std::io::BufReader::new(file);
+    let mut header = [0u8; 24];
+    reader.read_exact(&mut header).ok()?;
+    if &header[0..4] != b"GGUF" {
+        return None;
+    }
+    let version = u32::from_le_bytes(header[4..8].try_into().ok()?);
+    if version != 2 && version != 3 {
+        return None;
+    }
+    let kv_count = u64::from_le_bytes(header[16..24].try_into().ok()?).min(256);
+    for _ in 0..kv_count {
+        let key = read_gguf_string(&mut reader)?;
+        let mut type_buf = [0u8; 4];
+        reader.read_exact(&mut type_buf).ok()?;
+        let value_type = u32::from_le_bytes(type_buf);
+        if key == "general.architecture" && value_type == 8 {
+            return read_gguf_string(&mut reader);
+        }
+        skip_gguf_value(&mut reader, value_type)?;
+    }
+    None
+}
+
 fn load_model() -> CoreResult<LoadedEmbedder> {
     let path = EmbeddingGemma2Gguf::resolve_model_path()?;
+    if let Some(arch) = read_gguf_architecture(&path) {
+        if arch == "gemma-embedding2" {
+            return Err(CoreError::unsupported(format!(
+                "EmbeddingGemma 2 GGUF architecture '{arch}' is not supported by the bundled llama.cpp (v0.1.161); falling back to SQLite FTS5 search"
+            )));
+        }
+    }
     let backend = crate::runtime::native_backend()?;
     let n_gpu_layers = embedding_n_gpu_layers(&backend);
     let model_params = LlamaModelParams::default().with_n_gpu_layers(n_gpu_layers);
@@ -322,7 +406,13 @@ fn embed_with_model(loaded: &LoadedEmbedder, inputs: &[String]) -> CoreResult<Ve
 
 impl mikomai_llm::TextEmbedder for EmbeddingGemma2Gguf {
     fn is_available(&self) -> bool {
-        !Self::is_disabled()
+        if Self::is_disabled() {
+            return false;
+        }
+        self.state
+            .lock()
+            .map(|guard| guard.unavailable_reason.is_none())
+            .unwrap_or(false)
     }
 
     fn embed(&self, inputs: &[String]) -> CoreResult<Vec<Vec<f32>>> {
@@ -340,6 +430,10 @@ impl mikomai_llm::TextEmbedder for EmbeddingGemma2Gguf {
             .lock()
             .map_err(|_| CoreError::internal("EmbeddingGemma 2 model lock is poisoned"))?;
 
+        if let Some(reason) = guard.unavailable_reason.as_deref() {
+            return Err(CoreError::unsupported(reason.to_owned()));
+        }
+
         let mut missing_indices = Vec::new();
         let mut missing_texts = Vec::new();
         let mut out: Vec<Option<Vec<f32>>> = vec![None; inputs.len()];
@@ -355,7 +449,16 @@ impl mikomai_llm::TextEmbedder for EmbeddingGemma2Gguf {
 
         if !missing_texts.is_empty() {
             if guard.runtime.is_none() {
-                guard.runtime = Some(load_model()?);
+                match load_model() {
+                    Ok(runtime) => guard.runtime = Some(runtime),
+                    Err(err) => {
+                        if matches!(err.kind, mikomai_core::error::CoreErrorKind::Unsupported) {
+                            eprintln!("mikomai-llm-llamacpp: {}", err.message);
+                            guard.unavailable_reason = Some(err.message.clone());
+                        }
+                        return Err(err);
+                    }
+                }
             }
             let loaded = guard.runtime.as_ref().expect("runtime initialized");
             let computed = embed_with_model(loaded, &missing_texts)?;
