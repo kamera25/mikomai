@@ -570,6 +570,7 @@ pub(super) fn missing_compound_readonly_target(
         "エラー数",
         "パケットエラー",
         "crc",
+        "mtu",
     ]
     .iter()
     .any(|kw| goal_lower.contains(kw));
