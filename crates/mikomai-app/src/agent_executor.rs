@@ -393,6 +393,50 @@ impl ToolExecutorPort for AgentExecutor {
                     output: serde_json::to_string(&output).map_err(|e| AppError::internal(e.to_string()))?,
                 });
             }
+            if tool == "graph_neighbors" {
+                let request: mikomai_adapters::graph::NeighborsRequest =
+                    serde_json::from_value(args.clone()).map_err(|e| {
+                        AppError::invalid_input(format!("Invalid graph_neighbors arguments: {e}"))
+                    })?;
+                let output = portable_runtime()?.block_on(self.graph.graph_neighbors(request))?;
+                return Ok(ToolResult {
+                    success: true,
+                    output: serde_json::to_string(&output).map_err(|e| AppError::internal(e.to_string()))?,
+                });
+            }
+            if tool == "graph_path" {
+                let request: mikomai_adapters::graph::PathRequest =
+                    serde_json::from_value(args.clone()).map_err(|e| {
+                        AppError::invalid_input(format!("Invalid graph_path arguments: {e}"))
+                    })?;
+                let output = portable_runtime()?.block_on(self.graph.graph_path(request))?;
+                return Ok(ToolResult {
+                    success: true,
+                    output: serde_json::to_string(&output).map_err(|e| AppError::internal(e.to_string()))?,
+                });
+            }
+            if tool == "graph_impact" {
+                let request: mikomai_adapters::graph::ImpactRequest =
+                    serde_json::from_value(args.clone()).map_err(|e| {
+                        AppError::invalid_input(format!("Invalid graph_impact arguments: {e}"))
+                    })?;
+                let output = portable_runtime()?.block_on(self.graph.graph_impact(request))?;
+                return Ok(ToolResult {
+                    success: true,
+                    output: serde_json::to_string(&output).map_err(|e| AppError::internal(e.to_string()))?,
+                });
+            }
+            if tool == "locate_endpoint" {
+                let request: mikomai_adapters::graph::LocateEndpointRequest =
+                    serde_json::from_value(args.clone()).map_err(|e| {
+                        AppError::invalid_input(format!("Invalid locate_endpoint arguments: {e}"))
+                    })?;
+                let output = portable_runtime()?.block_on(self.graph.locate_endpoint(request))?;
+                return Ok(ToolResult {
+                    success: true,
+                    output: serde_json::to_string(&output).map_err(|e| AppError::internal(e.to_string()))?,
+                });
+            }
             if matches!(
                 tool,
                 "find_ip_by_mac" | "find_mac_by_ip" | "find_interface_by_mac"
@@ -566,9 +610,41 @@ impl ToolExecutorPort for AgentExecutor {
                             || device.ip.as_deref() == Some(target)
                     })
                 }) {
-                    if let Some((kind, normalized, canonical)) =
+                    if let Some((kind, mut normalized, mut canonical)) =
                         graph_observation(tool, args, &decoded.output)
                     {
+                        let router_table = match kind {
+                            mikomai_adapters::graph::GraphDataKind::Lldp => Some("lldp"),
+                            mikomai_adapters::graph::GraphDataKind::MacTable => Some("mac_entry"),
+                            mikomai_adapters::graph::GraphDataKind::Bgp => Some("bgp"),
+                            mikomai_adapters::graph::GraphDataKind::Ospf => Some("ospf"),
+                            _ => None,
+                        };
+                        let mut normalizer_version = "portable-agent-v1".to_string();
+                        if normalized.is_none() {
+                            if let Some(table) = router_table {
+                                let os_type = device.device_type.as_deref().unwrap_or("unknown");
+                                let infer = |prompt: &str, grammar: &str| {
+                                    (self.canonical_inference)(&self.service, prompt, grammar)
+                                        .map_err(AppError::into_adapter)
+                                };
+                                if let Ok(result) =
+                                    mikomai_adapters::router_canonicalization::canonicalize(
+                                        &raw_observation,
+                                        table,
+                                        &device.hostname,
+                                        os_type,
+                                        chrono::Utc::now(),
+                                        infer,
+                                    )
+                                {
+                                    normalized = Some(result.normalized);
+                                    canonical = Some(result.canonical);
+                                    normalizer_version =
+                                        mikomai_adapters::router_canonicalization::VERSION.into();
+                                }
+                            }
+                        }
                         self.graph
                             .ingest(mikomai_adapters::graph::GraphIngestInput {
                                 source_id: format!("swift-agent:{}", uuid::Uuid::new_v4()),
@@ -579,7 +655,7 @@ impl ToolExecutorPort for AgentExecutor {
                                 normalized,
                                 canonical,
                                 evidence: None,
-                                normalizer_version: "portable-agent-v1".into(),
+                                normalizer_version,
                             })
                             .await?;
                     }

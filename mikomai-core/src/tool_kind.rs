@@ -13,6 +13,10 @@ pub enum ToolKind {
     QueryRag,
     QueryNetworkGraph,
     GetSubgraph,
+    GraphNeighbors,
+    GraphPath,
+    GraphImpact,
+    LocateEndpoint,
     FindIpByMac,
     FindMacByIp,
     FindInterfaceByMac,
@@ -57,6 +61,10 @@ impl ToolKind {
             Self::QueryRag => "query_rag",
             Self::QueryNetworkGraph => "query_network_graph",
             Self::GetSubgraph => "get_subgraph",
+            Self::GraphNeighbors => "graph_neighbors",
+            Self::GraphPath => "graph_path",
+            Self::GraphImpact => "graph_impact",
+            Self::LocateEndpoint => "locate_endpoint",
             Self::FindIpByMac => "find_ip_by_mac",
             Self::FindMacByIp => "find_mac_by_ip",
             Self::FindInterfaceByMac => "find_interface_by_mac",
@@ -100,6 +108,10 @@ impl ToolKind {
             Self::NetworkQueryNwDb | Self::QueryNwDb | Self::QueryRag => "NWDB検索",
             Self::QueryNetworkGraph => "ネットワークグラフ検索",
             Self::GetSubgraph => "部分グラフ取得",
+            Self::GraphNeighbors => "隣接機器探索",
+            Self::GraphPath => "経路探索",
+            Self::GraphImpact => "影響範囲分析",
+            Self::LocateEndpoint => "端末位置特定",
             Self::FindIpByMac => "MACからIP検索",
             Self::FindMacByIp => "IPからMAC検索",
             Self::FindInterfaceByMac => "MACからポート検索",
@@ -156,6 +168,10 @@ impl ToolKind {
                 | Self::DiffState
                 | Self::QueryNetworkGraph
                 | Self::GetSubgraph
+                | Self::GraphNeighbors
+                | Self::GraphPath
+                | Self::GraphImpact
+                | Self::LocateEndpoint
                 | Self::FindIpByMac
                 | Self::FindMacByIp
                 | Self::FindInterfaceByMac
@@ -195,6 +211,10 @@ impl std::str::FromStr for ToolKind {
             "query_rag" => Ok(Self::QueryRag),
             "query_network_graph" => Ok(Self::QueryNetworkGraph),
             "get_subgraph" => Ok(Self::GetSubgraph),
+            "graph_neighbors" => Ok(Self::GraphNeighbors),
+            "graph_path" => Ok(Self::GraphPath),
+            "graph_impact" => Ok(Self::GraphImpact),
+            "locate_endpoint" => Ok(Self::LocateEndpoint),
             "find_ip_by_mac" => Ok(Self::FindIpByMac),
             "find_mac_by_ip" => Ok(Self::FindMacByIp),
             "find_interface_by_mac" => Ok(Self::FindInterfaceByMac),

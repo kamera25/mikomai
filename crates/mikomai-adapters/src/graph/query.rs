@@ -232,8 +232,59 @@ impl PortableGraph {
         } else {
             "arp"
         };
+        let mut matches = vec![];
+        if lookup == EndpointLookup::InterfaceByMac {
+            // Prefer canonical `mac_entry` entities before falling back to raw text scans.
+            for (_id, _key, ent_device, record) in self.store.all_entities_by_table("mac_entry")? {
+                let Some(name) = ent_device.as_deref() else {
+                    continue;
+                };
+                if device.is_some_and(|d| !d.eq_ignore_ascii_case(name)) {
+                    continue;
+                }
+                let Some(mac) = record
+                    .get("mac_address")
+                    .and_then(Value::as_str)
+                    .and_then(normalize_mac)
+                else {
+                    continue;
+                };
+                if mac != needle {
+                    continue;
+                }
+                let Some(observed_at) = record.get("observed_at").and_then(Value::as_str) else {
+                    continue;
+                };
+                let Ok(ts) = DateTime::parse_from_rfc3339(observed_at) else {
+                    continue;
+                };
+                if Utc::now() - ts.with_timezone(&Utc) > Duration::minutes(GRAPH_TTL_MINUTES) {
+                    continue;
+                }
+                if let Some(intf) = record.get("interface").and_then(Value::as_str) {
+                    matches.push(json!({
+                        "device_name": name,
+                        "mac_address": mac,
+                        "interface": intf,
+                        "vlan": record.get("vlan"),
+                        "collected_at": observed_at,
+                        "source_id": record.get("observation_id"),
+                        "source": "mac_entry",
+                    }));
+                }
+            }
+            if !matches.is_empty() {
+                return Ok(json!({
+                    "query": value,
+                    "matches": matches,
+                    "found": true,
+                    "resource": "mac_entry",
+                    "requires_refresh": false,
+                }));
+            }
+        }
         let observations = self.store.observations_by_kind(kind, 200)?;
-        let (mut seen, mut matches) = (HashSet::new(), vec![]);
+        let mut seen = HashSet::new();
         for row in observations {
             let name = &row.device_name;
             if device.is_some_and(|d| !d.eq_ignore_ascii_case(name)) {
@@ -354,6 +405,8 @@ impl PortableGraph {
                         "to": edge.to_id,
                         "observation_id": edge.observation_id,
                         "updated_at": edge.updated_at,
+                        "data": edge.data,
+                        "valid": edge.valid,
                     }));
                 }
             }
@@ -363,10 +416,19 @@ impl PortableGraph {
                 ));
             }
         }
-        let tables: Vec<&str> = ["device", "interface", "bgp", "vrf", "route"]
-            .into_iter()
-            .chain(ROUTER_RESOURCES.iter().map(|r| r.table.as_str()))
-            .collect();
+        let tables: Vec<&str> = [
+            "device",
+            "interface",
+            "bgp",
+            "vrf",
+            "route",
+            "unresolved_peer",
+            "endpoint",
+            "device_alias",
+        ]
+        .into_iter()
+        .chain(ROUTER_RESOURCES.iter().map(|r| r.table.as_str()))
+        .collect();
         let ids: Vec<String> = visited.into_iter().collect();
         for (id, table, record) in self.store.nodes_for_ids(&tables, &ids)? {
             result.nodes.push(json!({

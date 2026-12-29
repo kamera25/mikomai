@@ -758,7 +758,72 @@ pub fn build_goal_decision_schema(devices: &[String], tools: &[String], goal: &s
         }
         parameters["additionalProperties"] = serde_json::Value::Bool(false);
     }
+    if !crate::intent::is_configuration_change_request(goal) {
+        let lower = goal.to_lowercase();
+        let is_locate = (lower.contains("どのスイッチ")
+            || lower.contains("どのポート")
+            || lower.contains("つながって")
+            || lower.contains("繋がって")
+            || lower.contains("収容")
+            || lower.contains("which switch")
+            || lower.contains("which port")
+            || lower.contains("locate"))
+            && (crate::dispatch::mac_address_in_goal(goal).is_some()
+                || goal_contains_ip(goal));
+        let is_neighbors = lower.contains("隣接")
+            || lower.contains("つながっている機器")
+            || lower.contains("隣り合")
+            || lower.contains("neighbors")
+            || lower.contains("neighbour")
+            || lower.contains("adjacent");
+        let is_impact = lower.contains("影響範囲")
+            || lower.contains("止めると影響")
+            || lower.contains("落ちたら")
+            || lower.contains("単一障害点")
+            || lower.contains("spof")
+            || lower.contains("impact");
+        let is_graph_path = (lower.contains("までの経路") || lower.contains("path between"))
+            && !lower.contains("traceroute")
+            && !lower.contains("trace ");
+        let graph_allowed: Option<Vec<&str>> = if is_locate {
+            Some(vec![
+                "locate_endpoint",
+                "find_ip_by_mac",
+                "find_interface_by_mac",
+                "get_state",
+            ])
+        } else if is_impact {
+            Some(vec!["graph_impact", "graph_neighbors", "get_state"])
+        } else if is_graph_path {
+            Some(vec!["graph_path", "graph_neighbors", "get_state"])
+        } else if is_neighbors {
+            Some(vec!["graph_neighbors", "get_subgraph", "get_state"])
+        } else {
+            None
+        };
+        if let Some(allowed) = graph_allowed {
+            schema["properties"]["tool"] =
+                serde_json::json!({"anyOf":[{"type":"string","enum":allowed},{"type":"null"}]});
+            let parameters = &mut schema["properties"]["parameters"];
+            if let Some(properties) = parameters["properties"].as_object_mut() {
+                properties.entry("device").or_insert_with(|| serde_json::json!({"type":"string"}));
+                properties.entry("depth").or_insert_with(|| serde_json::json!({"type":"integer","minimum":1,"maximum":8}));
+                properties.entry("src").or_insert_with(|| serde_json::json!({"type":"string"}));
+                properties.entry("dst").or_insert_with(|| serde_json::json!({"type":"string"}));
+                properties.entry("ip").or_insert_with(|| serde_json::json!({"type":"string"}));
+                properties.entry("mac").or_insert_with(|| serde_json::json!({"type":"string"}));
+                properties.entry("include_stale").or_insert_with(|| serde_json::json!({"type":"boolean"}));
+                properties.entry("interface").or_insert_with(|| serde_json::json!({"type":"string"}));
+            }
+        }
+    }
     schema.to_string()
+}
+
+fn goal_contains_ip(goal: &str) -> bool {
+    goal.split(|c: char| !(c.is_ascii_hexdigit() || c == '.' || c == ':'))
+        .filter(|tok| !tok.is_empty())
+        .any(|tok| tok.parse::<std::net::IpAddr>().is_ok())
 }
 
 #[cfg(test)]
@@ -1090,5 +1155,70 @@ mod tests {
                 .message,
             "get_operation_plan requires an existing operation plan id"
         );
+    }
+
+    #[test]
+    fn narrows_graph_traversal_schemas() {
+        let tools = vec![
+            "locate_endpoint".into(),
+            "graph_neighbors".into(),
+            "graph_path".into(),
+            "graph_impact".into(),
+            "get_subgraph".into(),
+            "get_state".into(),
+            "find_ip_by_mac".into(),
+            "find_interface_by_mac".into(),
+        ];
+        let locate: serde_json::Value = serde_json::from_str(
+            &super::build_goal_decision_schema(
+                &["CoreSW".into()],
+                &tools,
+                "198.51.100.20 はどのスイッチのどのポートにつながってる？",
+            ),
+        )
+        .unwrap();
+        assert!(locate["properties"]["tool"]["anyOf"][0]["enum"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("locate_endpoint")));
+
+        let neighbors: serde_json::Value = serde_json::from_str(
+            &super::build_goal_decision_schema(
+                &["CoreSW".into()],
+                &tools,
+                "CoreSW に隣接している機器を一覧して",
+            ),
+        )
+        .unwrap();
+        assert!(neighbors["properties"]["tool"]["anyOf"][0]["enum"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("graph_neighbors")));
+
+        let impact: serde_json::Value = serde_json::from_str(
+            &super::build_goal_decision_schema(
+                &["CoreSW".into()],
+                &tools,
+                "CoreSW を止めると影響する機器は？",
+            ),
+        )
+        .unwrap();
+        assert!(impact["properties"]["tool"]["anyOf"][0]["enum"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("graph_impact")));
+
+        let path: serde_json::Value = serde_json::from_str(
+            &super::build_goal_decision_schema(
+                &["EdgeGW".into(), "BranchSW".into()],
+                &tools,
+                "EdgeGW から BranchSW までの経路は？",
+            ),
+        )
+        .unwrap();
+        assert!(path["properties"]["tool"]["anyOf"][0]["enum"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("graph_path")));
     }
 }

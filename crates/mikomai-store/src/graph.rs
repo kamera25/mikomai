@@ -28,6 +28,37 @@ pub struct EdgeRow {
     pub to_id: String,
     pub observation_id: Option<String>,
     pub updated_at: String,
+    pub data: Option<Value>,
+    pub valid: bool,
+}
+
+impl EdgeRow {
+    pub fn new(
+        id: String,
+        key: String,
+        kind: String,
+        from_id: String,
+        to_id: String,
+        observation_id: Option<String>,
+        updated_at: String,
+    ) -> Self {
+        Self {
+            id,
+            key,
+            kind,
+            from_id,
+            to_id,
+            observation_id,
+            updated_at,
+            data: None,
+            valid: true,
+        }
+    }
+
+    pub fn with_data(mut self, data: Value) -> Self {
+        self.data = Some(data);
+        self
+    }
 }
 
 impl SqliteStore {
@@ -274,9 +305,15 @@ impl SqliteStore {
                 ],
             )
             .map_err(|e| StoreError::sqlite(format!("Failed to store {entity_table}: {e}")))?;
+            let edge_data_json = edge
+                .data
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()?;
+            let edge_valid = i64::from(edge.valid);
             conn.execute(
-                "INSERT INTO graph_edges (edge_key, id, kind, from_id, to_id, observation_id, updated_at, schema_version)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1)
+                "INSERT INTO graph_edges (edge_key, id, kind, from_id, to_id, observation_id, updated_at, schema_version, data_json, valid)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8, ?9)
                  ON CONFLICT(edge_key) DO UPDATE SET
                     id = excluded.id,
                     kind = excluded.kind,
@@ -284,7 +321,9 @@ impl SqliteStore {
                     to_id = excluded.to_id,
                     observation_id = excluded.observation_id,
                     updated_at = excluded.updated_at,
-                    schema_version = 1",
+                    schema_version = 1,
+                    data_json = excluded.data_json,
+                    valid = excluded.valid",
                 params![
                     edge.key,
                     edge.id,
@@ -293,6 +332,8 @@ impl SqliteStore {
                     edge.to_id,
                     edge.observation_id,
                     edge.updated_at,
+                    edge_data_json,
+                    edge_valid,
                 ],
             )
             .map_err(|e| StoreError::sqlite(format!("Failed to store graph edge: {e}")))?;
@@ -301,10 +342,16 @@ impl SqliteStore {
     }
 
     pub fn upsert_edge(&self, edge: &EdgeRow) -> StoreResult<()> {
+        let data_json = edge
+            .data
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
+        let valid = i64::from(edge.valid);
         self.with_conn(|conn| {
             conn.execute(
-                "INSERT INTO graph_edges (edge_key, id, kind, from_id, to_id, observation_id, updated_at, schema_version)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1)
+                "INSERT INTO graph_edges (edge_key, id, kind, from_id, to_id, observation_id, updated_at, schema_version, data_json, valid)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8, ?9)
                  ON CONFLICT(edge_key) DO UPDATE SET
                     id = excluded.id,
                     kind = excluded.kind,
@@ -312,7 +359,9 @@ impl SqliteStore {
                     to_id = excluded.to_id,
                     observation_id = excluded.observation_id,
                     updated_at = excluded.updated_at,
-                    schema_version = 1",
+                    schema_version = 1,
+                    data_json = excluded.data_json,
+                    valid = excluded.valid",
                 params![
                     edge.key,
                     edge.id,
@@ -321,10 +370,178 @@ impl SqliteStore {
                     edge.to_id,
                     edge.observation_id,
                     edge.updated_at,
+                    data_json,
+                    valid,
                 ],
             )
             .map_err(|e| StoreError::sqlite(format!("Failed to upsert edge: {e}")))?;
             Ok(())
+        })
+    }
+
+    /// Soft-invalidate valid edges of `kind` originating from `from_id` whose
+    /// `edge_key` is not in `keep_keys`.
+    pub fn invalidate_edges_not_in(
+        &self,
+        kind: &str,
+        from_id: &str,
+        keep_keys: &[String],
+        updated_at: &str,
+    ) -> StoreResult<usize> {
+        self.with_conn(|conn| {
+            if keep_keys.is_empty() {
+                return conn
+                    .execute(
+                        "UPDATE graph_edges
+                         SET valid = 0, updated_at = ?1
+                         WHERE kind = ?2 AND from_id = ?3 AND valid = 1",
+                        params![updated_at, kind, from_id],
+                    )
+                    .map_err(|e| StoreError::sqlite(format!("Failed to invalidate edges: {e}")));
+            }
+            let placeholders = std::iter::repeat_n("?", keep_keys.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "UPDATE graph_edges
+                 SET valid = 0, updated_at = ?
+                 WHERE kind = ? AND from_id = ? AND valid = 1 AND edge_key NOT IN ({placeholders})"
+            );
+            let mut values: Vec<rusqlite::types::Value> = Vec::with_capacity(keep_keys.len() + 3);
+            values.push(updated_at.to_owned().into());
+            values.push(kind.to_owned().into());
+            values.push(from_id.to_owned().into());
+            for key in keep_keys {
+                values.push(key.clone().into());
+            }
+            conn.execute(&sql, rusqlite::params_from_iter(values))
+                .map_err(|e| StoreError::sqlite(format!("Failed to invalidate edges: {e}")))
+        })
+    }
+
+    /// Soft-invalidate all valid edges of `kind` involving `node_id` as source or target
+    /// whose `edge_key` is not in `keep_keys`.
+    pub fn invalidate_incident_edges_not_in(
+        &self,
+        kind: &str,
+        node_id: &str,
+        keep_keys: &[String],
+        updated_at: &str,
+    ) -> StoreResult<usize> {
+        self.with_conn(|conn| {
+            if keep_keys.is_empty() {
+                return conn
+                    .execute(
+                        "UPDATE graph_edges
+                         SET valid = 0, updated_at = ?1
+                         WHERE kind = ?2 AND (from_id = ?3 OR to_id = ?3) AND valid = 1",
+                        params![updated_at, kind, node_id],
+                    )
+                    .map_err(|e| StoreError::sqlite(format!("Failed to invalidate edges: {e}")));
+            }
+            let placeholders = std::iter::repeat_n("?", keep_keys.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "UPDATE graph_edges
+                 SET valid = 0, updated_at = ?
+                 WHERE kind = ? AND (from_id = ? OR to_id = ?) AND valid = 1
+                   AND edge_key NOT IN ({placeholders})"
+            );
+            let mut values: Vec<rusqlite::types::Value> = Vec::with_capacity(keep_keys.len() + 4);
+            values.push(updated_at.to_owned().into());
+            values.push(kind.to_owned().into());
+            values.push(node_id.to_owned().into());
+            values.push(node_id.to_owned().into());
+            for key in keep_keys {
+                values.push(key.clone().into());
+            }
+            conn.execute(&sql, rusqlite::params_from_iter(values))
+                .map_err(|e| StoreError::sqlite(format!("Failed to invalidate edges: {e}")))
+        })
+    }
+
+    /// List all devices in the graph store: `(id, name, observation_id, observed_at)`.
+    pub fn all_devices(&self) -> StoreResult<Vec<(String, String, Option<String>, Option<String>)>> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, name, observation_id, observed_at FROM devices ORDER BY name ASC",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                ))
+            })?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row?);
+            }
+            Ok(out)
+        })
+    }
+
+    /// List all entities in a table: `(id, entity_key, device_name, data)`.
+    pub fn all_entities_by_table(
+        &self,
+        entity_table: &str,
+    ) -> StoreResult<Vec<(String, String, Option<String>, Value)>> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, entity_key, device_name, data_json
+                 FROM graph_entities
+                 WHERE entity_table = ?1
+                 ORDER BY entity_key ASC",
+            )?;
+            let rows = stmt.query_map(params![entity_table], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            })?;
+            let mut out = Vec::new();
+            for row in rows {
+                let (id, key, device, raw) = row?;
+                let val: Value = serde_json::from_str(&raw)?;
+                out.push((id, key, device, val));
+            }
+            Ok(out)
+        })
+    }
+
+    /// Remove stale entities for a table+device that do not match the given observation_id.
+    pub fn entities_for_device_raw(
+        &self,
+        entity_table: &str,
+        device_name: &str,
+    ) -> StoreResult<Vec<(String, String, Value, Option<String>, Option<String>)>> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, entity_key, data_json, observation_id, observed_at
+                 FROM graph_entities
+                 WHERE entity_table = ?1 AND device_name = ?2
+                 ORDER BY entity_key ASC",
+            )?;
+            let rows = stmt.query_map(params![entity_table, device_name], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                ))
+            })?;
+            let mut out = Vec::new();
+            for row in rows {
+                let (id, key, raw, obs, ts) = row?;
+                let val: Value = serde_json::from_str(&raw)?;
+                out.push((id, key, val, obs, ts));
+            }
+            Ok(out)
         })
     }
 
@@ -394,7 +611,20 @@ impl SqliteStore {
     pub fn edges_from(&self, from_id: &str) -> StoreResult<Vec<EdgeRow>> {
         self.with_conn(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT id, edge_key, kind, from_id, to_id, observation_id, updated_at
+                "SELECT id, edge_key, kind, from_id, to_id, observation_id, updated_at, data_json, valid
+                     FROM graph_edges
+                     WHERE from_id = ?1 AND valid = 1
+                     ORDER BY edge_key ASC",
+            )?;
+            let mut rows = stmt.query(params![from_id])?;
+            decode_edges(&mut rows)
+        })
+    }
+
+    pub fn edges_from_including_invalid(&self, from_id: &str) -> StoreResult<Vec<EdgeRow>> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, edge_key, kind, from_id, to_id, observation_id, updated_at, data_json, valid
                      FROM graph_edges
                      WHERE from_id = ?1
                      ORDER BY edge_key ASC",
@@ -410,6 +640,16 @@ impl SqliteStore {
         frontier: &[String],
         limit: usize,
     ) -> StoreResult<Vec<EdgeRow>> {
+        self.edges_matching_filtered(kinds, frontier, false, limit)
+    }
+
+    pub fn edges_matching_filtered(
+        &self,
+        kinds: &[String],
+        frontier: &[String],
+        include_invalid: bool,
+        limit: usize,
+    ) -> StoreResult<Vec<EdgeRow>> {
         if kinds.is_empty() || frontier.is_empty() {
             return Ok(Vec::new());
         }
@@ -419,10 +659,12 @@ impl SqliteStore {
         let frontier_placeholders = std::iter::repeat_n("?", frontier.len())
             .collect::<Vec<_>>()
             .join(",");
+        let valid_clause = if include_invalid { "" } else { "AND valid = 1" };
         let sql = format!(
-            "SELECT id, edge_key, kind, from_id, to_id, observation_id, updated_at
+            "SELECT id, edge_key, kind, from_id, to_id, observation_id, updated_at, data_json, valid
              FROM graph_edges
              WHERE kind IN ({kind_placeholders})
+               {valid_clause}
                AND (from_id IN ({frontier_placeholders}) OR to_id IN ({frontier_placeholders}))
              ORDER BY edge_key ASC
              LIMIT ?"
@@ -440,6 +682,33 @@ impl SqliteStore {
                 values.push(f.clone().into());
             }
             values.push((limit as i64).into());
+            let mut stmt = conn.prepare(&sql)?;
+            let mut rows = stmt.query(rusqlite::params_from_iter(values))?;
+            decode_edges(&mut rows)
+        })
+    }
+
+    pub fn all_edges_of_kinds(
+        &self,
+        kinds: &[String],
+        include_invalid: bool,
+    ) -> StoreResult<Vec<EdgeRow>> {
+        if kinds.is_empty() {
+            return Ok(Vec::new());
+        }
+        let kind_placeholders = std::iter::repeat_n("?", kinds.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        let valid_clause = if include_invalid { "" } else { "AND valid = 1" };
+        let sql = format!(
+            "SELECT id, edge_key, kind, from_id, to_id, observation_id, updated_at, data_json, valid
+             FROM graph_edges
+             WHERE kind IN ({kind_placeholders}) {valid_clause}
+             ORDER BY edge_key ASC"
+        );
+        self.with_conn(|conn| {
+            let values: Vec<rusqlite::types::Value> =
+                kinds.iter().map(|k| k.clone().into()).collect();
             let mut stmt = conn.prepare(&sql)?;
             let mut rows = stmt.query(rusqlite::params_from_iter(values))?;
             decode_edges(&mut rows)
@@ -541,6 +810,8 @@ fn decode_observations(rows: &mut rusqlite::Rows<'_>) -> StoreResult<Vec<Observa
 fn decode_edges(rows: &mut rusqlite::Rows<'_>) -> StoreResult<Vec<EdgeRow>> {
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
+        let data_raw: Option<String> = row.get(7)?;
+        let valid_int: i64 = row.get(8)?;
         out.push(EdgeRow {
             id: row.get(0)?,
             key: row.get(1)?,
@@ -549,6 +820,8 @@ fn decode_edges(rows: &mut rusqlite::Rows<'_>) -> StoreResult<Vec<EdgeRow>> {
             to_id: row.get(4)?,
             observation_id: row.get(5)?,
             updated_at: row.get(6)?,
+            data: data_raw.as_deref().map(serde_json::from_str).transpose()?,
+            valid: valid_int != 0,
         });
     }
     Ok(out)

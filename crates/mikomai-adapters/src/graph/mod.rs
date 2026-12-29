@@ -9,8 +9,10 @@ mod ingest;
 mod mib;
 mod query;
 mod rag;
+mod resolver;
 #[cfg(test)]
 mod tests;
+mod traversal;
 mod types;
 
 pub use types::*;
@@ -108,6 +110,8 @@ impl PortableGraph {
                             .as_str()
                             .map(str::to_owned)
                             .unwrap_or_else(|| Utc::now().to_rfc3339()),
+                        data: record.get("data").cloned(),
+                        valid: record.get("valid").and_then(Value::as_bool).unwrap_or(true),
                     })
                     .map_err(Into::into)
             }
@@ -141,18 +145,41 @@ impl PortableGraph {
         from: &str,
         to: &str,
         observation_id: &str,
-    ) -> AdapterResult<()> {
+    ) -> AdapterResult<String> {
         let key = format!("{kind}:{from}:{to}");
-        self.store
-            .upsert_edge(&EdgeRow {
-                id: record_key(&key),
-                key,
-                kind: kind.to_owned(),
-                from_id: from.to_owned(),
-                to_id: to.to_owned(),
-                observation_id: Some(observation_id.to_owned()),
-                updated_at: Utc::now().to_rfc3339(),
-            })
-            .map_err(Into::into)
+        self.store.upsert_edge(&EdgeRow::new(
+            record_key(&key),
+            key.clone(),
+            kind.to_owned(),
+            from.to_owned(),
+            to.to_owned(),
+            Some(observation_id.to_owned()),
+            Utc::now().to_rfc3339(),
+        ))?;
+        Ok(key)
+    }
+
+    pub(super) fn edge_with_data(
+        &self,
+        kind: &str,
+        from: &str,
+        to: &str,
+        observation_id: Option<&str>,
+        data: serde_json::Value,
+    ) -> AdapterResult<String> {
+        let key = format!("{kind}:{from}:{to}");
+        self.store.upsert_edge(
+            &EdgeRow::new(
+                record_key(&key),
+                key.clone(),
+                kind.to_owned(),
+                from.to_owned(),
+                to.to_owned(),
+                observation_id.map(str::to_owned),
+                Utc::now().to_rfc3339(),
+            )
+            .with_data(data),
+        )?;
+        Ok(key)
     }
 }

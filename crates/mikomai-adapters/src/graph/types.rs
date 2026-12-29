@@ -215,15 +215,35 @@ pub enum SubgraphRelation {
     TelemetrySubscription,
     PlatformComponent,
     System,
+    PeerLldp,
+    L3Adjacent,
+    PeerBgp,
+    PeerOspf,
+    PeerBfd,
+    PeerTunnel,
+    PeerIpsec,
+    OnInterface,
+    LagMember,
+    EndpointSeenOn,
 }
 
 impl SubgraphRelation {
     pub(super) fn kinds(self) -> Vec<String> {
         let table = match self {
             Self::Interface => return vec!["has_interface".into(), "interface".into()],
-            Self::Bgp => return vec!["device_has_bgp".into(), "bgp".into()],
+            Self::Bgp => return vec!["device_has_bgp".into(), "bgp".into(), "peer_bgp".into()],
             Self::Vrf => return vec!["device_has_vrf".into(), "vrf".into()],
             Self::Route => return vec!["device_has_route".into(), "route".into()],
+            Self::PeerLldp => return vec!["peer_lldp".into()],
+            Self::L3Adjacent => return vec!["l3_adjacent".into()],
+            Self::PeerBgp => return vec!["peer_bgp".into()],
+            Self::PeerOspf => return vec!["peer_ospf".into()],
+            Self::PeerBfd => return vec!["peer_bfd".into()],
+            Self::PeerTunnel => return vec!["peer_tunnel".into()],
+            Self::PeerIpsec => return vec!["peer_ipsec".into()],
+            Self::OnInterface => return vec!["on_interface".into()],
+            Self::LagMember => return vec!["lag_member".into()],
+            Self::EndpointSeenOn => return vec!["endpoint_seen_on".into()],
             Self::Ospf => "ospf",
             Self::MacEntry => "mac_entry",
             Self::IpsecConnection => "ipsec_connection",
@@ -266,6 +286,65 @@ pub struct SubgraphResult {
     pub edges: Vec<Value>,
     pub missing_roots: Vec<String>,
 }
+
+/// Request for `graph_neighbors`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NeighborsRequest {
+    pub device: String,
+    #[serde(default = "default_depth_one")]
+    pub depth: u8,
+    #[serde(default)]
+    pub relations: Vec<String>,
+    #[serde(default = "default_true")]
+    pub include_stale: bool,
+}
+
+fn default_depth_one() -> u8 {
+    1
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Request for `graph_path`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PathRequest {
+    pub src: String,
+    pub dst: String,
+    #[serde(default = "default_max_hops")]
+    pub max_hops: u8,
+    #[serde(default = "default_true")]
+    pub include_stale: bool,
+}
+
+fn default_max_hops() -> u8 {
+    8
+}
+
+/// Request for `graph_impact`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImpactRequest {
+    pub device: String,
+    #[serde(default)]
+    pub interface: Option<String>,
+    #[serde(default = "default_true")]
+    pub include_stale: bool,
+}
+
+/// Request for `locate_endpoint`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LocateEndpointRequest {
+    #[serde(default)]
+    pub ip: Option<String>,
+    #[serde(default)]
+    pub mac: Option<String>,
+    #[serde(default = "default_true")]
+    pub include_stale: bool,
+}
+
+/// Maximum number of devices to auto-refresh on stale/missing traversal hits.
+pub const MAX_AUTO_REFRESH_DEVICES: usize = 3;
 
 impl SubgraphRequest {
     pub(super) fn validate(&self) -> AdapterResult<()> {

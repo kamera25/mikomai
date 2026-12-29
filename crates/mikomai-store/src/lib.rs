@@ -26,11 +26,14 @@ const NORMALIZED_APP_SQL: &str = include_str!("../migrations/0002_normalized_app
 const COMPLETE_NORMALIZED_SQL: &str = include_str!("../migrations/0003_complete_normalized.sql");
 const CONNECTION_LAST_CONNECTED_SQL: &str =
     include_str!("../migrations/0004_connection_last_connected.sql");
+const GRAPH_EDGE_METADATA_SQL: &str =
+    include_str!("../migrations/0005_graph_edge_metadata.sql");
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, INITIAL_SCHEMA_SQL),
     (2, NORMALIZED_APP_SQL),
     (3, COMPLETE_NORMALIZED_SQL),
     (4, CONNECTION_LAST_CONNECTED_SQL),
+    (5, GRAPH_EDGE_METADATA_SQL),
 ];
 
 /// Thread-safe handle to a SQLite database opened in WAL mode.

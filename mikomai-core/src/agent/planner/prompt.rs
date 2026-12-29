@@ -60,6 +60,9 @@ Tunnel checks: use get_state with target set to the registered device name (requ
         crate::network::state::input_schema(false),
         crate::network::state::input_schema(true)
     ));
+    prompt.push_str(
+        "\nCross-device Graph traversal (graph-first, no device IO): For neighbor discovery use graph_neighbors (parameters: {device, depth, include_stale}). For locating which switch/port an IP or MAC is connected to use locate_endpoint (parameters: {ip, mac, include_stale}). For device-to-device paths use graph_path (parameters: {src, dst, include_stale}). For failure/SPOF blast radius use graph_impact (parameters: {device, interface?, include_stale}). Always inspect Graph first with include_stale=true. Distinguish peer_lldp from lower-confidence inferred l3_adjacent edges, and explicitly list any unresolved_peers (unregistered devices seen via LLDP). If stale_nodes or missing are returned, refresh ONLY the missing/stale devices with read-only get_state (at most 3 devices and 1 resource type per question) and report remaining devices as unverified. When reporting stale facts, state their age in minutes from age_minutes.",
+    );
     prompt
 }
 

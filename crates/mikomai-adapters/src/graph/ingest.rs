@@ -87,6 +87,7 @@ impl PortableGraph {
                 "schema_version": 1
             }),
         )?;
+        self.resolve_device_edges(&input.device_name).await?;
         Ok(())
     }
 
@@ -262,7 +263,9 @@ impl PortableGraph {
     ) -> AdapterResult<()> {
         let device_key = record_key(device);
         let observed_rfc3339 = observed_at.to_rfc3339();
-        for interface in json_array(value, "interfaces") {
+        let mut keep_interfaces = Vec::new();
+        let interfaces = json_array(value, "interfaces");
+        for interface in interfaces {
             let name = interface
                 .get("name")
                 .and_then(Value::as_str)
@@ -284,10 +287,22 @@ impl PortableGraph {
                 Some(&observed_rfc3339),
                 &data,
             )?;
-            self.edge("has_interface", &device_key, &id, observation_id)
+            let edge_key = self
+                .edge("has_interface", &device_key, &id, observation_id)
                 .await?;
+            keep_interfaces.push(edge_key);
         }
-        for ip in json_array(value, "ip_addresses") {
+        if value.get("interfaces").is_some() {
+            self.store.invalidate_edges_not_in(
+                "has_interface",
+                &device_key,
+                &keep_interfaces,
+                &observed_rfc3339,
+            )?;
+        }
+        let mut keep_ips = Vec::new();
+        let ips = json_array(value, "ip_addresses");
+        for ip in ips {
             let address = ip
                 .get("address")
                 .and_then(Value::as_str)
@@ -312,8 +327,10 @@ impl PortableGraph {
                 Some(&observed_rfc3339),
                 &data,
             )?;
-            self.edge("device_has_ip", &device_key, &id, observation_id)
+            let edge_key = self
+                .edge("device_has_ip", &device_key, &id, observation_id)
                 .await?;
+            keep_ips.push(edge_key);
             if let Some(subnet) = ip.get("subnet").and_then(Value::as_str) {
                 let subnet_id = record_key(subnet);
                 let subnet_data = json!({
@@ -335,6 +352,15 @@ impl PortableGraph {
                     .await?;
             }
         }
+        if value.get("ip_addresses").is_some() {
+            self.store.invalidate_edges_not_in(
+                "device_has_ip",
+                &device_key,
+                &keep_ips,
+                &observed_rfc3339,
+            )?;
+        }
+        let mut keep_vlans = Vec::new();
         for vlan in json_array(value, "vlans") {
             let Some(number) = vlan
                 .get("id")
@@ -360,9 +386,20 @@ impl PortableGraph {
                 Some(&observed_rfc3339),
                 &data,
             )?;
-            self.edge("device_has_vlan", &device_key, &id, observation_id)
+            let edge_key = self
+                .edge("device_has_vlan", &device_key, &id, observation_id)
                 .await?;
+            keep_vlans.push(edge_key);
         }
+        if value.get("vlans").is_some() {
+            self.store.invalidate_edges_not_in(
+                "device_has_vlan",
+                &device_key,
+                &keep_vlans,
+                &observed_rfc3339,
+            )?;
+        }
+        let mut keep_routes = Vec::new();
         for route in json_array(value, "routes") {
             let destination = route
                 .get("destination")
@@ -386,10 +423,25 @@ impl PortableGraph {
                 Some(&observed_rfc3339),
                 &data,
             )?;
-            self.edge("device_has_route", &device_key, &id, observation_id)
+            let edge_key = self
+                .edge("device_has_route", &device_key, &id, observation_id)
                 .await?;
+            keep_routes.push(edge_key);
+        }
+        if value.get("routes").is_some() {
+            self.store.invalidate_edges_not_in(
+                "device_has_route",
+                &device_key,
+                &keep_routes,
+                &observed_rfc3339,
+            )?;
         }
         for resource in ROUTER_RESOURCES.iter() {
+            if value.get(&resource.table).is_none() {
+                continue;
+            }
+            let kind = format!("device_has_{}", resource.table);
+            let mut keep_resource_edges = Vec::new();
             for row in json_array(value, &resource.table) {
                 let mut identity = vec![json!(resource.table), json!(device)];
                 identity.extend(resource.identity.iter().map(|name| row[name].clone()));
@@ -401,18 +453,17 @@ impl PortableGraph {
                 record["device_name"] = json!(device);
                 record["observation_id"] = json!(observation_id);
                 record["observed_at"] = json!(observed_rfc3339);
-                let kind = format!("device_has_{}", resource.table);
                 let edge_key = format!("{kind}:{device_key}:{id}");
-                let edge = EdgeRow {
-                    id: record_key(&edge_key),
-                    key: edge_key,
-                    kind,
-                    from_id: device_key.clone(),
-                    to_id: id.clone(),
-                    observation_id: Some(observation_id.to_owned()),
-                    updated_at: observed_rfc3339.clone(),
-                };
-                self.store.upsert_router_entity_if_newer(
+                let edge = EdgeRow::new(
+                    record_key(&edge_key),
+                    edge_key.clone(),
+                    kind.clone(),
+                    device_key.clone(),
+                    id.clone(),
+                    Some(observation_id.to_owned()),
+                    observed_rfc3339.clone(),
+                );
+                let updated = self.store.upsert_router_entity_if_newer(
                     &resource.table,
                     &id,
                     &key,
@@ -421,6 +472,52 @@ impl PortableGraph {
                     &observed_rfc3339,
                     &record,
                     &edge,
+                )?;
+                if updated {
+                    keep_resource_edges.push(edge_key);
+                }
+                // Link resource entity to its owning interface when present.
+                let iface_field = match resource.table.as_str() {
+                    "lldp" | "mac_entry" | "ospf_neighbor" | "bfd" | "vrrp" => {
+                        row.get("interface").and_then(Value::as_str)
+                    }
+                    "lacp" => row.get("member_interface").and_then(Value::as_str),
+                    _ => None,
+                };
+                if let Some(iface_name) = iface_field.filter(|s| !s.trim().is_empty()) {
+                    let iface_id = record_key(&format!("{device}:{iface_name}"));
+                    self.edge("on_interface", &id, &iface_id, observation_id)
+                        .await?;
+                }
+                if resource.table == "lacp" {
+                    if let (Some(agg), Some(member)) = (
+                        row.get("aggregate_interface").and_then(Value::as_str),
+                        row.get("member_interface").and_then(Value::as_str),
+                    ) {
+                        let agg_id = record_key(&format!("{device}:{agg}"));
+                        let member_id = record_key(&format!("{device}:{member}"));
+                        self.edge_with_data(
+                            "lag_member",
+                            &agg_id,
+                            &member_id,
+                            Some(observation_id),
+                            json!({
+                                "device_name": device,
+                                "aggregate_interface": agg,
+                                "member_interface": member,
+                                "confidence": "observed",
+                                "direction": "directed",
+                            }),
+                        )?;
+                    }
+                }
+            }
+            if !keep_resource_edges.is_empty() || json_array(value, &resource.table).is_empty() {
+                self.store.invalidate_edges_not_in(
+                    &kind,
+                    &device_key,
+                    &keep_resource_edges,
+                    &observed_rfc3339,
                 )?;
             }
         }

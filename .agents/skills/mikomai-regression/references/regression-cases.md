@@ -17,6 +17,10 @@ This is the current portable Swift/FFI migration baseline. The cases are test co
 | P1 | DHCP preview | Prepare request returns a bounded preview and never sends a packet | `network::packet::tests::dhcp_request_preview_is_valid_and_never_exposes_identity_or_transmits` |
 | P2 | Tool failure remains failure | A failed tool result cannot become success evidence or a successful final answer | `application::tests::failed_tool_result_cannot_become_success_evidence_or_final_answer` |
 | P3 | F220 VLAN CLI answer | Exit 0; answer uses Fitelnet VLAN documentation, cites Access VLAN source, and filters out Cisco decoys | `npm run cli -- chat "F220のVLAN設定方法を教えて"` plus marker checks |
+| P1 | Graph neighbor traversal | `graph_neighbors` traverses persisted `peer_lldp` and `l3_adjacent` edges across devices, distinguishes confidence, and reports `unresolved_peer` for unregistered LLDP neighbors | `mikomai_adapters::graph::tests::resolver_and_neighbors_traverse_multi_hop` |
+| P1 | Graph endpoint location | `locate_endpoint` resolves IP/MAC (`198.51.100.20` / `00:00:5e:00:53:20`) across ARP -> `mac_entry` -> LLDP to identify the edge access port | `mikomai_adapters::graph::tests::locate_endpoint_follows_arp_mac_and_lldp` |
+| P2 | Graph path and impact analysis | `graph_path` computes hop-by-hop routes with missing-hop reporting; `graph_impact` identifies devices/endpoints unreachable if a device or interface fails | `mikomai_adapters::graph::tests::path_and_impact_traverse_resolved_topology` |
+| P2 | Graph soft invalidation | Replacing a device observation sets removed edges to `valid = 0` so stale links disappear from default traversals while remaining auditable | `mikomai_adapters::graph::tests::soft_invalidation_hides_removed_edges` |
 
 ## Scope limits
 

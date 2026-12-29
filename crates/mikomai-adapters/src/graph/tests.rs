@@ -559,3 +559,299 @@ mod canonical_concurrency_tests {
         let _ = std::fs::remove_dir_all(path);
     }
 }
+
+mod traversal_tests {
+    use super::*;
+
+    async fn seed_three_node_topology() -> PortableGraph {
+        let graph = PortableGraph::in_memory().await.unwrap();
+        let now = Utc::now();
+
+        // EdgeGW: 192.0.2.1/30 towards CoreSW, LLDP to CoreSW
+        graph
+            .ingest(GraphIngestInput {
+                source_id: "test:edgegw:if".into(),
+                collected_at: now,
+                device_name: "EdgeGW".into(),
+                kind: GraphDataKind::Interfaces,
+                raw: "interfaces".into(),
+                normalized: Some(json!({
+                    "interfaces": [
+                        {"name": "Gi0/0", "ipv4_addresses": ["192.0.2.1/30"], "status": "up"},
+                        {"name": "Gi0/1", "ipv4_addresses": ["198.51.100.1/24"], "status": "up"}
+                    ]
+                })),
+                canonical: None,
+                evidence: None,
+                normalizer_version: "test-v1".into(),
+            })
+            .await
+            .unwrap();
+        graph
+            .ingest(GraphIngestInput {
+                source_id: "test:edgegw:lldp".into(),
+                collected_at: now,
+                device_name: "EdgeGW".into(),
+                kind: GraphDataKind::Lldp,
+                raw: "lldp".into(),
+                normalized: Some(json!({
+                    "lldp": [
+                        {"interface": "Gi0/0", "neighbor_id": "core-1", "system_name": "CoreSW", "port_id": "Gi0/1"}
+                    ]
+                })),
+                canonical: None,
+                evidence: None,
+                normalizer_version: "test-v1".into(),
+            })
+            .await
+            .unwrap();
+        graph
+            .ingest(GraphIngestInput {
+                source_id: "test:edgegw:arp".into(),
+                collected_at: now,
+                device_name: "EdgeGW".into(),
+                kind: GraphDataKind::Arp,
+                raw: "arp".into(),
+                normalized: None,
+                canonical: Some(json!({
+                    "arp_table": [
+                        {"ip_address": "198.51.100.20", "mac_address": "00:00:5e:00:53:20", "interface": "Gi0/1"}
+                    ]
+                })),
+                evidence: None,
+                normalizer_version: "test-v1".into(),
+            })
+            .await
+            .unwrap();
+
+        // CoreSW: connects to EdgeGW (192.0.2.2/30), BranchSW (LLDP), and unregistered UnregAP (LLDP)
+        graph
+            .ingest(GraphIngestInput {
+                source_id: "test:coresw:if".into(),
+                collected_at: now,
+                device_name: "CoreSW".into(),
+                kind: GraphDataKind::Interfaces,
+                raw: "interfaces".into(),
+                normalized: Some(json!({
+                    "interfaces": [
+                        {"name": "Gi0/1", "ipv4_addresses": ["192.0.2.2/30"], "status": "up"},
+                        {"name": "Gi0/2", "status": "up"},
+                        {"name": "Gi0/3", "status": "up"}
+                    ]
+                })),
+                canonical: None,
+                evidence: None,
+                normalizer_version: "test-v1".into(),
+            })
+            .await
+            .unwrap();
+        graph
+            .ingest(GraphIngestInput {
+                source_id: "test:coresw:lldp".into(),
+                collected_at: now,
+                device_name: "CoreSW".into(),
+                kind: GraphDataKind::Lldp,
+                raw: "lldp".into(),
+                normalized: Some(json!({
+                    "lldp": [
+                        {"interface": "Gi0/1", "neighbor_id": "edge-1", "system_name": "EdgeGW", "port_id": "Gi0/0"},
+                        {"interface": "Gi0/2", "neighbor_id": "branch-1", "system_name": "BranchSW", "port_id": "Gi0/1"},
+                        {"interface": "Gi0/3", "neighbor_id": "ap-1", "system_name": "UnregAP", "management_address": "203.0.113.50"}
+                    ]
+                })),
+                canonical: None,
+                evidence: None,
+                normalizer_version: "test-v1".into(),
+            })
+            .await
+            .unwrap();
+        graph
+            .ingest(GraphIngestInput {
+                source_id: "test:coresw:mac".into(),
+                collected_at: now,
+                device_name: "CoreSW".into(),
+                kind: GraphDataKind::MacEntry,
+                raw: "mac".into(),
+                normalized: Some(json!({
+                    "mac_entry": [
+                        {"vrf": "global", "mac_address": "00:00:5e:00:53:20", "vlan": 10, "interface": "Gi0/2"}
+                    ]
+                })),
+                canonical: None,
+                evidence: None,
+                normalizer_version: "test-v1".into(),
+            })
+            .await
+            .unwrap();
+
+        // BranchSW: uplink Gi0/1 to CoreSW, endpoint on edge port Gi0/12
+        graph
+            .ingest(GraphIngestInput {
+                source_id: "test:branchsw:lldp".into(),
+                collected_at: now,
+                device_name: "BranchSW".into(),
+                kind: GraphDataKind::Lldp,
+                raw: "lldp".into(),
+                normalized: Some(json!({
+                    "lldp": [
+                        {"interface": "Gi0/1", "neighbor_id": "core-1", "system_name": "CoreSW", "port_id": "Gi0/2"}
+                    ]
+                })),
+                canonical: None,
+                evidence: None,
+                normalizer_version: "test-v1".into(),
+            })
+            .await
+            .unwrap();
+        graph
+            .ingest(GraphIngestInput {
+                source_id: "test:branchsw:mac".into(),
+                collected_at: now,
+                device_name: "BranchSW".into(),
+                kind: GraphDataKind::MacEntry,
+                raw: "mac".into(),
+                normalized: Some(json!({
+                    "mac_entry": [
+                        {"vrf": "global", "mac_address": "00:00:5e:00:53:20", "vlan": 10, "interface": "Gi0/12"}
+                    ]
+                })),
+                canonical: None,
+                evidence: None,
+                normalizer_version: "test-v1".into(),
+            })
+            .await
+            .unwrap();
+
+        // Re-resolve after all peers are present to confirm bidirectional edges.
+        graph.resolve_all_edges().await.unwrap();
+        graph
+    }
+
+    #[tokio::test]
+    async fn resolver_and_neighbors_traverse_multi_hop() {
+        let graph = seed_three_node_topology().await;
+        let res = graph
+            .graph_neighbors(NeighborsRequest {
+                device: "EdgeGW".into(),
+                depth: 2,
+                relations: vec![],
+                include_stale: true,
+            })
+            .await
+            .unwrap();
+        let neighbors = res["neighbors"].as_array().unwrap();
+        let core = neighbors.iter().find(|n| n["device"] == "CoreSW").unwrap();
+        assert_eq!(core["depth"], 1);
+        assert_eq!(core["confidence"], "confirmed_lldp_and_l3");
+        let branch = neighbors.iter().find(|n| n["device"] == "BranchSW").unwrap();
+        assert_eq!(branch["depth"], 2);
+        let unresolved = res["unresolved_peers"].as_array().unwrap();
+        assert!(unresolved.iter().any(|u| u["name"] == "UnregAP"));
+    }
+
+    #[tokio::test]
+    async fn locate_endpoint_follows_arp_mac_and_lldp() {
+        let graph = seed_three_node_topology().await;
+        let res = graph
+            .locate_endpoint(LocateEndpointRequest {
+                ip: Some("198.51.100.20".into()),
+                mac: None,
+                include_stale: true,
+            })
+            .await
+            .unwrap();
+        assert_eq!(res["found"], true);
+        assert_eq!(res["resolved_mac"], "00:00:5e:00:53:20");
+        let edge_ports = res["edge_ports"].as_array().unwrap();
+        assert_eq!(edge_ports.len(), 1);
+        assert_eq!(edge_ports[0]["device_name"], "BranchSW");
+        assert_eq!(edge_ports[0]["interface"], "Gi0/12");
+        assert_eq!(edge_ports[0]["role"], "edge_port");
+
+        // find_endpoint (InterfaceByMac) must also prefer canonical mac_entry entities.
+        let lookup = graph
+            .find_endpoint(
+                EndpointLookup::InterfaceByMac,
+                "00:00:5e:00:53:20",
+                Some("BranchSW"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(lookup["found"], true);
+        assert_eq!(lookup["resource"], "mac_entry");
+        assert_eq!(lookup["matches"][0]["interface"], "Gi0/12");
+    }
+
+    #[tokio::test]
+    async fn path_and_impact_traverse_resolved_topology() {
+        let graph = seed_three_node_topology().await;
+        let path = graph
+            .graph_path(PathRequest {
+                src: "EdgeGW".into(),
+                dst: "BranchSW".into(),
+                max_hops: 6,
+                include_stale: true,
+            })
+            .await
+            .unwrap();
+        assert_eq!(path["found"], true);
+        assert_eq!(path["hop_count"], 2);
+        assert_eq!(path["hops"][0]["from"], "EdgeGW");
+        assert_eq!(path["hops"][0]["to"], "CoreSW");
+        assert_eq!(path["hops"][1]["from"], "CoreSW");
+        assert_eq!(path["hops"][1]["to"], "BranchSW");
+
+        let impact = graph
+            .graph_impact(ImpactRequest {
+                device: "CoreSW".into(),
+                interface: None,
+                include_stale: true,
+            })
+            .await
+            .unwrap();
+        assert_eq!(impact["is_single_point_of_failure"], true);
+        assert_eq!(impact["component_count_after_failure"], 2);
+        assert!(!impact["affected_endpoints"].as_array().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn soft_invalidation_hides_removed_edges() {
+        let graph = seed_three_node_topology().await;
+        let later = Utc::now() + chrono::Duration::seconds(5);
+        // Remove BranchSW LLDP entry from CoreSW
+        graph
+            .ingest(GraphIngestInput {
+                source_id: "test:coresw:lldp:2".into(),
+                collected_at: later,
+                device_name: "CoreSW".into(),
+                kind: GraphDataKind::Lldp,
+                raw: "lldp".into(),
+                normalized: Some(json!({
+                    "lldp": [
+                        {"interface": "Gi0/1", "neighbor_id": "edge-1", "system_name": "EdgeGW", "port_id": "Gi0/0"}
+                    ]
+                })),
+                canonical: None,
+                evidence: None,
+                normalizer_version: "test-v1".into(),
+            })
+            .await
+            .unwrap();
+
+        let core_edges = graph
+            .store()
+            .edges_from_including_invalid(&mikomai_core::graph_identity::record_key("CoreSW"))
+            .unwrap();
+        assert!(core_edges.iter().any(|e| e.kind == "peer_lldp" && !e.valid));
+
+        let active_edges = graph
+            .store()
+            .edges_from(&mikomai_core::graph_identity::record_key("CoreSW"))
+            .unwrap();
+        assert!(active_edges.iter().all(|e| e.valid));
+        assert!(active_edges
+            .iter()
+            .filter(|e| e.kind == "peer_lldp")
+            .all(|e| e.to_id != mikomai_core::graph_identity::record_key("BranchSW")));
+    }
+}
