@@ -4,10 +4,18 @@ import MikomaiDesktopCore
 struct MessageRow: View {
     let message: ChatMessage
     var isRunning = false
+    var taskID: String? = nil
+    var feedbackRating: MessageFeedbackRating? = nil
     var onSelectConfig: (String) -> Void = { _ in }
     var onShowTraceResults: () -> Void = {}
+    var onFeedback: (MessageFeedbackRating) -> Void = { _ in }
+    @AppStorage("mikomai.desktop.mac.developerMode") private var developerMode = false
     @State private var showsCopyConfirmation = false
     @State private var copyFeedbackGeneration = 0
+    @State private var showsTaskIDCopyConfirmation = false
+    @State private var taskIDCopyFeedbackGeneration = 0
+    @State private var feedbackConfirmationText: String?
+    @State private var ratingFeedbackGeneration = 0
     private func readableConversation(from blocks: [ChatMarkdownBlock]) -> String {
         blocks.compactMap { block -> String? in
             switch block.kind {
@@ -83,50 +91,131 @@ struct MessageRow: View {
                     }
                 }
             }
-            AccessibleButton("メッセージをコピー") {
-                guard ChatMessageClipboard.copy(text: message.conversationText) else { return }
-                showsCopyConfirmation = true
-                copyFeedbackGeneration += 1
-            } label: {
-                Image(systemName: showsCopyConfirmation ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: 14))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 28, height: 26)
-                    .contentShape(Rectangle())
-            }
-            .accessibleButtonStyle(.plain)
-            .help("メッセージをコピー")
-            .accessibilityLabel("メッセージをコピー")
-            .disabled(message.conversationText.isEmpty)
-            .overlay(alignment: message.role == .user ? .topTrailing : .topLeading) {
-                if showsCopyConfirmation {
-                    VStack(spacing: 0) {
-                        Text("コピーしました")
-                            .font(.system(size: 13))
-                            .foregroundStyle(.primary)
-                            .padding(.horizontal, 10).padding(.vertical, 6)
-                            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 7))
-                        CopyConfirmationTail()
-                            .fill(Color(nsColor: .controlBackgroundColor))
-                            .frame(width: 10, height: 5)
-                            .frame(maxWidth: .infinity, alignment: message.role == .user ? .trailing : .leading)
-                            .padding(.horizontal, 9)
+            HStack(spacing: 4) {
+                AccessibleButton("メッセージをコピー") {
+                    guard ChatMessageClipboard.copy(text: message.conversationText) else { return }
+                    showsCopyConfirmation = true
+                    copyFeedbackGeneration += 1
+                } label: {
+                    Image(systemName: showsCopyConfirmation ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 26)
+                        .contentShape(Rectangle())
+                }
+                .accessibleButtonStyle(.plain)
+                .help("メッセージをコピー")
+                .accessibilityLabel("メッセージをコピー")
+                .disabled(message.conversationText.isEmpty)
+                .overlay(alignment: message.role == .user ? .topTrailing : .topLeading) {
+                    if showsCopyConfirmation {
+                        feedbackBubble("コピーしました", alignment: message.role == .user ? .trailing : .leading)
                     }
-                    .fixedSize()
-                    .offset(y: -34)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                }
+                .task(id: copyFeedbackGeneration) {
+                    guard showsCopyConfirmation else { return }
+                    do { try await Task.sleep(for: .milliseconds(1200)) }
+                    catch { return }
+                    showsCopyConfirmation = false
+                }
+                .onDisappear { showsCopyConfirmation = false }
+
+                if message.role == .assistant && developerMode {
+                    let trimmedTaskID = taskID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    AccessibleButton("タスクIDをコピー") {
+                        guard !trimmedTaskID.isEmpty, ChatMessageClipboard.copy(text: trimmedTaskID) else { return }
+                        showsTaskIDCopyConfirmation = true
+                        taskIDCopyFeedbackGeneration += 1
+                    } label: {
+                        Image(systemName: showsTaskIDCopyConfirmation ? "checkmark" : "number")
+                            .font(.system(size: 14))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 28, height: 26)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibleButtonStyle(.plain)
+                    .help(trimmedTaskID.isEmpty ? "タスクIDは未取得です" : "タスクIDをコピー (\(trimmedTaskID))")
+                    .accessibilityLabel("タスクIDをコピー")
+                    .disabled(trimmedTaskID.isEmpty)
+                    .overlay(alignment: .topLeading) {
+                        if showsTaskIDCopyConfirmation {
+                            feedbackBubble("タスクIDをコピーしました", alignment: .leading)
+                        }
+                    }
+                    .task(id: taskIDCopyFeedbackGeneration) {
+                        guard showsTaskIDCopyConfirmation else { return }
+                        do { try await Task.sleep(for: .milliseconds(1200)) }
+                        catch { return }
+                        showsTaskIDCopyConfirmation = false
+                    }
+                    .onDisappear { showsTaskIDCopyConfirmation = false }
+
+                    AccessibleButton("Goodとしてログに記録") {
+                        onFeedback(.good)
+                        feedbackConfirmationText = "Goodを記録しました"
+                        ratingFeedbackGeneration += 1
+                    } label: {
+                        Image(systemName: feedbackRating == .good ? "hand.thumbsup.fill" : "hand.thumbsup")
+                            .font(.system(size: 14))
+                            .foregroundStyle(feedbackRating == .good ? Color.green : .secondary)
+                            .frame(width: 28, height: 26)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibleButtonStyle(.plain)
+                    .help("Goodとしてログに記録")
+                    .accessibilityLabel("Goodとしてログに記録")
+                    .disabled(isRunning || (message.conversationText.isEmpty && !message.hasProbeResults))
+
+                    AccessibleButton("Badとしてログに記録") {
+                        onFeedback(.bad)
+                        feedbackConfirmationText = "Badを記録しました"
+                        ratingFeedbackGeneration += 1
+                    } label: {
+                        Image(systemName: feedbackRating == .bad ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+                            .font(.system(size: 14))
+                            .foregroundStyle(feedbackRating == .bad ? Color.red : .secondary)
+                            .frame(width: 28, height: 26)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibleButtonStyle(.plain)
+                    .help("Badとしてログに記録")
+                    .accessibilityLabel("Badとしてログに記録")
+                    .disabled(isRunning || (message.conversationText.isEmpty && !message.hasProbeResults))
+                    .overlay(alignment: .topLeading) {
+                        if let text = feedbackConfirmationText {
+                            feedbackBubble(text, alignment: .leading)
+                        }
+                    }
+                    .task(id: ratingFeedbackGeneration) {
+                        guard feedbackConfirmationText != nil else { return }
+                        do { try await Task.sleep(for: .milliseconds(1200)) }
+                        catch { return }
+                        feedbackConfirmationText = nil
+                    }
+                    .onDisappear { feedbackConfirmationText = nil }
                 }
             }
-            .task(id: copyFeedbackGeneration) {
-                guard showsCopyConfirmation else { return }
-                do { try await Task.sleep(for: .milliseconds(1200)) }
-                catch { return }
-                showsCopyConfirmation = false
-            }
-            .onDisappear { showsCopyConfirmation = false }
         }
         .frame(maxWidth: .infinity, alignment: message.role == .user ? .trailing : .leading)
+    }
+
+    private func feedbackBubble(_ text: String, alignment: Alignment) -> some View {
+        VStack(spacing: 0) {
+            Text(text)
+                .font(.system(size: 13))
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 7))
+            CopyConfirmationTail()
+                .fill(Color(nsColor: .controlBackgroundColor))
+                .frame(width: 10, height: 5)
+                .frame(maxWidth: .infinity, alignment: alignment)
+                .padding(.horizontal, 9)
+        }
+        .fixedSize()
+        .offset(y: -34)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

@@ -59,9 +59,14 @@ struct DesktopChatWorkspace: View {
         MessageRow(
             message: message,
             isRunning: model.isWorkingInActiveSession && session.messages.last?.id == message.id,
+            taskID: model.messageTaskIDs[message.id],
+            feedbackRating: model.messageFeedbackRatings[message.id],
             onSelectConfig: onSelectConfig,
             onShowTraceResults: {
                 onShowTraceResults(message.id)
+            },
+            onFeedback: { rating in
+                model.recordMessageFeedback(rating: rating, message: message, in: session)
             }
         )
     }

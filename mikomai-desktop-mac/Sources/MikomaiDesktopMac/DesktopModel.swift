@@ -18,6 +18,8 @@ final class DesktopModel: ObservableObject {
     private var storeCancellables: Set<AnyCancellable> = []
 
     @Published var debugRecords: [CoreDebugRecord] = []
+    @Published var messageFeedbackRatings: [UUID: MessageFeedbackRating] = [:]
+    @Published var messageTaskIDs: [UUID: String] = [:]
     @Published var workspace: Workspace = .chat
     @Published var draft = ""
     @Published var pendingAttachments: [PendingAttachment] = []
@@ -90,6 +92,45 @@ final class DesktopModel: ObservableObject {
         connectionStore.load()
         settingsStore.loadSettings()
         settingsStore.refreshModelStatus()
+        let feedbackURL = ChatMessageFeedbackLogger.defaultLogURL(appDataDirectory: AppDataPaths.appDataDirectory())
+        messageFeedbackRatings = ChatMessageFeedbackLogger.loadLatestRatings(from: feedbackURL)
+        let taskIDsURL = MessageTaskIDStore.defaultURL(appDataDirectory: AppDataPaths.appDataDirectory())
+        messageTaskIDs = MessageTaskIDStore.load(from: taskIDsURL)
+    }
+
+    func recordMessageTaskID(_ taskID: String, for messageID: UUID) {
+        let trimmed = taskID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, messageTaskIDs[messageID] != trimmed else { return }
+        messageTaskIDs[messageID] = trimmed
+        let snapshot = messageTaskIDs
+        let storeURL = MessageTaskIDStore.defaultURL(appDataDirectory: AppDataPaths.appDataDirectory())
+        Task.detached(priority: .utility) {
+            try? MessageTaskIDStore.save(snapshot, to: storeURL)
+        }
+    }
+
+    func recordMessageFeedback(rating: MessageFeedbackRating, message: ChatMessage, in session: ChatSession) {
+        messageFeedbackRatings[message.id] = rating
+        let precedingUser = ChatMessageFeedbackLogger.precedingUserMessage(for: message.id, in: session.messages)
+        let entry = ChatMessageFeedbackLogger.makeEntry(
+            rating: rating,
+            message: message,
+            precedingUserMessage: precedingUser,
+            sessionID: session.id,
+            sessionTitle: session.title,
+            taskID: messageTaskIDs[message.id]
+        )
+        let logURL = ChatMessageFeedbackLogger.defaultLogURL(appDataDirectory: AppDataPaths.appDataDirectory())
+        Task.detached(priority: .utility) { [weak self] in
+            do {
+                try ChatMessageFeedbackLogger.append(entry, to: logURL)
+            } catch {
+                let errorMessage = error.localizedDescription
+                await MainActor.run {
+                    self?.persistenceError = "フィードバックログを保存できませんでした: \(errorMessage)"
+                }
+            }
+        }
     }
 
     private func forwardChanges<S: ObservableObject>(from store: S)

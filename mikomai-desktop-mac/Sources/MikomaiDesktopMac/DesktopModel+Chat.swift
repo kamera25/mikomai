@@ -86,6 +86,7 @@ extension DesktopModel {
                 onTaskID: { taskID in
                     DispatchQueue.main.async {
                         self.activeRustTaskID = taskID
+                        self.recordMessageTaskID(taskID, for: prepared.assistantID)
                         if self.chatResponse.isCancelling { try? service.cancel(taskId: taskID) }
                     }
                 },
