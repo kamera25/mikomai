@@ -504,7 +504,12 @@ impl ToolExecutorPort for AgentExecutor {
                     output,
                 });
             }
-            let target_id = target;
+            let target_id = target.or_else(|| {
+                args.get("device")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+            });
             let target = match target_id {
                 Some(target) => target,
                 None if mikomai_adapters::device::is_local_tool_id(tool) => "localhost",

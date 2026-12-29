@@ -523,3 +523,53 @@ fn local_arp_mac_planner_reads_native_observation_without_llm() {
 
         })
 }
+
+#[test]
+fn device_observation_falls_back_to_args_device_when_target_is_omitted() {
+    use mikomai_core::port::ToolExecutorPort;
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        let root = std::env::temp_dir().join(format!("mikomai-target-fb-{}", uuid::Uuid::new_v4()));
+        let graph = crate::runtime_support::portable_runtime()
+            .unwrap()
+            .block_on(mikomai_adapters::graph::PortableGraph::initialize_at(&root))
+            .unwrap();
+        let registry = mikomai_adapters::device::ReadOnlyToolRegistry::new(vec![
+            mikomai_adapters::device::RegisteredDevice {
+                id: Some("id-gw".into()),
+                hostname: "NakaokuGW".into(),
+                ip: Some("192.0.2.1".into()),
+                device_type: Some("yamaha".into()),
+            },
+        ])
+        .unwrap();
+        let calls: Arc<Mutex<Vec<ToolCallRecord>>> = Arc::new(Mutex::new(vec![]));
+        let executor = crate::agent_executor::AgentExecutor {
+            service: test_engine.service.clone(),
+            registry,
+            transport: fake_raw_arp_transport(calls.clone()),
+            rag: mikomai_adapters::rag::PortableRag::new(
+                graph.clone(),
+                Arc::new(mikomai_adapters::embedding_gemma2::EmbeddingGemma2::new()),
+            ),
+            graph,
+            rag_sources: vec![],
+            decision_port: None,
+            canonical_inference: |_, _, _| Err(crate::error::AppError::internal("unused")),
+        };
+        let args = serde_json::json!({
+            "device": "NakaokuGW",
+            "command": "show status switching-hub macaddress"
+        });
+        let result = crate::runtime_support::portable_runtime()
+            .unwrap()
+            .block_on(executor.execute(uuid::Uuid::new_v4(), "network_show", None, &args))
+            .unwrap();
+        assert!(result.success, "{}", result.output);
+        let recorded = calls.lock().unwrap();
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].0, "network_show");
+        assert_eq!(recorded[0].1["hostname"], "NakaokuGW");
+        let _ = std::fs::remove_dir_all(root);
+    })
+}

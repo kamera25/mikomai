@@ -389,6 +389,87 @@ fn resource_hint(table: &str) -> &'static str {
     }
 }
 
+/// Parses Yamaha `show status switching-hub macaddress` output into canonical
+/// `mac_entry` records using default `vrf="global"` and `vlan=1` when absent.
+fn parse_yamaha_mac_table(raw: &str) -> AdapterResult<Option<Value>> {
+    let mut lines = raw.lines().map(str::trim).filter(|line| !line.is_empty());
+    let Some(header) = lines.next() else {
+        return Ok(None);
+    };
+    let header_lower = header.to_ascii_lowercase();
+    if !header_lower.contains("switching-hub") || !header_lower.contains("mac address cache") {
+        return Ok(None);
+    }
+    let header_tokens: Vec<&str> = header.split_whitespace().collect();
+    let lan_name = header_tokens
+        .first()
+        .copied()
+        .filter(|tok| !tok.is_empty())
+        .unwrap_or("LAN");
+    let entry_type = header_tokens
+        .iter()
+        .find(|tok| matches!(tok.to_ascii_lowercase().as_str(), "dynamic" | "static"))
+        .map(|tok| tok.to_ascii_lowercase());
+
+    let mut entries = Vec::new();
+    let mut current_port: Option<(String, usize, usize)> = None; // (name, expected, seen)
+    for line in lines {
+        if let Some(rest) = line.strip_prefix("port ") {
+            if let Some((port_name, expected, seen)) = current_port.take() {
+                if seen != expected {
+                    return Err(AdapterError::internal(format!(
+                        "Yamaha MAC table entry count mismatch for {port_name}: expected {expected}, found {seen}"
+                    )));
+                }
+            }
+            let (port_num, count_str) = rest.split_once(':').ok_or_else(|| {
+                AdapterError::internal(format!("Unexpected Yamaha MAC table port header: {line}"))
+            })?;
+            let expected = count_str.trim().parse::<usize>().map_err(|_| {
+                AdapterError::internal(format!("Invalid Yamaha MAC table count: {line}"))
+            })?;
+            current_port = Some((format!("{lan_name} port {}", port_num.trim()), expected, 0));
+            continue;
+        }
+        let compact: String = line.chars().filter(|c| c.is_ascii_hexdigit()).collect();
+        if compact.len() == 12
+            && line
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() || matches!(c, ':' | '-' | '.'))
+        {
+            let Some((port_name, _, seen)) = current_port.as_mut() else {
+                return Err(AdapterError::internal(
+                    "Yamaha MAC table entry appeared before any port header",
+                ));
+            };
+            let mac = mikomai_core::network::canonicalization::normalize_mac(line);
+            let mut record = json!({
+                "vrf": "global",
+                "mac_address": mac,
+                "vlan": 1,
+                "interface": port_name.as_str(),
+            });
+            if let Some(kind) = &entry_type {
+                record["entry_type"] = json!(kind);
+            }
+            entries.push(record);
+            *seen += 1;
+            continue;
+        }
+        return Err(AdapterError::internal(format!(
+            "Unrecognized line in Yamaha MAC table output: {line}"
+        )));
+    }
+    if let Some((port_name, expected, seen)) = current_port {
+        if seen != expected {
+            return Err(AdapterError::internal(format!(
+                "Yamaha MAC table entry count mismatch for {port_name}: expected {expected}, found {seen}"
+            )));
+        }
+    }
+    Ok(Some(json!({ "mac_entry": entries })))
+}
+
 pub fn canonicalize<F>(
     raw: &str,
     table: &str,
@@ -438,6 +519,19 @@ where
                 canonical,
                 normalized,
                 evidence: json!({"mode":"native_json","candidates":candidates,"raw_lines":raw.lines().collect::<Vec<_>>()}),
+            });
+        }
+    }
+    if table == "mac_entry" {
+        if let Some(normalized) = parse_yamaha_mac_table(raw)? {
+            router_schema::validate_normalized(&normalized)?;
+            let mut canonical = normalized.clone();
+            canonical["version"] = json!(VERSION);
+            canonical["metadata"] = json!({"source_device":device,"resource":table,"os_type":os_type,"collected_at":collected_at.to_rfc3339()});
+            return Ok(CanonicalRouterResult {
+                canonical,
+                normalized,
+                evidence: json!({"mode":"yamaha_mac_table_parser","candidates":candidates,"raw_lines":raw.lines().collect::<Vec<_>>()}),
             });
         }
     }
@@ -712,6 +806,54 @@ mod tests {
             "unknown",
             Utc::now(),
             |_, _| Ok(r#"{"complete":false,"empty_line":null,"entries":[]}"#.into())
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn canonicalizes_yamaha_mac_address_cache_with_default_vrf_and_vlan() {
+        let raw = "\
+LAN1 switching-hub dynamic MAC address cache
+port 1:2
+     00:2b:f5:3c:cc:7c
+     1c:7c:98:eb:49:f0
+port 2:0
+port 3:0
+port 4:0";
+        let result = canonicalize(
+            raw,
+            "mac_entry",
+            "NakaokuGW",
+            "yamaha",
+            Utc::now(),
+            |_, _| panic!("Yamaha MAC cache parser must not invoke LLM"),
+        )
+        .unwrap();
+        let entries = result.canonical["mac_entry"].as_array().unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0]["vrf"], "global");
+        assert_eq!(entries[0]["vlan"], 1);
+        assert_eq!(entries[0]["mac_address"], "00:2b:f5:3c:cc:7c");
+        assert_eq!(entries[0]["interface"], "LAN1 port 1");
+        assert_eq!(entries[0]["entry_type"], "dynamic");
+        assert_eq!(entries[1]["mac_address"], "1c:7c:98:eb:49:f0");
+        assert_eq!(result.evidence["mode"], "yamaha_mac_table_parser");
+    }
+
+    #[test]
+    fn rejects_truncated_yamaha_mac_address_cache() {
+        let raw = "\
+LAN1 switching-hub dynamic MAC address cache
+port 1:2
+     00:2b:f5:3c:cc:7c
+port 2:0";
+        assert!(canonicalize(
+            raw,
+            "mac_entry",
+            "NakaokuGW",
+            "yamaha",
+            Utc::now(),
+            |_, _| panic!("truncated Yamaha MAC cache must fail instead of falling back")
         )
         .is_err());
     }

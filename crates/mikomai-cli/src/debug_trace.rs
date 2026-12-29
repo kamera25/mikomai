@@ -48,13 +48,8 @@ impl<W: Write> Trace<W> {
     pub fn emit(&mut self, kind: &str, payload: Value) {
         if self.enabled {
             if let Some(engine) = &self.engine {
-                let event_kind = match mikomai_app::api::TaskEventKind::from_wire(kind) {
-                    Ok(kind) => kind,
-                    Err(error) => {
-                        self.error = Some(std::io::Error::other(error));
-                        return;
-                    }
-                };
+                let event_kind = mikomai_app::api::TaskEventKind::from_wire(kind)
+                    .unwrap_or(mikomai_app::api::TaskEventKind::Debug);
                 let typed_payload = match event_kind {
                     mikomai_app::api::TaskEventKind::Debug => {
                         mikomai_app::event_payload::TaskEventPayload::Diagnostic {
@@ -76,6 +71,11 @@ impl<W: Write> Trace<W> {
                         mikomai_app::event_payload::TaskEventPayload::Response {
                             status: payload["status"].as_i64().unwrap_or(1) as i32,
                             text: payload["text"].as_str().unwrap_or("").to_owned(),
+                        }
+                    }
+                    kind if mikomai_app::api::TaskState::from_event(kind).is_some() => {
+                        mikomai_app::event_payload::TaskEventPayload::Lifecycle {
+                            text: payload.to_string(),
                         }
                     }
                     _ => mikomai_app::event_payload::TaskEventPayload::Data {
