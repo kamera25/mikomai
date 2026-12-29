@@ -1415,3 +1415,60 @@ fn port_diagram_for_registered_device_observes_interfaces_even_without_status_ke
     assert_eq!(tool, "self_network_port_diagram");
     assert_eq!(args["hostname"], "NakaokuGW");
 }
+
+#[test]
+fn structured_final_answer_object_after_fetch_config_completes_without_error() {
+    let inventory = vec![RegisteredDevice {
+        id: Some("dev-1".into()),
+        hostname: "NakaokuGW".into(),
+        ip: Some("192.168.50.1".into()),
+        device_type: Some("yamaha".into()),
+    }];
+    let devices = vec!["NakaokuGW".into()];
+    let tools = vec!["get_state".into(), "fetch_config".into()];
+    let model = Model {
+        replies: Mutex::new(
+            vec![
+                Ok(r#"{"action_type":"FINISH","objective":"NakaokuGWのIPv6設定報告","tool":null,"target":null,"parameters":{},"final_answer":{"lan1":"dhcp-prefix@lan2::1/64","lan2":"dhcp"}}"#.into()),
+                Ok("NakaokuGWのIPv6設定は以下の通りです。\n- lan1: dhcp-prefix@lan2::1/64\n- lan2: dhcp".into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let approval = Approval(Mutex::new(0));
+    let planner = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &model,
+        worker: &model,
+        approval: &approval,
+    };
+
+    let mut task = TaskSnapshot::new(
+        "NakaokuGW に設定されているIPv6アドレスとIPv6関連インターフェース設定を読み取り専用で確認し、インターフェースごとに報告してください。設定変更はしないでください。",
+    );
+    let mut cfg_ev = crate::Evidence::from_tool(
+        "ipv6 lan1 address dhcp-prefix@lan2::1/64\nipv6 lan2 address dhcp",
+        Some("NakaokuGW".into()),
+        Some("fetch_config".into()),
+    );
+    cfg_ev.source.request = Some(r#"{"device":"NakaokuGW"}"#.to_string());
+    cfg_ev.source.success = Some(true);
+    task.evidence.push(cfg_ev);
+
+    let PlanDecision::Complete { brief } =
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected Complete even when planner emits structured final_answer object")
+    };
+    assert!(brief.contains("lan1"));
+    assert!(brief.contains("lan2"));
+    let prompts = model.prompts.lock().unwrap();
+    assert_eq!(prompts.len(), 2);
+    assert!(prompts[0].contains("Always set final_answer to a plain string"));
+}
