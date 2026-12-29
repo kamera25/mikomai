@@ -1320,3 +1320,98 @@ fn port_diagram_live_ip_observes_registered_device_interfaces_instead_of_localho
     assert_eq!(tool, "self_network_port_diagram");
     assert_eq!(args["hostname"], "NakaokuGW");
 }
+
+#[test]
+fn port_diagram_for_registered_device_observes_interfaces_even_without_status_keywords() {
+    let inventory = vec![RegisteredDevice {
+        id: Some("dev-1".into()),
+        hostname: "NakaokuGW".into(),
+        ip: Some("192.168.50.1".into()),
+        device_type: Some("yamaha".into()),
+    }];
+    let devices = vec!["NakaokuGW".into()];
+    let tools = vec!["get_state".into(), "self_network_port_diagram".into()];
+    let plotter_reply = serde_json::json!({
+        "tool_name": "self_network_port_diagram",
+        "params": {
+            "hostname": "NakaokuGW",
+            "model": "NVR510",
+            "ports": [
+                {"port": "LAN1-1", "status": "up"},
+                {"port": "LAN1-2", "status": "shutdown"},
+                {"port": "WAN", "status": "up"}
+            ]
+        }
+    })
+    .to_string();
+    let model = Model {
+        replies: Mutex::new(vec![Ok(plotter_reply)].into()),
+        prompts: Mutex::new(vec![]),
+    };
+    let approval = Approval(Mutex::new(0));
+    let planner = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &model,
+        worker: &model,
+        approval: &approval,
+    };
+
+    let mut task = TaskSnapshot::new("NakaokuGW のポート収容図を書いて");
+    task.evidence.push(crate::Evidence::from_tool(
+        r#"{"device_name":"NakaokuGW","system":{"model":"NVR510"}}"#,
+        Some("NakaokuGW".into()),
+        Some("graph_system_info".into()),
+    ));
+
+    let PlanDecision::Observe { tool, target, args } =
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected get_state interfaces observation for registered device port diagram")
+    };
+    assert_eq!(tool, "get_state");
+    assert_eq!(target.as_deref(), Some("NakaokuGW"));
+    assert_eq!(args["resource"], "interfaces");
+    assert_eq!(args["refresh"], true);
+    assert!(model.prompts.lock().unwrap().is_empty());
+
+    // If interface collection fails, ask the user instead of drawing all-unused ports.
+    let mut failed_task = task.clone();
+    let mut failed_ev = crate::Evidence::from_tool(
+        "SSH connection refused",
+        Some("NakaokuGW".into()),
+        Some("get_state".into()),
+    );
+    failed_ev.source.request = Some(args.to_string());
+    failed_ev.source.success = Some(false);
+    failed_task.evidence.push(failed_ev);
+    let PlanDecision::AskUser { message } =
+        crate::block_on(planner.plan_with_cancellation(&failed_task, false)).unwrap()
+    else {
+        panic!("expected AskUser when live interface collection fails")
+    };
+    assert!(message.contains("NakaokuGW"));
+    assert!(message.contains("SSH connection refused"));
+
+    // Once interface observation succeeds, Plotter runs and generates the port diagram.
+    let mut ok_ev = crate::Evidence::from_tool(
+        r#"{"interfaces":[{"name":"LAN1","status":"up","ipv4_addresses":["192.168.50.1"],"prefix_len":24}]}"#,
+        Some("NakaokuGW".into()),
+        Some("get_state".into()),
+    );
+    ok_ev.source.request = Some(args.to_string());
+    ok_ev.source.success = Some(true);
+    task.evidence.push(ok_ev);
+
+    let PlanDecision::Observe { tool, args, .. } =
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected Plotter self_network_port_diagram after get_state")
+    };
+    assert_eq!(tool, "self_network_port_diagram");
+    assert_eq!(args["hostname"], "NakaokuGW");
+}

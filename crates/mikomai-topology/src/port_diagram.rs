@@ -776,16 +776,20 @@ pub fn render_port_diagram_svg_with_catalog(
             let color = resolve_color(&item.color).unwrap_or_else(|| COLOR_USED_DEFAULT.to_string());
             legend_items.push((item.label.clone(), color));
         }
-    } else {
-        if used_default_used {
-            legend_items.push(("使用中".to_string(), COLOR_USED_DEFAULT.to_string()));
+    }
+    let ensure_legend = |items: &mut Vec<(String, String)>, label: &str, color: &str| {
+        if !items.iter().any(|(_, c)| c.eq_ignore_ascii_case(color)) {
+            items.push((label.to_string(), color.to_string()));
         }
-        if used_default_unused {
-            legend_items.push(("未使用".to_string(), COLOR_UNUSED.to_string()));
-        }
-        if used_default_shutdown {
-            legend_items.push(("shutdown".to_string(), COLOR_SHUTDOWN.to_string()));
-        }
+    };
+    if used_default_used {
+        ensure_legend(&mut legend_items, "使用中", COLOR_USED_DEFAULT);
+    }
+    if used_default_unused {
+        ensure_legend(&mut legend_items, "未使用", COLOR_UNUSED);
+    }
+    if used_default_shutdown {
+        ensure_legend(&mut legend_items, "shutdown", COLOR_SHUTDOWN);
     }
 
     let total_w = (chassis_w + pad_x * 2.0)
@@ -1329,5 +1333,25 @@ mod tests {
         assert_eq!(spec.ports[0].status, Some(PortStatus::Up));
         assert_eq!(spec.ports[1].status, Some(PortStatus::Unused));
         assert_eq!(spec.ports[2].status, Some(PortStatus::Shutdown));
+    }
+
+    #[test]
+    fn appends_missing_used_default_status_to_custom_legend() {
+        let spec: PortDiagramSpec = serde_json::from_str(
+            r#"{
+              "hostname": "NakaokuGW",
+              "model": "NVR510",
+              "ports": [
+                {"port": "LAN1-1", "status": "up"},
+                {"port": "LAN1-2", "status": "shutdown"},
+                {"port": "WAN", "status": "up"}
+              ],
+              "legend": [{"label": "up", "color": "blue"}]
+            }"#,
+        )
+        .unwrap();
+        let svg = render_port_diagram_svg(&spec).expect("svg should render");
+        assert!(svg.contains(">up</text>"));
+        assert!(svg.contains(">shutdown</text>"));
     }
 }

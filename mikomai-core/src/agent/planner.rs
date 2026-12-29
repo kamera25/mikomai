@@ -104,8 +104,12 @@ impl AgentPlanner<'_> {
                         "図生成ツール ({required_tool}) が利用できません。"
                     )));
                 }
-                let needs_observation = crate::plotter::requires_live_observation(&task.task.goal);
                 let matched_devices = matching_registered_devices(&task.task.goal, self.inventory);
+                let needs_observation = crate::plotter::requires_live_observation(&task.task.goal)
+                    || (required_tool == "self_network_port_diagram"
+                        && matched_devices.len() == 1
+                        && self.attachments.trim().is_empty()
+                        && self.tools.iter().any(|tool| tool == "get_state"));
                 let has_observation = task.evidence.iter().any(|item| {
                     observation_succeeded(item)
                         && !matches!(
@@ -140,7 +144,7 @@ impl AgentPlanner<'_> {
                     && self.tools.iter().any(|tool| tool == "get_state")
                 {
                     let target = &matched_devices[0].hostname;
-                    let already_attempted = task.evidence.iter().any(|item| {
+                    let attempted = task.evidence.iter().rev().find(|item| {
                         item.source.tool.as_deref() == Some("get_state")
                             && item.source.target.as_deref().is_some_and(|t| {
                                 super::inventory::resolve_registered_hostname(t, self.inventory)
@@ -152,7 +156,16 @@ impl AgentPlanner<'_> {
                                     .is_some_and(|args| args["resource"] == "interfaces")
                             })
                     });
-                    if !already_attempted {
+                    if let Some(failed) = attempted {
+                        if !observation_succeeded(failed) {
+                            return Ok(PlanDecision::AskUser {
+                                message: format!(
+                                    "{target} のインターフェース状態を取得できなかったため、ポート収容図を生成できませんでした。\n{}",
+                                    failed.content
+                                ),
+                            });
+                        }
+                    } else {
                         return Ok(PlanDecision::Observe {
                             tool: "get_state".into(),
                             target: Some(target.clone()),

@@ -319,14 +319,12 @@ pub fn latest_interfaces_raw_for(
     for name in &expanded {
         let Ok(rows) = graph
             .store()
-            .latest_observations(name, "interfaces", None, None, 1)
+            .latest_observations(name, "interfaces", None, None, 20)
         else {
             continue;
         };
-        if let Some(row) = rows.into_iter().next() {
-            if !row.raw.trim().is_empty() {
-                return Some(row.raw);
-            }
+        if let Some(row) = rows.into_iter().find(|r| !r.raw.trim().is_empty()) {
+            return Some(row.raw);
         }
     }
     None
@@ -800,5 +798,63 @@ WAN1:\n\
             guessed_unused_spec.notes,
             vec!["LAN1: 192.168.50.1/24 (Nakaoku Home Lan)".to_string()]
         );
+    }
+
+    #[test]
+    fn latest_interfaces_raw_skips_empty_failed_observations() {
+        let dir = std::env::temp_dir().join(format!("mikomai-if-raw-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("create tempdir");
+        let service = crate::MikomaiService::default().with_data_dir(&dir);
+        let graph = crate::runtime_support::portable_graph_for(&service).expect("graph");
+        let raw_if = "\
+LAN1\n\
+説明:                           Nakaoku Home Lan\n\
+IPアドレス:                     192.168.50.1/24 \n\
+動作モード設定:                 Type (Link status)\n\
+               PORT1:           Auto Negotiation (1000BASE-T Full Duplex)\n\
+               PORT2:           Auto Negotiation (Link Down)\n\
+               PORT3:           Auto Negotiation (Link Down)\n\
+               PORT4:           Auto Negotiation (Link Down)\n\
+LAN2\n\
+説明:                           So-net IPoE\n\
+IPアドレス:                     124.245.62.138/30 (DHCP)\n\
+動作モード設定:                 Auto Negotiation (1000BASE-T Full Duplex)\n";
+
+        let t1 = chrono::Utc::now() - chrono::Duration::seconds(60);
+        let t2 = chrono::Utc::now();
+        service
+            .run(graph.ingest(GraphIngestInput {
+                source_id: "get_state.interfaces:all".into(),
+                collected_at: t1,
+                device_name: "NakaokuGW".into(),
+                kind: GraphDataKind::Interfaces,
+                raw: raw_if.into(),
+                normalized: None,
+                canonical: None,
+                evidence: None,
+                normalizer_version: "interface-constrained-index-v1".into(),
+            }))
+            .expect("run ingest t1")
+            .expect("ingest t1");
+        // Newer failed collection leaves an empty raw observation.
+        service
+            .run(graph.ingest(GraphIngestInput {
+                source_id: "get_state.interfaces:all".into(),
+                collected_at: t2,
+                device_name: "NakaokuGW".into(),
+                kind: GraphDataKind::Interfaces,
+                raw: "".into(),
+                normalized: None,
+                canonical: None,
+                evidence: None,
+                normalizer_version: "interface-constrained-index-v1".into(),
+            }))
+            .expect("run ingest t2")
+            .expect("ingest t2");
+
+        let loaded = latest_interfaces_raw_for(&service, &["NakaokuGW"])
+            .expect("should skip empty observation and return t1 raw");
+        assert!(loaded.contains("PORT1:           Auto Negotiation (1000BASE-T Full Duplex)"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
