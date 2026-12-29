@@ -674,34 +674,67 @@ pub fn render_port_diagram_svg_with_catalog(
         let half_h = icon_h / 2.0;
         match p.kind {
             PortKind::Rj45 => {
+                // Outer stepped RJ45 silhouette ONLY (no inner pins).
+                let step1_hw = half_w * 0.65;
+                let step2_hw = half_w * 0.35;
+                let body_h = icon_h * 0.60;
+                let tab_h = icon_h * 0.22;
                 let points = match p.row {
-                    // Pentagon pointing UP (top row, matches reference image)
+                    // Stepped clip pointing UP (top row, inverted orientation)
                     PortRow::Top => format!(
-                        "{:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1}",
-                        p.cx,
+                        "{:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1}",
+                        p.cx - step2_hw,
                         p.cy - half_h,
+                        p.cx + step2_hw,
+                        p.cy - half_h,
+                        p.cx + step2_hw,
+                        p.cy - half_h + tab_h,
+                        p.cx + step1_hw,
+                        p.cy - half_h + tab_h,
+                        p.cx + step1_hw,
+                        p.cy + half_h - body_h,
                         p.cx + half_w,
-                        p.cy - half_h + 7.0,
+                        p.cy + half_h - body_h,
                         p.cx + half_w,
                         p.cy + half_h,
                         p.cx - half_w,
                         p.cy + half_h,
                         p.cx - half_w,
-                        p.cy - half_h + 7.0,
+                        p.cy + half_h - body_h,
+                        p.cx - step1_hw,
+                        p.cy + half_h - body_h,
+                        p.cx - step1_hw,
+                        p.cy - half_h + tab_h,
+                        p.cx - step2_hw,
+                        p.cy - half_h + tab_h,
                     ),
-                    // Pentagon pointing DOWN (bottom row, matches reference image)
+                    // Stepped clip pointing DOWN (bottom row, matches reference image)
                     PortRow::Bottom => format!(
-                        "{:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1}",
+                        "{:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1}",
                         p.cx - half_w,
                         p.cy - half_h,
                         p.cx + half_w,
                         p.cy - half_h,
                         p.cx + half_w,
-                        p.cy + half_h - 7.0,
-                        p.cx,
+                        p.cy - half_h + body_h,
+                        p.cx + step1_hw,
+                        p.cy - half_h + body_h,
+                        p.cx + step1_hw,
+                        p.cy + half_h - tab_h,
+                        p.cx + step2_hw,
+                        p.cy + half_h - tab_h,
+                        p.cx + step2_hw,
                         p.cy + half_h,
+                        p.cx - step2_hw,
+                        p.cy + half_h,
+                        p.cx - step2_hw,
+                        p.cy + half_h - tab_h,
+                        p.cx - step1_hw,
+                        p.cy + half_h - tab_h,
+                        p.cx - step1_hw,
+                        p.cy - half_h + body_h,
                         p.cx - half_w,
-                        p.cy + half_h - 7.0,
+                        p.cy - half_h + body_h,
                     ),
                 };
                 let _ = write!(
@@ -839,6 +872,13 @@ mod tests {
         assert!(svg.contains("#10B981"));
         assert!(svg.contains(COLOR_SHUTDOWN));
         assert!(svg.contains("#8B5CF6"));
+        // RJ45 ports use the 12-vertex stepped outer silhouette without inner pins
+        let polygon_count = svg.matches("<polygon points=\"").count();
+        assert!(polygon_count >= 2);
+        for chunk in svg.split("<polygon points=\"").skip(1) {
+            let points = chunk.split('"').next().unwrap_or("");
+            assert_eq!(points.split_whitespace().count(), 12);
+        }
         // SFP outer shape must NOT include literal icon text
         assert!(!svg.contains("100/1000 SFP"));
     }
