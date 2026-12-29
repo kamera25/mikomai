@@ -6,7 +6,6 @@
 //! `MIKOMAI_EMBEDDING_VARIANT=bf16` to select the unquantized BF16 model, or
 //! `MIKOMAI_EMBEDDING_DISABLE=1` to disable vector embeddings and use SQLite FTS5 only.
 
-use hf_hub::api::sync::ApiBuilder;
 use llama_cpp_2::context::params::{LlamaContextParams, LlamaPoolingType};
 use llama_cpp_2::llama_backend::LlamaBackend;
 use llama_cpp_2::llama_batch::LlamaBatch;
@@ -122,15 +121,57 @@ impl EmbeddingGemma2Gguf {
             ))
         })?;
         let filename = Self::model_filename();
-        let api = ApiBuilder::new()
-            .with_cache_dir(cache.clone())
-            .build()
-            .map_err(|e| {
-                CoreError::internal(format!("could not initialize Hugging Face API client: {e}"))
-            })?;
-        api.model(MODEL_ID.to_owned()).get(filename).map_err(|e| {
+        let direct_path = cache.join(filename);
+        if direct_path.is_file() {
+            return Ok(direct_path);
+        }
+        // Reuse models already downloaded by older hf-hub cache layouts.
+        let hf_snapshots = cache
+            .join(format!("models--{}", MODEL_ID.replace('/', "--")))
+            .join("snapshots");
+        if let Ok(entries) = std::fs::read_dir(&hf_snapshots) {
+            for entry in entries.flatten() {
+                let candidate = entry.path().join(filename);
+                if candidate.is_file() {
+                    return Ok(candidate);
+                }
+            }
+        }
+        let url = format!("https://huggingface.co/{MODEL_ID}/resolve/main/{filename}");
+        let mut request = ureq::get(&url);
+        if let Ok(token) = std::env::var("HF_TOKEN")
+            .or_else(|_| std::env::var("HUGGING_FACE_HUB_TOKEN"))
+            .map(|t| t.trim().to_owned())
+        {
+            if !token.is_empty() {
+                request = request.header("Authorization", &format!("Bearer {token}"));
+            }
+        }
+        let mut response = request.call().map_err(|e| {
             CoreError::internal(format!("could not download {MODEL_ID}/{filename}: {e}"))
-        })
+        })?;
+        let tmp_path = cache.join(format!(".{filename}.{}.tmp", std::process::id()));
+        let mut file = std::fs::File::create(&tmp_path).map_err(|e| {
+            CoreError::internal(format!(
+                "could not create temp file {}: {e}",
+                tmp_path.display()
+            ))
+        })?;
+        if let Err(e) = std::io::copy(&mut response.body_mut().as_reader(), &mut file) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(CoreError::internal(format!(
+                "could not save {MODEL_ID}/{filename}: {e}"
+            )));
+        }
+        drop(file);
+        std::fs::rename(&tmp_path, &direct_path).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp_path);
+            CoreError::internal(format!(
+                "could not move downloaded model to {}: {e}",
+                direct_path.display()
+            ))
+        })?;
+        Ok(direct_path)
     }
 }
 

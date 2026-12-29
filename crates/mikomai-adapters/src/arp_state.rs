@@ -270,6 +270,7 @@ mod tests {
     /// Run explicitly with MIKOMAI_ARP_TEST_MODEL; uses actual grammar sampling,
     /// canonical validation and persisted graph state (no fake inference).
     #[tokio::test]
+    #[cfg(feature = "real-llm-tests")]
     #[ignore = "requires an explicitly configured local GGUF model"]
     async fn real_llm_canonicalization_and_graph_cache() {
         let model = std::env::var("MIKOMAI_ARP_TEST_MODEL").expect("set MIKOMAI_ARP_TEST_MODEL");
@@ -300,6 +301,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(feature = "real-llm-tests")]
     #[ignore = "requires an explicitly configured local GGUF model"]
     async fn real_llm_nev_arp_canonicalization() {
         use mikomai_core::nev::{

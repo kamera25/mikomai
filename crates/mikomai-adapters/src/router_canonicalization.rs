@@ -614,6 +614,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "real-llm-tests")]
     #[ignore = "requires MIKOMAI_ROUTER_TEST_MODEL pointing to a GGUF"]
     fn real_llm_router_selection_grammar() {
         let model =

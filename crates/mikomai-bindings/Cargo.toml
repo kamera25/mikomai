@@ -7,13 +7,15 @@ rust-version.workspace = true
 [features]
 default = []
 vulkan = ["mikomai-llm-llamacpp/vulkan"]
+bindgen-cli = ["uniffi/cli"]
 [lib]
 crate-type = ["cdylib", "rlib"]
 [dependencies]
 mikomai-app = { path = "../mikomai-app" }
 mikomai-llm-llamacpp = { path = "../mikomai-llm-llamacpp" }
-uniffi = { version = "=0.32.2", features = ["cli"] }
+uniffi = { version = "=0.32.2" }
 serde_json = "1"
 [[bin]]
 name = "uniffi-bindgen"
 path = "src/bin.rs"
+required-features = ["bindgen-cli"]
