@@ -14,7 +14,7 @@ use crate::port::{InferencePort, OperationProposalPort, PlanDecision, PortFuture
 use crate::TaskSnapshot;
 
 use guards::{
-    deterministic_missing_observation_fallback, is_multi_section_compound_goal,
+    deterministic_missing_observation_fallback, is_cli_error_output, is_multi_section_compound_goal,
     missing_arp_or_ndp_target, missing_compound_readonly_target,
     missing_config_target_before_ask_human, missing_ipv6_routing_target,
     missing_system_state_after_network_show_error, missing_tunnel_endpoint_config_target,
@@ -167,6 +167,22 @@ impl AgentPlanner<'_> {
                     ) {
                         return Ok(ReplanOutcome::EarlyReturn(fallback));
                     }
+                    if should_finish_from_evidence_on_planner_error(
+                        task,
+                        &error.message,
+                        statistics_host.is_some(),
+                    ) {
+                        return Ok(ReplanOutcome::Decision(PlannerDecision {
+                            action: crate::ActionType::Finish,
+                            objective: task.task.goal.clone(),
+                            tool: None,
+                            target: None,
+                            parameters: serde_json::json!({}),
+                            reason: vec![],
+                            expected_observation: vec![],
+                            final_answer: None,
+                        }));
+                    }
                     return Err(error);
                 }
             };
@@ -237,10 +253,17 @@ impl AgentPlanner<'_> {
                             ),
                         }));
                     }
-                    prompt.push_str(&format!(
-                        "\nThe proposed operation already succeeded. Do not repeat it. Existing result: {}\nUse this result to choose a different operation for the remaining goal, FINISH if complete, or ASK_HUMAN if required information is missing.",
-                        observation.content
-                    ));
+                    if is_cli_error_output(&observation.content) {
+                        prompt.push_str(&format!(
+                            "\nThe proposed command previously failed with a CLI error and must not be repeated: {}\nChoose a vendor-appropriate command or tool for the remaining goal, or return ASK_HUMAN/FINISH with observed facts.",
+                            observation.content
+                        ));
+                    } else {
+                        prompt.push_str(&format!(
+                            "\nThe proposed operation already succeeded. Do not repeat it. Existing result: {}\nUse this result to choose a different operation for the remaining goal, FINISH if complete, or ASK_HUMAN if required information is missing.",
+                            observation.content
+                        ));
+                    }
                     continue;
                 }
             }
@@ -327,19 +350,32 @@ impl AgentPlanner<'_> {
                 ));
             }
         }
+        let has_cli_error = task
+            .evidence
+            .iter()
+            .any(|item| item.source.tool.as_deref() == Some("network_show") && is_cli_error_output(&item.content));
         if (matches!(
             proposed.action,
             crate::ActionType::Finish | crate::ActionType::AskHuman
-        ) || is_duplicate_observe)
+        ) || is_duplicate_observe
+            || (has_cli_error && proposed.tool.as_deref() == Some("network_show")))
             && is_multi_section_compound_goal(&task.task.goal)
         {
             if let Some(PlanDecision::Observe { tool, target, args }) =
                 missing_compound_readonly_target(task, self.inventory, planning_tools)
             {
-                let target_str = target.as_deref().unwrap_or("the target device");
-                return Some(format!(
-                    "\nThis compound request still has unobserved items on {target_str}. Do not finish, ask the user, or repeat completed observations yet. Call tool=\"{tool}\", target=\"{target_str}\", parameters={args}."
-                ));
+                let same_network_show = proposed.tool.as_deref() == Some("network_show")
+                    && tool == "network_show"
+                    && proposed.parameters["command"]
+                        .as_str()
+                        .zip(args["command"].as_str())
+                        .is_some_and(|(a, b)| a.trim().eq_ignore_ascii_case(b.trim()));
+                if !same_network_show {
+                    let target_str = target.as_deref().unwrap_or("the target device");
+                    return Some(format!(
+                        "\nThis compound request still has unobserved items on {target_str}. Do not finish, ask the user, or repeat invalid/completed observations yet. Call tool=\"{tool}\", target=\"{target_str}\", parameters={args}."
+                    ));
+                }
             }
         }
         None
@@ -446,4 +482,20 @@ fn is_retryable_planner_error(message: &str, has_statistics_host: bool) -> bool 
                 | "action Verify requires a tool"
         )
         || has_statistics_host
+}
+
+fn should_finish_from_evidence_on_planner_error(
+    task: &TaskSnapshot,
+    error_message: &str,
+    has_statistics_host: bool,
+) -> bool {
+    !has_statistics_host
+        && !crate::intent::is_configuration_change_request(&task.task.goal)
+        && (error_message == "planner did not return a JSON decision"
+            || error_message.starts_with("invalid planner JSON:")
+            || error_message.starts_with("invalid planner decision:"))
+        && task
+            .evidence
+            .iter()
+            .any(|item| observation_succeeded(item) && !is_cli_error_output(&item.content))
 }

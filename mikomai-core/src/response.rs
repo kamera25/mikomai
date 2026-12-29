@@ -336,7 +336,10 @@ pub async fn present_completion(
         .filter(|answer| !answer.trim().is_empty())
         .unwrap_or_else(|| brief.to_string());
     if let Some(summary) = vlan_summary.as_ref() {
-        answer = apply_vlan_config_postprocess(answer, summary);
+        let has_non_config_evidence = task.evidence.iter().any(|item| {
+            !is_config_evidence(item, "vlan") && item.source.success != Some(false)
+        });
+        answer = apply_vlan_config_postprocess(answer, summary, has_non_config_evidence);
     }
     if let Some(summary) = ipv6_summary.as_ref() {
         answer = strip_ipv4_dhcp_from_ipv6_answer(answer, summary);
@@ -1339,7 +1342,11 @@ fn answer_states_no_vlan(answer: &str) -> bool {
     mentions_vlan && has_negative_phrase && !has_misleading_affirmative_header
 }
 
-fn apply_vlan_config_postprocess(answer: String, summary: &VlanConfigSummary) -> String {
+fn apply_vlan_config_postprocess(
+    answer: String,
+    summary: &VlanConfigSummary,
+    preserve_non_config_answer: bool,
+) -> String {
     if !summary.vlan_lines.is_empty() || answer_states_no_vlan(&answer) {
         return answer;
     }
@@ -1359,9 +1366,14 @@ fn apply_vlan_config_postprocess(answer: String, summary: &VlanConfigSummary) ->
             .join("、");
         format!("設定内に存在するインターフェース（{formatted}）にもVLANの割り当てはありません。")
     };
-    format!(
+    let note = format!(
         "取得した {device_label} の設定（`fetch_config`）を確認しましたが、VLAN設定（VLAN ID 定義、802.1Q タグ設定、`vlan port mapping`、スイッチポートのVLAN割当等）は見つかりませんでした（**VLAN未設定**）。\n{iface_note}"
-    )
+    );
+    if preserve_non_config_answer {
+        format!("{answer}\n\n{note}")
+    } else {
+        note
+    }
 }
 
 fn deterministic_vlan_config_supplement(

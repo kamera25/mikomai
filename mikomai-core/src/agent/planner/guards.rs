@@ -264,6 +264,64 @@ fn output_has_ipv6_route_info(output: &str) -> bool {
     })
 }
 
+pub(super) fn is_cli_error_output(content: &str) -> bool {
+    let lower = content.to_ascii_lowercase();
+    content.lines().any(|line| {
+        let trimmed = line.trim();
+        trimmed.starts_with("エラー:") || trimmed.starts_with("エラー：")
+    }) || content.contains("コマンド名を確認してください")
+        || content.contains("パラメータが誤っています")
+        || lower.contains("% invalid input")
+        || lower.contains("% incomplete command")
+        || lower.contains("% ambiguous command")
+        || lower.contains("unknown command")
+        || lower.contains("syntax error")
+        || lower.contains("unrecognized command")
+        || lower.contains("command not found")
+}
+
+fn contains_ascii_word(haystack: &str, needle: &str) -> bool {
+    let mut start = 0;
+    while let Some(offset) = haystack[start..].find(needle) {
+        let idx = start + offset;
+        let end = idx + needle.len();
+        let before_ok = haystack[..idx]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_ascii_alphanumeric());
+        let after_ok = haystack[end..]
+            .chars()
+            .next()
+            .is_none_or(|c| !c.is_ascii_alphanumeric());
+        if before_ok && after_ok {
+            return true;
+        }
+        start = end;
+    }
+    false
+}
+
+fn goal_asks_error_counters(goal_lower: &str) -> bool {
+    [
+        "エラーカウンタ",
+        "error counter",
+        "エラー数",
+        "パケットエラー",
+        "オーバーフロー",
+        "送受信パケット",
+        "受信パケット",
+        "送信パケット",
+        "パケット数",
+        "カウンタ",
+        "overflow",
+        "packet counter",
+        "crc",
+        "mtu",
+    ]
+    .iter()
+    .any(|kw| goal_lower.contains(kw))
+}
+
 pub(super) fn missing_system_state_after_network_show_error(
     task: &TaskSnapshot,
     inventory: &[RegisteredDevice],
@@ -294,15 +352,7 @@ pub(super) fn missing_system_state_after_network_show_error(
         return None;
     }
     let last_failed_network_show = task.evidence.iter().rev().any(|item| {
-        item.source.tool.as_deref() == Some("network_show") && {
-            let lower = item.content.to_ascii_lowercase();
-            item.content.contains("エラー:")
-                || item.content.contains("コマンド名を確認してください")
-                || lower.contains("invalid input")
-                || lower.contains("unknown command")
-                || lower.contains("syntax error")
-                || lower.contains("unrecognized command")
-        }
+        item.source.tool.as_deref() == Some("network_show") && is_cli_error_output(&item.content)
     });
     if !last_failed_network_show {
         return None;
@@ -334,6 +384,9 @@ pub(super) fn is_multi_section_compound_goal(goal: &str) -> bool {
         "稼働時間",
         "uptime",
         "osバージョン",
+        "環境情報",
+        "シリアル",
+        "起動時刻",
         "cpu",
         "メモリ",
         "リソース",
@@ -375,7 +428,12 @@ pub(super) fn is_multi_section_compound_goal(goal: &str) -> bool {
     ]
     .iter()
     .any(|kw| lower.contains(kw));
-    [asks_system, asks_interfaces, asks_routing, asks_neighbor]
+    [
+        asks_system,
+        asks_interfaces || goal_asks_error_counters(&lower),
+        asks_routing,
+        asks_neighbor,
+    ]
         .into_iter()
         .filter(|&flag| flag)
         .count()
@@ -510,6 +568,9 @@ pub(super) fn missing_compound_readonly_target(
         "稼働時間",
         "uptime",
         "osバージョン",
+        "環境情報",
+        "シリアル",
+        "起動時刻",
         "cpu",
         "メモリ",
         "リソース",
@@ -583,33 +644,8 @@ pub(super) fn missing_compound_readonly_target(
         });
     }
 
-    let asks_error_counters = [
-        "エラーカウンタ",
-        "error counter",
-        "エラー数",
-        "パケットエラー",
-        "crc",
-        "mtu",
-    ]
-    .iter()
-    .any(|kw| goal_lower.contains(kw));
-    let has_interface_counter_show = task.evidence.iter().any(|item| {
-        observation_succeeded(item)
-            && item.source.tool.as_deref() == Some("network_show")
-            && evidence_device_target(item, inventory)
-                .is_some_and(|t| t.eq_ignore_ascii_case(&target_device))
-            && item.source.request.as_deref().is_some_and(|raw| {
-                let lower = raw.to_ascii_lowercase();
-                lower.contains("show status lan")
-                    || lower.contains("show status wan")
-                    || lower.contains("show interface")
-            })
-    });
-    if asks_error_counters
-        && has_get_state_resource("interfaces")
-        && has_tool("network_show")
-        && !has_interface_counter_show
-    {
+    let asks_error_counters = goal_asks_error_counters(&goal_lower);
+    if asks_error_counters && has_tool("network_show") {
         let is_yamaha = inventory
             .iter()
             .find(|d| d.hostname.eq_ignore_ascii_case(&target_device))
@@ -618,16 +654,63 @@ pub(super) fn missing_compound_readonly_target(
                 let lower = dt.to_ascii_lowercase();
                 lower.contains("yamaha") || lower.contains("rtx") || lower.contains("nvr")
             });
-        let cmd = if is_yamaha {
-            "show status lan1"
+        if is_yamaha {
+            let mut required_cmds: Vec<String> = ["lan1", "lan2", "lan3", "wan1"]
+                .into_iter()
+                .filter(|iface| contains_ascii_word(&goal_lower, iface))
+                .map(|iface| format!("show status {iface}"))
+                .collect();
+            if required_cmds.is_empty() {
+                required_cmds.push("show status lan1".into());
+            }
+            for cmd in required_cmds {
+                let already_ok = task.evidence.iter().any(|item| {
+                    observation_succeeded(item)
+                        && !is_cli_error_output(&item.content)
+                        && item.source.tool.as_deref() == Some("network_show")
+                        && evidence_device_target(item, inventory)
+                            .is_some_and(|t| t.eq_ignore_ascii_case(&target_device))
+                        && item.source.request.as_deref().is_some_and(|raw| {
+                            serde_json::from_str::<serde_json::Value>(raw)
+                                .ok()
+                                .and_then(|v| {
+                                    v["command"]
+                                        .as_str()
+                                        .map(|s| s.trim().eq_ignore_ascii_case(&cmd))
+                                })
+                                .unwrap_or(false)
+                        })
+                });
+                if !already_ok {
+                    return Some(PlanDecision::Observe {
+                        tool: "network_show".into(),
+                        target: Some(target_device),
+                        args: serde_json::json!({"command": cmd}),
+                    });
+                }
+            }
         } else {
-            "show interfaces"
-        };
-        return Some(PlanDecision::Observe {
-            tool: "network_show".into(),
-            target: Some(target_device),
-            args: serde_json::json!({"command": cmd}),
-        });
+            let has_interface_counter_show = task.evidence.iter().any(|item| {
+                observation_succeeded(item)
+                    && !is_cli_error_output(&item.content)
+                    && item.source.tool.as_deref() == Some("network_show")
+                    && evidence_device_target(item, inventory)
+                        .is_some_and(|t| t.eq_ignore_ascii_case(&target_device))
+                    && item.source.request.as_deref().is_some_and(|raw| {
+                        let lower = raw.to_ascii_lowercase();
+                        lower.contains("show status lan")
+                            || lower.contains("show status wan")
+                            || lower.contains("show interface")
+                    })
+            });
+            if has_get_state_resource("interfaces") && !has_interface_counter_show {
+                return Some(PlanDecision::Observe {
+                    tool: "network_show".into(),
+                    target: Some(target_device),
+                    args: serde_json::json!({"command": "show interfaces"}),
+                });
+            }
+        }
     }
 
     let asks_config_or_ipv6_addr = [

@@ -2626,3 +2626,180 @@ fn tunnel_endpoint_query_redirects_to_fetch_config_when_tunnel_observation_lacks
     assert_eq!(tool, "fetch_config");
     assert_eq!(target.as_deref(), Some("NakaokuGW"));
 }
+
+#[test]
+fn repeated_invalid_planner_json_after_observations_finishes_via_presentation() {
+    let inventory = vec![RegisteredDevice {
+        id: Some("dev-1".into()),
+        hostname: "NakaokuGW".into(),
+        ip: Some("192.0.2.1".into()),
+        device_type: Some("yamaha".into()),
+    }];
+    let devices = vec!["NakaokuGW".into()];
+    let tools = vec![
+        "get_state".into(),
+        "fetch_config".into(),
+        "network_show".into(),
+    ];
+    let mut task = TaskSnapshot::new(
+        "NakaokuGW の MAC アドレステーブルと ARP テーブルを実機から取得し、LAN1 の各収容ポートに接続されている端末を MAC アドレス・IP アドレス・VLAN の対応表にまとめて、両テーブル間で一致しないエントリがないか確認して",
+    );
+    let mut mac_ev = crate::Evidence::from_tool(
+        r#"{"mac_entry":[{"interface":"LAN1 port 1","mac_address":"00:00:5e:00:53:12","vlan":1}]}"#,
+        Some("NakaokuGW".into()),
+        Some("get_state".into()),
+    );
+    mac_ev.source.request = Some(r#"{"device":"NakaokuGW","resource":"mac_entry"}"#.into());
+    mac_ev.source.success = Some(true);
+    task.evidence.push(mac_ev);
+
+    let mut arp_ev = crate::Evidence::from_tool(
+        r#"{"arp_table":[{"interface":"LAN1(port1)","ip_address":"192.0.2.2","mac_address":"00:00:5e:00:53:12","type":"dynamic"}]}"#,
+        Some("NakaokuGW".into()),
+        Some("get_state".into()),
+    );
+    arp_ev.source.request = Some(r#"{"device":"NakaokuGW","resource":"arp"}"#.into());
+    arp_ev.source.success = Some(true);
+    task.evidence.push(arp_ev);
+
+    let mut cfg_ev = crate::Evidence::from_tool(
+        "ip lan1 address 192.0.2.1/24",
+        Some("NakaokuGW".into()),
+        Some("fetch_config".into()),
+    );
+    cfg_ev.source.request = Some(r#"{}"#.into());
+    cfg_ev.source.success = Some(true);
+    task.evidence.push(cfg_ev);
+
+    let approval = Approval(Mutex::new(0));
+    let model = Model {
+        replies: Mutex::new(
+            vec![
+                Ok("{\"action_type\":\"FINISH\",\"objective\":\"done\",\"reason\":[invalid]}".into()),
+                Ok("{\"action_type\":\"FINISH\",\"objective\":\"done\",\"reason\":[invalid]}".into()),
+                Ok("LAN1 port 1 の端末対応表: 00:00:5e:00:53:12 / 192.0.2.2 / VLAN 1（一致）。".into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let planner = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &model,
+        worker: &model,
+        approval: &approval,
+    };
+    let PlanDecision::Complete { brief } =
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected Complete fallback via present_completion after gathered evidence")
+    };
+    assert!(brief.contains("00:00:5e:00:53:12"), "{brief}");
+}
+
+#[test]
+fn yamaha_system_and_lan1_lan2_counters_recover_from_cli_error_to_show_status_lan1_and_lan2() {
+    let inventory = vec![RegisteredDevice {
+        id: Some("dev-1".into()),
+        hostname: "NakaokuGW".into(),
+        ip: Some("192.0.2.1".into()),
+        device_type: Some("yamaha".into()),
+    }];
+    let devices = vec!["NakaokuGW".into()];
+    let tools = vec!["get_state".into(), "network_show".into()];
+    let mut task = TaskSnapshot::new(
+        "NakaokuGW の環境情報（CPU 使用率・メモリ使用率・起動時刻・シリアル番号）と LAN1/LAN2 の送受信パケット数およびエラー・オーバーフローカウンタを実機から取得し、現在の負荷や運用上の異常の有無を実測値に基づいて評価して",
+    );
+    let mut sys_ev = crate::Evidence::from_tool(
+        r#"{"system":[{"model":"NVR510","name":"NakaokuGW","serial":"M4X206880","cpus":[{"interval":"5sec","usage_percent":5}],"memory":{"used_percent":20},"boot_time":"2025/05/08 15:01:16 +09:00"}]}"#,
+        Some("NakaokuGW".into()),
+        Some("get_state".into()),
+    );
+    sys_ev.source.request = Some(r#"{"device":"NakaokuGW","resource":"system"}"#.into());
+    sys_ev.source.success = Some(true);
+    task.evidence.push(sys_ev);
+
+    let mut bad_show = crate::Evidence::from_tool(
+        "エラー: コマンド名を確認してください",
+        Some("NakaokuGW".into()),
+        Some("network_show".into()),
+    );
+    bad_show.source.request = Some(r#"{"command":"show interfaces"}"#.into());
+    bad_show.source.success = Some(true);
+    task.evidence.push(bad_show);
+
+    let approval = Approval(Mutex::new(0));
+    let model1 = Model {
+        replies: Mutex::new(
+            vec![
+                Ok(r#"{"action_type":"OBSERVE","objective":"check lan","tool":"network_show","target":"NakaokuGW","parameters":{"command":"show interfaces"}}"#.into()),
+                Ok(r#"{"action_type":"OBSERVE","objective":"check lan","tool":"network_show","target":"NakaokuGW","parameters":{"command":"show interfaces"}}"#.into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let planner1 = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &model1,
+        worker: &model1,
+        approval: &approval,
+    };
+    let PlanDecision::Observe { tool, target, args } =
+        crate::block_on(planner1.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected deterministic fallback to show status lan1")
+    };
+    assert_eq!(tool, "network_show");
+    assert_eq!(target.as_deref(), Some("NakaokuGW"));
+    assert_eq!(args["command"], "show status lan1");
+
+    let mut lan1_ev = crate::Evidence::from_tool(
+        "LAN1\n受信パケット: 1000\n送信パケット: 900\n受信エラー: 0\n送信エラー: 0",
+        Some("NakaokuGW".into()),
+        Some("network_show".into()),
+    );
+    lan1_ev.source.request = Some(r#"{"command":"show status lan1"}"#.into());
+    lan1_ev.source.success = Some(true);
+    task.evidence.push(lan1_ev);
+
+    let model2 = Model {
+        replies: Mutex::new(
+            vec![
+                Ok(r#"{"action_type":"FINISH","objective":"done","final_answer":"ok"}"#.into()),
+                Ok(r#"{"action_type":"FINISH","objective":"done","final_answer":"ok"}"#.into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let planner2 = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &model2,
+        worker: &model2,
+        approval: &approval,
+    };
+    let PlanDecision::Observe { tool, target, args } =
+        crate::block_on(planner2.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected deterministic fallback to show status lan2")
+    };
+    assert_eq!(tool, "network_show");
+    assert_eq!(target.as_deref(), Some("NakaokuGW"));
+    assert_eq!(args["command"], "show status lan2");
+}

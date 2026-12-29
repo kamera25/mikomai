@@ -70,8 +70,14 @@ impl PlannerDecision {
             Ok(value) => value,
             Err(error) => {
                 let sanitized = sanitize_invalid_json_escapes(body);
-                serde_json::from_str(&sanitized)
-                    .map_err(|_| CoreError::internal(format!("invalid planner JSON: {error}")))?
+                match serde_json::from_str(&sanitized) {
+                    Ok(value) => value,
+                    Err(_) => {
+                        let repaired = repair_planner_json_commas(&sanitized);
+                        serde_json::from_str(&repaired)
+                            .map_err(|_| CoreError::internal(format!("invalid planner JSON: {error}")))?
+                    }
+                }
             }
         };
         if let Some(inner) = value.get("decision").or_else(|| value.get("Decision")) {
@@ -532,6 +538,78 @@ pub(crate) fn sanitize_invalid_json_escapes(raw: &str) -> String {
     out
 }
 
+/// Repairs trailing commas before `]` / `}` and missing commas between
+/// consecutive JSON values/properties emitted by local models.
+pub(crate) fn repair_planner_json_commas(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() + 16);
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut prev_ended_value = false;
+    let mut saw_ws_since_prev = false;
+    let mut last_non_ws: Option<char> = None;
+    let mut last_comma_out_idx: Option<usize> = None;
+
+    for ch in raw.chars() {
+        if in_string {
+            out.push(ch);
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+                prev_ended_value = true;
+                saw_ws_since_prev = false;
+                last_non_ws = Some('"');
+                last_comma_out_idx = None;
+            }
+            continue;
+        }
+        if ch.is_whitespace() {
+            saw_ws_since_prev = true;
+            out.push(ch);
+            continue;
+        }
+        if matches!(ch, ']' | '}') {
+            if let Some(comma_idx) = last_comma_out_idx.take() {
+                out.remove(comma_idx);
+            }
+            out.push(ch);
+            prev_ended_value = true;
+            saw_ws_since_prev = false;
+            last_non_ws = Some(ch);
+            continue;
+        }
+        if ch == ',' || ch == ':' {
+            out.push(ch);
+            last_comma_out_idx = (ch == ',').then_some(out.len() - 1);
+            prev_ended_value = false;
+            saw_ws_since_prev = false;
+            last_non_ws = Some(ch);
+            continue;
+        }
+        let starts_value =
+            matches!(ch, '"' | '{' | '[' | '-' | '0'..='9' | 't' | 'f' | 'n');
+        let prev_delimited = saw_ws_since_prev || matches!(last_non_ws, Some('"' | '}' | ']'));
+        if prev_ended_value && prev_delimited && starts_value {
+            out.push(',');
+        }
+        last_comma_out_idx = None;
+        if ch == '"' {
+            in_string = true;
+            prev_ended_value = false;
+        } else if matches!(ch, '{' | '[') {
+            prev_ended_value = false;
+        } else {
+            prev_ended_value = ch.is_ascii_alphanumeric();
+        }
+        out.push(ch);
+        saw_ws_since_prev = false;
+        last_non_ws = Some(ch);
+    }
+    out
+}
+
 pub(crate) fn extract_json(raw: &str) -> Option<&str> {
     if let Some(start) = raw.find('{') {
         let bytes = raw.as_bytes();
@@ -961,6 +1039,14 @@ mod tests {
         )
         .unwrap();
         assert!(valid.validate(&allowed).is_ok());
+    }
+
+    #[test]
+    fn repairs_missing_and_trailing_commas_in_planner_json() {
+        let missing_array_comma = "{\n  \"action_type\": \"FINISH\",\n  \"objective\": \"MACとARPの対応表\",\n  \"tool\": null,\n  \"target\": null,\n  \"parameters\": {},\n  \"reason\": [\n    \"MAC取得済み\"\n    \"ARP取得済み\"\n  ],\n  \"final_answer\": \"確認完了です。\",\n}";
+        let decision = PlannerDecision::parse(missing_array_comma).unwrap();
+        assert_eq!(decision.action, ActionType::Finish);
+        assert_eq!(decision.final_answer.as_deref(), Some("確認完了です。"));
     }
 
     #[test]
