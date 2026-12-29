@@ -290,6 +290,155 @@ pub fn latest_system_info_for(
     None
 }
 
+/// Look up the most recent raw `interfaces` observation from the graph DB
+/// for any of the given candidate device names, IDs, or hosts.
+pub fn latest_interfaces_raw_for(
+    service: &crate::MikomaiService,
+    candidates: &[&str],
+) -> Option<String> {
+    let graph = crate::runtime_support::portable_graph_for(service).ok()?;
+    let mut expanded = Vec::<String>::new();
+    for raw in candidates {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !expanded.iter().any(|s| s.eq_ignore_ascii_case(trimmed)) {
+            expanded.push(trimmed.to_owned());
+        }
+        if let Ok(conn) = super::connection_for(service, trimmed) {
+            for key in ["name", "host", "id"] {
+                if let Some(val) = conn[key].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    if !expanded.iter().any(|s| s.eq_ignore_ascii_case(val)) {
+                        expanded.push(val.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    for name in &expanded {
+        let Ok(rows) = graph
+            .store()
+            .latest_observations(name, "interfaces", None, None, 1)
+        else {
+            continue;
+        };
+        if let Some(row) = rows.into_iter().next() {
+            if !row.raw.trim().is_empty() {
+                return Some(row.raw);
+            }
+        }
+    }
+    None
+}
+
+/// Parse physical switch/WAN port link states from Yamaha `show status lan*` output.
+/// Example:
+/// - `LAN1` followed by `PORT1: Auto Negotiation (1000BASE-T Full Duplex)` -> `LAN1-1` (`Up`)
+/// - `LAN1` followed by `PORT2: Auto Negotiation (Link Down)` -> `LAN1-2` (`Unused`)
+/// - `LAN2` followed by `動作モード設定: Auto Negotiation (1000BASE-T Full Duplex)` -> `LAN2` (`Up`)
+pub fn parse_yamaha_physical_ports(
+    raw: &str,
+) -> Vec<mikomai_topology::port_diagram::PortAssignment> {
+    use mikomai_topology::port_diagram::{PortAssignment, PortStatus};
+
+    let section_re = regex::Regex::new(r"(?i)^(LAN\d+|WAN\d*):?$").ok();
+    let subport_re = regex::Regex::new(r"(?i)^PORT(\d+)\s*:\s*(.+)$").ok();
+    let link_re = regex::Regex::new(r"(?i)^動作モード設定\s*:\s*(.+)$").ok();
+
+    let mut ports = Vec::<PortAssignment>::new();
+    let mut current_iface: Option<String> = None;
+    let mut current_iface_has_subports = false;
+    let mut current_iface_single_status: Option<PortStatus> = None;
+
+    let flush_single = |iface: &Option<String>,
+                        has_sub: bool,
+                        single: Option<PortStatus>,
+                        out: &mut Vec<PortAssignment>| {
+        if let (Some(name), false, Some(status)) = (iface, has_sub, single) {
+            out.push(PortAssignment {
+                port: name.clone(),
+                label: None,
+                status: Some(status),
+                connected_to: None,
+                color: None,
+                kind: None,
+            });
+        }
+    };
+
+    let status_from_text = |text: &str| -> Option<PortStatus> {
+        let lower = text.to_ascii_lowercase();
+        if lower.contains("link down") || lower.contains("down") {
+            Some(PortStatus::Shutdown)
+        } else if lower.contains("base-t")
+            || lower.contains("base-tx")
+            || lower.contains("duplex")
+            || lower.contains("link up")
+            || lower.contains("1000m")
+            || lower.contains("100m")
+            || lower.contains("10m")
+        {
+            Some(PortStatus::Up)
+        } else {
+            None
+        }
+    };
+
+    for line in sanitize_terminal_output(raw).lines() {
+        let trimmed = line.trim();
+        if let Some(re) = &section_re {
+            if let Some(caps) = re.captures(trimmed) {
+                flush_single(
+                    &current_iface,
+                    current_iface_has_subports,
+                    current_iface_single_status,
+                    &mut ports,
+                );
+                current_iface = Some(caps[1].to_ascii_uppercase());
+                current_iface_has_subports = false;
+                current_iface_single_status = None;
+                continue;
+            }
+        }
+        let Some(iface) = current_iface.as_deref() else {
+            continue;
+        };
+        if let Some(re) = &subport_re {
+            if let Some(caps) = re.captures(trimmed) {
+                let port_num = &caps[1];
+                let status_text = &caps[2];
+                if let Some(status) = status_from_text(status_text) {
+                    current_iface_has_subports = true;
+                    ports.push(PortAssignment {
+                        port: format!("{iface}-{port_num}"),
+                        label: None,
+                        status: Some(status),
+                        connected_to: None,
+                        color: None,
+                        kind: None,
+                    });
+                }
+                continue;
+            }
+        }
+        if let Some(re) = &link_re {
+            if let Some(caps) = re.captures(trimmed) {
+                if let Some(status) = status_from_text(&caps[1]) {
+                    current_iface_single_status = Some(status);
+                }
+            }
+        }
+    }
+    flush_single(
+        &current_iface,
+        current_iface_has_subports,
+        current_iface_single_status,
+        &mut ports,
+    );
+    ports
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -398,5 +547,50 @@ mod tests {
         assert!(empty.model.is_none());
         assert!(latest_system_info_for(&service, &["bad-yamaha"]).is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parses_yamaha_nvr510_physical_ports_and_renders_matching_svg() {
+        let raw = "\
+LAN1\n\
+説明:                           Nakaoku Home Lan\n\
+IPアドレス:                     192.168.50.1/24 \n\
+動作モード設定:                 Type (Link status)\n\
+               PORT1:           Auto Negotiation (1000BASE-T Full Duplex)\n\
+               PORT2:           Auto Negotiation (Link Down)\n\
+               PORT3:           Auto Negotiation (Link Down)\n\
+               PORT4:           Auto Negotiation (Link Down)\n\
+LAN2\n\
+説明:                           So-net IPoE\n\
+IPアドレス:                     124.245.62.138/30 (DHCP)\n\
+動作モード設定:                 Auto Negotiation (1000BASE-T Full Duplex)\n\
+WAN1:\n\
+携帯端末は一度も継っていません\n";
+        let ports = parse_yamaha_physical_ports(raw);
+        let status_of = |name: &str| {
+            ports
+                .iter()
+                .find(|p| p.port == name)
+                .and_then(|p| p.status)
+        };
+        use mikomai_topology::port_diagram::PortStatus;
+        assert_eq!(status_of("LAN1-1"), Some(PortStatus::Up));
+        assert_eq!(status_of("LAN1-2"), Some(PortStatus::Shutdown));
+        assert_eq!(status_of("LAN1-3"), Some(PortStatus::Shutdown));
+        assert_eq!(status_of("LAN1-4"), Some(PortStatus::Shutdown));
+        assert_eq!(status_of("LAN2"), Some(PortStatus::Up));
+
+        let spec = mikomai_topology::port_diagram::PortDiagramSpec {
+            hostname: Some("NakaokuGW".into()),
+            title: None,
+            model: Some("NVR510".into()),
+            template: None,
+            ports,
+            legend: vec![],
+        };
+        let svg = mikomai_topology::port_diagram::render_port_diagram_svg(&spec)
+            .expect("NVR510 svg should render");
+        assert!(svg.contains("#3B82F6"), "UP ports (LAN1-1, WAN) must be blue");
+        assert!(svg.contains("#374151"), "Link Down ports must be dark gray");
     }
 }

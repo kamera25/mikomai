@@ -19,9 +19,9 @@ struct NetworkDiagramView: View {
                 .accessibilityLabel(title.isEmpty ? "ネットワーク構成図" : title)
                 .overlay(alignment: .bottomTrailing) {
                     DiagramControls(expanded: false, onExpand: {
-                        expandDiagram(image)
+                        expandDiagram(image, title)
                     }, onSave: {
-                        saveDiagram(image) { saveError = $0 }
+                        saveDiagram(image, title: title) { saveError = $0 }
                     })
                     .padding(12)
                 }
@@ -73,11 +73,11 @@ private struct DiagramGlassSurface: ViewModifier {
 }
 
 private struct ExpandNetworkDiagramKey: EnvironmentKey {
-    static let defaultValue: @MainActor @Sendable (ChatDiagramImage) -> Void = { _ in }
+    static let defaultValue: @MainActor @Sendable (ChatDiagramImage, String) -> Void = { _, _ in }
 }
 
 extension EnvironmentValues {
-    var expandNetworkDiagram: @MainActor @Sendable (ChatDiagramImage) -> Void {
+    var expandNetworkDiagram: @MainActor @Sendable (ChatDiagramImage, String) -> Void {
         get { self[ExpandNetworkDiagramKey.self] }
         set { self[ExpandNetworkDiagramKey.self] = newValue }
     }
@@ -86,8 +86,15 @@ extension EnvironmentValues {
 @MainActor
 final class NetworkDiagramPresentation: ObservableObject {
     @Published private(set) var image: ChatDiagramImage?
-    func show(_ image: ChatDiagramImage) { self.image = image }
-    func close() { image = nil }
+    @Published private(set) var title: String = ""
+    func show(_ image: ChatDiagramImage, title: String = "") {
+        self.image = image
+        self.title = title
+    }
+    func close() {
+        image = nil
+        title = ""
+    }
 }
 
 struct ChatDiagramExpansion: ViewModifier {
@@ -95,13 +102,13 @@ struct ChatDiagramExpansion: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .environment(\.expandNetworkDiagram, { presentation.show($0) })
+            .environment(\.expandNetworkDiagram, { image, title in presentation.show(image, title: title) })
             .allowsHitTesting(presentation.image == nil)
             .disabled(presentation.image != nil)
             .accessibilityHidden(presentation.image != nil)
             .overlay {
                 if let image = presentation.image {
-                    ExpandedNetworkDiagram(image: image, onClose: presentation.close)
+                    ExpandedNetworkDiagram(image: image, title: presentation.title, onClose: presentation.close)
                 }
             }
     }
@@ -109,6 +116,7 @@ struct ChatDiagramExpansion: ViewModifier {
 
 private struct ExpandedNetworkDiagram: View {
     let image: ChatDiagramImage
+    let title: String
     let onClose: () -> Void
     @State private var saveError: String?
 
@@ -132,7 +140,7 @@ private struct ExpandedNetworkDiagram: View {
                             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
                     }
                     DiagramControls(expanded: true, onExpand: onClose, onSave: {
-                        saveDiagram(image) { saveError = $0 }
+                        saveDiagram(image, title: title) { saveError = $0 }
                     })
                 }.padding(24)
             }
@@ -142,9 +150,13 @@ private struct ExpandedNetworkDiagram: View {
 }
 
 @MainActor
-private func saveDiagram(_ image: ChatDiagramImage, onError: @escaping @MainActor (String?) -> Void) {
+private func saveDiagram(
+    _ image: ChatDiagramImage,
+    title: String = "",
+    onError: @escaping @MainActor (String?) -> Void
+) {
     FilePanelPresenter.saveFile(
-        defaultFilename: "network.svg",
+        defaultFilename: image.defaultFilename(title: title, fileExtension: "svg"),
         allowedContentTypes: [UTType(filenameExtension: "svg") ?? .xml]
     ) { url in
         do { try image.data.write(to: url, options: .atomic); onError(nil) }

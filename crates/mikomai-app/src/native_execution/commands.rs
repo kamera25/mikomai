@@ -34,6 +34,17 @@ pub fn execute_tool_for(
         let mut spec: mikomai_topology::port_diagram::PortDiagramSpec =
             serde_json::from_value(spec_value.clone())
                 .map_err(|e| AppError::invalid_input(format!("invalid port diagram spec: {e}")))?;
+        let mut candidates = Vec::<String>::new();
+        if let Some(h) = spec.hostname.as_deref().filter(|s| !s.trim().is_empty()) {
+            candidates.push(h.to_owned());
+        }
+        if let Some(id) = target["id"].as_str().filter(|s| !s.trim().is_empty()) {
+            candidates.push(id.to_owned());
+        }
+        if let Some(h) = target["hostname"].as_str().filter(|s| !s.trim().is_empty()) {
+            candidates.push(h.to_owned());
+        }
+        let candidate_refs: Vec<&str> = candidates.iter().map(String::as_str).collect();
         let needs_model = spec
             .model
             .as_deref()
@@ -44,27 +55,29 @@ pub fn execute_tool_for(
             .as_deref()
             .map(str::trim)
             .is_none_or(str::is_empty);
-        if needs_model || needs_hostname {
-            let mut candidates = Vec::<&str>::new();
-            if let Some(h) = spec.hostname.as_deref().filter(|s| !s.trim().is_empty()) {
-                candidates.push(h);
+        if (needs_model || needs_hostname) && !candidate_refs.is_empty() {
+            if let Some((device_name, info)) =
+                super::version::latest_system_info_for(service, &candidate_refs)
+            {
+                if needs_model {
+                    spec.model = info.model;
+                }
+                if needs_hostname {
+                    spec.hostname = info.hostname.or(Some(device_name));
+                }
             }
-            if let Some(id) = target["id"].as_str().filter(|s| !s.trim().is_empty()) {
-                candidates.push(id);
-            }
-            if let Some(h) = target["hostname"].as_str().filter(|s| !s.trim().is_empty()) {
-                candidates.push(h);
-            }
-            if !candidates.is_empty() {
-                if let Some((device_name, info)) =
-                    super::version::latest_system_info_for(service, &candidates)
-                {
-                    if needs_model {
-                        spec.model = info.model;
-                    }
-                    if needs_hostname {
-                        spec.hostname = info.hostname.or(Some(device_name));
-                    }
+        }
+        // When Plotter sends logical Yamaha interface names (e.g. `LAN1`, `LAN2`, `WAN1`)
+        // without physical sub-ports (`LAN1-1`..`LAN1-4`), hydrate them from the latest raw
+        // `interfaces` observation stored in the graph DB.
+        let has_subports = spec.ports.iter().any(|p| p.port.contains('-'));
+        if !has_subports && !candidate_refs.is_empty() {
+            if let Some(raw_if) =
+                super::version::latest_interfaces_raw_for(service, &candidate_refs)
+            {
+                let parsed_ports = super::version::parse_yamaha_physical_ports(&raw_if);
+                if parsed_ports.iter().any(|p| p.port.contains('-')) {
+                    spec.ports = parsed_ports;
                 }
             }
         }

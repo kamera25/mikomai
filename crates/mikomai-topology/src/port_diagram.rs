@@ -304,7 +304,7 @@ fn normalize_port_match(input: &str) -> String {
     input
         .trim()
         .to_ascii_lowercase()
-        .replace([' ', '_'], "")
+        .replace([' ', '_', '-', ':', '/'], "")
         .replace("gigabitethernet", "gi")
         .replace("fastethernet", "fa")
         .replace("tengigabitethernet", "te")
@@ -356,17 +356,36 @@ pub fn resolve_color(raw: &str) -> Option<String> {
 fn find_assignment<'a>(
     spec: &'a PortDiagramSpec,
     slot: &ResolvedSlot,
+    all_slots: &[ResolvedSlot],
 ) -> Option<&'a PortAssignment> {
     let slot_norm = normalize_port_match(&slot.label);
     let idx_1 = (slot.index + 1).to_string();
     let idx_0 = slot.index.to_string();
-    spec.ports.iter().find(|p| {
+    if let Some(exact) = spec.ports.iter().find(|p| {
         let p_norm = normalize_port_match(&p.port);
         p_norm == slot_norm
             || p.port.eq_ignore_ascii_case(&slot.label)
             || (p_norm == idx_1 && slot_norm == idx_1)
             || (p_norm == idx_0 && slot_norm == idx_0)
-    })
+    }) {
+        return Some(exact);
+    }
+    // On compact Yamaha routers (e.g. NVR510 / RTX830), the physical WAN RJ45
+    // port is reported by the OS as `LAN2` while the faceplate template labels it `WAN`.
+    if slot_norm == "wan"
+        && !all_slots
+            .iter()
+            .any(|s| normalize_port_match(&s.label) == "lan2")
+    {
+        if let Some(lan2) = spec
+            .ports
+            .iter()
+            .find(|p| normalize_port_match(&p.port) == "lan2")
+        {
+            return Some(lan2);
+        }
+    }
+    None
 }
 
 pub fn render_port_diagram_svg(spec: &PortDiagramSpec) -> Result<String, String> {
@@ -406,13 +425,13 @@ pub fn render_port_diagram_svg_with_catalog(
     let title_h = 46.0_f64;
     let has_top_labels = slots.iter().any(|s| {
         s.row == PortRow::Top
-            && find_assignment(spec, s)
+            && find_assignment(spec, s, &slots)
                 .and_then(|a| a.connected_to.as_deref())
                 .is_some_and(|t| !t.trim().is_empty())
     });
     let has_bottom_labels = slots.iter().any(|s| {
         s.row == PortRow::Bottom
-            && find_assignment(spec, s)
+            && find_assignment(spec, s, &slots)
                 .and_then(|a| a.connected_to.as_deref())
                 .is_some_and(|t| !t.trim().is_empty())
     });
@@ -442,7 +461,7 @@ pub fn render_port_diagram_svg_with_catalog(
 
     let mut draws = Vec::with_capacity(slots.len());
     for slot in &slots {
-        let assignment = find_assignment(spec, slot);
+        let assignment = find_assignment(spec, slot, &slots);
         let label = assignment
             .and_then(|a| a.label.clone())
             .filter(|l| !l.trim().is_empty())
