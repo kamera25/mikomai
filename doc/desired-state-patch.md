@@ -58,7 +58,7 @@ Patch (`DesiredStatePatch`):
 
 ## 接続境界
 
-このIFは `mikomai-core` の純粋なドメイン処理です。呼び出し側が正規化したCurrentを渡します。DBへの保存、LLMからのPatch生成、MCP/Tauriエンドポイント、実機コマンドの実行は含みません。既存の `state::DesiredState` は自然言語の目標・要件を保持するモデルで、このスナップショットとは責務が異なります。
+このIFは `mikomai-core` の純粋なドメイン処理です。呼び出し側が正規化したCurrentを渡します。DBへの保存、LLMからのPatch生成、UniFFI/CLIエンドポイント、実機コマンドの実行は含みません。既存の `state::DesiredState` は自然言語の目標・要件を保持するモデルで、このスナップショットとは責務が異なります。
 
 既存の `UniversalInterfaceTable.status` は `admin_state` と同一視しません。管理状態が確認できていなければCurrentの `admin_state` を省略します。将来のDBアダプターではこの区別と観測の鮮度を保持してください。
 

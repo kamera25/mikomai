@@ -3,7 +3,7 @@
 - **作成日**: 2026-12-21
 - **基準コミット**: `adc631b`（作業ツリークリーン）
 - **対象範囲**: `mikomai-core`, `crates/*`, `mikomai-desktop-mac`, `mikomai-desktop-win`, `workers/device-worker`, `scripts/`, `doc/`, `.github/workflows/`
-- **前提**: 旧 Tauri/React 版の計画書は [archive/refactoring-plan-tauri.md](archive/refactoring-plan-tauri.md) へ退避済みであり、本計画は現行の **Rust 共有コア + UniFFI + ネイティブ UI（macOS SwiftUI / Windows WinUI 3）+ Python Worker** 構成を対象とする。
+- **前提**: 旧 Tauri/React 版の計画書は削除済みであり、本計画は現行の **Rust 共有コア + UniFFI + ネイティブ UI（macOS SwiftUI / Windows WinUI 3）+ Python Worker** 構成を対象とする。
 
 ---
 

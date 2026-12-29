@@ -2,7 +2,7 @@
 
 > [!NOTE]
 > v3 へのコメントを反映し、未決事項がなくなった版です。コードは変更していません。
-> 旧 [refactoring-plan.md §12–13](archive/refactoring-plan-tauri.md) は Tauri 前提のため、この案で置き換える想定です。
+> 旧 Tauri 前提の `refactoring-plan.md §12–13` は削除済みで、この案で置き換える想定です。
 
 ## 0. 決定事項
 

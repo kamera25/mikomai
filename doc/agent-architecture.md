@@ -23,7 +23,7 @@ Agent orchestrator --- Planner port (LLM の Decision 提案)
         |             Policy + schema gate
         |                 |
         v                 v
-Event-sourced NetworkState <- Tool executor port -> MCP / device
+Event-sourced NetworkState <- Tool executor port -> Adapter / device
 ```
 
 - `intent`: UI の振り分けと Agent 内の変更判定で同じ規則を使う。
@@ -46,12 +46,12 @@ Standalone CLIの通常chatはWorker経路を使用するため、このFastRout
 | --- | --- | --- |
 | `Planner` | NetworkState から Decision を提案 | LLM planner / ルールベース fallback |
 | `ActionAuthorizer` | スキーマ、ポリシー、承認計画を検査 | SchemaValidator + PolicyValidator |
-| `ToolExecutor` | 許可済み Action を実行 | MCP executor |
+| `ToolExecutor` | 許可済み Action を実行 | Device / adapter executor |
 | `EventStore` | Goal/Decision/Action/Result を永続化・再生 | 現在の EventLog、後に DB |
 | `Reporter` | UI への進捗・最終結果を通知 | Swift FFI reporter |
 
 `AgentLoop` はこれらのポートを受け取り、`plan -> authorize -> execute -> record` の
-順序だけを管理する。各ポートはフェイク実装に置換できるため、LLM・Tauri・実機なしで
+順序だけを管理する。各ポートはフェイク実装に置換できるため、LLM・UI・実機なしで
 シナリオテストを実行できる。
 
 ## Core・推論adapter・FFIの責務
@@ -59,8 +59,8 @@ Standalone CLIの通常chatはWorker経路を使用するため、このFastRout
 - `mikomai-core::agent::AgentPlanner` がショートカット、対象選択、Plannerプロンプト、Decision検証、完了・質問・承認要求の判断を管理します。
 - `mikomai-core::response` が通常回答のプロンプトと完了事実からの報告生成を管理します。報告生成が失敗しても機器操作を再実行せず、完了事実を返します。
 - Coreの `InferencePort` / `StreamingInferencePort` / `VisionPort` / `OperationProposalPort` は外部実装への契約です。`ReporterPort` は生成担当ではなく、進捗と結果の通知担当です。
-- `mikomai-adapters::local_llama` がGGUFモデルの寿命、サンプリング、キャンセル、llama.cpp MTMDによる画像エンコード・推論を所有します。Coreはllama.cppやモデルの実体に依存しません。
-- FFIの推論・Planner入口はC引数の変換、ポートの組立て、Core呼出、Swift callback変換を担当します。LLMの判断・回答生成プロンプトはFFIに置きません。既存の機器ツール・監査・保存先の入口処理は引き続きFFIにあります。
+- `mikomai-llm-llamacpp` がGGUFモデルの寿命、サンプリング、キャンセル、llama.cpp MTMDによる画像エンコード・推論を所有します（macOS の Apple Foundation Models は `mikomai-llm-apple`）。Coreはllama.cppやモデルの実体に依存しません。
+- `mikomai-bindings`（UniFFI）の入口は引数の変換、ポートの組立て、Core/`mikomai-app` 呼出、Swift/C# への callback 変換を担当します。LLMの判断・回答生成プロンプトは `mikomai-bindings` に置きません。
 
 ### Vision
 
@@ -85,7 +85,7 @@ Coreは画像の形式・サイズを検査し、`VisionPort`へ実際の画像b
 3. Action の idempotency key、タイムアウト、キャンセル、リトライ方針を ActionResult に追加する。
 4. ~~フェイクポートを用いた「調査成功」「ポリシー拒否」「承認待ち」「ツール失敗」のシナリオテストを追加する。~~ 共通ロジックはRust coreのテストで検証する。
 
-この設計はTauriランタイムを前提にせず、複数エージェントや長時間タスクへ拡張できる。
+この設計は特定のUIランタイムを前提にせず、複数エージェントや長時間タスクへ拡張できる。
 
 
 ### Planner の部分グラフ取得
@@ -122,7 +122,7 @@ Planner は `OBSERVE` で次のツールを実行できます。
 
 ## 観測結果からGoalへの進行
 
-TauriのShortcutPlannerと同様に、単独の明示的な操作は実行結果を観測した後、同じ操作を再計画せず結果を返して終了する。Agentへ渡す観測には、本文だけでなくツール名・対象・引数・成功状態を含める。FastRouter失敗は成功観測として扱わない。
+単独の明示的な操作は実行結果を観測した後、同じ操作を再計画せず結果を返して終了する。Agentへ渡す観測には、本文だけでなくツール名・対象・引数・成功状態を含める。FastRouter失敗は成功観測として扱わない。
 
 複合要求では、ツールと対象・実効引数を照合し、成功済みの操作の再提案は実行せず一度だけ再計画する。登録名とIP、TCPツールの別名、TCPの省略既定値は同じ操作として扱い、別ポート・別条件は次の操作として実行できる。再計画後も同じ操作を提案した場合は、観測済み結果と未完了の状態を示して確認要求へ進む。重複を止めたことを依頼全体の完了とは扱わない。実行境界にも同一要求の再実行防止を置く。
 

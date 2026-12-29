@@ -14,7 +14,7 @@ get_stateの既存入出力は変更しない。
   `crates/mikomai-adapters/src/schema/router-resources.json` がフィールド・複合identityを定義。
 - get_stateはAdapterのGraph read-throughを使い、キャッシュミス時に収集・正規化する。
   Canonical化の推論は既存Adapterの責務。query/diffには推論を組み込まない。
-- SurrealDBの `observation` は機器、種別、source、取得時刻から作るIDで履歴を保存する。
+- `mikomai-store`（SQLite WAL）の `observation` は機器、種別、source、取得時刻から作るIDで履歴を保存する。
   全ネットワークの原子的・不変なSnapshot履歴は存在しない。
   今回は観測1件をリソース単位のSnapshotとして参照する。DBや依存ライブラリは追加しない。
 - Core `network::state` は入力/出力型・スキーマ・純粋演算、Adapter `state` は既存カタログの
