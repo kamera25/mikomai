@@ -1,0 +1,630 @@
+//! Missing-observation guards, target resolution, and deterministic fallbacks
+//! used during agent replanning.
+use super::super::inventory::{
+    normalize_routing_family, observation_succeeded, resolve_registered_hostname, RegisteredDevice,
+};
+use crate::port::PlanDecision;
+use crate::{Evidence, TaskSnapshot};
+
+/// Identifies a registered device whose config should be inspected via `fetch_config`
+/// before giving up with `ASK_HUMAN` (for example after `get_state` `interfaces`
+/// returns only IPv4 addresses on an IPv6 or configuration query).
+pub(super) fn missing_config_target_before_ask_human(
+    task: &TaskSnapshot,
+    inventory: &[RegisteredDevice],
+    planning_tools: &[String],
+) -> Option<String> {
+    if !planning_tools.iter().any(|tool| tool == "fetch_config")
+        || crate::intent::is_configuration_change_request(&task.task.goal)
+        || task
+            .evidence
+            .iter()
+            .any(|item| item.source.tool.as_deref() == Some("fetch_config") || !observation_succeeded(item))
+    {
+        return None;
+    }
+    let goal_lower = task.task.goal.to_lowercase();
+    let has_successful_interface_state = task.evidence.iter().any(|item| {
+        item.source.tool.as_deref() == Some("get_state")
+            && observation_succeeded(item)
+            && item.source.request.as_deref().is_some_and(|raw| {
+                serde_json::from_str::<serde_json::Value>(raw)
+                    .ok()
+                    .is_some_and(|args| args["resource"] == "interfaces")
+            })
+    });
+    let asks_config_or_ipv6 = [
+        "ipv6",
+        "設定",
+        "config",
+        "コンフィグ",
+        "アドレス",
+        "vlan",
+        "dhcp",
+        "nat",
+        "filter",
+        "フィルタ",
+        "acl",
+        "ルート",
+        "route",
+        "vpn",
+        "ipsec",
+        "snmp",
+        "ospf",
+        "bgp",
+    ]
+    .iter()
+    .any(|keyword| goal_lower.contains(keyword));
+    if !has_successful_interface_state && !asks_config_or_ipv6 {
+        return None;
+    }
+    let goal_matches = matching_registered_devices(&task.task.goal, inventory);
+    if goal_matches.len() == 1 {
+        return Some(goal_matches[0].hostname.clone());
+    }
+    unique_evidence_target(task, inventory, |item| {
+        item.source.tool.as_deref() == Some("get_state")
+    })
+}
+
+pub(super) fn missing_arp_or_ndp_target(
+    task: &TaskSnapshot,
+    inventory: &[RegisteredDevice],
+    planning_tools: &[String],
+) -> Option<(String, &'static str)> {
+    if !planning_tools.iter().any(|tool| tool == "get_state")
+        || crate::intent::is_configuration_change_request(&task.task.goal)
+        || task.evidence.iter().any(|item| !observation_succeeded(item))
+    {
+        return None;
+    }
+    let goal_lower = task.task.goal.to_lowercase();
+    if crate::dispatch::is_explanatory_request(&goal_lower) {
+        return None;
+    }
+    let has_action_verb = [
+        "確認", "取得", "表示", "調べ", "要約", "まとめ", "状態", "一覧", "check", "show", "get",
+        "summar",
+    ]
+    .iter()
+    .any(|verb| goal_lower.contains(verb));
+    let is_manual_only = ["方法", "手順", "教えて", "how to"]
+        .iter()
+        .any(|word| goal_lower.contains(word))
+        && !has_action_verb;
+    if is_manual_only || !has_action_verb {
+        return None;
+    }
+    let wants_ndp = [
+        "ndp",
+        "近隣探索",
+        "近隣キャッシュ",
+        "近隣テーブル",
+        "隣接",
+        "neighbor",
+        "neighbour",
+    ]
+    .iter()
+    .any(|keyword| goal_lower.contains(keyword));
+    let wants_arp = goal_lower.contains("arp");
+    if !wants_ndp && !wants_arp {
+        return None;
+    }
+
+    let target_device = {
+        let goal_matches = matching_registered_devices(&task.task.goal, inventory);
+        if goal_matches.len() == 1 {
+            Some(goal_matches[0].hostname.clone())
+        } else {
+            unique_evidence_target(task, inventory, |item| {
+                item.source.tool.as_deref() == Some("get_state")
+            })
+        }
+    }?;
+
+    let has_resource = |resource: &str| {
+        task.evidence.iter().any(|item| {
+            if !observation_succeeded(item) {
+                return false;
+            }
+            let same_target = item.source.target.as_deref().is_some_and(|t| {
+                resolve_registered_hostname(t, inventory).eq_ignore_ascii_case(&target_device)
+            });
+            if !same_target {
+                return false;
+            }
+            match item.source.tool.as_deref() {
+                Some("get_state") => item.source.request.as_deref().is_some_and(|raw| {
+                    serde_json::from_str::<serde_json::Value>(raw)
+                        .ok()
+                        .is_some_and(|args| args["resource"] == resource)
+                }),
+                Some("fetch_arp") if resource == "arp" => true,
+                _ => false,
+            }
+        })
+    };
+
+    if wants_ndp && !has_resource("ndp") {
+        return Some((target_device, "ndp"));
+    }
+    if wants_arp && !has_resource("arp") {
+        return Some((target_device, "arp"));
+    }
+    None
+}
+
+/// Identifies a registered device whose IPv6 routing table still needs to be
+/// inspected (via `network_show` `"show ipv6 route"` or `fetch_config`) when an
+/// earlier routing observation returned only IPv4 routes for an IPv6 route query.
+pub(super) fn missing_ipv6_routing_target(
+    task: &TaskSnapshot,
+    inventory: &[RegisteredDevice],
+    planning_tools: &[String],
+) -> Option<String> {
+    if !planning_tools
+        .iter()
+        .any(|tool| matches!(tool.as_str(), "network_show" | "fetch_config"))
+        || crate::intent::is_configuration_change_request(&task.task.goal)
+        || task.evidence.iter().any(|item| !observation_succeeded(item))
+    {
+        return None;
+    }
+    let goal_lower = task.task.goal.to_lowercase();
+    let asks_ipv6_routing = goal_lower.contains("ipv6")
+        && ["ルーティング", "ルート", "経路", "route", "routing"]
+            .iter()
+            .any(|keyword| goal_lower.contains(keyword));
+    if !asks_ipv6_routing {
+        return None;
+    }
+    let has_routing_observation = task.evidence.iter().any(|item| {
+        observation_succeeded(item)
+            && (item.source.tool.as_deref() == Some("fetch_routing")
+                || (item.source.tool.as_deref() == Some("get_state")
+                    && item.source.request.as_deref().is_some_and(|raw| {
+                        serde_json::from_str::<serde_json::Value>(raw)
+                            .ok()
+                            .is_some_and(|args| args["resource"] == "routes")
+                    })))
+    });
+    if !has_routing_observation {
+        return None;
+    }
+    let already_checked_ipv6 = task.evidence.iter().any(|item| {
+        if !observation_succeeded(item) {
+            return false;
+        }
+        match item.source.tool.as_deref() {
+            Some("fetch_config") => true,
+            Some("network_show") => item.source.request.as_deref().is_some_and(|raw| {
+                let lower = raw.to_ascii_lowercase();
+                lower.contains("ipv6") || lower.contains("show route")
+            }),
+            Some("fetch_routing") => {
+                item.source
+                    .request
+                    .as_deref()
+                    .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+                    .is_some_and(|args| normalize_routing_family(&args) == "ipv6")
+                    || output_has_ipv6_route_info(&item.content)
+            }
+            Some("get_state") => output_has_ipv6_route_info(&item.content),
+            _ => false,
+        }
+    });
+    if already_checked_ipv6 {
+        return None;
+    }
+    let goal_matches = matching_registered_devices(&task.task.goal, inventory);
+    if goal_matches.len() == 1 {
+        return Some(goal_matches[0].hostname.clone());
+    }
+    unique_evidence_target(task, inventory, |item| {
+        matches!(
+            item.source.tool.as_deref(),
+            Some("fetch_routing" | "get_state")
+        )
+    })
+}
+
+fn output_has_ipv6_route_info(output: &str) -> bool {
+    let lower = output.to_ascii_lowercase();
+    if lower.contains("ipv6") || lower.contains("inet6") {
+        return true;
+    }
+    output.split_whitespace().any(|word| {
+        let token = word.trim_matches(|ch: char| matches!(ch, ',' | '(' | ')' | '[' | ']'));
+        token.parse::<std::net::Ipv6Addr>().is_ok()
+            || token.split_once('/').is_some_and(|(ip, prefix)| {
+                ip.parse::<std::net::Ipv6Addr>().is_ok() && prefix.parse::<u8>().is_ok()
+            })
+    })
+}
+
+pub(super) fn missing_system_state_after_network_show_error(
+    task: &TaskSnapshot,
+    inventory: &[RegisteredDevice],
+    planning_tools: &[String],
+) -> Option<String> {
+    if !planning_tools.iter().any(|tool| tool == "get_state")
+        || crate::intent::is_configuration_change_request(&task.task.goal)
+    {
+        return None;
+    }
+    let goal_lower = task.task.goal.to_lowercase();
+    let asks_system_info = [
+        "バージョン",
+        "version",
+        "稼働時間",
+        "uptime",
+        "cpu",
+        "メモリ",
+        "memory",
+        "リソース",
+        "機種",
+        "ファームウェア",
+        "firmware",
+    ]
+    .iter()
+    .any(|kw| goal_lower.contains(kw));
+    if !asks_system_info {
+        return None;
+    }
+    let last_failed_network_show = task.evidence.iter().rev().any(|item| {
+        item.source.tool.as_deref() == Some("network_show") && {
+            let lower = item.content.to_ascii_lowercase();
+            item.content.contains("エラー:")
+                || item.content.contains("コマンド名を確認してください")
+                || lower.contains("invalid input")
+                || lower.contains("unknown command")
+                || lower.contains("syntax error")
+                || lower.contains("unrecognized command")
+        }
+    });
+    if !last_failed_network_show {
+        return None;
+    }
+    let already_has_system = task.evidence.iter().any(|item| {
+        observation_succeeded(item)
+            && item.source.tool.as_deref() == Some("get_state")
+            && item.source.request.as_deref().is_some_and(|raw| {
+                serde_json::from_str::<serde_json::Value>(raw)
+                    .ok()
+                    .is_some_and(|args| args["resource"] == "system")
+            })
+    });
+    if already_has_system {
+        return None;
+    }
+    let goal_matches = matching_registered_devices(&task.task.goal, inventory);
+    if goal_matches.len() == 1 {
+        return Some(goal_matches[0].hostname.clone());
+    }
+    None
+}
+
+pub(super) fn is_multi_section_compound_goal(goal: &str) -> bool {
+    let lower = goal.to_lowercase();
+    let asks_system = [
+        "システム稼働",
+        "稼働状況",
+        "稼働時間",
+        "uptime",
+        "osバージョン",
+        "cpu",
+        "メモリ",
+        "リソース",
+        "機種",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw));
+    let asks_interfaces = [
+        "インターフェース",
+        "リンク状態",
+        "リンクアップ",
+        "リンクダウン",
+        "interface",
+        "link state",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw));
+    let asks_routing = [
+        "ルーティング",
+        "デフォルト経路",
+        "デフォルトルート",
+        "routing",
+        "route",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw));
+    let asks_neighbor = ["arp", "ndp", "近隣探索", "近隣テーブル", "neighbor"]
+        .iter()
+        .any(|kw| lower.contains(kw));
+    [asks_system, asks_interfaces, asks_routing, asks_neighbor]
+        .into_iter()
+        .filter(|&flag| flag)
+        .count()
+        >= 2
+}
+
+pub(super) fn deterministic_missing_observation_fallback(
+    task: &TaskSnapshot,
+    inventory: &[RegisteredDevice],
+    planning_tools: &[String],
+) -> Option<PlanDecision> {
+    if let Some((target_device, missing_resource)) =
+        missing_arp_or_ndp_target(task, inventory, planning_tools)
+    {
+        return Some(PlanDecision::Observe {
+            tool: "get_state".into(),
+            target: Some(target_device.clone()),
+            args: serde_json::json!({"device": target_device, "resource": missing_resource}),
+        });
+    }
+    if let Some(target_device) = missing_ipv6_routing_target(task, inventory, planning_tools) {
+        if planning_tools.iter().any(|tool| tool == "network_show") {
+            return Some(PlanDecision::Observe {
+                tool: "network_show".into(),
+                target: Some(target_device),
+                args: serde_json::json!({"command": "show ipv6 route"}),
+            });
+        }
+        if planning_tools.iter().any(|tool| tool == "fetch_config") {
+            return Some(PlanDecision::Observe {
+                tool: "fetch_config".into(),
+                target: Some(target_device),
+                args: serde_json::json!({}),
+            });
+        }
+    }
+    if let Some(target_device) =
+        missing_system_state_after_network_show_error(task, inventory, planning_tools)
+    {
+        return Some(PlanDecision::Observe {
+            tool: "get_state".into(),
+            target: Some(target_device.clone()),
+            args: serde_json::json!({"device": target_device, "resource": "system"}),
+        });
+    }
+    if let Some(fallback) = missing_compound_readonly_target(task, inventory, planning_tools) {
+        return Some(fallback);
+    }
+    None
+}
+
+pub(super) fn missing_compound_readonly_target(
+    task: &TaskSnapshot,
+    inventory: &[RegisteredDevice],
+    planning_tools: &[String],
+) -> Option<PlanDecision> {
+    if crate::intent::is_configuration_change_request(&task.task.goal)
+        || task.evidence.iter().any(|item| !observation_succeeded(item))
+    {
+        return None;
+    }
+    let goal_lower = task.task.goal.to_lowercase();
+    if crate::dispatch::is_explanatory_request(&goal_lower) {
+        return None;
+    }
+    let target_device = {
+        let goal_matches = matching_registered_devices(&task.task.goal, inventory);
+        if goal_matches.len() == 1 {
+            Some(goal_matches[0].hostname.clone())
+        } else {
+            unique_evidence_target(task, inventory, |_| true)
+        }
+    }?;
+
+    let has_tool = |tool_name: &str| planning_tools.iter().any(|t| t == tool_name);
+    let has_get_state_resource = |resource: &str| {
+        task.evidence.iter().any(|item| {
+            observation_succeeded(item)
+                && item.source.target.as_deref().is_some_and(|t| {
+                    resolve_registered_hostname(t, inventory).eq_ignore_ascii_case(&target_device)
+                })
+                && evidence_matches_resource(item, resource)
+        })
+    };
+    let has_observed_tool = |tool_name: &str| {
+        task.evidence.iter().any(|item| {
+            observation_succeeded(item)
+                && item.source.tool.as_deref() == Some(tool_name)
+                && item.source.target.as_deref().is_some_and(|t| {
+                    resolve_registered_hostname(t, inventory).eq_ignore_ascii_case(&target_device)
+                })
+        })
+    };
+
+    let asks_system = [
+        "システム稼働",
+        "稼働状況",
+        "稼働時間",
+        "uptime",
+        "osバージョン",
+        "cpu",
+        "メモリ",
+        "リソース",
+        "機種",
+    ]
+    .iter()
+    .any(|kw| goal_lower.contains(kw));
+    if asks_system && has_tool("get_state") && !has_get_state_resource("system") {
+        return Some(PlanDecision::Observe {
+            tool: "get_state".into(),
+            target: Some(target_device.clone()),
+            args: serde_json::json!({"device": target_device, "resource": "system"}),
+        });
+    }
+
+    let asks_interfaces = [
+        "インターフェース",
+        "リンク状態",
+        "リンクアップ",
+        "リンクダウン",
+        "interface",
+        "link state",
+    ]
+    .iter()
+    .any(|kw| goal_lower.contains(kw));
+    if asks_interfaces && has_tool("get_state") && !has_get_state_resource("interfaces") {
+        return Some(PlanDecision::Observe {
+            tool: "get_state".into(),
+            target: Some(target_device.clone()),
+            args: serde_json::json!({"device": target_device, "resource": "interfaces"}),
+        });
+    }
+
+    let asks_routing = [
+        "ルーティング",
+        "デフォルト経路",
+        "デフォルトルート",
+        "routing",
+        "route",
+    ]
+    .iter()
+    .any(|kw| goal_lower.contains(kw));
+    if asks_routing
+        && has_tool("fetch_routing")
+        && !has_observed_tool("fetch_routing")
+        && !has_get_state_resource("routes")
+    {
+        return Some(PlanDecision::Observe {
+            tool: "fetch_routing".into(),
+            target: Some(target_device),
+            args: serde_json::json!({}),
+        });
+    }
+
+    let asks_config_or_ipv6_addr = [
+        "ipv6アドレス",
+        "ipv4/ipv6アドレス",
+        "アドレス構成",
+        "設定内容",
+        "設定確認",
+        "設定状況",
+        "config",
+        "コンフィグ",
+    ]
+    .iter()
+    .any(|kw| goal_lower.contains(kw));
+    if asks_config_or_ipv6_addr && has_tool("fetch_config") && !has_observed_tool("fetch_config") {
+        return Some(PlanDecision::Observe {
+            tool: "fetch_config".into(),
+            target: Some(target_device),
+            args: serde_json::json!({}),
+        });
+    }
+
+    None
+}
+
+pub(super) fn evidence_matches_resource(item: &Evidence, resource: &str) -> bool {
+    let by_request = item.source.tool.as_deref() == Some("get_state")
+        && item.source.request.as_deref().is_some_and(|raw| {
+            serde_json::from_str::<serde_json::Value>(raw)
+                .ok()
+                .is_some_and(|args| args["resource"] == resource)
+        });
+    if by_request {
+        return true;
+    }
+    if resource == "arp" && item.source.tool.as_deref() == Some("fetch_arp") {
+        return true;
+    }
+    let json_key = match resource {
+        "arp" => "arp_table",
+        "mac_entry" => "mac_entry",
+        other => other,
+    };
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&item.content) {
+        if val.get(json_key).is_some() {
+            return true;
+        }
+    }
+    resource == "mac_entry"
+        && item
+            .content
+            .to_ascii_lowercase()
+            .contains("mac address cache")
+}
+
+pub(super) fn missing_diagram_mac_or_arp_observation(
+    task: &TaskSnapshot,
+    matched_devices: &[&RegisteredDevice],
+    inventory: &[RegisteredDevice],
+) -> Option<(String, &'static str)> {
+    let wants_mac = crate::plotter::asks_mac_table(&task.task.goal);
+    let wants_ip = crate::plotter::asks_ip_resolution_for_diagram(&task.task.goal);
+    if !wants_ip && !wants_mac {
+        return None;
+    }
+    let has_mac_succeeded = task
+        .evidence
+        .iter()
+        .any(|item| observation_succeeded(item) && evidence_matches_resource(item, "mac_entry"));
+    let has_mac_attempted = task
+        .evidence
+        .iter()
+        .any(|item| evidence_matches_resource(item, "mac_entry"));
+    let has_arp_succeeded = task
+        .evidence
+        .iter()
+        .any(|item| observation_succeeded(item) && evidence_matches_resource(item, "arp"));
+    let has_arp_attempted = task
+        .evidence
+        .iter()
+        .any(|item| evidence_matches_resource(item, "arp"));
+
+    let missing_resource = if has_mac_succeeded && wants_ip && !has_arp_attempted {
+        "arp"
+    } else if has_arp_succeeded && wants_mac && !has_mac_attempted {
+        "mac_entry"
+    } else {
+        return None;
+    };
+
+    let target = if matched_devices.len() == 1 {
+        Some(matched_devices[0].hostname.clone())
+    } else {
+        unique_evidence_target(task, inventory, |_| true)
+    }?;
+    Some((target, missing_resource))
+}
+
+pub(super) fn matching_registered_devices<'a>(
+    goal: &str,
+    inventory: &'a [RegisteredDevice],
+) -> Vec<&'a RegisteredDevice> {
+    let goal_lower = goal.to_lowercase();
+    inventory
+        .iter()
+        .filter(|device| {
+            (!device.hostname.trim().is_empty()
+                && goal_lower.contains(&device.hostname.to_lowercase()))
+                || device.ip.as_deref().is_some_and(|ip| {
+                    !ip.trim().is_empty() && goal_lower.contains(&ip.to_lowercase())
+                })
+        })
+        .collect()
+}
+
+fn unique_evidence_target(
+    task: &TaskSnapshot,
+    inventory: &[RegisteredDevice],
+    predicate: impl Fn(&Evidence) -> bool,
+) -> Option<String> {
+    let evidence_targets: Vec<String> = task
+        .evidence
+        .iter()
+        .filter(|item| observation_succeeded(item) && predicate(item))
+        .filter_map(|item| item.source.target.as_deref())
+        .map(|target| resolve_registered_hostname(target, inventory))
+        .filter(|resolved| inventory.iter().any(|d| d.hostname == *resolved))
+        .collect();
+    let unique: std::collections::HashSet<&str> =
+        evidence_targets.iter().map(String::as_str).collect();
+    (unique.len() == 1)
+        .then(|| unique.into_iter().next().map(str::to_owned))
+        .flatten()
+}

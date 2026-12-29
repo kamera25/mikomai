@@ -1,0 +1,400 @@
+//! Multi-step agent planner orchestrating `InferencePort` and `OperationProposalPort`.
+//! Parsed single-step decision DTOs live in `crate::planner::PlannerDecision`.
+mod guards;
+mod prompt;
+mod shortcuts;
+
+use super::inventory::{
+    observation_succeeded, observed_request, ping_statistics_target, RegisteredDevice,
+};
+use crate::error::CoreError;
+use crate::planner::PlannerDecision;
+use crate::port::{InferencePort, OperationProposalPort, PlanDecision, PortFuture};
+use crate::TaskSnapshot;
+
+use guards::{
+    deterministic_missing_observation_fallback, is_multi_section_compound_goal,
+    missing_arp_or_ndp_target, missing_compound_readonly_target,
+    missing_config_target_before_ask_human, missing_ipv6_routing_target,
+    missing_system_state_after_network_show_error,
+};
+use prompt::{build_planner_prompt, compact_reference_for_planner, format_evidence_for_planner};
+use shortcuts::{
+    try_handle_deterministic_routes, try_handle_diagram_request, try_handle_last_evidence,
+};
+
+pub struct AgentPlanner<'a> {
+    pub inventory: &'a [RegisteredDevice],
+    pub devices: &'a [String],
+    pub tools: &'a [String],
+    pub history: &'a str,
+    pub attachments: &'a str,
+    pub reference_material: &'a str,
+    pub inference: &'a dyn InferencePort,
+    pub worker: &'a dyn InferencePort,
+    pub approval: &'a dyn OperationProposalPort,
+}
+
+impl AgentPlanner<'_> {
+    pub fn plan_with_cancellation<'a>(
+        &'a self,
+        task: &'a TaskSnapshot,
+        cancelled: bool,
+    ) -> PortFuture<'a, PlanDecision> {
+        Box::pin(async move {
+            if cancelled {
+                return Ok(PlanDecision::Complete {
+                    brief: "生成を停止しました。".into(),
+                });
+            }
+            if let Some(decision) = try_handle_last_evidence(task) {
+                return Ok(decision);
+            }
+            if let Some(decision) = try_handle_diagram_request(self, task).await? {
+                return Ok(decision);
+            }
+            if let Some(decision) = try_handle_deterministic_routes(self, task).await? {
+                return Ok(decision);
+            }
+
+            let evidence = format_evidence_for_planner(task);
+            let statistics_host = ping_statistics_target(&task.task.goal);
+            let planning_tools = if statistics_host.is_some() {
+                self.tools
+                    .iter()
+                    .filter(|tool| tool.as_str() == "self_network_ping")
+                    .cloned()
+                    .collect::<Vec<_>>()
+            } else {
+                self.tools.to_vec()
+            };
+            let schema = crate::planner::build_goal_decision_schema(
+                self.devices,
+                &planning_tools,
+                &task.task.goal,
+            );
+            let compact_reference = compact_reference_for_planner(self.reference_material);
+            let mut prompt = build_planner_prompt(
+                &task.task.goal,
+                self.history,
+                &evidence,
+                &compact_reference,
+                self.attachments,
+                &planning_tools,
+                self.devices,
+                &schema,
+                statistics_host.as_deref(),
+            );
+
+            let decision = self
+                .decide_with_replanning(
+                    task,
+                    &mut prompt,
+                    &compact_reference,
+                    &evidence,
+                    &planning_tools,
+                    &schema,
+                    statistics_host.as_deref(),
+                )
+                .await?;
+            match decision {
+                ReplanOutcome::EarlyReturn(plan_decision) => Ok(plan_decision),
+                ReplanOutcome::Decision(decision) => self.finalize_decision(task, decision).await,
+            }
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn decide_with_replanning(
+        &self,
+        task: &TaskSnapshot,
+        prompt: &mut String,
+        compact_reference: &str,
+        evidence: &str,
+        planning_tools: &[String],
+        schema: &str,
+        statistics_host: Option<&str>,
+    ) -> Result<ReplanOutcome, CoreError> {
+        let mut decision = None;
+        for attempt in 0..2 {
+            let raw = self.inference.complete(prompt).await?;
+            let proposed = match PlannerDecision::parse(&raw).and_then(|decision| {
+                decision.validate(planning_tools)?;
+                if statistics_host.is_some() && decision.action == crate::ActionType::Finish {
+                    // Valid measured statistics would already have completed above.
+                    return Err(CoreError::validation(
+                        "Ping statistics require a measured Ping observation before FINISH",
+                    ));
+                }
+                Ok(decision)
+            }) {
+                Ok(decision) => decision,
+                Err(error)
+                    if attempt == 0
+                        && is_retryable_planner_error(&error.message, statistics_host.is_some()) =>
+                {
+                    // A malformed follow-up must not discard an executed probe's answer.
+                    // Replan with the existing evidence; never treat final_answer alone
+                    // as proof that the entire goal was completed.
+                    if (error.message == "planner did not return a JSON decision"
+                        || error.message.starts_with("invalid planner JSON:"))
+                        && !compact_reference.is_empty()
+                    {
+                        *prompt = build_planner_prompt(
+                            &task.task.goal,
+                            self.history,
+                            evidence,
+                            "(omitted on retry to preserve planner context)",
+                            self.attachments,
+                            planning_tools,
+                            self.devices,
+                            schema,
+                            statistics_host,
+                        );
+                    }
+                    prompt.push_str(&format!("\nInvalid decision: {error}. Never set tool=null for OBSERVE or VERIFY; choose a concrete read-only tool at the top level (such as get_state, fetch_routing, fetch_config, or network_show). For network_show, use a single unchained \"show ...\" command without pipes (|) or semicolons (;), or use get_state with resource=\"system\" (version/uptime/CPU/memory) or resource=\"interfaces\" (link state). objective/tool/target/final_answer must be strings (or permitted null), and reason/expected_observation must be arrays of strings, never objects. If the observations satisfy the entire request, return action_type FINISH and put a concise 1-2 sentence final_answer so the JSON completes within the token limit. Do not repeat completed operations."));
+                    continue;
+                }
+                Err(error) => {
+                    if let Some(fallback) = deterministic_missing_observation_fallback(
+                        task,
+                        self.inventory,
+                        planning_tools,
+                    ) {
+                        return Ok(ReplanOutcome::EarlyReturn(fallback));
+                    }
+                    return Err(error);
+                }
+            };
+            if attempt == 0 {
+                if let Some(feedback) =
+                    self.check_missing_observation_feedback(task, &proposed, planning_tools)
+                {
+                    prompt.push_str(&feedback);
+                    continue;
+                }
+            }
+            if proposed.action == crate::ActionType::AskHuman && attempt == 0 {
+                if let Some(target_device) =
+                    missing_config_target_before_ask_human(task, self.inventory, planning_tools)
+                {
+                    prompt.push_str(&format!(
+                        "\nDo not ask the user yet: get_state does not return IPv6 addresses or full configuration settings. Before returning ASK_HUMAN, inspect the configuration on {target_device} using tool=\"fetch_config\", target=\"{target_device}\", parameters={{}}."
+                    ));
+                    continue;
+                }
+            }
+            if matches!(
+                proposed.action,
+                crate::ActionType::Observe | crate::ActionType::Verify
+            ) {
+                if let Some(observation) = proposed
+                    .tool
+                    .as_deref()
+                    .and_then(|tool| {
+                        observed_request(
+                            task,
+                            tool,
+                            proposed.target.as_deref(),
+                            &proposed.parameters,
+                            self.inventory,
+                        )
+                    })
+                    .filter(|item| observation_succeeded(item))
+                {
+                    if attempt == 1 {
+                        if let Some(fallback) = deterministic_missing_observation_fallback(
+                            task,
+                            self.inventory,
+                            planning_tools,
+                        ) {
+                            return Ok(ReplanOutcome::EarlyReturn(fallback));
+                        }
+                        return Ok(ReplanOutcome::EarlyReturn(PlanDecision::AskUser {
+                            message: format!(
+                                "同じ確認の繰り返しを停止しました。依頼全体の完了はまだ確認できません。取得済みの結果:\n{}\n追加で確認する対象・条件を指定してください。",
+                                task.evidence
+                                    .iter()
+                                    .map(|item| item.content.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join("\n")
+                            ),
+                        }));
+                    }
+                    prompt.push_str(&format!(
+                        "\nThe proposed operation already succeeded. Do not repeat it. Existing result: {}\nUse this result to choose a different operation for the remaining goal, FINISH if complete, or ASK_HUMAN if required information is missing.",
+                        observation.content
+                    ));
+                    continue;
+                }
+            }
+            decision = Some(proposed);
+            break;
+        }
+        Ok(ReplanOutcome::Decision(
+            decision.expect("bounded replanning produces a decision or returns"),
+        ))
+    }
+
+    fn check_missing_observation_feedback(
+        &self,
+        task: &TaskSnapshot,
+        proposed: &PlannerDecision,
+        planning_tools: &[String],
+    ) -> Option<String> {
+        let is_duplicate_observe = matches!(
+            proposed.action,
+            crate::ActionType::Observe | crate::ActionType::Verify
+        ) && proposed
+            .tool
+            .as_deref()
+            .and_then(|tool| {
+                observed_request(
+                    task,
+                    tool,
+                    proposed.target.as_deref(),
+                    &proposed.parameters,
+                    self.inventory,
+                )
+            })
+            .is_some_and(observation_succeeded);
+
+        if let Some((target_device, missing_resource)) =
+            missing_arp_or_ndp_target(task, self.inventory, planning_tools)
+        {
+            if matches!(
+                proposed.action,
+                crate::ActionType::Finish | crate::ActionType::AskHuman
+            ) || is_duplicate_observe
+            {
+                return Some(format!(
+                    "\nThe goal also requires checking `{missing_resource}` on {target_device}, which has not been observed yet. Do not finish, ask the user, or repeat completed observations. Call tool=\"get_state\", target=\"{target_device}\", parameters={{\"device\":\"{target_device}\",\"resource\":\"{missing_resource}\"}}."
+                ));
+            }
+        }
+        if let Some(target_device) =
+            missing_ipv6_routing_target(task, self.inventory, planning_tools)
+        {
+            if matches!(
+                proposed.action,
+                crate::ActionType::Finish | crate::ActionType::AskHuman
+            ) || is_duplicate_observe
+            {
+                return Some(format!(
+                    "\nThe existing routing observation for {target_device} only contains IPv4 routes and lacks IPv6 routing information. Do not finish, ask the user, or repeat the same fetch_routing call yet. Inspect IPv6 routes on {target_device} using tool=\"network_show\", target=\"{target_device}\", parameters={{\"command\":\"show ipv6 route\"}} (or tool=\"fetch_config\" if needed)."
+                ));
+            }
+        }
+        if let Some(target_device) =
+            missing_system_state_after_network_show_error(task, self.inventory, planning_tools)
+        {
+            if matches!(
+                proposed.action,
+                crate::ActionType::Finish | crate::ActionType::AskHuman
+            ) || proposed.tool.as_deref() == Some("network_show")
+            {
+                return Some(format!(
+                    "\nThe previous network_show command failed on {target_device}. Do not guess another CLI command or give up yet. Use tool=\"get_state\", target=\"{target_device}\", parameters={{\"device\":\"{target_device}\",\"resource\":\"system\"}} for version, uptime, CPU, and memory (and resource=\"interfaces\" for interface link states)."
+                ));
+            }
+        }
+        if matches!(
+            proposed.action,
+            crate::ActionType::Finish | crate::ActionType::AskHuman
+        ) && is_multi_section_compound_goal(&task.task.goal)
+        {
+            if let Some(PlanDecision::Observe { tool, target, args }) =
+                missing_compound_readonly_target(task, self.inventory, planning_tools)
+            {
+                let target_str = target.as_deref().unwrap_or("the target device");
+                return Some(format!(
+                    "\nThis compound request still has unobserved items on {target_str}. Do not finish or ask the user yet. Call tool=\"{tool}\", target=\"{target_str}\", parameters={args}."
+                ));
+            }
+        }
+        None
+    }
+
+    async fn finalize_decision(
+        &self,
+        task: &TaskSnapshot,
+        decision: PlannerDecision,
+    ) -> Result<PlanDecision, CoreError> {
+        match decision.action {
+            crate::ActionType::Finish => {
+                let factual_brief = decision.final_answer.unwrap_or(decision.objective);
+                let answer = crate::response::present_completion(
+                    task,
+                    &factual_brief,
+                    self.history,
+                    self.reference_material,
+                    self.attachments,
+                    self.inference,
+                )
+                .await;
+                Ok(PlanDecision::Complete { brief: answer })
+            }
+            crate::ActionType::AskHuman => Ok(PlanDecision::AskUser {
+                message: decision.final_answer.unwrap_or(decision.objective),
+            }),
+            crate::ActionType::Observe | crate::ActionType::Verify => Ok(PlanDecision::Observe {
+                tool: decision
+                    .tool
+                    .ok_or_else(|| CoreError::validation("planner omitted a read-only tool"))?,
+                target: decision.target,
+                args: decision.parameters,
+            }),
+            crate::ActionType::Configure | crate::ActionType::Rollback => {
+                let target = decision.target.ok_or_else(|| {
+                    CoreError::validation("configuration plan requires a registered target")
+                })?;
+                let tool_id = decision.tool.as_deref().unwrap_or("network_config");
+                let commands = decision
+                    .parameters
+                    .get("commands")
+                    .and_then(serde_json::Value::as_array);
+                if tool_id == "network_config" {
+                    let commands = commands.ok_or_else(|| {
+                        CoreError::validation("configuration plan requires a commands array")
+                    })?;
+                    if commands.is_empty() {
+                        return Err(CoreError::validation(
+                            "configuration plan requires at least one command",
+                        ));
+                    }
+                }
+                let plan = self
+                    .approval
+                    .propose(&target, tool_id, &decision.parameters, &decision.objective)
+                    .await?;
+                Ok(PlanDecision::AwaitApproval {
+                    plan,
+                    message: "提案した操作内容を確認し、承認後に実行してください。".into(),
+                })
+            }
+        }
+    }
+}
+
+enum ReplanOutcome {
+    EarlyReturn(PlanDecision),
+    Decision(PlannerDecision),
+}
+
+fn is_retryable_planner_error(message: &str, has_statistics_host: bool) -> bool {
+    message.starts_with("invalid planner decision:")
+        || message.starts_with("invalid planner JSON:")
+        || matches!(
+            message,
+            "planner did not return a JSON decision"
+                | "network_show accepts one bounded read-only show command"
+                | "interface state requires a target device"
+                | "state observation requires a resource"
+                | "device observation requires a target device"
+                | "get_operation_plan requires an existing operation plan id"
+                | "network_get_ip_info only inspects localhost; use get_state or fetch_config for remote devices"
+                | "action Observe requires a tool"
+                | "action Verify requires a tool"
+        )
+        || has_statistics_host
+}
