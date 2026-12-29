@@ -9,6 +9,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.100.1
+      - uses: Swatinem/rust-cache@v2
       - run: python3 scripts/ratchet_check.py
       - run: cargo fmt --all --check
       - run: cargo test --workspace
@@ -23,26 +24,48 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.100.1
+      - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '9.0.x'
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: workers/device-worker/requirements-build.txt
+      - name: Cache PyInstaller and SwiftPM artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            target/device-worker-cache
+            target/device-worker-build
+            target/swift-build
+            target/clang-module-cache
+            target/swiftpm-module-cache
+          key: ${{ runner.os }}-native-${{ hashFiles('mikomai-desktop-mac/Package.resolved', 'workers/device-worker/requirements-build.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-native-
+      - name: Cache uniffi-bindgen-cs
+        uses: actions/cache@v4
+        with:
+          path: target/bindgen
+          key: ${{ runner.os }}-uniffi-bindgen-cs-v0.12.1+v0.32.2
       - run: |
           python3 -m venv venv
           venv/bin/pip install -r workers/device-worker/requirements-build.txt
           sh scripts/build-device-worker.sh
-          cargo install --root target/bindgen --git https://github.com/NordSecurity/uniffi-bindgen-cs --tag v0.12.1+v0.32.2 --locked uniffi-bindgen-cs
+          if [ ! -x target/bindgen/bin/uniffi-bindgen-cs ]; then
+            cargo install --root target/bindgen --git https://github.com/NordSecurity/uniffi-bindgen-cs --tag v0.12.1+v0.32.2 --locked uniffi-bindgen-cs
+          fi
           MIKOMAI_CSHARP_BINDGEN="$PWD/target/bindgen/bin/uniffi-bindgen-cs" sh scripts/generate-bindings.sh
           git diff --exit-code -- mikomai-desktop-mac/Sources/MikomaiBindings/MikomaiBindings.swift mikomai-desktop-mac/Sources/MikomaiGeneratedFFI contracts/csharp/Generated
           sh scripts/test-contracts.sh
           sh mikomai-desktop-mac/test-core.sh
           SDK="${MIKOMAI_MACOS_SDK:-/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk}"
           if [ ! -d "$SDK" ]; then SDK="$(xcrun --sdk macosx --show-sdk-path)"; fi
-          SCRATCH="${MIKOMAI_SWIFT_SCRATCH_PATH:-/private/tmp/mikomai-swift-app-build}"
-          CLANG_CACHE="${MIKOMAI_CLANG_MODULE_CACHE:-/private/tmp/mikomai-clang-cache}"
-          SWIFTPM_CACHE="${MIKOMAI_SWIFTPM_MODULE_CACHE:-/private/tmp/mikomai-swiftpm-cache}"
+          SCRATCH="${MIKOMAI_SWIFT_SCRATCH_PATH:-$PWD/target/swift-build}"
+          CLANG_CACHE="${MIKOMAI_CLANG_MODULE_CACHE:-$PWD/target/clang-module-cache}"
+          SWIFTPM_CACHE="${MIKOMAI_SWIFTPM_MODULE_CACHE:-$PWD/target/swiftpm-module-cache}"
           mkdir -p "$SCRATCH" "$CLANG_CACHE" "$SWIFTPM_CACHE"
           SDKROOT="$SDK" CLANG_MODULE_CACHE_PATH="$CLANG_CACHE" SWIFTPM_MODULECACHE_OVERRIDE="$SWIFTPM_CACHE" \
             swift build --disable-sandbox --disable-experimental-prebuilts \
@@ -54,18 +77,31 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.100.1
+      - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '9.0.x'
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: workers/device-worker/requirements-build.txt
+      - name: Cache Vulkan SDK
+        id: cache-vulkan
+        uses: actions/cache@v4
+        with:
+          path: C:\VulkanSDK\1.4.304.0
+          key: windows-vulkan-sdk-1.4.304.0
       - name: Install Vulkan SDK
+        if: steps.cache-vulkan.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $url = "https://sdk.lunarg.com/sdk/download/1.4.304.0/windows/VulkanSDK-1.4.304.0-Installer.exe"
           Invoke-WebRequest -Uri $url -OutFile "$env:TEMP\VulkanSDK.exe"
           Start-Process -Wait -FilePath "$env:TEMP\VulkanSDK.exe" -ArgumentList "--accept-licenses --default-answer --confirm-command install"
+      - name: Configure Vulkan SDK environment
+        shell: pwsh
+        run: |
           echo "VULKAN_SDK=C:\VulkanSDK\1.4.304.0" | Out-File -FilePath $env:GITHUB_ENV -Append
           echo "C:\VulkanSDK\1.4.304.0\Bin" | Out-File -FilePath $env:GITHUB_PATH -Append
       - name: Rust tests (Windows x64)
