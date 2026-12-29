@@ -141,9 +141,17 @@ def decode_legacy_value(raw: str) -> str:
 for conn_id, name in rows:
     norm = normalize_id(conn_id)
     conn_lines = []
+    # Rust's `secrets.rs` normalizes UUIDs to lowercase via `uuid::Uuid::to_string()`.
+    candidate_ids = [conn_id.lower()]
+    if conn_id not in candidate_ids:
+        candidate_ids.append(conn_id)
 
     # 1) Current bundled format: `{id}:credentials` (JSON)
-    raw_bundle = read_keychain(f"{conn_id}:credentials")
+    raw_bundle = None
+    for cid in candidate_ids:
+        raw_bundle = read_keychain(f"{cid}:credentials")
+        if raw_bundle is not None:
+            break
     if raw_bundle is not None:
         try:
             bundle = decode_bundle(raw_bundle)
@@ -159,7 +167,11 @@ for conn_id, name in rows:
     # 2) Legacy per-field entries: `{id}:password`, `{id}:enable`, etc.
     if not conn_lines:
         for legacy_suffix, env_suffix in LEGACY_ACCOUNT_MAP:
-            raw_val = read_keychain(f"{conn_id}:{legacy_suffix}")
+            raw_val = None
+            for cid in candidate_ids:
+                raw_val = read_keychain(f"{cid}:{legacy_suffix}")
+                if raw_val is not None and raw_val != "":
+                    break
             if raw_val is not None and raw_val != "":
                 val = decode_legacy_value(raw_val)
                 conn_lines.append(f"MIKOMAI_CRED_{norm}_{env_suffix}={format_env_value(val)}")
