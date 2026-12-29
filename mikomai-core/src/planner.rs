@@ -27,8 +27,14 @@ impl PlannerDecision {
     pub fn parse(raw: &str) -> CoreResult<Self> {
         let body = extract_json(raw)
             .ok_or_else(|| CoreError::invalid_input("planner did not return a JSON decision"))?;
-        let mut value: serde_json::Value = serde_json::from_str(body)
-            .map_err(|error| CoreError::internal(format!("invalid planner JSON: {error}")))?;
+        let mut value: serde_json::Value = match serde_json::from_str(body) {
+            Ok(value) => value,
+            Err(error) => {
+                let sanitized = sanitize_invalid_json_escapes(body);
+                serde_json::from_str(&sanitized)
+                    .map_err(|_| CoreError::internal(format!("invalid planner JSON: {error}")))?
+            }
+        };
         if let Some(inner) = value.get("decision").or_else(|| value.get("Decision")) {
             if inner.is_object() {
                 value = inner.clone();
@@ -365,6 +371,27 @@ impl PlannerDecision {
                 "device observation requires a target device",
             ));
         }
+        if matches!(self.action, ActionType::Observe | ActionType::Verify)
+            && self.tool.as_deref() == Some("network_show")
+        {
+            let command = self
+                .parameters
+                .get("command")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            let lower = command.to_ascii_lowercase();
+            if !lower.starts_with("show ")
+                || command.len() > 256
+                || command
+                    .chars()
+                    .any(|ch| ch.is_control() || ";|&$`()<>\\\"'".contains(ch))
+            {
+                return Err(CoreError::validation(
+                    "network_show accepts one bounded read-only show command",
+                ));
+            }
+        }
         match self.action {
             ActionType::Observe | ActionType::Verify
                 if self.tool.is_none() && self.target.is_none() =>
@@ -380,6 +407,58 @@ impl PlannerDecision {
             _ => Ok(()),
         }
     }
+}
+
+/// Repairs stray invalid backslash escapes (e.g. `\|`, `\'`, `\s`) emitted by
+/// local models inside JSON string literals without altering valid escapes.
+pub(crate) fn sanitize_invalid_json_escapes(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    let mut in_string = false;
+    while let Some(ch) = chars.next() {
+        if !in_string {
+            if ch == '"' {
+                in_string = true;
+            }
+            out.push(ch);
+            continue;
+        }
+        match ch {
+            '"' => {
+                in_string = false;
+                out.push('"');
+            }
+            '\\' => match chars.peek().copied() {
+                None => out.push_str("\\\\"),
+                Some('"' | '\\' | '/' | 'b' | 'f' | 'n' | 'r' | 't') => {
+                    out.push('\\');
+                    out.push(chars.next().unwrap());
+                }
+                Some('u') => {
+                    let mut lookahead = chars.clone();
+                    lookahead.next(); // consume 'u'
+                    let valid_hex = (0..4).all(|_| {
+                        lookahead
+                            .next()
+                            .is_some_and(|hex| hex.is_ascii_hexdigit())
+                    });
+                    if valid_hex {
+                        out.push('\\');
+                        out.push(chars.next().unwrap());
+                    } else {
+                        out.push_str("\\\\");
+                        out.push(chars.next().unwrap());
+                    }
+                }
+                Some(_) => {
+                    out.push_str("\\\\");
+                    out.push(chars.next().unwrap());
+                }
+            },
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
 pub(crate) fn extract_json(raw: &str) -> Option<&str> {
@@ -788,5 +867,28 @@ mod tests {
         )
         .unwrap();
         assert_eq!(empty_arr.final_answer, None);
+    }
+
+    #[test]
+    fn repairs_invalid_json_escapes_and_validates_network_show_command() {
+        let allowed = vec!["network_show".into()];
+        let piped = PlannerDecision::parse(
+            r#"{"action_type":"OBSERVE","objective":"check status","tool":"network_show","target":"NakaokuGW","parameters":{"command":"show status \| grep version"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            piped.parameters["command"],
+            "show status \\| grep version"
+        );
+        assert_eq!(
+            piped.validate(&allowed).unwrap_err().message,
+            "network_show accepts one bounded read-only show command"
+        );
+
+        let valid = PlannerDecision::parse(
+            r#"{"action_type":"OBSERVE","objective":"check routes","tool":"network_show","target":"NakaokuGW","parameters":{"command":"show ipv6 route"}}"#,
+        )
+        .unwrap();
+        assert!(valid.validate(&allowed).is_ok());
     }
 }

@@ -1776,3 +1776,124 @@ fn compound_arp_and_ndp_summary_bypasses_arp_shortcut_and_replans_missing_ndp() 
     };
     assert!(brief.contains("ARP") && brief.contains("NDP"));
 }
+
+#[test]
+fn network_show_validation_invalid_json_and_cli_error_replan_to_get_state_system() {
+    let inventory = vec![RegisteredDevice {
+        id: None,
+        hostname: "NakaokuGW".into(),
+        ip: Some("192.168.50.1".into()),
+        device_type: Some("yamaha".into()),
+    }];
+    let tools = vec!["get_state".into(), "network_show".into()];
+    let devices = vec!["NakaokuGW".into()];
+    let approval = Approval(Mutex::new(0));
+
+    // Case 1: Piped network_show fails validation on attempt 0 and replans to get_state(system).
+    let piped_model = Model {
+        replies: Mutex::new(
+            vec![
+                Ok(r#"{"action_type":"OBSERVE","objective":"check system","tool":"network_show","target":"NakaokuGW","parameters":{"command":"show status \| grep version"}}"#.into()),
+                Ok(r#"{"action_type":"OBSERVE","objective":"check system","tool":"get_state","target":"NakaokuGW","parameters":{"device":"NakaokuGW","resource":"system"}}"#.into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let planner = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &piped_model,
+        worker: &piped_model,
+        approval: &approval,
+    };
+    let task = TaskSnapshot::new(
+        "NakaokuGWのバージョン情報、稼働時間（uptime）、およびCPU・メモリ使用状況を確認してください。",
+    );
+    let PlanDecision::Observe { tool, target, args } =
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected replan to get_state resource=system")
+    };
+    assert_eq!(tool, "get_state");
+    assert_eq!(target.as_deref(), Some("NakaokuGW"));
+    assert_eq!(args["resource"], "system");
+    let prompts = piped_model.prompts.lock().unwrap();
+    assert!(prompts[0].contains("\"resource\":\"system\""));
+    assert!(prompts[1].contains("network_show accepts one bounded read-only show command"));
+
+    // Case 2: Unrecoverable planner JSON syntax error retries once on attempt 0.
+    let bad_json_model = Model {
+        replies: Mutex::new(
+            vec![
+                Ok("{invalid json".into()),
+                Ok(r#"{"action_type":"OBSERVE","objective":"check system","tool":"get_state","target":"NakaokuGW","parameters":{"device":"NakaokuGW","resource":"system"}}"#.into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let bad_json_planner = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &bad_json_model,
+        worker: &bad_json_model,
+        approval: &approval,
+    };
+    let PlanDecision::Observe { tool, args, .. } =
+        crate::block_on(bad_json_planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected attempt-0 retry after invalid planner JSON")
+    };
+    assert_eq!(tool, "get_state");
+    assert_eq!(args["resource"], "system");
+
+    // Case 3: Previous network_show returned Yamaha CLI error -> replans premature ASK_HUMAN to get_state(system).
+    let mut err_task = TaskSnapshot::new(
+        "NakaokuGW のバージョン情報、稼働時間（uptime）、CPU・メモリ等のリソース状況を確認してください。",
+    );
+    let mut show_err = crate::Evidence::from_tool(
+        "エラー: コマンド名を確認してください",
+        Some("NakaokuGW".into()),
+        Some("network_show".into()),
+    );
+    show_err.source.request = Some(r#"{"command":"show version"}"#.into());
+    show_err.source.success = Some(true);
+    err_task.evidence.push(show_err);
+    let recover_model = Model {
+        replies: Mutex::new(
+            vec![
+                Ok(r#"{"action_type":"ASK_HUMAN","objective":"コマンド確認","tool":null,"target":null,"parameters":{},"final_answer":"コマンドを確認してください"}"#.into()),
+                Ok(r#"{"action_type":"OBSERVE","objective":"システム状態取得","tool":"get_state","target":"NakaokuGW","parameters":{"device":"NakaokuGW","resource":"system"}}"#.into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let recover_planner = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &recover_model,
+        worker: &recover_model,
+        approval: &approval,
+    };
+    let PlanDecision::Observe { tool, args, .. } =
+        crate::block_on(recover_planner.plan_with_cancellation(&err_task, false)).unwrap()
+    else {
+        panic!("expected CLI error replan to get_state resource=system")
+    };
+    assert_eq!(tool, "get_state");
+    assert_eq!(args["resource"], "system");
+}

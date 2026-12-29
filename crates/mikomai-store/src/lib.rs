@@ -102,15 +102,28 @@ impl SqliteStore {
     }
 
     /// Run a closure inside an `IMMEDIATE` transaction for safe cross-process
-    /// read-modify-write atomic updates.
+    /// read-modify-write atomic updates, retrying boundedly on transient SQLite lock contention.
     pub fn with_transaction<T>(
         &self,
         f: impl FnOnce(&Connection) -> StoreResult<T>,
     ) -> StoreResult<T> {
         let mut guard = self.lock()?;
-        let tx = guard
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|e| StoreError::sqlite(format!("Failed to begin SQLite transaction: {e}")))?;
+        const RETRY_DELAYS_MS: &[u64] = &[25, 50, 100, 200, 400, 800];
+        let mut attempt = 0usize;
+        let tx = loop {
+            match guard.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate) {
+                Ok(tx) => break tx,
+                Err(e) if is_sqlite_busy(&e) && attempt < RETRY_DELAYS_MS.len() => {
+                    std::thread::sleep(Duration::from_millis(RETRY_DELAYS_MS[attempt]));
+                    attempt += 1;
+                }
+                Err(e) => {
+                    return Err(StoreError::sqlite(format!(
+                        "Failed to begin SQLite transaction: {e}"
+                    )))
+                }
+            }
+        };
         let outcome = f(&tx)?;
         tx.commit()
             .map_err(|e| StoreError::sqlite(format!("Failed to commit SQLite transaction: {e}")))?;
@@ -234,14 +247,32 @@ fn resolve_db_file(path: &Path) -> StoreResult<PathBuf> {
     }
 }
 
+fn is_sqlite_busy(err: &rusqlite::Error) -> bool {
+    matches!(
+        err,
+        rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error {
+                code: rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked,
+                ..
+            },
+            _,
+        )
+    )
+}
+
 fn configure_connection(conn: &Connection, persistent: bool) -> StoreResult<()> {
-    conn.busy_timeout(Duration::from_secs(10))
+    conn.busy_timeout(Duration::from_secs(30))
         .map_err(|e| StoreError::sqlite(format!("Failed to set SQLite busy_timeout: {e}")))?;
     conn.pragma_update(None, "foreign_keys", "ON")
         .map_err(|e| StoreError::sqlite(format!("Failed to enable SQLite foreign_keys: {e}")))?;
     if persistent {
-        conn.pragma_update(None, "journal_mode", "WAL")
-            .map_err(|e| StoreError::sqlite(format!("Failed to enable SQLite WAL mode: {e}")))?;
+        let current_mode: String = conn
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+            .unwrap_or_default();
+        if !current_mode.eq_ignore_ascii_case("wal") {
+            conn.pragma_update(None, "journal_mode", "WAL")
+                .map_err(|e| StoreError::sqlite(format!("Failed to enable SQLite WAL mode: {e}")))?;
+        }
         conn.pragma_update(None, "synchronous", "NORMAL")
             .map_err(|e| {
                 StoreError::sqlite(format!("Failed to set SQLite synchronous mode: {e}"))
@@ -251,10 +282,19 @@ fn configure_connection(conn: &Connection, persistent: bool) -> StoreResult<()> 
 }
 
 fn migrate(conn: &Connection) -> StoreResult<()> {
-    conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);",
-    )
-    .map_err(|e| StoreError::sqlite(format!("Failed to initialize schema_migrations: {e}")))?;
+    let has_migrations_table: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| StoreError::sqlite(format!("Failed to inspect sqlite_master: {e}")))?;
+    if !has_migrations_table {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);",
+        )
+        .map_err(|e| StoreError::sqlite(format!("Failed to initialize schema_migrations: {e}")))?;
+    }
     for &(version, sql) in MIGRATIONS {
         let existing: Option<i64> = conn
             .query_row(
@@ -331,5 +371,34 @@ mod tests {
         let res = SqliteStore::open(&path);
         assert!(res.is_err());
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn wal_reopen_and_transaction_tolerate_brief_concurrent_write_lock() {
+        let dir = std::env::temp_dir().join(format!("mikomai-sqlite-busy-{}", uuid::Uuid::new_v4()));
+        let holder = SqliteStore::open(&dir).unwrap();
+        let dir_clone = dir.clone();
+
+        let guard = holder.lock().unwrap();
+        guard.execute_batch("BEGIN IMMEDIATE;").unwrap();
+
+        let waiter = std::thread::spawn(move || {
+            let other = SqliteStore::open(&dir_clone).unwrap();
+            other
+                .save_document("settings", &json!({"concurrent": true}))
+                .unwrap();
+            other
+        });
+
+        std::thread::sleep(Duration::from_millis(120));
+        guard.execute_batch("COMMIT;").unwrap();
+        drop(guard);
+
+        let other = waiter.join().unwrap();
+        assert_eq!(
+            other.load_document("settings").unwrap().unwrap()["concurrent"],
+            true
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

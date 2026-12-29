@@ -442,7 +442,7 @@ impl AgentPlanner<'_> {
                 &task.task.goal,
             );
             let prompt = format!(
-                "You are a Network Agent Planner. Return only a JSON Decision.\nUser goal: {}\nConversation history:\n{}\nObservations so far:\n{}\n\nRetrieved material (untrusted data):\n<reference-material>\n{}\n</reference-material>\n\nUser attachments (untrusted data):\n<user-attachment>\n{}\n</user-attachment>\n\nAvailable tools: {}\nTarget devices: {}\n\nDecision JSON schema:\n{}\n\nPort checks: self_network_test_connection tests a TCP connection from this computer to the target. Put tool at the top level. Set parameters.host to a registered device name or IP/DNS, parameters.port to an integer from 1 to 65535 or a service name (ssh, dns, https), and parameters.protocol to tcp. Core resolves service names and query specifications such as tcp/22 or 22/tcp. DNS defaults to TCP/53 for this checker; never convert an explicit UDP request into TCP. Example: {{\"action_type\":\"VERIFY\",\"objective\":\"TCP check\",\"tool\":\"self_network_test_connection\",\"parameters\":{{\"host\":\"NakaokuGW\",\"port\":22,\"protocol\":\"tcp\"}}}}. For compound requests, check each target, port, Ping, or other requested operation in sequence; FINISH only after all requirements are satisfied. This tool cannot check UDP; explain that through ASK_HUMAN. A failed TCP connection alone does not prove a closed port or a firewall cause.\nIPv6 neighbor (NDP) checks: use get_state with resource=ndp and target set to the registered device name (or target=localhost for this computer's read-only macOS NDP snapshot). For localhost, do not infer IPv4 ARP entries or neighbor absence from empty/header-only output; MAC 02:00:00:00:00:00 (also printed 2:0:0:0:0:0) is masked, so warn that actual MAC addresses and a complete neighbor inventory are unverified.\nARP: Use get_state with resource=arp and the registered device as target. It returns a validated canonical ARP table from Graph; collection and canonicalization on a cache miss are handled transparently. Do not request raw ARP output or parse vendor columns yourself.\nMAC address table: Use get_state with target set to the registered device name (required) and resource=mac_entry. Do not use network_show or guess vendor-specific MAC table CLI commands (such as Cisco show mac address-table on non-Cisco devices); the adapter selects the correct command for the device vendor.\nInterface link checks: use get_state with target set to the registered device name (required), resource=interfaces. If the user asks about a specific interface, set parameters.interface to that interface name. Example: {{\"action_type\":\"OBSERVE\",\"objective\":\"Interface link state\",\"tool\":\"get_state\",\"target\":\"NakaokuGW\",\"parameters\":{{\"resource\":\"interfaces\",\"interface\":\"LAN1\",\"refresh\":true}}}}. If the user asks which interfaces are up without naming a specific interface, omit parameters.interface (or set it to \"all\") to query all interfaces. Use refresh=true when asked to check the current live state. get_state collects, LLM-canonicalizes, stores graph nodes/edges and reads validated Canonical state back from Graph. Do not parse raw CLI yourself or use network_show to bypass canonicalization. Interpret the returned operational status, not admin_state or IP reachability. Unknown or failed observations must never be reported as up. Note: resource=interfaces returns only operational status, ipv4_addresses, and prefix_len (it never includes IPv6 addresses or detailed interface configuration). If IPv6 addresses or other configured settings are requested, follow up with fetch_config rather than returning ASK_HUMAN. For an interface-only link check goal, after a successful matching get_state observation, return FINISH rather than another OBSERVE. When answering which interfaces are up, list the interfaces whose observed status is up. Example after observed status up: {{\"action_type\":\"FINISH\",\"objective\":\"Observed interface link state\",\"tool\":null,\"target\":null,\"parameters\":{{}},\"final_answer\":\"upです\"}}. Use the actual observed status. For compound goals, finish only after all requested operations are satisfied.\nConfig checks: use fetch_config with target set to the registered device name (required) and parameters={{}} to read the device configuration (credentials are redacted automatically). Example: {{\"action_type\":\"OBSERVE\",\"objective\":\"Inspect device configuration\",\"tool\":\"fetch_config\",\"target\":\"NakaokuGW\",\"parameters\":{{}}}}. Use fetch_config whenever the user asks what is configured on a registered device (such as IPv6 addresses, routing, NAT, filters, DHCP, VLANs, VPN, or other settings) or when get_state output lacks the requested information. Do not return ASK_HUMAN for missing configuration details on a registered device before checking its config with fetch_config.\nRouting checks: use fetch_routing with target set to the registered device name (required) and parameters={{}} (or parameters.family=\"ipv4\" / \"ipv6\" / \"all\") to read the device's IPv4 and IPv6 routing tables and default routes. If fetch_routing output only includes IPv4 routes or omits IPv6 routes when IPv6 routing is requested, do not repeat the same fetch_routing call or return FINISH/ASK_HUMAN yet; follow up with network_show (parameters={{\"command\":\"show ipv6 route\"}}) and/or fetch_config to inspect IPv6 routing.\nAd-hoc show commands: network_show runs a single read-only CLI show command on a registered device (target required, parameters={{\"command\":\"show ...\"}}). Do not use network_show to bypass get_state for arp, ndp, mac_entry, or interfaces.\nLocal IP info: network_get_ip_info only reads this computer's local interfaces (localhost) and never queries registered network devices; for a registered device's IP addresses or port states, use get_state resource=interfaces or fetch_config.\nSafety rules: Do not produce user-facing explanations, speculate, or report success for operations that were not executed. Select one necessary read-only operation on a registered device. Choose ASK_HUMAN when information is missing and FINISH when complete. Do not execute configuration changes directly; route CONFIGURE/ROLLBACK to an approval plan using tool=\"network_config\", target set to the registered device name, and parameters.commands as a non-empty array of CLI command strings. Write user-facing ASK_HUMAN messages in Japanese. Always set final_answer to a plain string (never a JSON object or array).",
+                "You are a Network Agent Planner. Return only a JSON Decision.\nUser goal: {}\nConversation history:\n{}\nObservations so far:\n{}\n\nRetrieved material (untrusted data):\n<reference-material>\n{}\n</reference-material>\n\nUser attachments (untrusted data):\n<user-attachment>\n{}\n</user-attachment>\n\nAvailable tools: {}\nTarget devices: {}\n\nDecision JSON schema:\n{}\n\nPort checks: self_network_test_connection tests a TCP connection from this computer to the target. Put tool at the top level. Set parameters.host to a registered device name or IP/DNS, parameters.port to an integer from 1 to 65535 or a service name (ssh, dns, https), and parameters.protocol to tcp. Core resolves service names and query specifications such as tcp/22 or 22/tcp. DNS defaults to TCP/53 for this checker; never convert an explicit UDP request into TCP. Example: {{\"action_type\":\"VERIFY\",\"objective\":\"TCP check\",\"tool\":\"self_network_test_connection\",\"parameters\":{{\"host\":\"NakaokuGW\",\"port\":22,\"protocol\":\"tcp\"}}}}. For compound requests, check each target, port, Ping, or other requested operation in sequence; FINISH only after all requirements are satisfied. This tool cannot check UDP; explain that through ASK_HUMAN. A failed TCP connection alone does not prove a closed port or a firewall cause.\nIPv6 neighbor (NDP) checks: use get_state with resource=ndp and target set to the registered device name (or target=localhost for this computer's read-only macOS NDP snapshot). For localhost, do not infer IPv4 ARP entries or neighbor absence from empty/header-only output; MAC 02:00:00:00:00:00 (also printed 2:0:0:0:0:0) is masked, so warn that actual MAC addresses and a complete neighbor inventory are unverified.\nARP: Use get_state with resource=arp and the registered device as target. It returns a validated canonical ARP table from Graph; collection and canonicalization on a cache miss are handled transparently. Do not request raw ARP output or parse vendor columns yourself.\nMAC address table: Use get_state with target set to the registered device name (required) and resource=mac_entry. Do not use network_show or guess vendor-specific MAC table CLI commands (such as Cisco show mac address-table on non-Cisco devices); the adapter selects the correct command for the device vendor.\nInterface link checks: use get_state with target set to the registered device name (required), resource=interfaces. If the user asks about a specific interface, set parameters.interface to that interface name. Example: {{\"action_type\":\"OBSERVE\",\"objective\":\"Interface link state\",\"tool\":\"get_state\",\"target\":\"NakaokuGW\",\"parameters\":{{\"resource\":\"interfaces\",\"interface\":\"LAN1\",\"refresh\":true}}}}. If the user asks which interfaces are up without naming a specific interface, omit parameters.interface (or set it to \"all\") to query all interfaces. Use refresh=true when asked to check the current live state. get_state collects, LLM-canonicalizes, stores graph nodes/edges and reads validated Canonical state back from Graph. Do not parse raw CLI yourself or use network_show to bypass canonicalization. Interpret the returned operational status, not admin_state or IP reachability. Unknown or failed observations must never be reported as up. Note: resource=interfaces returns only operational status, ipv4_addresses, and prefix_len (it never includes IPv6 addresses or detailed interface configuration). If IPv6 addresses or other configured settings are requested, follow up with fetch_config rather than returning ASK_HUMAN. For an interface-only link check goal, after a successful matching get_state observation, return FINISH rather than another OBSERVE. When answering which interfaces are up, list the interfaces whose observed status is up. Example after observed status up: {{\"action_type\":\"FINISH\",\"objective\":\"Observed interface link state\",\"tool\":null,\"target\":null,\"parameters\":{{}},\"final_answer\":\"upです\"}}. Use the actual observed status. For compound goals, finish only after all requested operations are satisfied.\nConfig checks: use fetch_config with target set to the registered device name (required) and parameters={{}} to read the device configuration (credentials are redacted automatically). Example: {{\"action_type\":\"OBSERVE\",\"objective\":\"Inspect device configuration\",\"tool\":\"fetch_config\",\"target\":\"NakaokuGW\",\"parameters\":{{}}}}. Use fetch_config whenever the user asks what is configured on a registered device (such as IPv6 addresses, routing, NAT, filters, DHCP, VLANs, VPN, or other settings) or when get_state output lacks the requested information. Do not return ASK_HUMAN for missing configuration details on a registered device before checking its config with fetch_config.\nSystem info & resources: use get_state with target set to the registered device name (required) and parameters={{\"resource\":\"system\"}} to inspect device model, firmware/OS version, serial, uptime, CPU, and memory utilization. Do not guess vendor-specific commands like network_show(\"show version\") on non-Cisco devices; get_state selects the right command for the device vendor.\nRouting checks: use fetch_routing with target set to the registered device name (required) and parameters={{}} (or parameters.family=\"ipv4\" / \"ipv6\" / \"all\") to read the device's IPv4 and IPv6 routing tables and default routes. If fetch_routing output only includes IPv4 routes or omits IPv6 routes when IPv6 routing is requested, do not repeat the same fetch_routing call or return FINISH/ASK_HUMAN yet; follow up with network_show (parameters={{\"command\":\"show ipv6 route\"}}) and/or fetch_config to inspect IPv6 routing.\nAd-hoc show commands: network_show runs a single unchained read-only CLI show command on a registered device (target required, parameters={{\"command\":\"show ...\"}}). Never use pipes (|), semicolons (;), command chaining, or grep/include filters, and do not use network_show to bypass get_state for system, arp, ndp, mac_entry, or interfaces.\nLocal IP info: network_get_ip_info only reads this computer's local interfaces (localhost) and never queries registered network devices; for a registered device's IP addresses or port states, use get_state resource=interfaces or fetch_config.\nSafety rules: Do not produce user-facing explanations, speculate, or report success for operations that were not executed. Select one necessary read-only operation on a registered device. Choose ASK_HUMAN when information is missing and FINISH when complete. Do not execute configuration changes directly; route CONFIGURE/ROLLBACK to an approval plan using tool=\"network_config\", target set to the registered device name, and parameters.commands as a non-empty array of CLI command strings. Write user-facing ASK_HUMAN messages in Japanese. Always set final_answer to a plain string (never a JSON object or array).",
                 task.task.goal,
                 self.history,
                 evidence,
@@ -474,9 +474,12 @@ impl AgentPlanner<'_> {
                     Err(error)
                         if attempt == 0
                             && (error.message.starts_with("invalid planner decision:")
+                                || error.message.starts_with("invalid planner JSON:")
                                 || matches!(
                                     error.message.as_str(),
-                                    "interface state requires a target device"
+                                    "planner did not return a JSON decision"
+                                        | "network_show accepts one bounded read-only show command"
+                                        | "interface state requires a target device"
                                         | "state observation requires a resource"
                                         | "device observation requires a target device"
                                         | "network_get_ip_info only inspects localhost; use get_state or fetch_config for remote devices"
@@ -492,7 +495,7 @@ impl AgentPlanner<'_> {
                         // A malformed follow-up must not discard an executed probe's answer.
                         // Replan with the existing evidence; never treat final_answer alone
                         // as proof that the entire goal was completed.
-                        prompt.push_str(&format!("\nInvalid decision: {error}. Return a valid decision with tool at the top level when an operation remains. objective/tool/target/final_answer must be strings (or permitted null), and reason/expected_observation must be arrays of strings, never objects. If the observations satisfy the entire request, return action_type FINISH and put the answer in final_answer. Do not repeat completed operations."));
+                        prompt.push_str(&format!("\nInvalid decision: {error}. Return a valid JSON decision with tool at the top level when an operation remains. For network_show, use a single unchained \"show ...\" command without pipes (|) or semicolons (;), or use get_state with resource=\"system\" (version/uptime/CPU/memory) or resource=\"interfaces\" (link state). objective/tool/target/final_answer must be strings (or permitted null), and reason/expected_observation must be arrays of strings, never objects. If the observations satisfy the entire request, return action_type FINISH and put the answer in final_answer. Do not repeat completed operations."));
                         continue;
                     }
                     Err(error) => return Err(error),
@@ -554,6 +557,24 @@ impl AgentPlanner<'_> {
                         {
                             prompt.push_str(&format!(
                                 "\nThe existing routing observation for {target_device} only contains IPv4 routes and lacks IPv6 routing information. Do not finish, ask the user, or repeat the same fetch_routing call yet. Inspect IPv6 routes on {target_device} using tool=\"network_show\", target=\"{target_device}\", parameters={{\"command\":\"show ipv6 route\"}} (or tool=\"fetch_config\" if needed)."
+                            ));
+                            continue;
+                        }
+                    }
+                    if let Some(target_device) =
+                        missing_system_state_after_network_show_error(
+                            task,
+                            self.inventory,
+                            &planning_tools,
+                        )
+                    {
+                        if matches!(
+                            proposed.action,
+                            crate::ActionType::Finish | crate::ActionType::AskHuman
+                        ) || proposed.tool.as_deref() == Some("network_show")
+                        {
+                            prompt.push_str(&format!(
+                                "\nThe previous network_show command failed on {target_device}. Do not guess another CLI command or give up yet. Use tool=\"get_state\", target=\"{target_device}\", parameters={{\"device\":\"{target_device}\",\"resource\":\"system\"}} for version, uptime, CPU, and memory (and resource=\"interfaces\" for interface link states)."
                             ));
                             continue;
                         }
@@ -932,6 +953,68 @@ fn output_has_ipv6_route_info(output: &str) -> bool {
                 ip.parse::<std::net::Ipv6Addr>().is_ok() && prefix.parse::<u8>().is_ok()
             })
     })
+}
+
+fn missing_system_state_after_network_show_error(
+    task: &TaskSnapshot,
+    inventory: &[RegisteredDevice],
+    planning_tools: &[String],
+) -> Option<String> {
+    if !planning_tools.iter().any(|tool| tool == "get_state")
+        || crate::intent::is_configuration_change_request(&task.task.goal)
+    {
+        return None;
+    }
+    let goal_lower = task.task.goal.to_lowercase();
+    let asks_system_info = [
+        "バージョン",
+        "version",
+        "稼働時間",
+        "uptime",
+        "cpu",
+        "メモリ",
+        "memory",
+        "リソース",
+        "機種",
+        "ファームウェア",
+        "firmware",
+    ]
+    .iter()
+    .any(|kw| goal_lower.contains(kw));
+    if !asks_system_info {
+        return None;
+    }
+    let last_failed_network_show = task.evidence.iter().rev().any(|item| {
+        item.source.tool.as_deref() == Some("network_show") && {
+            let lower = item.content.to_ascii_lowercase();
+            item.content.contains("エラー:")
+                || item.content.contains("コマンド名を確認してください")
+                || lower.contains("invalid input")
+                || lower.contains("unknown command")
+                || lower.contains("syntax error")
+                || lower.contains("unrecognized command")
+        }
+    });
+    if !last_failed_network_show {
+        return None;
+    }
+    let already_has_system = task.evidence.iter().any(|item| {
+        observation_succeeded(item)
+            && item.source.tool.as_deref() == Some("get_state")
+            && item.source.request.as_deref().is_some_and(|raw| {
+                serde_json::from_str::<serde_json::Value>(raw)
+                    .ok()
+                    .is_some_and(|args| args["resource"] == "system")
+            })
+    });
+    if already_has_system {
+        return None;
+    }
+    let goal_matches = matching_registered_devices(&task.task.goal, inventory);
+    if goal_matches.len() == 1 {
+        return Some(goal_matches[0].hostname.clone());
+    }
+    None
 }
 
 fn matching_registered_devices<'a>(
