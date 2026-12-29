@@ -121,40 +121,48 @@ fn nwdiag_from_mac_entry(task: &TaskSnapshot) -> Option<String> {
         if item.source.success == Some(false) {
             continue;
         }
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(&item.content) else {
-            continue;
-        };
-        let Some(entries) = value.get("mac_entry").and_then(serde_json::Value::as_array) else {
-            continue;
-        };
-        let source_device = value
-            .pointer("/metadata/source_device")
-            .and_then(serde_json::Value::as_str)
-            .or(item.source.target.as_deref())
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&item.content) {
+            if let Some(entries) = value.get("mac_entry").and_then(serde_json::Value::as_array) {
+                let source_device = value
+                    .pointer("/metadata/source_device")
+                    .and_then(serde_json::Value::as_str)
+                    .or(item.source.target.as_deref())
+                    .unwrap_or("device")
+                    .trim()
+                    .to_string();
+                for entry in entries {
+                    let Some(mac) = entry
+                        .get("mac_address")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    else {
+                        continue;
+                    };
+                    let interface = entry
+                        .get("interface")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::trim)
+                        .unwrap_or("")
+                        .to_string();
+                    let vlan = entry.get("vlan").and_then(serde_json::Value::as_u64);
+                    groups
+                        .entry((source_device.clone(), interface, vlan))
+                        .or_default()
+                        .insert(mac.to_string());
+                }
+                continue;
+            }
+        }
+        // Fallback for Yamaha switching-hub plain-text MAC address cache output.
+        let source_device = item
+            .source
+            .target
+            .as_deref()
             .unwrap_or("device")
             .trim()
             .to_string();
-        for entry in entries {
-            let Some(mac) = entry
-                .get("mac_address")
-                .and_then(serde_json::Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            else {
-                continue;
-            };
-            let interface = entry
-                .get("interface")
-                .and_then(serde_json::Value::as_str)
-                .map(str::trim)
-                .unwrap_or("")
-                .to_string();
-            let vlan = entry.get("vlan").and_then(serde_json::Value::as_u64);
-            groups
-                .entry((source_device.clone(), interface, vlan))
-                .or_default()
-                .insert(mac.to_string());
-        }
+        parse_yamaha_mac_table(&item.content, &source_device, &mut groups);
     }
     if groups.is_empty() {
         return None;
@@ -177,6 +185,51 @@ fn nwdiag_from_mac_entry(task: &TaskSnapshot) -> Option<String> {
     }
     lines.push("}".to_string());
     Some(lines.join("\n"))
+}
+
+fn parse_yamaha_mac_table(
+    text: &str,
+    source_device: &str,
+    groups: &mut std::collections::BTreeMap<(String, String, Option<u64>), std::collections::BTreeSet<String>>,
+) {
+    let Ok(header_re) = regex::Regex::new(r"(?i)^([A-Za-z0-9_.-]+)\s+switching-hub\b.*\bmac address cache\b")
+    else {
+        return;
+    };
+    let Ok(port_re) = regex::Regex::new(r"(?i)^port\s+([0-9]+)\s*:\s*[0-9]+$") else {
+        return;
+    };
+    let Ok(mac_re) = regex::Regex::new(r"(?i)^([0-9a-f]{2}(?::[0-9a-f]{2}){5})$") else {
+        return;
+    };
+
+    let mut current_iface: Option<String> = None;
+    let mut current_port: Option<String> = None;
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if let Some(caps) = header_re.captures(line) {
+            current_iface = Some(caps[1].to_string());
+            current_port = None;
+            continue;
+        }
+        if current_iface.is_some() {
+            if let Some(caps) = port_re.captures(line) {
+                current_port = Some(caps[1].to_string());
+                continue;
+            }
+            if let Some(caps) = mac_re.captures(line) {
+                let iface = current_iface.as_deref().unwrap_or("LAN");
+                let label = match current_port.as_deref() {
+                    Some(port) => format!("{iface} port {port}"),
+                    None => iface.to_string(),
+                };
+                groups
+                    .entry((source_device.to_string(), label, None))
+                    .or_default()
+                    .insert(caps[1].to_ascii_lowercase());
+            }
+        }
+    }
 }
 
 pub async fn plan(
@@ -283,5 +336,31 @@ mod tests {
         assert!(!requires_live_observation(
             "MACテーブルの図\n```nwdiag\nnwdiag { network lan { a; } }\n```"
         ));
+    }
+
+    #[test]
+    fn builds_valid_nwdiag_from_yamaha_mac_table_text() {
+        let raw = "\
+LAN1 switching-hub dynamic MAC address cache
+port 1:2
+     00:2b:f5:3c:cc:7c
+     1c:7c:98:eb:49:f0
+port 2:0
+port 3:0
+port 4:0";
+        let mut task = TaskSnapshot::new(
+            "NakaokuGW のMACアドレステーブルを元に、接続されている端末のネットワーク図を書いて",
+        );
+        task.evidence.push(crate::Evidence::from_tool(
+            raw,
+            Some("NakaokuGW".into()),
+            Some("get_state".into()),
+        ));
+        let schema = nwdiag_from_mac_entry(&task).expect("schema should be generated");
+        assert!(schema.contains("network \"LAN1 port 1\""));
+        assert!(schema.contains("NakaokuGW;"));
+        assert!(schema.contains("\"00:2b:f5:3c:cc:7c\";"));
+        assert!(schema.contains("\"1c:7c:98:eb:49:f0\";"));
+        crate::nwdiag::validate_nwdiag_schema(&schema).expect("generated schema must validate");
     }
 }

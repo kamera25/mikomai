@@ -401,10 +401,37 @@ fn validate_statement(
     }
 
     if !ends_with_semicolon && !s.ends_with('{') && !s.ends_with('}') {
+        let suggestion = if content.chars().any(|c| c.is_whitespace() || c == ':')
+            && !(content.starts_with('"') && content.ends_with('"'))
+        {
+            format!(
+                "Quote node identifiers containing spaces or colons and end with a semicolon: \"{}\";",
+                content.replace('"', "\\\"")
+            )
+        } else {
+            format!("Add a semicolon at the end: '{};'", s)
+        };
         return Err(NwdiagValidationError::new(
             Some(line_num),
             format!("Missing semicolon ';' at end of statement '{}'", s),
-            Some(format!("Add a semicolon at the end: '{};'", s)),
+            Some(suggestion),
+        ));
+    }
+
+    if ends_with_semicolon
+        && !content.is_empty()
+        && (current_scope == Scope::InNetwork || current_scope == Scope::InGroup)
+    {
+        return Err(NwdiagValidationError::new(
+            Some(line_num),
+            format!(
+                "Invalid node identifier '{}': identifiers containing special characters (such as spaces or ':') must be wrapped in double quotes",
+                content
+            ),
+            Some(format!(
+                "Wrap the identifier in double quotes: \"{}\";",
+                content.replace('"', "\\\"")
+            )),
         ));
     }
 
@@ -516,6 +543,23 @@ fn validate_attributes(attrs: &str, line_num: usize) -> Result<(), NwdiagValidat
 fn is_valid_identifier(ident: &str) -> bool {
     if ident.is_empty() {
         return false;
+    }
+    if ident.len() >= 2 && ident.starts_with('"') && ident.ends_with('"') {
+        let inner = &ident[1..ident.len() - 1];
+        if inner.trim().is_empty() {
+            return false;
+        }
+        let mut escaped = false;
+        for ch in inner.chars() {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                return false;
+            }
+        }
+        return !escaped;
     }
     ident
         .chars()
@@ -667,5 +711,48 @@ mod tests {
         let res = validate_nwdiag_schema(schema);
         assert!(res.is_err());
         assert!(res.unwrap_err().message.contains("Unclosed string literal"));
+    }
+
+    #[test]
+    fn test_quoted_mac_addresses_are_valid_nodes() {
+        let schema = r#"
+            nwdiag {
+                network "LAN1 port 1" {
+                    "00:2b:f5:3c:cc:7c";
+                    "1c:7c:98:eb:49:f0";
+                }
+            }
+        "#;
+        assert!(validate_nwdiag_schema(schema).is_ok());
+    }
+
+    #[test]
+    fn test_unquoted_identifier_with_spaces_and_colons_suggests_quoting() {
+        let schema = r#"
+            nwdiag {
+                network LAN1 {
+                    port 1:00:2b:f5:3c:cc:7c
+                }
+            }
+        "#;
+        let err = validate_nwdiag_schema(schema).unwrap_err();
+        let sug = err.suggestion.unwrap_or_default();
+        assert!(sug.contains("\"port 1:00:2b:f5:3c:cc:7c\";"), "got: {sug}");
+
+        let schema_with_semi = r#"
+            nwdiag {
+                network LAN1 {
+                    port 1:00:2b:f5:3c:cc:7c;
+                }
+            }
+        "#;
+        let err = validate_nwdiag_schema(schema_with_semi).unwrap_err();
+        assert!(
+            err.message.contains("Invalid node identifier"),
+            "got: {}",
+            err.message
+        );
+        let sug = err.suggestion.unwrap_or_default();
+        assert!(sug.contains("\"port 1:00:2b:f5:3c:cc:7c\";"), "got: {sug}");
     }
 }
