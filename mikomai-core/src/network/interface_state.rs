@@ -18,6 +18,17 @@ pub trait InterfaceStatePort: Send + Sync {
         device: &'a str,
         scope: &'a str,
     ) -> PortFuture<'a, Option<InterfaceObservation>>;
+    /// Fetch the specific observation stored at `collected_at` so concurrent
+    /// refreshes cannot shadow this call's own saved canonical record.
+    fn saved_observation<'a>(
+        &'a self,
+        device: &'a str,
+        scope: &'a str,
+        collected_at: DateTime<Utc>,
+    ) -> PortFuture<'a, Option<InterfaceObservation>> {
+        let _ = collected_at;
+        self.latest_observation(device, scope)
+    }
     fn collect<'a>(&'a self, device: &'a str) -> PortFuture<'a, String>;
     fn canonicalize<'a>(
         &'a self,
@@ -86,7 +97,7 @@ pub async fn get_state(
     .await?;
     // Calculate against saved graph state, not an unsaved LLM response.
     let saved = port
-        .latest_observation(device, scope)
+        .saved_observation(device, scope, observation.collected_at)
         .await?
         .and_then(|o| o.canonical)
         .ok_or_else(|| CoreError::invalid_input("Canonical観測をGraphから再取得できません"))?;

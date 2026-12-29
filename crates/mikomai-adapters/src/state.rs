@@ -285,4 +285,54 @@ mod tests {
         args["refresh"] = json!(true);
         assert!(serde_json::from_value::<QueryStateInput>(args).is_err());
     }
+
+    #[tokio::test]
+    async fn get_state_readback_ignores_concurrent_newer_incomplete_observation() {
+        use mikomai_core::network::interface_state::get_state;
+        let root = std::env::temp_dir().join(format!(
+            "mikomai-interface-race-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let graph = PortableGraph::initialize_at(&root).await.unwrap();
+        let state = crate::interface_state::GraphInterfaceState {
+            graph: &graph,
+            collect: &|_| Ok("GigabitEthernet0/0 is up, line protocol is up\n  Internet address is 192.0.2.1/24".into()),
+            infer: &|_, _| {
+                // Simulate a concurrent refresh starting while canonicalize is in flight:
+                // it persists a newer raw observation without canonical JSON yet.
+                let newer = chrono::Utc::now() + chrono::Duration::seconds(5);
+                let source = "get_state.interfaces:all";
+                let id = format!("R1:interfaces:{source}:{}", newer.to_rfc3339());
+                let digest = {
+                    use std::hash::{Hash, Hasher};
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    id.hash(&mut h);
+                    format!("race-{:x}", h.finish())
+                };
+                graph
+                    .store()
+                    .upsert_observation(&mikomai_store::graph::ObservationRow {
+                        id: digest,
+                        source_id: source.into(),
+                        device_name: "R1".into(),
+                        kind: "interfaces".into(),
+                        collected_at: newer.to_rfc3339(),
+                        raw: "GigabitEthernet0/0 is up".into(),
+                        normalized: None,
+                        canonical: None,
+                        evidence: None,
+                        normalizer_version: "interface-constrained-index-v1".into(),
+                    })
+                    .unwrap();
+                Ok(r#"{"entries":[{"line_idx":0,"name_idx":0,"status":"up","ip_idxs":[0],"prefix_len":24}]}"#.into())
+            },
+            os_type: "cisco_ios",
+        };
+        let table = get_state(&state, "R1", "all", true)
+            .await
+            .expect("concurrent newer incomplete observation must not break readback");
+        assert_eq!(table["interfaces"][0]["name"], "GigabitEthernet0/0");
+        assert_eq!(table["interfaces"][0]["status"], "up");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

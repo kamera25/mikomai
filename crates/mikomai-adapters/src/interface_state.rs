@@ -29,6 +29,19 @@ impl InterfaceStatePort for GraphInterfaceState<'_> {
                 .map_err(Into::into)
         })
     }
+    fn saved_observation<'a>(
+        &'a self,
+        device: &'a str,
+        scope: &'a str,
+        collected_at: chrono::DateTime<chrono::Utc>,
+    ) -> PortFuture<'a, Option<InterfaceObservation>> {
+        Box::pin(async move {
+            self.graph
+                .interface_observation_at(device, scope, collected_at)
+                .await
+                .map_err(Into::into)
+        })
+    }
     fn collect<'a>(&'a self, device: &'a str) -> PortFuture<'a, String> {
         Box::pin(async move { (self.collect)(device) })
     }

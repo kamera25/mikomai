@@ -14,6 +14,24 @@ pub(super) fn json_array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
         .unwrap_or(&[])
 }
 
+fn decode_interface_observation(
+    row: Option<ObservationRow>,
+) -> AdapterResult<Option<mikomai_core::network::interface_state::InterfaceObservation>> {
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let collected_at = DateTime::parse_from_rfc3339(&row.collected_at)
+        .map_err(|e| AdapterError::internal(e.to_string()))?
+        .with_timezone(&Utc);
+    Ok(Some(
+        mikomai_core::network::interface_state::InterfaceObservation {
+            raw: row.raw,
+            canonical: row.canonical.filter(|v| !v.is_null()),
+            collected_at,
+        },
+    ))
+}
+
 impl PortableGraph {
     /// Persist a collected observation while preserving raw data, provenance,
     /// canonical output, and a device record.
@@ -180,19 +198,32 @@ impl PortableGraph {
         let records =
             self.store
                 .latest_observations(device, "interfaces", Some(&source), None, 1)?;
-        let Some(row) = records.into_iter().next() else {
-            return Ok(None);
-        };
-        let collected_at = DateTime::parse_from_rfc3339(&row.collected_at)
-            .map_err(|e| AdapterError::internal(e.to_string()))?
-            .with_timezone(&Utc);
-        Ok(Some(
-            mikomai_core::network::interface_state::InterfaceObservation {
-                raw: row.raw,
-                canonical: row.canonical.filter(|v| !v.is_null()),
-                collected_at,
-            },
-        ))
+        decode_interface_observation(records.into_iter().next())
+    }
+
+    /// Observation saved for this explicit scope and collection timestamp.
+    pub async fn interface_observation_at(
+        &self,
+        device: &str,
+        scope: &str,
+        collected_at: DateTime<Utc>,
+    ) -> AdapterResult<Option<mikomai_core::network::interface_state::InterfaceObservation>> {
+        let source = format!("get_state.interfaces:{scope}");
+        let observation_id = stable_rag_id(&format!(
+            "{}:{}:{}:{}",
+            device,
+            GraphDataKind::Interfaces.as_str(),
+            source,
+            collected_at.to_rfc3339()
+        ));
+        let records = self.store.latest_observations(
+            device,
+            "interfaces",
+            Some(&source),
+            Some(&observation_id),
+            1,
+        )?;
+        decode_interface_observation(records.into_iter().next())
     }
 
     /// Latest resource observation, including raw-only or failed refreshes.
