@@ -89,7 +89,7 @@ pub fn execute_tool_for(
         .map_err(AppError::invalid_input)?;
         use base64::Engine;
         return Ok(format!(
-            "__PORTABLE_ARTIFACT__![Port Diagram](data:image/svg+xml;base64,{})",
+            "__PORTABLE_ARTIFACT__![ポート収容図](data:image/svg+xml;base64,{})",
             base64::engine::general_purpose::STANDARD.encode(svg)
         ));
     }

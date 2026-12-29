@@ -511,7 +511,7 @@ mod tests {
             }),
         )
         .expect("port diagram should render with graph DB model");
-        assert!(output.starts_with("__PORTABLE_ARTIFACT__![Port Diagram](data:image/svg+xml;base64,"));
+        assert!(output.starts_with("__PORTABLE_ARTIFACT__![ポート収容図](data:image/svg+xml;base64,"));
         let b64 = output
             .split("base64,")
             .nth(1)
