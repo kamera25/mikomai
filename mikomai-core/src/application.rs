@@ -4,7 +4,7 @@ use crate::domain::{
     Evidence, HarnessState, HarnessStateMachine, OperationGate, OperationPlan, OperationStatus,
     TaskSnapshot, TaskStatus,
 };
-use crate::error::{CoreError, CoreResult};
+use crate::error::{CoreError, CoreErrorKind, CoreResult};
 use crate::port::{
     HistoryRepository, PlanDecision, PlannerPort, ReportEvent, ReporterPort, ToolExecutorPort,
     ToolResult,
@@ -204,10 +204,20 @@ impl<'a, P: PlannerPort, E: ToolExecutorPort, R: ReporterPort> ChatService<'a, P
                         task_id: task.task.id,
                         status: serde_json::json!({"phase":"実行", "nextAction":"実行結果を確認", "detail":format!("{} · {}", tool, target.as_deref().unwrap_or("ローカル"))}).to_string(),
                     });
-                    let result = self
+                    let result = match self
                         .executor
                         .execute(task.task.id, &tool, target.as_deref(), &args)
-                        .await?;
+                        .await
+                    {
+                        Ok(result) => result,
+                        Err(error) if error.kind == CoreErrorKind::InvalidInput => {
+                            machine.transition(HarnessState::Deciding)?;
+                            machine.transition(HarnessState::AskingHuman)?;
+                            task.status = TaskStatus::AwaitingInput;
+                            return Ok(format!("### ❓ 確認要求\n{}", error.message));
+                        }
+                        Err(error) => return Err(error),
+                    };
                     if !result.success {
                         return Err(CoreError::internal(read_only_tool_error(
                             &tool,
@@ -507,6 +517,41 @@ mod tests {
                 ReportEvent::Evidence { .. } | ReportEvent::Completed { .. }
             )));
         }
+    }
+
+    #[test]
+    fn invalid_input_tool_error_asks_user_instead_of_failing() {
+        struct InvalidInputExecutor;
+        impl ToolExecutorPort for InvalidInputExecutor {
+            fn execute<'a>(
+                &'a self,
+                _task_id: Uuid,
+                _tool: &'a str,
+                _target: Option<&'a str>,
+                _args: &'a serde_json::Value,
+            ) -> crate::port::PortFuture<'a, ToolResult> {
+                Box::pin(async {
+                    Err(CoreError::invalid_input(
+                        "ヤマハルータの確認対象LAN名（例: LAN1）を1つ指定してください。",
+                    ))
+                })
+            }
+        }
+        let planner = ScriptedPlanner(Mutex::new(0));
+        let reporter = Events::default();
+        let response = crate::block_on(
+            ChatService::new(&planner, &InvalidInputExecutor, &reporter)
+                .answer(TaskSnapshot::new("NakaokuGW でUpになっているインターフェースを教えて")),
+        )
+        .unwrap();
+        assert_eq!(ChatOutcome::classify(&response), ChatOutcome::AwaitingUser);
+        assert!(response.contains("ヤマハルータの確認対象LAN名"));
+        assert!(!reporter
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|event| matches!(event, ReportEvent::Evidence { .. })));
     }
 
     #[test]

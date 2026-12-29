@@ -234,6 +234,15 @@ pub(crate) fn interface_command(
         .map_err(crate::error::AppError::invalid_input)
 }
 
+pub(crate) fn interface_commands(
+    device_type: &str,
+    interface: Option<&str>,
+) -> crate::error::AppResult<Vec<String>> {
+    mikomai_vendors::driver_for_device_type(device_type)
+        .interface_commands(interface)
+        .map_err(crate::error::AppError::invalid_input)
+}
+
 /// Individual connection registration; no bulk file import path.
 pub fn register_connection_for(service: &crate::MikomaiService, record: &Value) -> AppResult<()> {
     crate::service::validate_document("connections", &json!([record]))?;

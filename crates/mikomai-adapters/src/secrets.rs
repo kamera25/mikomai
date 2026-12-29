@@ -1,5 +1,6 @@
 //! OS credential ownership. Secrets are not exposed through queries or events.
 use crate::error::{AdapterError, AdapterResult};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, Zeroizing};
@@ -61,8 +62,120 @@ impl Drop for SnmpSecrets {
     }
 }
 
+/// All credentials for a single connection stored together in one OS keychain entry.
+///
+/// Storing every field inside a single entry avoids prompting the user multiple
+/// times (e.g. once for `password` and once for `enable`) on macOS Keychain.
+#[derive(Default, Serialize, Deserialize)]
+struct CredentialBundle {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    password: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    enable: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    snmp_community: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    snmp_auth_pass: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    snmp_priv_pass: String,
+}
+
+impl CredentialBundle {
+    fn is_empty(&self) -> bool {
+        self.password.is_empty()
+            && self.enable.is_empty()
+            && self.snmp_community.is_empty()
+            && self.snmp_auth_pass.is_empty()
+            && self.snmp_priv_pass.is_empty()
+    }
+
+    fn apply_device(&mut self, password: Option<&str>, enable: Option<&str>) {
+        if let Some(value) = password {
+            self.password.zeroize();
+            self.password = value.to_owned();
+        }
+        if let Some(value) = enable {
+            self.enable.zeroize();
+            self.enable = value.to_owned();
+        }
+    }
+
+    fn apply_snmp(
+        &mut self,
+        community: Option<&str>,
+        auth_passphrase: Option<&str>,
+        priv_passphrase: Option<&str>,
+    ) {
+        if let Some(value) = community {
+            self.snmp_community.zeroize();
+            self.snmp_community = value.to_owned();
+        }
+        if let Some(value) = auth_passphrase {
+            self.snmp_auth_pass.zeroize();
+            self.snmp_auth_pass = value.to_owned();
+        }
+        if let Some(value) = priv_passphrase {
+            self.snmp_priv_pass.zeroize();
+            self.snmp_priv_pass = value.to_owned();
+        }
+    }
+
+    fn into_device(mut self) -> DeviceSecrets {
+        DeviceSecrets {
+            password: std::mem::take(&mut self.password),
+            enable_password: std::mem::take(&mut self.enable),
+        }
+    }
+
+    fn into_snmp(mut self) -> SnmpSecrets {
+        SnmpSecrets {
+            community: std::mem::take(&mut self.snmp_community),
+            auth_passphrase: std::mem::take(&mut self.snmp_auth_pass),
+            priv_passphrase: std::mem::take(&mut self.snmp_priv_pass),
+        }
+    }
+
+    fn fingerprint(&self) -> String {
+        let material = Zeroizing::new(format!(
+            "{}\0{}\0{}\0{}\0{}",
+            self.password,
+            self.enable,
+            self.snmp_community,
+            self.snmp_auth_pass,
+            self.snmp_priv_pass
+        ));
+        Sha256::digest(material.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    fn from_json(raw: &str) -> AdapterResult<Self> {
+        serde_json::from_str(raw).map_err(|_| AdapterError::secret("credential read failed"))
+    }
+
+    fn to_zeroized_json(&self) -> AdapterResult<Zeroizing<String>> {
+        serde_json::to_string(self)
+            .map(Zeroizing::new)
+            .map_err(|_| AdapterError::secret("credential save failed"))
+    }
+}
+
+impl Drop for CredentialBundle {
+    fn drop(&mut self) {
+        self.password.zeroize();
+        self.enable.zeroize();
+        self.snmp_community.zeroize();
+        self.snmp_auth_pass.zeroize();
+        self.snmp_priv_pass.zeroize();
+    }
+}
+
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 const SERVICE: &str = "com.mikomai.native.v1";
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+const BUNDLE_KIND: &str = "credentials";
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 fn parse_id(id: &str) -> AdapterResult<String> {
@@ -72,51 +185,55 @@ fn parse_id(id: &str) -> AdapterResult<String> {
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
-fn update_entries(id: &str, entries: &[(&str, Option<&str>)]) -> AdapterResult<()> {
-    let id = parse_id(id)?;
-    for (kind, value) in entries {
-        if let Some(value) = value {
-            let entry = keyring::Entry::new(SERVICE, &format!("{id}:{kind}"))
-                .map_err(|_| AdapterError::secret("credential store unavailable"))?;
-            if value.is_empty() {
-                match entry.delete_credential() {
-                    Ok(()) | Err(keyring::Error::NoEntry) => {}
-                    Err(_) => return Err(AdapterError::secret("credential deletion failed")),
-                }
-            } else {
-                entry
-                    .set_password(value)
-                    .map_err(|_| AdapterError::secret("credential save failed"))?;
-            }
-        }
-    }
-    Ok(())
+fn entry_for(id: &str) -> AdapterResult<keyring::Entry> {
+    keyring::Entry::new(SERVICE, &format!("{id}:{BUNDLE_KIND}"))
+        .map_err(|_| AdapterError::secret("credential store unavailable"))
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
-fn read_entry(id: &str, kind: &str) -> AdapterResult<String> {
-    match keyring::Entry::new(SERVICE, &format!("{id}:{kind}"))
-        .map_err(|_| AdapterError::secret("credential store unavailable"))?
-        .get_password()
-    {
-        Ok(value) => Ok(value),
-        Err(keyring::Error::NoEntry) => Ok(String::new()),
+fn load_bundle_parsed(id: &str) -> AdapterResult<CredentialBundle> {
+    match entry_for(id)?.get_password() {
+        Ok(value) => {
+            let raw = Zeroizing::new(value);
+            CredentialBundle::from_json(&raw)
+        }
+        Err(keyring::Error::NoEntry) => Ok(CredentialBundle::default()),
         Err(_) => Err(AdapterError::secret("credential read failed")),
     }
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
+fn load_bundle(id: &str) -> AdapterResult<CredentialBundle> {
+    load_bundle_parsed(&parse_id(id)?)
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn write_bundle(id: &str, bundle: &CredentialBundle) -> AdapterResult<()> {
+    let entry = entry_for(id)?;
+    if bundle.is_empty() {
+        match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(_) => Err(AdapterError::secret("credential deletion failed")),
+        }
+    } else {
+        let json = bundle.to_zeroized_json()?;
+        entry
+            .set_password(&json)
+            .map_err(|_| AdapterError::secret("credential save failed"))
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn update(id: &str, password: Option<&str>, enable: Option<&str>) -> AdapterResult<()> {
-    update_entries(id, &[("password", password), ("enable", enable)])
+    let id = parse_id(id)?;
+    let mut bundle = load_bundle_parsed(&id)?;
+    bundle.apply_device(password, enable);
+    write_bundle(&id, &bundle)
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn load(id: &str) -> AdapterResult<DeviceSecrets> {
-    let id = parse_id(id)?;
-    Ok(DeviceSecrets {
-        password: read_entry(&id, "password")?,
-        enable_password: read_entry(&id, "enable")?,
-    })
+    Ok(load_bundle(id)?.into_device())
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -126,42 +243,34 @@ pub fn update_snmp(
     auth_passphrase: Option<&str>,
     priv_passphrase: Option<&str>,
 ) -> AdapterResult<()> {
-    update_entries(
-        id,
-        &[
-            ("snmp_community", community),
-            ("snmp_auth_pass", auth_passphrase),
-            ("snmp_priv_pass", priv_passphrase),
-        ],
-    )
+    let id = parse_id(id)?;
+    let mut bundle = load_bundle_parsed(&id)?;
+    bundle.apply_snmp(community, auth_passphrase, priv_passphrase);
+    write_bundle(&id, &bundle)
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn load_snmp(id: &str) -> AdapterResult<SnmpSecrets> {
-    let id = parse_id(id)?;
-    Ok(SnmpSecrets {
-        community: read_entry(&id, "snmp_community")?,
-        auth_passphrase: read_entry(&id, "snmp_auth_pass")?,
-        priv_passphrase: read_entry(&id, "snmp_priv_pass")?,
-    })
+    Ok(load_bundle(id)?.into_snmp())
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub fn fingerprint(id: &str) -> AdapterResult<String> {
+    Ok(load_bundle(id)?.fingerprint())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn fingerprint(id: &str) -> AdapterResult<String> {
     let secrets = load(id)?;
     let snmp = load_snmp(id)?;
-    let material = Zeroizing::new(format!(
-        "{}\0{}\0{}\0{}\0{}",
-        secrets.password,
-        secrets.enable_password,
-        snmp.community,
-        snmp.auth_passphrase,
-        snmp.priv_passphrase
-    ));
-    let fingerprint: String = Sha256::digest(material.as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    Ok(fingerprint)
+    let bundle = CredentialBundle {
+        password: secrets.password.clone(),
+        enable: secrets.enable_password.clone(),
+        snmp_community: snmp.community.clone(),
+        snmp_auth_pass: snmp.auth_passphrase.clone(),
+        snmp_priv_pass: snmp.priv_passphrase.clone(),
+    };
+    Ok(bundle.fingerprint())
 }
 
 #[cfg(all(
@@ -318,5 +427,51 @@ pub fn wipe(value: &mut Value) {
         Value::Object(values) => values.values_mut().for_each(wipe),
         Value::Array(values) => values.iter_mut().for_each(wipe),
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundle_round_trips_preserves_omitted_and_clears_empty() {
+        let mut bundle = CredentialBundle::default();
+        assert!(bundle.is_empty());
+
+        bundle.apply_device(Some("pw-日本語"), Some("en-secret"));
+        bundle.apply_snmp(Some("public"), Some("auth-p"), None);
+        assert!(!bundle.is_empty());
+
+        let json = bundle.to_zeroized_json().unwrap();
+        let mut restored = CredentialBundle::from_json(&json).unwrap();
+        assert_eq!(restored.password, "pw-日本語");
+        assert_eq!(restored.enable, "en-secret");
+        assert_eq!(restored.snmp_community, "public");
+        assert_eq!(restored.snmp_auth_pass, "auth-p");
+        assert!(restored.snmp_priv_pass.is_empty());
+
+        let expected_fp: String =
+            Sha256::digest(b"pw-\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E\0en-secret\0public\0auth-p\0")
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+        assert_eq!(restored.fingerprint(), expected_fp);
+
+        restored.apply_device(None, Some(""));
+        assert_eq!(restored.password, "pw-日本語");
+        assert!(restored.enable.is_empty());
+
+        restored.apply_device(Some(""), None);
+        restored.apply_snmp(Some(""), Some(""), Some(""));
+        assert!(restored.is_empty());
+    }
+
+    #[test]
+    fn bundle_rejects_invalid_json_without_leaking_input() {
+        let err = CredentialBundle::from_json("super-secret-corrupt")
+            .err()
+            .unwrap();
+        assert!(!err.message.contains("super-secret"));
     }
 }

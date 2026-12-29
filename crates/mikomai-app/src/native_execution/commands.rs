@@ -73,21 +73,21 @@ pub fn execute_tool_for(
             return crate::snmp_service::execute_snmp_tool("snmp_walk", &connection, &snmp_args);
         }
     }
-    let command = match tool {
-        "network_show" => args["command"]
+    let commands = match tool {
+        "network_show" => vec![args["command"]
             .as_str()
             .ok_or_else(|| AppError::invalid_input("show command missing"))?
-            .to_owned(),
-        "fetch_config" => show_config(&connection).into(),
-        "fetch_routing" => "show ip route".into(),
-        "fetch_arp" => arp_command(&connection).into(),
-        "get_state" => resource_command(resource, &connection, args)?,
+            .to_owned()],
+        "fetch_config" => vec![show_config(&connection).into()],
+        "fetch_routing" => vec!["show ip route".into()],
+        "fetch_arp" => vec![arp_command(&connection).into()],
+        "get_state" => resource_commands(resource, &connection, args)?,
         _ => return Err(AppError::internal("unsupported read-only tool")),
     };
     let result = match service.run(device(
         &connection,
         "show",
-        json!([command]),
+        json!(commands),
         60.,
         args["watch_run"].as_bool().unwrap_or(false),
         &mut cancel,
@@ -140,6 +140,19 @@ pub(crate) fn arp_command(connection: &Value) -> &str {
 pub(crate) fn cpu_command(connection: &Value) -> &str {
     mikomai_vendors::driver_for_device_type(connection["deviceType"].as_str().unwrap_or(""))
         .cpu_command()
+}
+pub(super) fn resource_commands(
+    resource: &str,
+    connection: &Value,
+    args: &Value,
+) -> AppResult<Vec<String>> {
+    if resource == "interfaces" {
+        return crate::native_features::interface_commands(
+            connection["deviceType"].as_str().unwrap_or(""),
+            args["interface"].as_str(),
+        );
+    }
+    Ok(vec![resource_command(resource, connection, args)?])
 }
 pub(super) fn resource_command(
     resource: &str,

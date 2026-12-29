@@ -212,6 +212,84 @@ print(f"Verified SVG network diagram ({len(svg)} bytes, {len(macs)} MAC entries,
 PY
 }
 
+verify_up_interfaces_cli() {
+  local jsonl="/tmp/mikomai-all-test-up-interfaces.jsonl"
+  local stderr="/tmp/mikomai-all-test-up-interfaces.stderr"
+  npm run --silent cli -- chat "NakaokuGW でUpになっているインターフェースを教えて" --debug-jsonl > "$jsonl" 2> "$stderr"
+  local status=$?
+  if [ "$status" -ne 0 ]; then
+    printf 'CLI exited with %d\n' "$status" >&2
+    tail -n 20 "$stderr" >&2 || true
+    tail -n 10 "$jsonl" >&2 || true
+    return 1
+  fi
+  python3 - "$jsonl" <<'PY'
+import json
+import sys
+
+path = sys.argv[1]
+records = []
+with open(path, encoding="utf-8") as f:
+    for lineno, line in enumerate(f, 1):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            records.append(json.loads(line))
+        except json.JSONDecodeError as e:
+            print(f"Invalid JSON on line {lineno}: {e}", file=sys.stderr)
+            sys.exit(1)
+
+if not records:
+    print("No JSONL records produced", file=sys.stderr)
+    sys.exit(1)
+
+if any(r.get("kind") == "failed" for r in records):
+    print("Unexpected failed event in JSONL output", file=sys.stderr)
+    sys.exit(1)
+
+graph_states = [
+    r.get("payload", {})
+    for r in records
+    if r.get("kind") == "interface_graph_state"
+    and r.get("payload", {}).get("device") == "NakaokuGW"
+]
+if not graph_states:
+    print("Missing interface_graph_state record for NakaokuGW", file=sys.stderr)
+    sys.exit(1)
+
+canonical = graph_states[-1].get("canonical", {})
+interfaces = canonical.get("interfaces") or []
+up_names = [
+    iface.get("name")
+    for iface in interfaces
+    if isinstance(iface, dict) and iface.get("status") == "up" and iface.get("name")
+]
+if not up_names:
+    print(f"No up interfaces observed in canonical state: {interfaces}", file=sys.stderr)
+    sys.exit(1)
+
+core_responses = [r for r in records if r.get("kind") == "core_response"]
+if not core_responses:
+    print("Missing core_response record", file=sys.stderr)
+    sys.exit(1)
+
+final = core_responses[-1].get("payload", {})
+final_status = final.get("status")
+final_text = final.get("text", "")
+if final_status != 0 or not isinstance(final_text, str) or not final_text.strip():
+    print(f"Invalid core_response: {final!r}", file=sys.stderr)
+    sys.exit(1)
+
+missing = [name for name in up_names if name not in final_text]
+if missing:
+    print(f"Missing up interfaces {missing} in response:\n{final_text}", file=sys.stderr)
+    sys.exit(1)
+
+print(f"Verified up interfaces {up_names} in response ({len(records)} JSONL records).")
+PY
+}
+
 verify_baseline_f220_cli() {
   local jsonl="/tmp/mikomai-all-test-f220.jsonl"
   local stderr="/tmp/mikomai-all-test-f220.stderr"
@@ -256,6 +334,12 @@ PY
 }
 
 # 1. Deterministic Rust unit tests
+run_case "Vendor driver & Yamaha interface command policy" \
+  cargo test -p mikomai-vendors
+
+run_case "Core invalid_input tool error asks user" \
+  cargo test -p mikomai-core invalid_input_tool_error_asks_user_instead_of_failing
+
 run_case "Executor target fallback (args.device)" \
   cargo test -p mikomai-app device_observation_falls_back_to_args_device_when_target_is_omitted
 
@@ -276,10 +360,12 @@ run_case "macOS MikomaiDesktopCore build" \
 if [ "$skip_live" -eq 1 ]; then
   skip_case "Live CLI MAC table (--debug-jsonl)" "--skip-live specified"
   skip_case "Live CLI MAC table network diagram (--debug-jsonl)" "--skip-live specified"
+  skip_case "Live CLI Up interfaces (--debug-jsonl)" "--skip-live specified"
   skip_case "Live CLI F220 baseline (--debug-jsonl)" "--skip-live specified"
 else
   run_case "Live CLI MAC table (--debug-jsonl)" verify_mac_table_cli
   run_case "Live CLI MAC table network diagram (--debug-jsonl)" verify_mac_table_diagram_cli
+  run_case "Live CLI Up interfaces (--debug-jsonl)" verify_up_interfaces_cli
   run_case "Live CLI F220 baseline (--debug-jsonl)" verify_baseline_f220_cli
 fi
 

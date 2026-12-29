@@ -132,6 +132,12 @@ impl ToolExecutorPort for AgentExecutor {
                             || device.ip.as_deref() == Some(requested)
                     })
                     .ok_or_else(|| AppError::invalid_input("Interface target is not registered"))?;
+                let os_type = device.device_type.as_deref().unwrap_or("unknown");
+                if let Err(error) = mikomai_vendors::driver_for_device_type(os_type)
+                    .interface_commands(args["interface"].as_str())
+                {
+                    return Err(AppError::invalid_input(error));
+                }
                 let collector = |name: &str| self.collect_resource(name, args).map_err(AppError::into_core);
                 let state = mikomai_adapters::interface_state::GraphInterfaceState {
                     graph: &self.graph,
@@ -139,7 +145,7 @@ impl ToolExecutorPort for AgentExecutor {
                     infer: &|prompt, grammar| {
                         (self.canonical_inference)(&self.service, prompt, grammar).map_err(AppError::into_core)
                     },
-                    os_type: device.device_type.as_deref().unwrap_or("unknown"),
+                    os_type,
                 };
                 return Ok(
                     match mikomai_core::network::interface_state::get_state(

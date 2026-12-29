@@ -131,6 +131,10 @@ pub trait VendorDriver: Send + Sync {
         Ok("show interfaces".into())
     }
 
+    fn interface_commands(&self, interface: Option<&str>) -> Result<Vec<String>, VendorError> {
+        Ok(vec![self.interface_command(interface)?])
+    }
+
     /// Returns human-readable warnings for obviously destructive CLI lines.
     fn forbidden_config_patterns(&self) -> &'static [&'static str] {
         DEFAULT_FORBIDDEN
@@ -173,6 +177,8 @@ enum SnmpHintStyle {
 
 #[derive(Debug, Deserialize)]
 struct InterfaceCommandProfile {
+    #[serde(default)]
+    all_commands: Vec<String>,
     pattern: String,
     template: String,
     error: String,
@@ -205,6 +211,7 @@ struct RawVendorCatalog {
 }
 
 struct CompiledInterfaceCommand {
+    all_commands: &'static [&'static str],
     regex: Regex,
     template: &'static str,
     error: &'static str,
@@ -260,6 +267,17 @@ impl VendorDriver for DataDrivenDriver {
             return Err(VendorError::invalid_interface(rule.error));
         }
         Ok(rule.template.replace("{interface}", &name))
+    }
+
+    fn interface_commands(&self, interface: Option<&str>) -> Result<Vec<String>, VendorError> {
+        let Some(rule) = &self.interface_command else {
+            return Ok(vec!["show interfaces".into()]);
+        };
+        let name = interface.unwrap_or("").trim().to_ascii_lowercase();
+        if (name.is_empty() || name == "all") && !rule.all_commands.is_empty() {
+            return Ok(rule.all_commands.iter().map(|s| (*s).into()).collect());
+        }
+        Ok(vec![self.interface_command(interface)?])
     }
 
     fn forbidden_config_patterns(&self) -> &'static [&'static str] {
@@ -374,6 +392,7 @@ fn load_catalog() -> &'static [&'static dyn VendorDriver] {
                 default_netmiko_ssh: leak_str(raw.default_netmiko_ssh),
             }));
             let interface_command = raw.interface_command.map(|ic| CompiledInterfaceCommand {
+                all_commands: leak_str_slice(ic.all_commands),
                 regex: Regex::new(&ic.pattern).expect("valid vendor interface regex"),
                 template: leak_str(ic.template),
                 error: leak_str(ic.error),
@@ -576,11 +595,45 @@ mod tests {
             driver_for_device_type("furukawa_fitelnet").mac_table_command(),
             "show mac-address-table"
         );
+        assert_eq!(
+            driver_for_device_type("yamaha")
+                .interface_commands(None)
+                .unwrap(),
+            vec![
+                "show status lan1",
+                "show status lan2",
+                "show status lan3",
+                "show status wan1"
+            ]
+        );
+        assert_eq!(
+            driver_for_device_type("yamaha")
+                .interface_commands(Some("all"))
+                .unwrap(),
+            vec![
+                "show status lan1",
+                "show status lan2",
+                "show status lan3",
+                "show status wan1"
+            ]
+        );
+        assert_eq!(
+            driver_for_device_type("yamaha")
+                .interface_commands(Some("LAN1"))
+                .unwrap(),
+            vec!["show status lan1"]
+        );
+        assert!(driver_for_device_type("yamaha")
+            .interface_command(None)
+            .is_err());
         assert!(driver_for_device_type("yamaha")
             .interface_command(Some("LAN1"))
             .is_ok());
         assert!(driver_for_device_type("yamaha")
             .interface_command(Some("Gi0/1"))
+            .is_err());
+        assert!(driver_for_device_type("yamaha")
+            .interface_command(Some("lan1\nsave"))
             .is_err());
     }
 
