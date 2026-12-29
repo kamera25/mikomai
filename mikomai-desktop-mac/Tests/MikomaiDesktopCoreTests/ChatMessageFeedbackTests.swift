@@ -89,9 +89,24 @@ struct ChatMessageFeedbackTests {
             precedingUserMessage: nil,
             sessionID: nil,
             sessionTitle: nil,
-            taskID: taskID
+            taskID: taskID,
+            comment: "  VLAN IDの範囲が誤っている  "
         )
         let line = try ChatMessageFeedbackLogger.encodeJSONLine(entry)
         #expect(line.contains("\"task_id\":\"task-abc-123\""))
+        #expect(line.contains("\"comment\":\"VLAN IDの範囲が誤っている\""))
+
+        let blankCommentEntry = ChatMessageFeedbackLogger.makeEntry(
+            rating: .bad,
+            message: message,
+            precedingUserMessage: nil,
+            sessionID: nil,
+            sessionTitle: nil,
+            taskID: taskID,
+            comment: "   \n  "
+        )
+        #expect(blankCommentEntry.comment == nil)
+        let blankLine = try ChatMessageFeedbackLogger.encodeJSONLine(blankCommentEntry)
+        #expect(!blankLine.contains("\"comment\""))
     }
 }

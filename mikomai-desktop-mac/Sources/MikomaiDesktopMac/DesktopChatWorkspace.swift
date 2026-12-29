@@ -65,8 +65,8 @@ struct DesktopChatWorkspace: View {
             onShowTraceResults: {
                 onShowTraceResults(message.id)
             },
-            onFeedback: { rating in
-                model.recordMessageFeedback(rating: rating, message: message, in: session)
+            onFeedback: { rating, comment in
+                model.recordMessageFeedback(rating: rating, message: message, in: session, comment: comment)
             }
         )
     }

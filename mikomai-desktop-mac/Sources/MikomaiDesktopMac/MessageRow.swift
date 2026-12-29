@@ -8,12 +8,14 @@ struct MessageRow: View {
     var feedbackRating: MessageFeedbackRating? = nil
     var onSelectConfig: (String) -> Void = { _ in }
     var onShowTraceResults: () -> Void = {}
-    var onFeedback: (MessageFeedbackRating) -> Void = { _ in }
+    var onFeedback: (MessageFeedbackRating, String?) -> Void = { _, _ in }
     @AppStorage("mikomai.desktop.mac.developerMode") private var developerMode = false
     @State private var showsCopyConfirmation = false
     @State private var copyFeedbackGeneration = 0
     @State private var showsTaskIDCopyConfirmation = false
     @State private var taskIDCopyFeedbackGeneration = 0
+    @State private var showsBadFeedbackSheet = false
+    @State private var badFeedbackComment = ""
     @State private var feedbackConfirmationText: String?
     @State private var ratingFeedbackGeneration = 0
     private func readableConversation(from blocks: [ChatMarkdownBlock]) -> String {
@@ -151,7 +153,7 @@ struct MessageRow: View {
                     .onDisappear { showsTaskIDCopyConfirmation = false }
 
                     AccessibleButton("Goodとしてログに記録") {
-                        onFeedback(.good)
+                        onFeedback(.good, nil)
                         feedbackConfirmationText = "Goodを記録しました"
                         ratingFeedbackGeneration += 1
                     } label: {
@@ -167,9 +169,8 @@ struct MessageRow: View {
                     .disabled(isRunning || (message.conversationText.isEmpty && !message.hasProbeResults))
 
                     AccessibleButton("Badとしてログに記録") {
-                        onFeedback(.bad)
-                        feedbackConfirmationText = "Badを記録しました"
-                        ratingFeedbackGeneration += 1
+                        badFeedbackComment = ""
+                        showsBadFeedbackSheet = true
                     } label: {
                         Image(systemName: feedbackRating == .bad ? "hand.thumbsdown.fill" : "hand.thumbsdown")
                             .font(.system(size: 14))
@@ -178,9 +179,24 @@ struct MessageRow: View {
                             .contentShape(Rectangle())
                     }
                     .accessibleButtonStyle(.plain)
-                    .help("Badとしてログに記録")
+                    .help("Badとしてコメント付きでログに記録")
                     .accessibilityLabel("Badとしてログに記録")
                     .disabled(isRunning || (message.conversationText.isEmpty && !message.hasProbeResults))
+                    .sheet(isPresented: $showsBadFeedbackSheet) {
+                        BadFeedbackCommentSheet(
+                            comment: $badFeedbackComment,
+                            taskID: taskID,
+                            onCancel: {
+                                showsBadFeedbackSheet = false
+                            },
+                            onSubmit: { comment in
+                                onFeedback(.bad, comment)
+                                showsBadFeedbackSheet = false
+                                feedbackConfirmationText = "Badを記録しました"
+                                ratingFeedbackGeneration += 1
+                            }
+                        )
+                    }
                     .overlay(alignment: .topLeading) {
                         if let text = feedbackConfirmationText {
                             feedbackBubble(text, alignment: .leading)
@@ -226,6 +242,57 @@ private struct CopyConfirmationTail: Shape {
             path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
             path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
             path.closeSubpath()
+        }
+    }
+}
+
+private struct BadFeedbackCommentSheet: View {
+    @Binding var comment: String
+    let taskID: String?
+    let onCancel: () -> Void
+    let onSubmit: (String?) -> Void
+    @FocusState private var isCommentFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Badフィードバックのコメント")
+                .font(.system(size: 17, weight: .semibold))
+            Text("何が問題だったか、どのように改善してほしいかを入力してください（任意）。このコメントは定期解析の修正方針に利用されます。")
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let taskID, !taskID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text("タスクID: \(taskID)")
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+            TextEditor(text: $comment)
+                .font(.system(size: 14))
+                .frame(minHeight: 120)
+                .padding(6)
+                .background(Color(nsColor: .textBackgroundColor))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .stroke(Color(nsColor: .separatorColor), lineWidth: 1)
+                )
+                .focused($isCommentFocused)
+                .accessibilityLabel("Badフィードバックのコメント")
+            HStack {
+                Spacer()
+                Button("キャンセル", role: .cancel, action: onCancel)
+                    .keyboardShortcut(.cancelAction)
+                Button("送信") {
+                    let trimmed = comment.trimmingCharacters(in: .whitespacesAndNewlines)
+                    onSubmit(trimmed.isEmpty ? nil : trimmed)
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(20)
+        .frame(width: 460)
+        .onAppear {
+            isCommentFocused = true
         }
     }
 }

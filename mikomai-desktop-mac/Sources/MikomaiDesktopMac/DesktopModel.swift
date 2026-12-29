@@ -109,7 +109,7 @@ final class DesktopModel: ObservableObject {
         }
     }
 
-    func recordMessageFeedback(rating: MessageFeedbackRating, message: ChatMessage, in session: ChatSession) {
+    func recordMessageFeedback(rating: MessageFeedbackRating, message: ChatMessage, in session: ChatSession, comment: String? = nil) {
         messageFeedbackRatings[message.id] = rating
         let precedingUser = ChatMessageFeedbackLogger.precedingUserMessage(for: message.id, in: session.messages)
         let entry = ChatMessageFeedbackLogger.makeEntry(
@@ -118,7 +118,8 @@ final class DesktopModel: ObservableObject {
             precedingUserMessage: precedingUser,
             sessionID: session.id,
             sessionTitle: session.title,
-            taskID: messageTaskIDs[message.id]
+            taskID: messageTaskIDs[message.id],
+            comment: comment
         )
         let logURL = ChatMessageFeedbackLogger.defaultLogURL(appDataDirectory: AppDataPaths.appDataDirectory())
         Task.detached(priority: .utility) { [weak self] in

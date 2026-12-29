@@ -45,6 +45,7 @@ public struct MessageFeedbackLogEntry: Codable, Sendable, Equatable {
     public let sessionTitle: String?
     public let messageID: UUID
     public let taskID: String?
+    public let comment: String?
     public let userPrompt: String?
     public let userAttachments: [String]
     public let assistantResponse: String
@@ -61,6 +62,7 @@ public struct MessageFeedbackLogEntry: Codable, Sendable, Equatable {
         sessionTitle: String?,
         messageID: UUID,
         taskID: String? = nil,
+        comment: String? = nil,
         userPrompt: String?,
         userAttachments: [String],
         assistantResponse: String,
@@ -76,6 +78,7 @@ public struct MessageFeedbackLogEntry: Codable, Sendable, Equatable {
         self.sessionTitle = sessionTitle
         self.messageID = messageID
         self.taskID = taskID
+        self.comment = comment
         self.userPrompt = userPrompt
         self.userAttachments = userAttachments
         self.assistantResponse = assistantResponse
@@ -93,6 +96,7 @@ public struct MessageFeedbackLogEntry: Codable, Sendable, Equatable {
         case sessionTitle = "session_title"
         case messageID = "message_id"
         case taskID = "task_id"
+        case comment
         case userPrompt = "user_prompt"
         case userAttachments = "user_attachments"
         case assistantResponse = "assistant_response"
@@ -124,6 +128,7 @@ public enum ChatMessageFeedbackLogger {
         sessionID: UUID?,
         sessionTitle: String?,
         taskID: String? = nil,
+        comment: String? = nil,
         date: Date = Date(),
         id: UUID = UUID()
     ) -> MessageFeedbackLogEntry {
@@ -144,6 +149,7 @@ public enum ChatMessageFeedbackLogger {
                 succeeded: $0.succeeded
             )
         }
+        let normalizedComment = comment?.trimmingCharacters(in: .whitespacesAndNewlines)
         return MessageFeedbackLogEntry(
             id: id,
             timestamp: formatter.string(from: date),
@@ -152,6 +158,7 @@ public enum ChatMessageFeedbackLogger {
             sessionTitle: sessionTitle,
             messageID: message.id,
             taskID: taskID,
+            comment: normalizedComment?.isEmpty == true ? nil : normalizedComment,
             userPrompt: precedingUserMessage?.text,
             userAttachments: precedingUserMessage?.attachments ?? [],
             assistantResponse: message.conversationText,
