@@ -124,10 +124,12 @@ impl PlannerDecision {
                 if let Some(resource) = top_resource {
                     if [
                         "arp",
+                        "ndp",
                         "routes",
                         "interfaces",
                         "lldp",
                         "mac_table",
+                        "mac_entry",
                         "bgp",
                         "ospf",
                     ]
@@ -647,6 +649,9 @@ mod tests {
         assert!(d.validate(&["get_state".into()]).is_ok());
         let finished=PlannerDecision::parse(r#"{"action_type":"FINISH","objective":"observed link","tool":"get_state","parameters":{"resource":"interfaces"},"final_answer":"upです"}"#).unwrap();
         assert!(finished.validate(&["get_state".into()]).is_ok());
+        let ndp_top = PlannerDecision::parse(r#"{"action_type":"OBSERVE","objective":"check ndp","tool":"get_state","target":"NakaokuGW","resource":"ndp","parameters":{}}"#).unwrap();
+        assert_eq!(ndp_top.parameters["resource"], "ndp");
+        assert!(ndp_top.validate(&["get_state".into()]).is_ok());
     }
 
     #[test]

@@ -47,6 +47,82 @@ impl ResponseContext<'_> {
     }
 }
 
+const MAX_PROMPT_OBSERVATION_BYTES: usize = 8192;
+
+/// Summarizes oversized JSON table observations so local-model prompts stay
+/// within context limits without dropping earlier observations or request text.
+pub(crate) fn compact_observation_for_prompt(raw: &str) -> String {
+    if raw.len() <= MAX_PROMPT_OBSERVATION_BYTES {
+        return raw.to_string();
+    }
+    if let Ok(serde_json::Value::Object(obj)) = serde_json::from_str::<serde_json::Value>(raw) {
+        let mut out = serde_json::Map::new();
+        let mut compacted_any = false;
+        for (key, value) in &obj {
+            if let Some(arr) = value.as_array().filter(|a| a.len() > 20) {
+                compacted_any = true;
+                out.insert(format!("{key}_total_count"), serde_json::json!(arr.len()));
+                let mut summary = serde_json::Map::new();
+                for field in ["interface", "neighbor_state", "type", "origin", "status"] {
+                    let mut counts = std::collections::BTreeMap::<String, usize>::new();
+                    for item in arr {
+                        if let Some(val) = item.get(field).and_then(|v| v.as_str()) {
+                            *counts.entry(val.to_string()).or_default() += 1;
+                        }
+                    }
+                    if !counts.is_empty() {
+                        summary.insert(format!("by_{field}"), serde_json::json!(counts));
+                    }
+                }
+                let router_count = arr
+                    .iter()
+                    .filter(|item| item.get("is_router").and_then(|v| v.as_bool()) == Some(true))
+                    .count();
+                if router_count > 0 {
+                    summary.insert("is_router_true_count".into(), serde_json::json!(router_count));
+                }
+                out.insert(format!("{key}_summary"), serde_json::Value::Object(summary));
+                let mut sample: Vec<serde_json::Value> = arr.iter().take(10).cloned().collect();
+                for item in arr.iter().skip(10) {
+                    if sample.len() >= 20 {
+                        break;
+                    }
+                    let notable = item.get("is_router").and_then(|v| v.as_bool()) == Some(true)
+                        || item
+                            .get("neighbor_state")
+                            .and_then(|v| v.as_str())
+                            .is_some_and(|s| s.eq_ignore_ascii_case("REACHABLE"));
+                    if notable {
+                        sample.push(item.clone());
+                    }
+                }
+                out.insert(format!("{key}_sample"), serde_json::Value::Array(sample));
+            } else {
+                out.insert(key.clone(), value.clone());
+            }
+        }
+        if compacted_any {
+            out.insert(
+                "note".into(),
+                serde_json::json!("Large table summarized for prompt budget; counts reflect all observed entries."),
+            );
+            let compact = serde_json::Value::Object(out).to_string();
+            if compact.len() <= MAX_PROMPT_OBSERVATION_BYTES {
+                return compact;
+            }
+        }
+    }
+    let mut end = MAX_PROMPT_OBSERVATION_BYTES;
+    while end > 0 && !raw.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!(
+        "{}\n...[truncated for prompt budget; total {} bytes]",
+        &raw[..end],
+        raw.len()
+    )
+}
+
 /// Presentation owns no tools. A model failure returns the completed facts;
 /// it never causes the completed operation to run again.
 pub async fn present_completion(
@@ -60,7 +136,7 @@ pub async fn present_completion(
     let observations = task
         .evidence
         .iter()
-        .map(|item| format!("- {}", item.content))
+        .map(|item| format!("- {}", compact_observation_for_prompt(&item.content)))
         .collect::<Vec<_>>()
         .join("\n");
     let prompt = format!(

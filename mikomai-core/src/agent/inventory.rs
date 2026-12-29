@@ -110,7 +110,69 @@ pub fn registered_arp_decision(
     inventory: &[RegisteredDevice],
 ) -> Option<PlanDecision> {
     let goal = task.task.goal.to_lowercase();
+    let is_compound_or_summary = [
+        "ndp",
+        "ipv6",
+        "近隣",
+        "隣接",
+        "neighbor",
+        "neighbour",
+        "route",
+        "routing",
+        "ルート",
+        "経路",
+        "interface",
+        "インタフェース",
+        "インターフェース",
+        "config",
+        "コンフィグ",
+        "設定",
+        "lldp",
+        "bgp",
+        "ospf",
+        "isis",
+        "bfd",
+        "vrrp",
+        "lacp",
+        "vlan",
+        "nat",
+        "dhcp",
+        "dns",
+        "snmp",
+        "vpn",
+        "ipsec",
+        "macテーブル",
+        "mac table",
+        "macアドレス表",
+        "macエントリ",
+        "mac_entry",
+        "ping",
+        "ピング",
+        "traceroute",
+        "トレース",
+        "および",
+        "あわせて",
+        "合わせて",
+        "両方",
+        "に加えて",
+        "も確認",
+        "も取得",
+        "も表示",
+        "も調べ",
+        "要約",
+        "まとめ",
+        "整理",
+        "分析",
+        "比較",
+        "summarize",
+        "summary",
+        "analyze",
+        "analyse",
+    ]
+    .iter()
+    .any(|word| goal.contains(word));
     if !goal.contains("arp")
+        || is_compound_or_summary
         || crate::dispatch::is_explanatory_request(&goal)
         || ["方法", "手順", "教えて"]
             .iter()
@@ -267,7 +329,7 @@ pub(crate) fn observed_request<'a>(
         );
         let mut args = args.clone();
         let mut canonical_target = target.map(str::to_owned);
-        if tool == "get_state" && args["resource"] == "interfaces" {
+        if tool == "get_state" {
             canonical_target = target
                 .or_else(|| args["device"].as_str())
                 .map(|name| resolve_registered_hostname(name, inventory));
@@ -279,7 +341,8 @@ pub(crate) fn observed_request<'a>(
                     object.remove("device");
                 }
                 object.retain(|key, _| {
-                    ["device", "resource", "interface", "refresh"].contains(&key.as_str())
+                    ["device", "resource", "interface", "refresh", "mac", "family"]
+                        .contains(&key.as_str())
                 });
                 object
                     .entry("refresh")

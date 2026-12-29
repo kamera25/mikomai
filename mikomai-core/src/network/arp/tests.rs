@@ -374,3 +374,86 @@ fn nev_canonicalizes_per_line_with_strict_error_and_threshold_rejection() {
     )
     .is_err());
 }
+
+#[test]
+fn nev_recovers_dropped_ttl_or_age_from_header_unit() {
+    use crate::nev::{ChoiceDecision, ChoiceQuestion, DecisionPort, NevPolicy};
+    struct NullAgeNev;
+    impl DecisionPort for NullAgeNev {
+        fn score_choice(&self, q: &ChoiceQuestion, _: f32) -> CoreResult<ChoiceDecision> {
+            let label = match q.task {
+                "arp.is_table" => "yes",
+                "arp.line_kind" => {
+                    if q.context.contains("TTL(") || q.context.contains("Age (min)") {
+                        "header"
+                    } else if q.context.starts_with("カウント数") {
+                        "footer_or_blank"
+                    } else {
+                        "data"
+                    }
+                }
+                "arp.entry_type" => {
+                    if q.context.contains("Incomplete") {
+                        "incomplete"
+                    } else {
+                        "dynamic"
+                    }
+                }
+                other => return Err(CoreError::internal(format!("unexpected task: {other}"))),
+            };
+            Ok(ChoiceDecision {
+                task: q.task.into(),
+                selected_key: "A".into(),
+                selected_label: label.into(),
+                confidence: 0.95,
+                scores: vec![],
+                backend: "mock".into(),
+                elapsed_ms: 0,
+            })
+        }
+
+        fn extract_structured(
+            &self,
+            task: &str,
+            prompt: &str,
+            _: &str,
+            _: &serde_json::Value,
+        ) -> CoreResult<String> {
+            assert_eq!(task, "arp.row_extract");
+            assert!(prompt.contains("Table header:"));
+            if prompt.contains("Incomplete") {
+                Ok(r#"{"ip_idx":0,"mac_idx":null,"interface_idx":null,"age_seconds":null}"#.into())
+            } else {
+                Ok(r#"{"ip_idx":0,"mac_idx":0,"interface_idx":0,"age_seconds":null}"#.into())
+            }
+        }
+    }
+
+    let policy = NevPolicy::default();
+    let yamaha_raw = "カウント数: 2\nインタフェース IPアドレス        MACアドレス       TTL(秒)\nLAN2           124.245.62.137    cc:ef:48:2b:62:c6  365\nLAN1(port1)    192.168.50.4      62:85:59:82:87:8b 1037";
+    let yamaha = canonicalize_nev(
+        yamaha_raw,
+        "NakaokuGW",
+        "yamaha",
+        Utc::now(),
+        &NullAgeNev,
+        &policy,
+    )
+    .unwrap();
+    assert_eq!(yamaha.table.arp_table[0].age_seconds, Some(365));
+    assert_eq!(yamaha.table.arp_table[1].age_seconds, Some(1037));
+
+    let cisco_raw = "Protocol  Address          Age (min)  Hardware Addr   Type   Interface\nInternet  192.168.50.23           2   624f.b0f6.2523  ARPA   Vlan1\nInternet  192.168.50.24           -   0011.2233.4455  ARPA   Vlan1\nInternet  192.168.50.25           0   Incomplete      ARPA";
+    let cisco = canonicalize_nev(
+        cisco_raw,
+        "gw",
+        "cisco_ios",
+        Utc::now(),
+        &NullAgeNev,
+        &policy,
+    )
+    .unwrap();
+    assert_eq!(cisco.table.arp_table[0].age_seconds, Some(120));
+    assert_eq!(cisco.table.arp_table[1].age_seconds, None);
+    assert_eq!(cisco.table.arp_table[2].age_seconds, None);
+}

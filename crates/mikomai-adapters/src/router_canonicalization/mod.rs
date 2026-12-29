@@ -383,7 +383,7 @@ fn resource_hint(table: &str) -> &'static str {
         "snmp" => "One named agent configuration. Preserve engine ID and structured access lists/receivers; never retain community or authentication secrets.",
         "telemetry_subscription" => "One named subscription. Sensor paths are strings, destinations are structured; sample_interval uses milliseconds; heartbeat_interval uses seconds.",
         "platform_component" => "One named component. Distinguish parent/subcomponents, serial/part number, operational status and temperature in Celsius.",
-        "system" => "One named system. Separate hostname/domain/timezone and boot/current date-time from CPU/memory values.",
+        "system" => "One named system. Separate hostname/domain/timezone, model/software_version/serial/uptime, and boot/current date-time from CPU/memory values.",
         "mac_entry" => "One VRF/MAC/VLAN FDB entry. VLAN is 1-4094, age is seconds; distinguish local interface from remote destinations.",
         "ipsec_connection" => "One named connection/address family. Keep tunnel/profile/status/endpoints distinct. connection_uptime and next_sa_rekey_time are date-time strings, not elapsed seconds.",
         "ike_sa" => "One address-family/initiator-SPI/responder-SPI/remote/local SA. SPIs are decimal uint64 strings, not signed integers or floating-point numbers. Do not select hexadecimal SPIs without a verified conversion.",
@@ -391,20 +391,9 @@ fn resource_hint(table: &str) -> &'static str {
     }
 }
 
-pub fn canonicalize<F>(
-    raw: &str,
-    table: &str,
-    device: &str,
-    os_type: &str,
-    collected_at: DateTime<Utc>,
-    mut infer: F,
-) -> AdapterResult<CanonicalRouterResult>
-where
-    F: FnMut(&str, &str) -> AdapterResult<String>,
-{
-    let schema = router_schema::resource_schema(table)?;
+pub fn is_cli_error(raw: &str) -> bool {
     let lower = raw.to_ascii_lowercase();
-    if [
+    [
         "% invalid input",
         "% incomplete command",
         "% ambiguous command",
@@ -419,12 +408,38 @@ where
     ]
     .iter()
     .any(|marker| lower.contains(marker))
-    {
+}
+
+pub fn canonicalize<F>(
+    raw: &str,
+    table: &str,
+    device: &str,
+    os_type: &str,
+    collected_at: DateTime<Utc>,
+    mut infer: F,
+) -> AdapterResult<CanonicalRouterResult>
+where
+    F: FnMut(&str, &str) -> AdapterResult<String>,
+{
+    let schema = router_schema::resource_schema(table)?;
+    if is_cli_error(raw) {
         return Err(AdapterError::invalid_input(
             "Router command failed or output is paginated; refusing canonicalization",
         ));
     }
-    let candidates = extract(raw)?;
+    // Deterministic vendor parsers run before LLM candidate extraction limits so
+    // large valid tables (e.g. 1,000+ Yamaha NDP entries) canonicalize cleanly.
+    if let Some(parsed) = vendors::try_parse(table, device, os_type, raw)? {
+        router_schema::validate_normalized(&parsed.normalized)?;
+        let mut canonical = parsed.normalized.clone();
+        canonical["version"] = json!(VERSION);
+        canonical["metadata"] = json!({"source_device":device,"resource":table,"os_type":os_type,"collected_at":collected_at.to_rfc3339()});
+        return Ok(CanonicalRouterResult {
+            canonical,
+            normalized: parsed.normalized,
+            evidence: json!({"mode":parsed.mode,"line_count":raw.lines().count()}),
+        });
+    }
     // Like ARP, already-native structured observations need no model inference.
     if let Ok(value) = serde_json::from_str::<Value>(raw) {
         if let Some(records) = value.get(table) {
@@ -437,6 +452,7 @@ where
                     "Native router input must contain exactly the requested resource",
                 ));
             }
+            let candidates = extract(raw).ok();
             let mut canonical = normalized.clone();
             canonical["version"] = json!(VERSION);
             canonical["metadata"] = json!({"source_device":device,"resource":table,"os_type":os_type,"collected_at":collected_at.to_rfc3339()});
@@ -447,17 +463,7 @@ where
             });
         }
     }
-    if let Some(parsed) = vendors::try_parse(table, os_type, raw)? {
-        router_schema::validate_normalized(&parsed.normalized)?;
-        let mut canonical = parsed.normalized.clone();
-        canonical["version"] = json!(VERSION);
-        canonical["metadata"] = json!({"source_device":device,"resource":table,"os_type":os_type,"collected_at":collected_at.to_rfc3339()});
-        return Ok(CanonicalRouterResult {
-            canonical,
-            normalized: parsed.normalized,
-            evidence: json!({"mode":parsed.mode,"candidates":candidates,"raw_lines":raw.lines().collect::<Vec<_>>()}),
-        });
-    }
+    let candidates = extract(raw)?;
     let grammar = selection_grammar(schema, &candidates, raw.lines().count());
     let fields: Vec<_> = schema.fields.iter().map(|f| json!({"name":f.name,"type":f.field_type,"required":f.required,"allowed":f.allowed,"minimum":f.minimum,"maximum":f.maximum})).collect();
     let hint = resource_hint(table);
@@ -840,6 +846,99 @@ F   Neighbor                         Linklayer Address      Interface   State
         assert!(canonicalize(
             "エラー: コマンド名を確認してください",
             "ndp",
+            "NakaokuGW",
+            "yamaha",
+            Utc::now(),
+            |_, _| panic!("Yamaha CLI error must fail before LLM canonicalization")
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn canonicalizes_large_yamaha_ndp_cache_with_entry_count_and_iface_header() {
+        let mut raw = String::from(
+            "Entry : 600\nF Neighbor                                Linklayer Address Iface State\n",
+        );
+        for i in 0..600u16 {
+            let prefix = if i == 599 { "R " } else { "  " };
+            let iface = if i == 599 { "LAN2" } else { "LAN1" };
+            let state = if i == 599 { "REACHABLE" } else { "STALE" };
+            raw.push_str(&format!(
+                "{prefix}240b:253:b20:cf00::{i:x}     dc:97:ba:b5:db:41 {iface}  {state}\n"
+            ));
+        }
+        assert!(raw.lines().count() > 512);
+        let result = canonicalize(
+            &raw,
+            "ndp",
+            "NakaokuGW",
+            "yamaha",
+            Utc::now(),
+            |_, _| panic!("Large Yamaha NDP parser must not invoke LLM or hit 512-line limit"),
+        )
+        .unwrap();
+        let entries = result.canonical["ndp"].as_array().unwrap();
+        assert_eq!(entries.len(), 600);
+        assert_eq!(entries[599]["interface"], "LAN2");
+        assert_eq!(entries[599]["neighbor_state"], "REACHABLE");
+        assert_eq!(entries[599]["is_router"], true);
+        assert_eq!(result.evidence["mode"], "yamaha_ndp_table_parser");
+    }
+
+    #[test]
+    fn canonicalizes_yamaha_show_environment_into_system_record() {
+        let raw = "\
+NVR510 BootROM Ver. 1.06
+NVR510 FlashROM Table Ver. 1.02
+NVR510 Rev.15.01.26 (Fri Aug 23 10:36:30 2024)
+  main:  NVR510 ver=00 serial=M4X206880 MAC-Address=ac:44:f2:91:fa:f8 MAC-Addre
+ss=ac:44:f2:91:fa:f9
+CPU:    0%(5sec)   0%(1min)   0%(5min)    メモリ: 20% used
+パケットバッファ:   0%(small)   0%(middle)  10%(large)   0%(huge) used
+ファームウェア: internal
+実行中設定ファイル: config0  デフォルト設定ファイル: config0
+シリアルボーレート: 9600
+起動時刻: 2025/05/08 15:01:16 +09:00
+現在の時刻: 2026/12/29 15:30:04 +09:00
+起動からの経過時間: 600日 00:28:48
+セキュリティクラス レベル: 1, FORGET: ON, TELNET: OFF";
+        let result = canonicalize(
+            raw,
+            "system",
+            "NakaokuGW",
+            "yamaha",
+            Utc::now(),
+            |_, _| panic!("Yamaha system parser must not invoke LLM"),
+        )
+        .unwrap();
+        let records = result.canonical["system"].as_array().unwrap();
+        assert_eq!(records.len(), 1);
+        let rec = &records[0];
+        assert_eq!(rec["name"], "NakaokuGW");
+        assert_eq!(rec["model"], "NVR510");
+        assert_eq!(
+            rec["software_version"],
+            "Rev.15.01.26 (Fri Aug 23 10:36:30 2024)"
+        );
+        assert_eq!(rec["serial"], "M4X206880");
+        assert_eq!(rec["boot_time"], "2025/05/08 15:01:16 +09:00");
+        assert_eq!(rec["current_datetime"], "2026/12/29 15:30:04 +09:00");
+        assert_eq!(rec["uptime"], "600日 00:28:48");
+        assert_eq!(rec["memory"]["used_percent"], 20);
+        assert_eq!(rec["memory"]["packet_buffer_percent"]["large"], 10);
+        assert_eq!(
+            rec["cpus"],
+            json!([
+                {"interval": "5sec", "usage_percent": 0},
+                {"interval": "1min", "usage_percent": 0},
+                {"interval": "5min", "usage_percent": 0}
+            ])
+        );
+        assert_eq!(result.evidence["mode"], "yamaha_system_parser");
+
+        assert!(canonicalize(
+            "エラー: コマンド名を確認してください",
+            "system",
             "NakaokuGW",
             "yamaha",
             Utc::now(),

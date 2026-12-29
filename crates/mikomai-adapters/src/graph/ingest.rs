@@ -183,7 +183,10 @@ impl PortableGraph {
         }
         Ok(Some(mikomai_core::network::arp_state::ArpObservation {
             raw: row.raw.clone(),
-            canonical: row.canonical.clone().filter(|v| !v.is_null()),
+            canonical: row
+                .canonical
+                .clone()
+                .filter(|v| !v.is_null() && row.normalizer_version != "arp-nev-v1"),
             collected_at,
         }))
     }

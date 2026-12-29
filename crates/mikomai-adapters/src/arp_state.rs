@@ -64,7 +64,7 @@ impl ArpStatePort for GraphArpState<'_> {
     ) -> PortFuture<'a, ()> {
         Box::pin(async move {
             let normalizer_version = if self.decision.is_some() {
-                "arp-nev-v1"
+                "arp-nev-v2"
             } else {
                 "arp-constrained-index-v2"
             };

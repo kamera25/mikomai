@@ -1659,3 +1659,120 @@ fn observed_request_tracks_fetch_routing_family_and_covers_subfamilies_when_all(
     )
     .is_some());
 }
+
+#[test]
+fn compound_arp_and_ndp_summary_bypasses_arp_shortcut_and_replans_missing_ndp() {
+    let inventory = vec![RegisteredDevice {
+        id: Some("dev-1".into()),
+        hostname: "NakaokuGW".into(),
+        ip: Some("192.168.50.1".into()),
+        device_type: Some("yamaha".into()),
+    }];
+    let compound_goal =
+        "NakaokuGW のARPテーブルおよびIPv6近隣探索（NDP）エントリの状態を確認して要約してください。";
+    assert!(super::inventory::registered_arp_decision(
+        &TaskSnapshot::new(compound_goal),
+        &inventory
+    )
+    .is_none());
+    assert!(super::inventory::registered_arp_decision(
+        &TaskSnapshot::new("NakaokuGW のARPテーブルを確認して要約してください。"),
+        &inventory
+    )
+    .is_none());
+
+    let tools = vec!["get_state".into()];
+    let devices = vec!["NakaokuGW".into()];
+    let model = Model {
+        replies: Mutex::new(
+            vec![
+                // Premature FINISH after only ARP must be replanned to NDP.
+                Ok(r#"{"action_type":"FINISH","objective":"ARP完了","tool":null,"target":null,"parameters":{},"final_answer":"ARP確認完了"}"#.into()),
+                Ok(r#"{"action_type":"OBSERVE","objective":"NDP確認","tool":"get_state","target":"NakaokuGW","parameters":{"device":"NakaokuGW","resource":"ndp"}}"#.into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let approval = Approval(Mutex::new(0));
+    let planner = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &model,
+        worker: &model,
+        approval: &approval,
+    };
+
+    let mut task = TaskSnapshot::new(compound_goal);
+    let mut arp_ev = crate::Evidence::from_tool(
+        r#"{"arp_table":[{"ip_address":"192.168.50.2","mac_address":"8a:5f:c5:67:8c:cf","interface":"LAN1(port1)","type":"dynamic","age_seconds":1150}]}"#,
+        Some("NakaokuGW".into()),
+        Some("get_state".into()),
+    );
+    arp_ev.source.request = Some(r#"{"device":"NakaokuGW","resource":"arp"}"#.into());
+    arp_ev.source.success = Some(true);
+    task.evidence.push(arp_ev);
+
+    // observed_request deduplicates get_state(resource="arp") regardless of redundant device/refresh fields.
+    assert!(observed_request(
+        &task,
+        "get_state",
+        Some("NakaokuGW"),
+        &serde_json::json!({"resource": "arp", "refresh": false}),
+        &inventory
+    )
+    .is_some());
+
+    let PlanDecision::Observe { tool, target, args } =
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected replan to get_state resource=ndp")
+    };
+    assert_eq!(tool, "get_state");
+    assert_eq!(target.as_deref(), Some("NakaokuGW"));
+    assert_eq!(args["resource"], "ndp");
+    assert_eq!(model.prompts.lock().unwrap().len(), 2);
+    assert!(model.prompts.lock().unwrap()[1].contains("ndp"));
+
+    // Once NDP is also observed, FINISH proceeds to present_completion summary.
+    let mut ndp_ev = crate::Evidence::from_tool(
+        r#"{"ndp":[{"vrf":"global","interface":"LAN1","ip_address":"fe80::1","link_layer_address":"00:11:22:33:44:55","neighbor_state":"REACHABLE"}]}"#,
+        Some("NakaokuGW".into()),
+        Some("get_state".into()),
+    );
+    ndp_ev.source.request = Some(r#"{"device":"NakaokuGW","resource":"ndp"}"#.into());
+    ndp_ev.source.success = Some(true);
+    task.evidence.push(ndp_ev);
+
+    let done_model = Model {
+        replies: Mutex::new(
+            vec![
+                Ok(r#"{"action_type":"FINISH","objective":"ARPとNDPを要約","tool":null,"target":null,"parameters":{},"final_answer":"ARP 1件・NDP 1件を確認しました。"}"#.into()),
+                Ok("NakaokuGW のARPテーブルは1件（192.168.50.2, TTL 1150秒）、IPv6 NDPエントリは1件（fe80::1, REACHABLE）です。".into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let done_planner = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &done_model,
+        worker: &done_model,
+        approval: &approval,
+    };
+    let PlanDecision::Complete { brief } =
+        crate::block_on(done_planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected Complete summary after both ARP and NDP are observed")
+    };
+    assert!(brief.contains("ARP") && brief.contains("NDP"));
+}

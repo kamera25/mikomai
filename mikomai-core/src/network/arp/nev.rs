@@ -148,6 +148,59 @@ fn row_relation_schema(
     })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AgeUnit {
+    Seconds,
+    Minutes,
+}
+
+fn detect_header_age_unit(header_lines: &[&str]) -> Option<AgeUnit> {
+    if header_lines.is_empty() {
+        return None;
+    }
+    let joined = header_lines.join(" ").to_ascii_lowercase();
+    if ["vlan", "metric", "mtu", "hops"]
+        .iter()
+        .any(|ambiguous| joined.contains(ambiguous))
+    {
+        return None;
+    }
+    let has_minutes = [
+        "age(min)",
+        "age (min)",
+        "age(分)",
+        "age (分)",
+        "ttl(min)",
+        "ttl (min)",
+        "ttl(分)",
+        "ttl (分)",
+    ]
+    .iter()
+    .any(|marker| joined.contains(marker));
+    let has_seconds = [
+        "ttl(秒)",
+        "ttl (秒)",
+        "ttl(sec)",
+        "ttl (sec)",
+        "age(sec)",
+        "age (sec)",
+        "age(秒)",
+        "age (秒)",
+        "age_seconds",
+    ]
+    .iter()
+    .any(|marker| joined.contains(marker))
+        || (!has_minutes
+            && joined
+                .split(|c: char| !c.is_alphanumeric())
+                .any(|tok| tok == "ttl"));
+    match (has_seconds, has_minutes) {
+        (true, false) => Some(AgeUnit::Seconds),
+        (false, true) => Some(AgeUnit::Minutes),
+        _ => None,
+    }
+}
+
 /// Nev-style one-judgment-per-request ARP canonicalization:
 /// 1. Table validity gate (`arp.is_table` against `policy.arp_table_min`).
 /// 2. Per-line stateless classification (`data`/`header`/`footer_or_blank`/`error`).
@@ -189,6 +242,8 @@ pub fn canonicalize_nev(
 
     // 2. Per-line stateless classification (strict error/uncertainty rejection).
     let mut data_line_numbers = std::collections::HashSet::new();
+    let mut header_lines = Vec::new();
+    let mut pre_data_non_numeric_lines = Vec::new();
     for (idx, text) in raw.lines().enumerate() {
         let trimmed = text.trim();
         if trimmed.is_empty() {
@@ -209,7 +264,14 @@ pub fn canonicalize_nev(
             "data" => {
                 data_line_numbers.insert(idx + 1);
             }
-            "header" | "footer_or_blank" => {}
+            "header" => {
+                header_lines.push(trimmed);
+            }
+            "footer_or_blank" => {
+                if data_line_numbers.is_empty() && !trimmed.chars().any(|c| c.is_ascii_digit()) {
+                    pre_data_non_numeric_lines.push(trimmed);
+                }
+            }
             "error" => {
                 return Err(CoreError::validation(format!(
                     "ARP output contains error/invalid line {}: {}",
@@ -224,6 +286,17 @@ pub fn canonicalize_nev(
             }
         }
     }
+    let header_context = if !header_lines.is_empty() {
+        header_lines
+    } else {
+        pre_data_non_numeric_lines
+    };
+    let header_age_unit = detect_header_age_unit(&header_context);
+    let header_text = if header_context.is_empty() {
+        String::from("(none)")
+    } else {
+        header_context.join("\n")
+    };
 
     // 3. Completeness invariant: every IP-bearing line must be classified as `data`.
     for line in &extracted.evidence {
@@ -316,8 +389,9 @@ Rules:\n\
 - ip_idx: index into IP candidates.\n\
 - mac_idx: index into MAC candidates, or null when incomplete/missing.\n\
 - interface_idx: index into Interface candidates, or null when absent.\n\
-- age_seconds: convert explicit minutes to seconds, keep TTL/seconds as seconds, or null if unknown/not an age.\n\
+- age_seconds: convert explicit minutes (e.g. Age (min)) to seconds, keep TTL/seconds (e.g. TTL(秒) or TTL(sec)) as seconds, or null if unknown/not an age.\n\
 - Never invent values.\n\n\
+Table header:\n{header_text}\n\
 IP candidates: {row_ips:?}\n\
 MAC candidates: {row_macs:?}\n\
 Interface candidates: {row_ifaces:?}\n\
@@ -361,7 +435,17 @@ Row:\n{}",
                     })
                 })
                 .transpose()?;
-            (ip_idx, mac_idx, interface_idx, parsed.age_seconds)
+            let age_seconds = parsed.age_seconds.or_else(|| {
+                if entry_type == ArpEntryType::Incomplete || line.scalar_values.len() != 1 {
+                    return None;
+                }
+                let scalar = line.scalar_values[0];
+                match header_age_unit? {
+                    AgeUnit::Seconds => Some(scalar),
+                    AgeUnit::Minutes => scalar.checked_mul(60),
+                }
+            });
+            (ip_idx, mac_idx, interface_idx, age_seconds)
         };
 
         entries.push(ArpEntrySelection {

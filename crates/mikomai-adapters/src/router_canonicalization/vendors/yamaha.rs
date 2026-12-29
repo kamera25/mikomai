@@ -5,12 +5,14 @@ use serde_json::{json, Value};
 
 pub(super) fn try_parse(
     table: &str,
+    device: &str,
     os_type: &str,
     raw: &str,
 ) -> AdapterResult<Option<VendorParsed>> {
     match table {
         "mac_entry" => parse_mac_table(os_type, raw),
         "ndp" => parse_ndp_table(os_type, raw),
+        "system" => parse_system(device, os_type, raw),
         _ => Ok(None),
     }
 }
@@ -135,12 +137,19 @@ fn parse_ndp_table(os_type: &str, raw: &str) -> AdapterResult<Option<VendorParse
         .map(str::trim)
         .filter(|line| !line.is_empty())
         .peekable();
-    // Skip an optional echoed CLI prompt line (e.g. `> show ipv6 neighbor cache`).
+    // Skip an optional echoed CLI prompt line (e.g. `> show ipv6 neighbor cache`)
+    // and optional count line (e.g. `Entry : 1015`).
     if let Some(first) = lines.peek() {
         let lower = first.to_ascii_lowercase();
         if (first.starts_with('>') || first.starts_with('#'))
             && lower.contains("show ipv6 neighbor cache")
         {
+            lines.next();
+        }
+    }
+    if let Some(first) = lines.peek() {
+        let lower = first.to_ascii_lowercase();
+        if lower.starts_with("entry") && first.contains(':') {
             lines.next();
         }
     }
@@ -150,7 +159,7 @@ fn parse_ndp_table(os_type: &str, raw: &str) -> AdapterResult<Option<VendorParse
     let header_lower = header.to_ascii_lowercase();
     let matches_header = header_lower.contains("neighbor")
         && header_lower.contains("linklayer")
-        && header_lower.contains("interface")
+        && (header_lower.contains("interface") || header_lower.contains("iface"))
         && header_lower.contains("state");
     if !matches_header {
         return Ok(None);
@@ -245,5 +254,250 @@ fn parse_ndp_table(os_type: &str, raw: &str) -> AdapterResult<Option<VendorParse
                 .collect(),
         ),
         mode: "yamaha_ndp_table_parser",
+    }))
+}
+
+fn strip_label_prefix<'a>(line: &'a str, prefixes: &[&str]) -> Option<&'a str> {
+    let lower = line.to_ascii_lowercase();
+    for prefix in prefixes {
+        if line.starts_with(prefix) || lower.starts_with(&prefix.to_ascii_lowercase()) {
+            let rest = &line[prefix.len()..];
+            let trimmed = rest.trim_start();
+            if let Some(after_colon) = trimmed
+                .strip_prefix(':')
+                .or_else(|| trimmed.strip_prefix('：'))
+            {
+                return Some(after_colon.trim());
+            }
+        }
+    }
+    None
+}
+
+fn parse_percent_buckets(segment: &str) -> Vec<(String, i64)> {
+    let mut out = Vec::new();
+    let mut rest = segment;
+    while let Some(pct_idx) = rest.find("%(") {
+        let before = &rest[..pct_idx];
+        let num_str = before
+            .rsplit(|c: char| !c.is_ascii_digit())
+            .next()
+            .unwrap_or("");
+        let after_paren = &rest[pct_idx + 2..];
+        if let Some(close_idx) = after_paren.find(')') {
+            let label = after_paren[..close_idx].trim();
+            if let Ok(value) = num_str.parse::<i64>() {
+                if !label.is_empty() {
+                    out.push((label.to_owned(), value));
+                }
+            }
+            rest = &after_paren[close_idx + 1..];
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+/// Parses Yamaha `show environment` output into a canonical `system` record,
+/// using the managed `device` name as required `name` identity when absent.
+fn parse_system(
+    device: &str,
+    os_type: &str,
+    raw: &str,
+) -> AdapterResult<Option<VendorParsed>> {
+    let mut lines = raw
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .peekable();
+    if let Some(first) = lines.peek() {
+        let lower = first.to_ascii_lowercase();
+        if (first.starts_with('>') || first.starts_with('#'))
+            && lower.contains("show environment")
+        {
+            lines.next();
+        }
+    }
+    let collected: Vec<&str> = lines.collect();
+    if collected.is_empty() {
+        return Ok(None);
+    }
+    let joined = collected.join("\n");
+    let joined_lower = joined.to_ascii_lowercase();
+    let looks_like_yamaha_env = os_type.to_ascii_lowercase().contains("yamaha")
+        || joined.contains("BootROM Ver.")
+        || joined.contains("起動からの経過時間")
+        || (joined_lower.contains("rev.")
+            && joined_lower.contains("cpu:")
+            && (joined.contains("メモリ:") || joined_lower.contains("memory:")));
+    if !looks_like_yamaha_env {
+        return Ok(None);
+    }
+
+    let mut model: Option<String> = None;
+    let mut software_version: Option<String> = None;
+    let mut serial: Option<String> = None;
+    let mut boot_time: Option<String> = None;
+    let mut current_datetime: Option<String> = None;
+    let mut uptime: Option<String> = None;
+    let mut cpus: Vec<Value> = Vec::new();
+    let mut memory = serde_json::Map::new();
+
+    for line in &collected {
+        if let Some(rev_pos) = line.find("Rev.") {
+            let prefix = line[..rev_pos].trim();
+            if !prefix.is_empty()
+                && !prefix.contains("BootROM")
+                && !prefix.contains("FlashROM")
+                && model.is_none()
+            {
+                model = prefix.split_whitespace().last().map(ToOwned::to_owned);
+            }
+            if software_version.is_none() {
+                software_version = Some(line[rev_pos..].trim().to_owned());
+            }
+        }
+        if line.starts_with("main:") {
+            let tokens: Vec<&str> = line.split_whitespace().collect();
+            if model.is_none() {
+                if let Some(m) = tokens
+                    .get(1)
+                    .copied()
+                    .filter(|t| !t.contains('='))
+                {
+                    model = Some(m.to_owned());
+                }
+            }
+            for tok in tokens {
+                if let Some(s) = tok.strip_prefix("serial=") {
+                    if !s.is_empty() && serial.is_none() {
+                        serial = Some(s.to_owned());
+                    }
+                }
+            }
+        }
+        if let Some(val) = strip_label_prefix(line, &["起動時刻", "Boot time"]) {
+            if !val.is_empty() {
+                boot_time = Some(val.to_owned());
+            }
+            continue;
+        }
+        if let Some(val) = strip_label_prefix(line, &["現在の時刻", "Current time"]) {
+            if !val.is_empty() {
+                current_datetime = Some(val.to_owned());
+            }
+            continue;
+        }
+        if let Some(val) =
+            strip_label_prefix(line, &["起動からの経過時間", "Elapsed time from boot"])
+        {
+            if !val.is_empty() {
+                uptime = Some(val.to_owned());
+            }
+            continue;
+        }
+        if let Some(after_cpu) = strip_label_prefix(line, &["CPU"]) {
+            let (cpu_part, mem_part) = if let Some(idx) = after_cpu.find("メモリ:") {
+                (&after_cpu[..idx], Some(&after_cpu[idx + "メモリ:".len()..]))
+            } else if let Some(idx) = after_cpu.find("メモリ：") {
+                (&after_cpu[..idx], Some(&after_cpu[idx + "メモリ：".len()..]))
+            } else if let Some(idx) = after_cpu.to_ascii_lowercase().find("memory:") {
+                (&after_cpu[..idx], Some(&after_cpu[idx + "memory:".len()..]))
+            } else {
+                (after_cpu, None)
+            };
+            for (interval, pct) in parse_percent_buckets(cpu_part) {
+                cpus.push(json!({"interval": interval, "usage_percent": pct}));
+            }
+            if let Some(mem) = mem_part {
+                if let Some(pct_idx) = mem.find('%') {
+                    let digits = mem[..pct_idx]
+                        .trim()
+                        .rsplit(|c: char| !c.is_ascii_digit())
+                        .next()
+                        .unwrap_or("");
+                    if let Ok(used) = digits.parse::<i64>() {
+                        memory.insert("used_percent".into(), json!(used));
+                    }
+                }
+            }
+            continue;
+        }
+        if let Some(mem) = strip_label_prefix(line, &["メモリ", "Memory"]) {
+            if let Some(pct_idx) = mem.find('%') {
+                let digits = mem[..pct_idx]
+                    .trim()
+                    .rsplit(|c: char| !c.is_ascii_digit())
+                    .next()
+                    .unwrap_or("");
+                if let Ok(used) = digits.parse::<i64>() {
+                    memory.insert("used_percent".into(), json!(used));
+                }
+            }
+            continue;
+        }
+        if let Some(pb) = strip_label_prefix(line, &["パケットバッファ", "Packet buffer"]) {
+            let buckets = parse_percent_buckets(pb);
+            if !buckets.is_empty() {
+                let mut map = serde_json::Map::new();
+                for (name, pct) in buckets {
+                    map.insert(name, json!(pct));
+                }
+                memory.insert("packet_buffer_percent".into(), Value::Object(map));
+            }
+        }
+    }
+
+    let has_env_content = model.is_some()
+        || software_version.is_some()
+        || boot_time.is_some()
+        || current_datetime.is_some()
+        || uptime.is_some()
+        || !cpus.is_empty()
+        || !memory.is_empty();
+    if !has_env_content {
+        return Ok(None);
+    }
+
+    let system_name = if !device.trim().is_empty() {
+        device.trim().to_owned()
+    } else {
+        model.clone().unwrap_or_else(|| "yamaha".to_owned())
+    };
+    let mut record = serde_json::Map::new();
+    record.insert("name".into(), json!(system_name));
+    if let Some(m) = model {
+        record.insert("model".into(), json!(m));
+    }
+    if let Some(v) = software_version {
+        record.insert("software_version".into(), json!(v));
+    }
+    if let Some(s) = serial {
+        record.insert("serial".into(), json!(s));
+    }
+    if let Some(b) = boot_time {
+        record.insert("boot_time".into(), json!(b));
+    }
+    if let Some(c) = current_datetime {
+        record.insert("current_datetime".into(), json!(c));
+    }
+    if let Some(u) = uptime {
+        record.insert("uptime".into(), json!(u));
+    }
+    if !memory.is_empty() {
+        record.insert("memory".into(), Value::Object(memory));
+    }
+    if !cpus.is_empty() {
+        record.insert("cpus".into(), Value::Array(cpus));
+    }
+
+    Ok(Some(VendorParsed {
+        normalized: Value::Object(
+            [(String::from("system"), Value::Array(vec![Value::Object(record)]))]
+                .into_iter()
+                .collect(),
+        ),
+        mode: "yamaha_system_parser",
     }))
 }

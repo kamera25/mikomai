@@ -422,7 +422,7 @@ impl AgentPlanner<'_> {
                 .map(|item| serde_json::json!({
                     "tool":item.source.tool, "target":item.source.target,
                     "parameters":item.source.request.as_deref().and_then(|request| serde_json::from_str::<serde_json::Value>(request).ok()),
-                    "success":observation_succeeded(item), "output":item.content
+                    "success":observation_succeeded(item), "output":crate::response::compact_observation_for_prompt(&item.content)
                 }).to_string())
                 .collect::<Vec<_>>()
                 .join("\n");
@@ -498,6 +498,36 @@ impl AgentPlanner<'_> {
                     Err(error) => return Err(error),
                 };
                 if attempt == 0 {
+                    if let Some((target_device, missing_resource)) =
+                        missing_arp_or_ndp_target(task, self.inventory, &planning_tools)
+                    {
+                        let duplicate_observe = matches!(
+                            proposed.action,
+                            crate::ActionType::Observe | crate::ActionType::Verify
+                        ) && proposed
+                            .tool
+                            .as_deref()
+                            .and_then(|tool| {
+                                observed_request(
+                                    task,
+                                    tool,
+                                    proposed.target.as_deref(),
+                                    &proposed.parameters,
+                                    self.inventory,
+                                )
+                            })
+                            .is_some_and(observation_succeeded);
+                        if matches!(
+                            proposed.action,
+                            crate::ActionType::Finish | crate::ActionType::AskHuman
+                        ) || duplicate_observe
+                        {
+                            prompt.push_str(&format!(
+                                "\nThe goal also requires checking `{missing_resource}` on {target_device}, which has not been observed yet. Do not finish, ask the user, or repeat completed observations. Call tool=\"get_state\", target=\"{target_device}\", parameters={{\"device\":\"{target_device}\",\"resource\":\"{missing_resource}\"}}."
+                            ));
+                            continue;
+                        }
+                    }
                     if let Some(target_device) =
                         missing_ipv6_routing_target(task, self.inventory, &planning_tools)
                     {
@@ -695,6 +725,108 @@ fn missing_config_target_before_ask_human(
         evidence_targets.iter().map(String::as_str).collect();
     if unique.len() == 1 {
         return unique.into_iter().next().map(str::to_owned);
+    }
+    None
+}
+
+fn missing_arp_or_ndp_target(
+    task: &TaskSnapshot,
+    inventory: &[RegisteredDevice],
+    planning_tools: &[String],
+) -> Option<(String, &'static str)> {
+    if !planning_tools.iter().any(|tool| tool == "get_state")
+        || crate::intent::is_configuration_change_request(&task.task.goal)
+        || task.evidence.iter().any(|item| !observation_succeeded(item))
+    {
+        return None;
+    }
+    let goal_lower = task.task.goal.to_lowercase();
+    if crate::dispatch::is_explanatory_request(&goal_lower) {
+        return None;
+    }
+    let has_action_verb = [
+        "確認", "取得", "表示", "調べ", "要約", "まとめ", "状態", "一覧", "check", "show",
+        "get", "summar",
+    ]
+    .iter()
+    .any(|verb| goal_lower.contains(verb));
+    let is_manual_only = ["方法", "手順", "教えて", "how to"]
+        .iter()
+        .any(|word| goal_lower.contains(word))
+        && !has_action_verb;
+    if is_manual_only || !has_action_verb {
+        return None;
+    }
+    let wants_ndp = [
+        "ndp",
+        "近隣探索",
+        "近隣キャッシュ",
+        "近隣テーブル",
+        "隣接",
+        "neighbor",
+        "neighbour",
+    ]
+    .iter()
+    .any(|keyword| goal_lower.contains(keyword));
+    let wants_arp = goal_lower.contains("arp");
+    if !wants_ndp && !wants_arp {
+        return None;
+    }
+
+    let target_device = {
+        let goal_matches = matching_registered_devices(&task.task.goal, inventory);
+        if goal_matches.len() == 1 {
+            Some(goal_matches[0].hostname.clone())
+        } else {
+            let evidence_targets: Vec<String> = task
+                .evidence
+                .iter()
+                .filter(|item| {
+                    item.source.tool.as_deref() == Some("get_state") && observation_succeeded(item)
+                })
+                .filter_map(|item| item.source.target.as_deref())
+                .map(|target| super::inventory::resolve_registered_hostname(target, inventory))
+                .filter(|resolved| inventory.iter().any(|d| d.hostname == *resolved))
+                .collect();
+            let unique: std::collections::HashSet<&str> =
+                evidence_targets.iter().map(String::as_str).collect();
+            if unique.len() == 1 {
+                unique.into_iter().next().map(str::to_owned)
+            } else {
+                None
+            }
+        }
+    }?;
+
+    let has_resource = |resource: &str| {
+        task.evidence.iter().any(|item| {
+            if !observation_succeeded(item) {
+                return false;
+            }
+            let same_target = item.source.target.as_deref().is_some_and(|t| {
+                super::inventory::resolve_registered_hostname(t, inventory)
+                    .eq_ignore_ascii_case(&target_device)
+            });
+            if !same_target {
+                return false;
+            }
+            match item.source.tool.as_deref() {
+                Some("get_state") => item.source.request.as_deref().is_some_and(|raw| {
+                    serde_json::from_str::<serde_json::Value>(raw)
+                        .ok()
+                        .is_some_and(|args| args["resource"] == resource)
+                }),
+                Some("fetch_arp") if resource == "arp" => true,
+                _ => false,
+            }
+        })
+    };
+
+    if wants_ndp && !has_resource("ndp") {
+        return Some((target_device, "ndp"));
+    }
+    if wants_arp && !has_resource("arp") {
+        return Some((target_device, "arp"));
     }
     None
 }
