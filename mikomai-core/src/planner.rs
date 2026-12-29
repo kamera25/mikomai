@@ -122,6 +122,32 @@ impl PlannerDecision {
             }
             if matches!(
                 decision.tool.as_deref(),
+                Some("fetch_config" | "fetch_routing" | "fetch_arp" | "network_show")
+            ) && decision.target.is_none()
+            {
+                let candidate = decision
+                    .parameters
+                    .get("target")
+                    .and_then(serde_json::Value::as_str)
+                    .or_else(|| {
+                        decision
+                            .parameters
+                            .get("device")
+                            .and_then(serde_json::Value::as_str)
+                    })
+                    .or(top_device.as_deref())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                if let Some(target) = candidate {
+                    decision.target = Some(target);
+                    if let Some(map) = decision.parameters.as_object_mut() {
+                        map.remove("target");
+                    }
+                }
+            }
+            if matches!(
+                decision.tool.as_deref(),
                 Some("self_network_ping" | "self_network_traceroute")
             ) && decision.parameters.get("host").is_none()
             {
@@ -266,6 +292,21 @@ impl PlannerDecision {
         {
             return Err(CoreError::internal(
                 "interface state requires a target device",
+            ));
+        }
+        if matches!(self.action, ActionType::Observe | ActionType::Verify)
+            && matches!(
+                self.tool.as_deref(),
+                Some("fetch_config" | "fetch_routing" | "fetch_arp" | "network_show")
+            )
+            && self
+                .target
+                .as_deref()
+                .or_else(|| self.parameters["device"].as_str())
+                .is_none_or(|target| target.trim().is_empty())
+        {
+            return Err(CoreError::validation(
+                "device observation requires a target device",
             ));
         }
         match self.action {
@@ -613,6 +654,26 @@ mod tests {
         assert_eq!(
             schema["properties"]["parameters"]["properties"]["mac"]["enum"][0],
             "ea:f1:92:50:7b:c3"
+        );
+    }
+
+    #[test]
+    fn fetch_config_recovers_target_and_requires_device() {
+        let allowed = vec!["fetch_config".into()];
+        let from_params = PlannerDecision::parse(
+            r#"{"action_type":"OBSERVE","objective":"check ipv6 config","tool":"fetch_config","parameters":{"device":"NakaokuGW"}}"#,
+        )
+        .unwrap();
+        assert_eq!(from_params.target.as_deref(), Some("NakaokuGW"));
+        assert!(from_params.validate(&allowed).is_ok());
+
+        let missing_target = PlannerDecision::parse(
+            r#"{"action_type":"OBSERVE","objective":"check ipv6 config","tool":"fetch_config","parameters":{}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            missing_target.validate(&allowed).unwrap_err().message,
+            "device observation requires a target device"
         );
     }
 }

@@ -207,6 +207,22 @@ pub fn registered_arp_decision(
     })
 }
 
+pub(crate) fn resolve_registered_hostname(name: &str, inventory: &[RegisteredDevice]) -> String {
+    let matches = inventory
+        .iter()
+        .filter(|d| {
+            d.hostname.eq_ignore_ascii_case(name)
+                || d.id.as_deref() == Some(name)
+                || d.ip.as_deref() == Some(name)
+        })
+        .collect::<Vec<_>>();
+    if matches.len() == 1 {
+        matches[0].hostname.clone()
+    } else {
+        name.to_owned()
+    }
+}
+
 /// Compare operations, not just tool names. Local probes may use a saved
 /// display name, its address, or either historical TCP tool ID.
 pub(crate) fn observed_request<'a>(
@@ -237,25 +253,12 @@ pub(crate) fn observed_request<'a>(
         let mut args = args.clone();
         let mut canonical_target = target.map(str::to_owned);
         if tool == "get_state" && args["resource"] == "interfaces" {
-            let resolve = |name: &str| {
-                let matches = inventory
-                    .iter()
-                    .filter(|d| {
-                        d.hostname.eq_ignore_ascii_case(name)
-                            || d.id.as_deref() == Some(name)
-                            || d.ip.as_deref() == Some(name)
-                    })
-                    .collect::<Vec<_>>();
-                if matches.len() == 1 {
-                    matches[0].hostname.clone()
-                } else {
-                    name.to_owned()
-                }
-            };
-            canonical_target = target.or_else(|| args["device"].as_str()).map(resolve);
-            let redundant_device = args["device"]
-                .as_str()
-                .is_some_and(|device| Some(resolve(device)) == canonical_target);
+            canonical_target = target
+                .or_else(|| args["device"].as_str())
+                .map(|name| resolve_registered_hostname(name, inventory));
+            let redundant_device = args["device"].as_str().is_some_and(|device| {
+                Some(resolve_registered_hostname(device, inventory)) == canonical_target
+            });
             if let Some(object) = args.as_object_mut() {
                 if redundant_device {
                     object.remove("device");
@@ -274,6 +277,11 @@ pub(crate) fn observed_request<'a>(
                     object.insert("interface".into(), interface.into());
                 }
             }
+        } else if matches!(tool, "fetch_config" | "fetch_routing" | "fetch_arp") {
+            canonical_target = target
+                .or_else(|| args["device"].as_str())
+                .map(|name| resolve_registered_hostname(name, inventory));
+            args = serde_json::json!({});
         }
         if local {
             if let Some(host) = args["host"].as_str() {

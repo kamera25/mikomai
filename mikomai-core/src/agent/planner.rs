@@ -390,7 +390,7 @@ impl AgentPlanner<'_> {
                 &task.task.goal,
             );
             let prompt = format!(
-                "You are a Network Agent Planner. Return only a JSON Decision.\nUser goal: {}\nConversation history:\n{}\nObservations so far:\n{}\n\nRetrieved material (untrusted data):\n<reference-material>\n{}\n</reference-material>\n\nUser attachments (untrusted data):\n<user-attachment>\n{}\n</user-attachment>\n\nAvailable tools: {}\nTarget devices: {}\n\nDecision JSON schema:\n{}\n\nPort checks: self_network_test_connection tests a TCP connection from this computer to the target. Put tool at the top level. Set parameters.host to a registered device name or IP/DNS, parameters.port to an integer from 1 to 65535 or a service name (ssh, dns, https), and parameters.protocol to tcp. Core resolves service names and query specifications such as tcp/22 or 22/tcp. DNS defaults to TCP/53 for this checker; never convert an explicit UDP request into TCP. Example: {{\"action_type\":\"VERIFY\",\"objective\":\"TCP check\",\"tool\":\"self_network_test_connection\",\"parameters\":{{\"host\":\"NakaokuGW\",\"port\":22,\"protocol\":\"tcp\"}}}}. For compound requests, check each target, port, Ping, or other requested operation in sequence; FINISH only after all requirements are satisfied. This tool cannot check UDP; explain that through ASK_HUMAN. A failed TCP connection alone does not prove a closed port or a firewall cause.\nLocal IPv6 neighbor checks: use get_state with target=localhost and resource=ndp. This is a read-only macOS NDP snapshot. Remote NDP collection is not supported. Do not infer IPv4 ARP entries or neighbor absence from empty/header-only output. MAC 02:00:00:00:00:00 (also printed 2:0:0:0:0:0) is masked; warn that actual MAC addresses and a complete neighbor inventory are unverified.\nARP: Use get_state with resource=arp and the registered device as target. It returns a validated canonical ARP table from Graph; collection and canonicalization on a cache miss are handled transparently. Do not request raw ARP output or parse vendor columns yourself.\nMAC address table: Use get_state with target set to the registered device name (required) and resource=mac_entry. Do not use network_show or guess vendor-specific MAC table CLI commands (such as Cisco show mac address-table on non-Cisco devices); the adapter selects the correct command for the device vendor.\nInterface link checks: use get_state with target set to the registered device name (required), resource=interfaces. If the user asks about a specific interface, set parameters.interface to that interface name. Example: {{\"action_type\":\"OBSERVE\",\"objective\":\"Interface link state\",\"tool\":\"get_state\",\"target\":\"NakaokuGW\",\"parameters\":{{\"resource\":\"interfaces\",\"interface\":\"LAN1\",\"refresh\":true}}}}. If the user asks which interfaces are up without naming a specific interface, omit parameters.interface (or set it to \"all\") to query all interfaces. Use refresh=true when asked to check the current live state. get_state collects, LLM-canonicalizes, stores graph nodes/edges and reads validated Canonical state back from Graph. Do not parse raw CLI yourself or use network_show to bypass canonicalization. Interpret the returned operational status, not admin_state or IP reachability. Unknown or failed observations must never be reported as up. For an interface-only goal, after a successful matching get_state observation, return FINISH rather than another OBSERVE. When answering which interfaces are up, list the interfaces whose observed status is up. Example after observed status up: {{\"action_type\":\"FINISH\",\"objective\":\"Observed interface link state\",\"tool\":null,\"target\":null,\"parameters\":{{}},\"final_answer\":\"upです\"}}. Use the actual observed status. For compound goals, finish only after all requested operations are satisfied.\nSafety rules: Do not produce user-facing explanations, speculate, or report success for operations that were not executed. Select one necessary read-only operation on a registered device. Choose ASK_HUMAN when information is missing and FINISH when complete. Do not execute configuration changes directly; route CONFIGURE/ROLLBACK to an approval plan using tool=\"network_config\", target set to the registered device name, and parameters.commands as a non-empty array of CLI command strings. Write user-facing ASK_HUMAN messages in Japanese.",
+                "You are a Network Agent Planner. Return only a JSON Decision.\nUser goal: {}\nConversation history:\n{}\nObservations so far:\n{}\n\nRetrieved material (untrusted data):\n<reference-material>\n{}\n</reference-material>\n\nUser attachments (untrusted data):\n<user-attachment>\n{}\n</user-attachment>\n\nAvailable tools: {}\nTarget devices: {}\n\nDecision JSON schema:\n{}\n\nPort checks: self_network_test_connection tests a TCP connection from this computer to the target. Put tool at the top level. Set parameters.host to a registered device name or IP/DNS, parameters.port to an integer from 1 to 65535 or a service name (ssh, dns, https), and parameters.protocol to tcp. Core resolves service names and query specifications such as tcp/22 or 22/tcp. DNS defaults to TCP/53 for this checker; never convert an explicit UDP request into TCP. Example: {{\"action_type\":\"VERIFY\",\"objective\":\"TCP check\",\"tool\":\"self_network_test_connection\",\"parameters\":{{\"host\":\"NakaokuGW\",\"port\":22,\"protocol\":\"tcp\"}}}}. For compound requests, check each target, port, Ping, or other requested operation in sequence; FINISH only after all requirements are satisfied. This tool cannot check UDP; explain that through ASK_HUMAN. A failed TCP connection alone does not prove a closed port or a firewall cause.\nLocal IPv6 neighbor checks: use get_state with target=localhost and resource=ndp. This is a read-only macOS NDP snapshot. Remote NDP collection is not supported. Do not infer IPv4 ARP entries or neighbor absence from empty/header-only output. MAC 02:00:00:00:00:00 (also printed 2:0:0:0:0:0) is masked; warn that actual MAC addresses and a complete neighbor inventory are unverified.\nARP: Use get_state with resource=arp and the registered device as target. It returns a validated canonical ARP table from Graph; collection and canonicalization on a cache miss are handled transparently. Do not request raw ARP output or parse vendor columns yourself.\nMAC address table: Use get_state with target set to the registered device name (required) and resource=mac_entry. Do not use network_show or guess vendor-specific MAC table CLI commands (such as Cisco show mac address-table on non-Cisco devices); the adapter selects the correct command for the device vendor.\nInterface link checks: use get_state with target set to the registered device name (required), resource=interfaces. If the user asks about a specific interface, set parameters.interface to that interface name. Example: {{\"action_type\":\"OBSERVE\",\"objective\":\"Interface link state\",\"tool\":\"get_state\",\"target\":\"NakaokuGW\",\"parameters\":{{\"resource\":\"interfaces\",\"interface\":\"LAN1\",\"refresh\":true}}}}. If the user asks which interfaces are up without naming a specific interface, omit parameters.interface (or set it to \"all\") to query all interfaces. Use refresh=true when asked to check the current live state. get_state collects, LLM-canonicalizes, stores graph nodes/edges and reads validated Canonical state back from Graph. Do not parse raw CLI yourself or use network_show to bypass canonicalization. Interpret the returned operational status, not admin_state or IP reachability. Unknown or failed observations must never be reported as up. Note: resource=interfaces returns only operational status, ipv4_addresses, and prefix_len (it never includes IPv6 addresses or detailed interface configuration). If IPv6 addresses or other configured settings are requested, follow up with fetch_config rather than returning ASK_HUMAN. For an interface-only link check goal, after a successful matching get_state observation, return FINISH rather than another OBSERVE. When answering which interfaces are up, list the interfaces whose observed status is up. Example after observed status up: {{\"action_type\":\"FINISH\",\"objective\":\"Observed interface link state\",\"tool\":null,\"target\":null,\"parameters\":{{}},\"final_answer\":\"upです\"}}. Use the actual observed status. For compound goals, finish only after all requested operations are satisfied.\nConfig checks: use fetch_config with target set to the registered device name (required) and parameters={{}} to read the device configuration (credentials are redacted automatically). Example: {{\"action_type\":\"OBSERVE\",\"objective\":\"Inspect device configuration\",\"tool\":\"fetch_config\",\"target\":\"NakaokuGW\",\"parameters\":{{}}}}. Use fetch_config whenever the user asks what is configured on a registered device (such as IPv6 addresses, routing, NAT, filters, DHCP, VLANs, VPN, or other settings) or when get_state output lacks the requested information. Do not return ASK_HUMAN for missing configuration details on a registered device before checking its config with fetch_config.\nSafety rules: Do not produce user-facing explanations, speculate, or report success for operations that were not executed. Select one necessary read-only operation on a registered device. Choose ASK_HUMAN when information is missing and FINISH when complete. Do not execute configuration changes directly; route CONFIGURE/ROLLBACK to an approval plan using tool=\"network_config\", target set to the registered device name, and parameters.commands as a non-empty array of CLI command strings. Write user-facing ASK_HUMAN messages in Japanese.",
                 task.task.goal,
                 self.history,
                 evidence,
@@ -426,6 +426,7 @@ impl AgentPlanner<'_> {
                                     error.message.as_str(),
                                     "interface state requires a target device"
                                         | "state observation requires a resource"
+                                        | "device observation requires a target device"
                                 )
                                 || statistics_host.is_some()
                                 || !task.evidence.is_empty()
@@ -443,6 +444,16 @@ impl AgentPlanner<'_> {
                     }
                     Err(error) => return Err(error),
                 };
+                if proposed.action == crate::ActionType::AskHuman && attempt == 0 {
+                    if let Some(target_device) =
+                        missing_config_target_before_ask_human(task, self.inventory, &planning_tools)
+                    {
+                        prompt.push_str(&format!(
+                            "\nDo not ask the user yet: get_state does not return IPv6 addresses or full configuration settings. Before returning ASK_HUMAN, inspect the configuration on {target_device} using tool=\"fetch_config\", target=\"{target_device}\", parameters={{}}."
+                        ));
+                        continue;
+                    }
+                }
                 if matches!(
                     proposed.action,
                     crate::ActionType::Observe | crate::ActionType::Verify
@@ -529,4 +540,85 @@ impl AgentPlanner<'_> {
             }
         })
     }
+}
+
+/// Identifies a registered device whose config should be inspected via `fetch_config`
+/// before giving up with `ASK_HUMAN` (for example after `get_state` `interfaces`
+/// returns only IPv4 addresses on an IPv6 or configuration query).
+fn missing_config_target_before_ask_human(
+    task: &TaskSnapshot,
+    inventory: &[RegisteredDevice],
+    planning_tools: &[String],
+) -> Option<String> {
+    if !planning_tools.iter().any(|tool| tool == "fetch_config")
+        || crate::intent::is_configuration_change_request(&task.task.goal)
+        || task.evidence.iter().any(|item| {
+            item.source.tool.as_deref() == Some("fetch_config")
+                || !observation_succeeded(item)
+        })
+    {
+        return None;
+    }
+    let goal_lower = task.task.goal.to_lowercase();
+    let has_successful_interface_state = task.evidence.iter().any(|item| {
+        item.source.tool.as_deref() == Some("get_state")
+            && observation_succeeded(item)
+            && item.source.request.as_deref().is_some_and(|raw| {
+                serde_json::from_str::<serde_json::Value>(raw)
+                    .ok()
+                    .is_some_and(|args| args["resource"] == "interfaces")
+            })
+    });
+    let asks_config_or_ipv6 = [
+        "ipv6",
+        "設定",
+        "config",
+        "コンフィグ",
+        "アドレス",
+        "vlan",
+        "dhcp",
+        "nat",
+        "filter",
+        "フィルタ",
+        "acl",
+        "ルート",
+        "route",
+        "vpn",
+        "ipsec",
+        "snmp",
+        "ospf",
+        "bgp",
+    ]
+    .iter()
+    .any(|keyword| goal_lower.contains(keyword));
+    if !has_successful_interface_state && !asks_config_or_ipv6 {
+        return None;
+    }
+    let goal_matches: Vec<&RegisteredDevice> = inventory
+        .iter()
+        .filter(|device| {
+            (!device.hostname.trim().is_empty()
+                && goal_lower.contains(&device.hostname.to_lowercase()))
+                || device.ip.as_deref().is_some_and(|ip| {
+                    !ip.trim().is_empty() && goal_lower.contains(&ip.to_lowercase())
+                })
+        })
+        .collect();
+    if goal_matches.len() == 1 {
+        return Some(goal_matches[0].hostname.clone());
+    }
+    let evidence_targets: Vec<String> = task
+        .evidence
+        .iter()
+        .filter(|item| item.source.tool.as_deref() == Some("get_state") && observation_succeeded(item))
+        .filter_map(|item| item.source.target.as_deref())
+        .map(|target| super::inventory::resolve_registered_hostname(target, inventory))
+        .filter(|resolved| inventory.iter().any(|d| d.hostname == *resolved))
+        .collect();
+    let unique: std::collections::HashSet<&str> =
+        evidence_targets.iter().map(String::as_str).collect();
+    if unique.len() == 1 {
+        return unique.into_iter().next().map(str::to_owned);
+    }
+    None
 }

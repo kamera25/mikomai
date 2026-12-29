@@ -1100,3 +1100,136 @@ fn configuration_remains_a_proposal_requiring_approval() {
     }
     assert_eq!(approvals, 1);
 }
+
+#[test]
+fn ipv6_query_after_interface_state_checks_fetch_config_before_asking_user() {
+    let inventory = vec![RegisteredDevice {
+        id: Some("dev-1".into()),
+        hostname: "NakaokuGW".into(),
+        ip: Some("192.168.50.1".into()),
+        device_type: Some("yamaha".into()),
+    }];
+    let devices = vec!["NakaokuGW".into(), "192.168.50.1".into()];
+    let tools = vec!["get_state".into(), "fetch_config".into()];
+    let model = Model {
+        replies: Mutex::new(
+            vec![
+                Ok(r#"{"action_type":"ASK_HUMAN","objective":"IPv6確認","tool":null,"target":null,"parameters":{},"final_answer":"追加の情報が必要です"}"#.into()),
+                Ok(r#"{"action_type":"OBSERVE","objective":"NakaokuGWの設定からIPv6アドレスを確認","tool":"fetch_config","target":"NakaokuGW","parameters":{}}"#.into()),
+                Ok(r#"{"action_type":"FINISH","objective":"IPv6確認完了","tool":null,"target":null,"parameters":{},"final_answer":"LAN1に2001:db8::1/64が設定されています。"}"#.into()),
+                Ok("NakaokuGWのLAN1には2001:db8::1/64が設定されています。".into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let approval = Approval(Mutex::new(0));
+    let planner = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &model,
+        worker: &model,
+        approval: &approval,
+    };
+
+    let mut task = TaskSnapshot::new("NakaokuGW のIPv6アドレスは何に設定されてる？");
+    let mut iface_ev = crate::Evidence::from_tool(
+        r#"{"interfaces":[{"ipv4_addresses":["192.168.50.1"],"name":"LAN1","prefix_len":24,"status":"up"}],"metadata":{"generated_at":"2026-12-29T04:49:55Z","os_type":"yamaha","source_device":"NakaokuGW"},"version":"1.0"}"#,
+        Some("NakaokuGW".into()),
+        Some("get_state".into()),
+    );
+    iface_ev.source.request =
+        Some(r#"{"device":"NakaokuGW","resource":"interfaces"}"#.to_string());
+    iface_ev.source.success = Some(true);
+    task.evidence.push(iface_ev);
+
+    let PlanDecision::Observe { tool, target, .. } =
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("must replan to fetch_config instead of asking user")
+    };
+    assert_eq!(tool, "fetch_config");
+    assert_eq!(target.as_deref(), Some("NakaokuGW"));
+    {
+        let prompts = model.prompts.lock().unwrap();
+        assert_eq!(prompts.len(), 2);
+        assert!(prompts[0].contains("Config checks: use fetch_config"));
+        assert!(prompts[1].contains("tool=\"fetch_config\""));
+    }
+
+    let mut cfg_ev = crate::Evidence::from_tool(
+        "ipv6 lan1 address 2001:db8::1/64",
+        Some("NakaokuGW".into()),
+        Some("fetch_config".into()),
+    );
+    cfg_ev.source.request = Some(r#"{"device":"NakaokuGW"}"#.to_string());
+    cfg_ev.source.success = Some(true);
+    task.evidence.push(cfg_ev);
+
+    assert!(observed_request(
+        &task,
+        "fetch_config",
+        Some("NakaokuGW"),
+        &serde_json::json!({}),
+        &inventory,
+    )
+    .is_some());
+
+    let PlanDecision::Complete { brief } =
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("must finish once config is observed")
+    };
+    assert!(brief.contains("2001:db8::1/64"));
+}
+
+#[test]
+fn failed_observation_does_not_suppress_ask_human_for_fetch_config() {
+    let inventory = vec![RegisteredDevice {
+        id: Some("dev-1".into()),
+        hostname: "NakaokuGW".into(),
+        ip: Some("192.168.50.1".into()),
+        device_type: Some("yamaha".into()),
+    }];
+    let devices = vec!["NakaokuGW".into()];
+    let tools = vec!["get_state".into(), "fetch_config".into()];
+    let model = Model {
+        replies: Mutex::new(
+            vec![Ok(
+                r#"{"action_type":"ASK_HUMAN","objective":"接続失敗を報告","final_answer":"機器へ接続できませんでした。"}"#
+                    .into(),
+            )]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let approval = Approval(Mutex::new(0));
+    let planner = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &model,
+        worker: &model,
+        approval: &approval,
+    };
+
+    let mut task = TaskSnapshot::new("NakaokuGW のIPv6アドレスは何に設定されてる？");
+    let mut failed = crate::Evidence::from_tool(
+        "SSH connection timed out",
+        Some("NakaokuGW".into()),
+        Some("get_state".into()),
+    );
+    failed.source.success = Some(false);
+    task.evidence.push(failed);
+
+    let result = crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
+    assert!(matches!(result, PlanDecision::AskUser { .. }));
+    assert_eq!(model.prompts.lock().unwrap().len(), 1);
+}
