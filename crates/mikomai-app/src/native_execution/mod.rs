@@ -200,7 +200,7 @@ pub(super) fn keyring_disabled_credential_error(
 ) -> Option<&'static str> {
     if keyring_disabled && (needs_password || needs_enable) {
         Some(
-            "キーリング（Keychain）が無効になっているため、保存済みの資格情報を読み込めません。設定の「キーリング（Keychain）を無効にする」（disableKeyring）または環境変数 MIKOMAI_DISABLE_KEYRING を確認してください。",
+            "キーリング（Keychain）が無効になっており、.env / 環境変数にも必要な資格情報が見つかりませんでした。設定の「キーリング（Keychain）を無効にする」（disableKeyring）、環境変数 MIKOMAI_DISABLE_KEYRING、または .env（MIKOMAI_DEVICE_PASSWORD 等）を確認してください。",
         )
     } else {
         None
@@ -214,10 +214,28 @@ pub async fn test_connection_task(
     scheduler: &crate::scheduling::TaskScheduler,
 ) -> AppResult<(bool, String)> {
     let connection = &request.connection;
+    let keyring_disabled = mikomai_adapters::secrets::is_keyring_disabled();
+    let fallback_loaded = if keyring_disabled {
+        mikomai_adapters::secrets::load(&connection.id).ok()
+    } else {
+        None
+    };
+    let missing_password = connection.has_password
+        && request.password.is_none()
+        && fallback_loaded
+            .as_ref()
+            .map(|s| s.password.is_empty())
+            .unwrap_or(true);
+    let missing_enable = connection.has_enable_password
+        && request.enable_password.is_none()
+        && fallback_loaded
+            .as_ref()
+            .map(|s| s.enable_password.is_empty())
+            .unwrap_or(true);
     if let Some(message) = keyring_disabled_credential_error(
-        mikomai_adapters::secrets::is_keyring_disabled(),
-        connection.has_password && request.password.is_none(),
-        connection.has_enable_password && request.enable_password.is_none(),
+        keyring_disabled,
+        missing_password,
+        missing_enable,
     ) {
         return Ok((false, message.to_string()));
     }
@@ -384,14 +402,14 @@ pub(super) async fn device_locked(
         .ok_or_else(|| AppError::invalid_input("credential reference missing"))?;
     let has_password = connection["hasPassword"].as_bool().unwrap_or(false);
     let has_enable = connection["hasEnablePassword"].as_bool().unwrap_or(false);
+    let loaded = mikomai_adapters::secrets::load(id)?;
     if let Some(message) = keyring_disabled_credential_error(
         mikomai_adapters::secrets::is_keyring_disabled(),
-        has_password,
-        matches!(op, "config" | "console") && has_enable,
+        has_password && loaded.password.is_empty(),
+        matches!(op, "config" | "console") && has_enable && loaded.enable_password.is_empty(),
     ) {
         return Err(AppError::invalid_state(message));
     }
-    let loaded = mikomai_adapters::secrets::load(id)?;
     let secrets = zeroize::Zeroizing::new(loaded.secret_values());
     let mut credentials = loaded.to_worker_json();
     let transport = match connection["connectionType"]

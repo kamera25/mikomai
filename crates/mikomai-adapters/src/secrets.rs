@@ -3,11 +3,16 @@ use crate::error::{AdapterError, AdapterResult};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use zeroize::{Zeroize, Zeroizing};
 
 /// Environment variable that disables OS keyring (Keychain / Credential Manager) access.
 pub const DISABLE_KEYRING_ENV: &str = "MIKOMAI_DISABLE_KEYRING";
+
+/// Optional explicit path to a `.env` file used when the OS keyring is disabled.
+pub const ENV_FILE_VAR: &str = "MIKOMAI_ENV_FILE";
 
 static KEYRING_DISABLED_BY_SETTING: AtomicBool = AtomicBool::new(false);
 
@@ -40,6 +45,131 @@ fn keyring_disabled_error() -> AdapterError {
     AdapterError::unavailable(format!(
         "keyring is disabled by configuration or {DISABLE_KEYRING_ENV}"
     ))
+}
+
+fn normalized_cred_id(id: &str) -> String {
+    id.chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' })
+        .collect()
+}
+
+fn dotenv_candidate_paths() -> Vec<PathBuf> {
+    if let Some(explicit) = std::env::var_os(ENV_FILE_VAR) {
+        if !explicit.is_empty() {
+            return vec![PathBuf::from(explicit)];
+        }
+    }
+    let mut paths = vec![PathBuf::from(".env")];
+    #[cfg(target_os = "macos")]
+    if let Some(home) = std::env::var_os("HOME") {
+        paths.push(PathBuf::from(home).join("Library/Application Support/Mikomai/.env"));
+    }
+    #[cfg(target_os = "windows")]
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        paths.push(PathBuf::from(appdata).join("Mikomai").join(".env"));
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    if let Some(home) = std::env::var_os("HOME") {
+        paths.push(PathBuf::from(home).join(".config/mikomai/.env"));
+    }
+    paths
+}
+
+fn parse_dotenv(content: &str) -> HashMap<String, Zeroizing<String>> {
+    let mut map = HashMap::new();
+    for raw_line in content.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let line = line.strip_prefix("export ").unwrap_or(line).trim();
+        let Some((raw_key, raw_value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = raw_key.trim();
+        if key.is_empty() {
+            continue;
+        }
+        let value = raw_value.trim();
+        let unquoted = if (value.starts_with('"') && value.ends_with('"') && value.len() >= 2)
+            || (value.starts_with('\'') && value.ends_with('\'') && value.len() >= 2)
+        {
+            &value[1..value.len() - 1]
+        } else {
+            value
+        };
+        map.insert(key.to_owned(), Zeroizing::new(unquoted.to_owned()));
+    }
+    map
+}
+
+fn load_dotenv_map() -> HashMap<String, Zeroizing<String>> {
+    for path in dotenv_candidate_paths() {
+        if let Ok(content) = std::fs::read_to_string(&path) {
+            let content = Zeroizing::new(content);
+            return parse_dotenv(&content);
+        }
+    }
+    HashMap::new()
+}
+
+fn lookup_secret_from_map(
+    dotenv: &HashMap<String, Zeroizing<String>>,
+    specific_key: &str,
+    default_key: &str,
+) -> String {
+    for key in [specific_key, default_key] {
+        if let Ok(value) = std::env::var(key) {
+            if !value.is_empty() {
+                return value;
+            }
+        }
+        if let Some(value) = dotenv.get(key) {
+            if !value.is_empty() {
+                return value.as_str().to_owned();
+            }
+        }
+    }
+    String::new()
+}
+
+fn load_bundle_from_env_map(
+    id: &str,
+    dotenv: &HashMap<String, Zeroizing<String>>,
+) -> CredentialBundle {
+    let norm = normalized_cred_id(id);
+    CredentialBundle {
+        password: lookup_secret_from_map(
+            dotenv,
+            &format!("MIKOMAI_CRED_{norm}_PASSWORD"),
+            "MIKOMAI_DEVICE_PASSWORD",
+        ),
+        enable: lookup_secret_from_map(
+            dotenv,
+            &format!("MIKOMAI_CRED_{norm}_ENABLE_PASSWORD"),
+            "MIKOMAI_DEVICE_ENABLE_PASSWORD",
+        ),
+        snmp_community: lookup_secret_from_map(
+            dotenv,
+            &format!("MIKOMAI_CRED_{norm}_SNMP_COMMUNITY"),
+            "MIKOMAI_SNMP_COMMUNITY",
+        ),
+        snmp_auth_pass: lookup_secret_from_map(
+            dotenv,
+            &format!("MIKOMAI_CRED_{norm}_SNMP_AUTH_PASSPHRASE"),
+            "MIKOMAI_SNMP_AUTH_PASSPHRASE",
+        ),
+        snmp_priv_pass: lookup_secret_from_map(
+            dotenv,
+            &format!("MIKOMAI_CRED_{norm}_SNMP_PRIV_PASSPHRASE"),
+            "MIKOMAI_SNMP_PRIV_PASSPHRASE",
+        ),
+    }
+}
+
+fn load_bundle_from_env(id: &str) -> CredentialBundle {
+    let dotenv = load_dotenv_map();
+    load_bundle_from_env_map(id, &dotenv)
 }
 
 /// Zeroized-on-drop device login credentials loaded from the OS credential store.
@@ -274,7 +404,7 @@ pub fn update(id: &str, password: Option<&str>, enable: Option<&str>) -> Adapter
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn load(id: &str) -> AdapterResult<DeviceSecrets> {
     if is_keyring_disabled() {
-        return Ok(DeviceSecrets::default());
+        return Ok(load_bundle_from_env(id).into_device());
     }
     Ok(load_bundle(id)?.into_device())
 }
@@ -298,7 +428,7 @@ pub fn update_snmp(
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn load_snmp(id: &str) -> AdapterResult<SnmpSecrets> {
     if is_keyring_disabled() {
-        return Ok(SnmpSecrets::default());
+        return Ok(load_bundle_from_env(id).into_snmp());
     }
     Ok(load_bundle(id)?.into_snmp())
 }
@@ -306,7 +436,7 @@ pub fn load_snmp(id: &str) -> AdapterResult<SnmpSecrets> {
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn fingerprint(id: &str) -> AdapterResult<String> {
     if is_keyring_disabled() {
-        return Ok(CredentialBundle::default().fingerprint());
+        return Ok(load_bundle_from_env(id).fingerprint());
     }
     Ok(load_bundle(id)?.fingerprint())
 }
@@ -554,5 +684,25 @@ mod tests {
         assert_eq!(fp, CredentialBundle::default().fingerprint());
         assert!(write_err.message.contains(DISABLE_KEYRING_ENV));
         assert!(snmp_write_err.message.contains(DISABLE_KEYRING_ENV));
+    }
+
+    #[test]
+    fn dotenv_parser_and_fallback_resolve_specific_before_default() {
+        let content = r#"
+# comment line
+export MIKOMAI_DEVICE_PASSWORD="default-password"
+MIKOMAI_CRED_00000000_0000_0000_0000_000000000001_PASSWORD='specific-password'
+MIKOMAI_DEVICE_ENABLE_PASSWORD=default-enable
+MIKOMAI_SNMP_COMMUNITY="public"
+"#;
+        let map = parse_dotenv(content);
+        let specific = load_bundle_from_env_map("00000000-0000-0000-0000-000000000001", &map);
+        assert_eq!(specific.password, "specific-password");
+        assert_eq!(specific.enable, "default-enable");
+        assert_eq!(specific.snmp_community, "public");
+
+        let fallback = load_bundle_from_env_map("00000000-0000-0000-0000-000000000002", &map);
+        assert_eq!(fallback.password, "default-password");
+        assert_eq!(fallback.enable, "default-enable");
     }
 }
