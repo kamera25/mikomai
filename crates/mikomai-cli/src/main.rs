@@ -1139,14 +1139,16 @@ fn chat(
 }
 
 fn configured_model_path(engine: &mikomai_app::api::Engine) -> AppResult<Option<String>> {
+    // Always load settings first so runtime flags (e.g. disableKeyring) are synchronized
+    // even when MIKOMAI_MODEL_PATH overrides the configured model path.
+    let mikomai_app::queries::QueryResponse::Settings { settings } =
+        engine.query_request(mikomai_app::queries::Query::LoadSettings)?
+    else {
+        return Err(AppError::internal("settings query contract mismatch"));
+    };
     let configured = if let Some(path) = std::env::var_os("MIKOMAI_MODEL_PATH") {
         Some(PathBuf::from(path))
     } else {
-        let mikomai_app::queries::QueryResponse::Settings { settings } =
-            engine.query_request(mikomai_app::queries::Query::LoadSettings)?
-        else {
-            return Err(AppError::internal("settings query contract mismatch"));
-        };
         settings
             .and_then(|settings| settings.model_path)
             .map(PathBuf::from)
