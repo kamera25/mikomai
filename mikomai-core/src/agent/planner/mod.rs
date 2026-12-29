@@ -5,7 +5,8 @@ mod prompt;
 mod shortcuts;
 
 use super::inventory::{
-    observation_succeeded, observed_request, ping_statistics_target, RegisteredDevice,
+    observation_succeeded, observed_request, ping_statistics_target, resolve_registered_hostname,
+    RegisteredDevice,
 };
 use crate::error::CoreError;
 use crate::planner::PlannerDecision;
@@ -131,7 +132,10 @@ impl AgentPlanner<'_> {
                 Ok(decision) => decision,
                 Err(error)
                     if attempt == 0
-                        && is_retryable_planner_error(&error.message, statistics_host.is_some()) =>
+                        && is_retryable_planner_error(
+                            &error.message,
+                            statistics_host.is_some(),
+                        ) =>
                 {
                     // A malformed follow-up must not discard an executed probe's answer.
                     // Replan with the existing evidence; never treat final_answer alone
@@ -166,22 +170,34 @@ impl AgentPlanner<'_> {
                     return Err(error);
                 }
             };
-            if attempt == 0 {
-                if let Some(feedback) =
-                    self.check_missing_observation_feedback(task, &proposed, planning_tools)
-                {
+            if let Some(feedback) =
+                self.check_missing_observation_feedback(task, &proposed, planning_tools)
+            {
+                if attempt == 0 {
                     prompt.push_str(&feedback);
                     continue;
                 }
+                if let Some(fallback) =
+                    deterministic_missing_observation_fallback(task, self.inventory, planning_tools)
+                {
+                    return Ok(ReplanOutcome::EarlyReturn(fallback));
+                }
             }
-            if proposed.action == crate::ActionType::AskHuman && attempt == 0 {
+            if proposed.action == crate::ActionType::AskHuman {
                 if let Some(target_device) =
                     missing_config_target_before_ask_human(task, self.inventory, planning_tools)
                 {
-                    prompt.push_str(&format!(
-                        "\nDo not ask the user yet: get_state does not return IPv6 addresses or full configuration settings. Before returning ASK_HUMAN, inspect the configuration on {target_device} using tool=\"fetch_config\", target=\"{target_device}\", parameters={{}}."
-                    ));
-                    continue;
+                    if attempt == 0 {
+                        prompt.push_str(&format!(
+                            "\nDo not ask the user yet: get_state does not return IPv6 addresses or full configuration settings. Before returning ASK_HUMAN, inspect the configuration on {target_device} using tool=\"fetch_config\", target=\"{target_device}\", parameters={{}}."
+                        ));
+                        continue;
+                    }
+                    return Ok(ReplanOutcome::EarlyReturn(PlanDecision::Observe {
+                        tool: "fetch_config".into(),
+                        target: Some(target_device),
+                        args: serde_json::json!({}),
+                    }));
                 }
             }
             if matches!(
@@ -231,9 +247,9 @@ impl AgentPlanner<'_> {
             decision = Some(proposed);
             break;
         }
-        Ok(ReplanOutcome::Decision(
-            decision.expect("bounded replanning produces a decision or returns"),
-        ))
+        Ok(ReplanOutcome::Decision(decision.expect(
+            "bounded replanning produces a decision or returns",
+        )))
     }
 
     fn check_missing_observation_feedback(
@@ -298,17 +314,18 @@ impl AgentPlanner<'_> {
                 ));
             }
         }
-        if matches!(
+        if (matches!(
             proposed.action,
             crate::ActionType::Finish | crate::ActionType::AskHuman
-        ) && is_multi_section_compound_goal(&task.task.goal)
+        ) || is_duplicate_observe)
+            && is_multi_section_compound_goal(&task.task.goal)
         {
             if let Some(PlanDecision::Observe { tool, target, args }) =
                 missing_compound_readonly_target(task, self.inventory, planning_tools)
             {
                 let target_str = target.as_deref().unwrap_or("the target device");
                 return Some(format!(
-                    "\nThis compound request still has unobserved items on {target_str}. Do not finish or ask the user yet. Call tool=\"{tool}\", target=\"{target_str}\", parameters={args}."
+                    "\nThis compound request still has unobserved items on {target_str}. Do not finish, ask the user, or repeat completed observations yet. Call tool=\"{tool}\", target=\"{target_str}\", parameters={args}."
                 ));
             }
         }
@@ -337,13 +354,32 @@ impl AgentPlanner<'_> {
             crate::ActionType::AskHuman => Ok(PlanDecision::AskUser {
                 message: decision.final_answer.unwrap_or(decision.objective),
             }),
-            crate::ActionType::Observe | crate::ActionType::Verify => Ok(PlanDecision::Observe {
-                tool: decision
+            crate::ActionType::Observe | crate::ActionType::Verify => {
+                let tool = decision
                     .tool
-                    .ok_or_else(|| CoreError::validation("planner omitted a read-only tool"))?,
-                target: decision.target,
-                args: decision.parameters,
-            }),
+                    .ok_or_else(|| CoreError::validation("planner omitted a read-only tool"))?;
+                let mut target = decision.target.filter(|t| !t.trim().is_empty());
+                if target.is_none()
+                    && matches!(
+                        tool.as_str(),
+                        "get_state" | "fetch_config" | "fetch_routing" | "fetch_arp" | "network_show"
+                    )
+                {
+                    target = decision
+                        .parameters
+                        .get("device")
+                        .or_else(|| decision.parameters.get("target"))
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(|s| resolve_registered_hostname(s, self.inventory));
+                }
+                Ok(PlanDecision::Observe {
+                    tool,
+                    target,
+                    args: decision.parameters,
+                })
+            }
             crate::ActionType::Configure | crate::ActionType::Rollback => {
                 let target = decision.target.ok_or_else(|| {
                     CoreError::validation("configuration plan requires a registered target")

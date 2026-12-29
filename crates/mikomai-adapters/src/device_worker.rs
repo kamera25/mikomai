@@ -67,7 +67,12 @@ impl DeviceWorker {
                 .stderr(Stdio::null())
                 .kill_on_drop(true)
                 .spawn()
-                .map_err(|_| AdapterError::internal("could not start bundled device worker"))?;
+                .map_err(|err| {
+                    AdapterError::internal(format!(
+                        "could not start bundled device worker ({}): {err}",
+                        self.executable.display()
+                    ))
+                })?;
             let input = child
                 .stdin
                 .take()
@@ -230,30 +235,57 @@ pub fn bundled_worker_filename() -> &'static str {
     }
 }
 
+fn candidate_paths_for_executable(executable: &Path, filename: &str) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    let Some(parent) = executable.parent() else {
+        return candidates;
+    };
+    #[cfg(target_os = "windows")]
+    {
+        candidates.push(parent.join(filename));
+        candidates.push(parent.join("resources").join(filename));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        candidates.push(parent.join("../Resources").join(filename));
+        candidates.push(parent.join(filename));
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        candidates.push(parent.join(filename));
+        candidates.push(parent.join("resources").join(filename));
+    }
+    // In Cargo development builds (`target/<profile>/...`), also locate workers
+    // built under `target/<profile>` or sibling profile directories.
+    let mut cursor = Some(parent);
+    for _ in 0..6 {
+        let Some(dir) = cursor else {
+            break;
+        };
+        if dir.file_name().and_then(|n| n.to_str()) == Some("target") {
+            for profile in ["dev-release", "release", "debug"] {
+                let candidate = dir.join(profile).join(filename);
+                if !candidates.contains(&candidate) {
+                    candidates.push(candidate);
+                }
+            }
+            break;
+        }
+        cursor = dir.parent();
+    }
+    candidates
+}
+
 pub fn bundled_path() -> AdapterResult<PathBuf> {
-    if let Some(path) = std::env::var_os("MIKOMAI_DEVICE_WORKER") {
+    if let Some(path) = std::env::var_os("MIKOMAI_DEVICE_WORKER").filter(|p| !p.is_empty()) {
         return Ok(PathBuf::from(path));
     }
     let executable = std::env::current_exe().map_err(|e| AdapterError::internal(e.to_string()))?;
-    let parent = executable
-        .parent()
-        .ok_or_else(|| AdapterError::invalid_input("executable path unavailable"))?;
+    if executable.parent().is_none() {
+        return Err(AdapterError::invalid_input("executable path unavailable"));
+    }
     let filename = bundled_worker_filename();
-    #[cfg(target_os = "windows")]
-    let candidates = [
-        parent.join(filename),
-        parent.join("resources").join(filename),
-    ];
-    #[cfg(target_os = "macos")]
-    let candidates = [
-        parent.join("../Resources").join(filename),
-        parent.join(filename),
-    ];
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    let candidates = [
-        parent.join(filename),
-        parent.join("resources").join(filename),
-    ];
+    let candidates = candidate_paths_for_executable(&executable, filename);
     candidates.into_iter().find(|p| p.is_file()).ok_or_else(|| {
         AdapterError::unavailable(
             "bundled device worker is missing; configure an explicit absolute MIKOMAI_DEVICE_WORKER path for development",
@@ -387,5 +419,31 @@ mod naming_tests {
             bundled_worker_filename(),
             bundled_worker_filename_for(std::env::consts::OS, std::env::consts::ARCH)
         );
+    }
+
+    #[test]
+    fn candidate_paths_cover_cargo_profiles_and_test_binaries() {
+        let filename = "mikomai-device-worker-macos-arm64";
+        let cli_candidates = candidate_paths_for_executable(
+            Path::new("/repo/target/dev-release/mikomai-cli"),
+            filename,
+        );
+        assert!(cli_candidates.contains(&PathBuf::from(
+            "/repo/target/dev-release/mikomai-device-worker-macos-arm64"
+        )));
+        assert!(cli_candidates.contains(&PathBuf::from(
+            "/repo/target/debug/mikomai-device-worker-macos-arm64"
+        )));
+        assert!(cli_candidates.contains(&PathBuf::from(
+            "/repo/target/release/mikomai-device-worker-macos-arm64"
+        )));
+
+        let test_candidates = candidate_paths_for_executable(
+            Path::new("/repo/target/debug/build/mikomai-adapters/abc/out/test-bin"),
+            filename,
+        );
+        assert!(test_candidates.contains(&PathBuf::from(
+            "/repo/target/debug/mikomai-device-worker-macos-arm64"
+        )));
     }
 }

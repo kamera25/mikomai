@@ -44,7 +44,9 @@ pub(super) fn try_handle_last_evidence(task: &TaskSnapshot) -> Option<PlanDecisi
                 )
             };
             return Some(PlanDecision::AskUser {
-                message: format!("{title}\n{prompt}{options}\n番号または値を返信すると、この操作を続けます。"),
+                message: format!(
+                    "{title}\n{prompt}{options}\n番号または値を返信すると、この操作を続けます。"
+                ),
             });
         }
         return Some(PlanDecision::AskUser {
@@ -132,9 +134,14 @@ pub(super) async fn try_handle_diagram_request(
                 }));
             }
         }
-        return crate::plotter::plan(task, planner.history, planner.attachments, planner.inference)
-            .await
-            .map(Some);
+        return crate::plotter::plan(
+            task,
+            planner.history,
+            planner.attachments,
+            planner.inference,
+        )
+        .await
+        .map(Some);
     }
     if required_tool == "self_network_port_diagram"
         && matched_devices.len() == 1
@@ -182,9 +189,13 @@ pub(super) async fn try_handle_deterministic_routes(
 ) -> Result<Option<PlanDecision>, CoreError> {
     if planner.attachments.is_empty() && crate::network::ndp::is_local_request(&task.task.goal) {
         let args = serde_json::json!({"device":"localhost","resource":"ndp"});
-        if let Some(observation) =
-            observed_request(task, "get_state", Some("localhost"), &args, planner.inventory)
-        {
+        if let Some(observation) = observed_request(
+            task,
+            "get_state",
+            Some("localhost"),
+            &args,
+            planner.inventory,
+        ) {
             if !observation_succeeded(observation) {
                 return Err(CoreError::internal(format!(
                     "自機のNDP取得に失敗しました: {}",

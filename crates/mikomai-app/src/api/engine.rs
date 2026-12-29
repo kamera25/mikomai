@@ -326,6 +326,14 @@ impl Engine {
                 {
                     snapshot.result = text.clone()
                 }
+                TaskEventPayload::Choice { prompt } if kind == TaskEventKind::AwaitingUser => {
+                    snapshot.result = prompt.text.clone()
+                }
+                TaskEventPayload::Approval { request }
+                    if kind == TaskEventKind::AwaitingApproval =>
+                {
+                    snapshot.result = request.message.clone()
+                }
                 TaskEventPayload::LockWait { wait } => snapshot.result = wait.message.clone(),
                 _ => {}
             }

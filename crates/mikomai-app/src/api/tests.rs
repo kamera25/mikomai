@@ -366,3 +366,43 @@ async fn lock_timeout_releases_all_slots_and_requires_explicit_resume_or_cancel(
         })
         .await
 }
+#[test]
+fn choice_event_for_awaiting_user_populates_snapshot_result() {
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        let engine = Arc::new(Engine::new(test_engine.service.clone()));
+        let id = uuid::Uuid::new_v4().to_string();
+        let (sender, _) = watch::channel(false);
+        let (resume, _) = watch::channel(0);
+        engine.tasks.lock().unwrap().insert(
+            id.clone(),
+            Task {
+                snapshot: Snapshot {
+                    task_id: id.clone(),
+                    state: TaskState::Running,
+                    seq: 0,
+                    result: String::new(),
+                    events: vec![],
+                },
+                cancel: sender,
+                resume,
+            },
+        );
+        engine
+            .event_payload(
+                &id,
+                TaskEventKind::AwaitingUser,
+                TaskEventPayload::Choice {
+                    prompt: crate::event_payload::ChoicePrompt {
+                        task_id: id.clone(),
+                        text: "### ❓ 確認要求\n対象を指定してください。".into(),
+                        options: vec!["NakaokuGW".into()],
+                    },
+                },
+            )
+            .unwrap();
+        let snapshot = engine.query(&id).unwrap();
+        assert_eq!(snapshot.state, TaskState::AwaitingUser);
+        assert_eq!(snapshot.result, "### ❓ 確認要求\n対象を指定してください。");
+    });
+}

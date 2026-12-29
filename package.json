@@ -2,7 +2,7 @@
   "name": "mikomai-workspace",
   "private": true,
   "scripts": {
-    "cli": "cargo run --profile dev-release -p mikomai-cli --",
-    "cli:release": "cargo run --release -p mikomai-cli --"
+    "cli": "node scripts/run-cli.mjs dev-release",
+    "cli:release": "node scripts/run-cli.mjs release"
   }
 }

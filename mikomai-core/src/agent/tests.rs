@@ -666,8 +666,9 @@ fn diagram_request_from_mac_table_observes_before_calling_plotter() {
         worker: &model,
         approval: &approval,
     };
-    let mut task =
-        TaskSnapshot::new("NakaokuGW のMACアドレステーブルを元に、接続されている端末のネットワーク図を書いて");
+    let mut task = TaskSnapshot::new(
+        "NakaokuGW のMACアドレステーブルを元に、接続されている端末のネットワーク図を書いて",
+    );
 
     // Step 1: Must route to AgentPlanner (not Plotter) and request mac_entry.
     let PlanDecision::Observe { tool, target, args } =
@@ -696,11 +697,8 @@ fn diagram_request_from_mac_table_observes_before_calling_plotter() {
 
     // Step 3: Successful observation must build nwdiag deterministically without calling Plotter LLM.
     let mac_json = r#"{"mac_entry":[{"vrf":"global","mac_address":"aa:bb:cc:dd:ee:01","vlan":1,"interface":"LAN1 port 1"},{"vrf":"global","mac_address":"11:22:33:44:55:66","vlan":1,"interface":"LAN1 port 1"}],"metadata":{"source_device":"NakaokuGW","resource":"mac_entry"}}"#;
-    let mut ok = crate::Evidence::from_tool(
-        mac_json,
-        Some("NakaokuGW".into()),
-        Some("get_state".into()),
-    );
+    let mut ok =
+        crate::Evidence::from_tool(mac_json, Some("NakaokuGW".into()), Some("get_state".into()));
     ok.source.success = Some(true);
     task.evidence.push(ok);
     let PlanDecision::Observe { tool, args, .. } =
@@ -1142,8 +1140,7 @@ fn ipv6_query_after_interface_state_checks_fetch_config_before_asking_user() {
         Some("NakaokuGW".into()),
         Some("get_state".into()),
     );
-    iface_ev.source.request =
-        Some(r#"{"device":"NakaokuGW","resource":"interfaces"}"#.to_string());
+    iface_ev.source.request = Some(r#"{"device":"NakaokuGW","resource":"interfaces"}"#.to_string());
     iface_ev.source.success = Some(true);
     task.evidence.push(iface_ev);
 
@@ -2193,7 +2190,10 @@ fn compound_readonly_goal_replans_premature_finish_and_bounds_multi_evidence_pro
         "NakaokuGW のシステム稼働状況、全インターフェースのリンク状態とIPv4/IPv6アドレス構成、IPv4/IPv6ルーティングテーブル、ARP/NDPテーブルを確認してください。",
     );
     let mut sys_ev = crate::Evidence::from_tool(
-        &format!("{{\"system\":[{{\"model\":\"NVR510\",\"note\":\"{}\"}}]}}", "x".repeat(3000)),
+        format!(
+            "{{\"system\":[{{\"model\":\"NVR510\",\"note\":\"{}\"}}]}}",
+            "x".repeat(3000)
+        ),
         Some("NakaokuGW".into()),
         Some("get_state".into()),
     );
@@ -2202,7 +2202,7 @@ fn compound_readonly_goal_replans_premature_finish_and_bounds_multi_evidence_pro
     task.evidence.push(sys_ev);
 
     let mut ndp_ev = crate::Evidence::from_tool(
-        &format!("{{\"ndp\":[{{\"interface\":\"LAN1\",\"ip_address\":\"fe80::1\",\"neighbor_state\":\"STALE\",\"extra\":\"{}\"}}]}}", "y".repeat(3000)),
+        format!("{{\"ndp\":[{{\"interface\":\"LAN1\",\"ip_address\":\"fe80::1\",\"neighbor_state\":\"STALE\",\"extra\":\"{}\"}}]}}", "y".repeat(3000)),
         Some("NakaokuGW".into()),
         Some("get_state".into()),
     );
@@ -2254,4 +2254,322 @@ fn compound_readonly_goal_replans_premature_finish_and_bounds_multi_evidence_pro
     assert_eq!(prompts.len(), 2);
     assert!(prompts[0].contains("[truncated for planner context; total"));
     assert!(prompts[1].contains("This compound request still has unobserved items"));
+}
+
+#[test]
+fn compound_health_check_preserves_ndp_summary_and_enforces_routing_counters_and_config() {
+    let inventory = vec![RegisteredDevice {
+        id: Some("dev-1".into()),
+        hostname: "NakaokuGW".into(),
+        ip: Some("192.0.2.1".into()),
+        device_type: Some("yamaha".into()),
+    }];
+    let devices = vec!["NakaokuGW".into()];
+    let tools = vec![
+        "get_state".into(),
+        "fetch_routing".into(),
+        "fetch_config".into(),
+        "network_show".into(),
+    ];
+    let mut task = TaskSnapshot::new(
+        "NakaokuGW の現在の運用健全性を総合点検してください。実機から (1) 機種・OS/ファームウェアバージョン・稼働時間およびCPU/メモリリソース状況、(2) 全物理・論理インターフェースのリンク状態・エラーカウンタとIPv4/IPv6アドレス割り当て、(3) IPv4/IPv6ルーティングテーブルとデフォルトゲートウェイ、および (4) ARP/NDPテーブルによる近隣機器の到達状況 を確認し、設定と実稼働状態の整合性や異常兆候の有無を整理して報告してください。設定変更は絶対に行わないでください。",
+    );
+
+    let mut sys_ev = crate::Evidence::from_tool(
+        r#"{"system":[{"model":"NVR510","name":"NakaokuGW","uptime":"600日"}]}"#,
+        Some("NakaokuGW".into()),
+        Some("get_state".into()),
+    );
+    sys_ev.source.request = Some(r#"{"device":"NakaokuGW","resource":"system"}"#.into());
+    sys_ev.source.success = Some(true);
+    task.evidence.push(sys_ev);
+
+    let mut ndp_entries = Vec::new();
+    for i in 0..1004 {
+        ndp_entries.push(serde_json::json!({
+            "interface": "LAN1",
+            "ip_address": format!("2001:db8:1::{i:x}"),
+            "neighbor_state": "STALE"
+        }));
+    }
+    for i in 0..7 {
+        ndp_entries.push(serde_json::json!({
+            "interface": "LAN1",
+            "ip_address": format!("2001:db8:1:1::{i:x}"),
+            "neighbor_state": "REACHABLE"
+        }));
+    }
+    ndp_entries.push(serde_json::json!({
+        "interface": "LAN2",
+        "ip_address": "fe80::1",
+        "neighbor_state": "REACHABLE"
+    }));
+    let mut ndp_ev = crate::Evidence::from_tool(
+        serde_json::json!({
+            "metadata": {"source_device": "NakaokuGW", "resource": "ndp"},
+            "ndp": ndp_entries
+        })
+        .to_string(),
+        Some("NakaokuGW".into()),
+        Some("get_state".into()),
+    );
+    ndp_ev.source.request = Some(r#"{"device":"NakaokuGW","resource":"ndp"}"#.into());
+    ndp_ev.source.success = Some(true);
+    task.evidence.push(ndp_ev);
+
+    let mut if_ev = crate::Evidence::from_tool(
+        r#"{"interfaces":[{"name":"LAN1","status":"up","ipv4_addresses":["192.0.2.1"],"prefix_len":24}]}"#,
+        Some("NakaokuGW".into()),
+        Some("get_state".into()),
+    );
+    if_ev.source.request = Some(r#"{"device":"NakaokuGW","resource":"interfaces"}"#.into());
+    if_ev.source.success = Some(true);
+    task.evidence.push(if_ev);
+
+    let mut arp_ev = crate::Evidence::from_tool(
+        r#"{"arp_table":[{"interface":"LAN1","ip_address":"192.0.2.2","mac_address":"00:00:5e:00:53:20"}]}"#,
+        Some("NakaokuGW".into()),
+        Some("get_state".into()),
+    );
+    arp_ev.source.request = Some(r#"{"device":"NakaokuGW","resource":"arp"}"#.into());
+    arp_ev.source.success = Some(true);
+    task.evidence.push(arp_ev);
+
+    // Step 1: Even if planner returns FINISH twice, must preserve ndp_summary in prompt and fall back to fetch_routing.
+    let approval = Approval(Mutex::new(0));
+    let model1 = Model {
+        replies: Mutex::new(
+            vec![
+                Ok(r#"{"action_type":"FINISH","objective":"done","final_answer":"ok"}"#.into()),
+                Ok(r#"{"action_type":"FINISH","objective":"done","final_answer":"ok"}"#.into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let planner1 = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &model1,
+        worker: &model1,
+        approval: &approval,
+    };
+    let PlanDecision::Observe { tool, target, .. } =
+        crate::block_on(planner1.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected deterministic fallback to fetch_routing")
+    };
+    assert_eq!(tool, "fetch_routing");
+    assert_eq!(target.as_deref(), Some("NakaokuGW"));
+    {
+        let prompts = model1.prompts.lock().unwrap();
+        assert!(prompts[0].contains("ndp_total_count"), "{}", prompts[0]);
+        assert!(prompts[0].contains("1004"), "{}", prompts[0]);
+    }
+
+    // Step 2: After fetch_routing (with IPv6 route), repeated FINISH falls back to network_show("show status lan1") for error counters.
+    let mut route_ev = crate::Evidence::from_tool(
+        "default - TUNNEL[1] static\ndefault fe80::1 LAN2(DHCP) static",
+        Some("NakaokuGW".into()),
+        Some("fetch_routing".into()),
+    );
+    route_ev.source.request = Some(r#"{"device":"NakaokuGW"}"#.into());
+    route_ev.source.success = Some(true);
+    task.evidence.push(route_ev);
+
+    let model2 = Model {
+        replies: Mutex::new(
+            vec![
+                Ok(r#"{"action_type":"FINISH","objective":"done","final_answer":"ok"}"#.into()),
+                Ok(r#"{"action_type":"FINISH","objective":"done","final_answer":"ok"}"#.into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let planner2 = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &model2,
+        worker: &model2,
+        approval: &approval,
+    };
+    let PlanDecision::Observe { tool, args, .. } =
+        crate::block_on(planner2.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected deterministic fallback to network_show for error counters")
+    };
+    assert_eq!(tool, "network_show");
+    assert_eq!(args["command"], "show status lan1");
+
+    // Step 3: After error counter check, repeated FINISH falls back to fetch_config for IPv6 addresses & config consistency.
+    let mut status_ev = crate::Evidence::from_tool(
+        "LAN1 受信エラー: 0 送信エラー: 0",
+        Some("NakaokuGW".into()),
+        Some("network_show".into()),
+    );
+    status_ev.source.request = Some(r#"{"command":"show status lan1"}"#.into());
+    status_ev.source.success = Some(true);
+    task.evidence.push(status_ev);
+
+    let model3 = Model {
+        replies: Mutex::new(
+            vec![
+                Ok(r#"{"action_type":"FINISH","objective":"done","final_answer":"ok"}"#.into()),
+                Ok(r#"{"action_type":"FINISH","objective":"done","final_answer":"ok"}"#.into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let planner3 = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &model3,
+        worker: &model3,
+        approval: &approval,
+    };
+    let PlanDecision::Observe { tool, .. } =
+        crate::block_on(planner3.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected deterministic fallback to fetch_config")
+    };
+    assert_eq!(tool, "fetch_config");
+}
+
+#[test]
+fn routing_ipv6_config_arp_ndp_recognizes_device_param_target_and_redirects_duplicate_verify_to_fetch_config() {
+    let inventory = vec![RegisteredDevice {
+        id: Some("dev-1".into()),
+        hostname: "NakaokuGW".into(),
+        ip: Some("192.0.2.1".into()),
+        device_type: Some("yamaha".into()),
+    }];
+    let devices = vec!["NakaokuGW".into()];
+    let tools = vec![
+        "get_state".into(),
+        "fetch_routing".into(),
+        "fetch_arp".into(),
+        "fetch_config".into(),
+    ];
+    let mut task = TaskSnapshot::new(
+        "NakaokuGW のルーティングテーブルと IPv6 設定を実機から取得し、デフォルトゲートウェイおよび各宛先ネットワークの出力インターフェースとネクストホップを整理したうえで、ARP および NDP の実測エントリと整合しているか確認して",
+    );
+
+    let mut route_ev = crate::Evidence::from_tool(
+        "default - TUNNEL[1] static\n2001:db8:1::/64 - LAN1 implicit",
+        Some("NakaokuGW".into()),
+        Some("fetch_routing".into()),
+    );
+    route_ev.source.request = Some(r#"{"device":"NakaokuGW"}"#.into());
+    route_ev.source.success = Some(true);
+    task.evidence.push(route_ev);
+
+    let mut arp_ev = crate::Evidence::from_tool(
+        r#"{"arp_table":[{"interface":"LAN1","ip_address":"192.0.2.2","mac_address":"00:00:5e:00:53:20"}]}"#,
+        Some("NakaokuGW".into()),
+        Some("fetch_arp".into()),
+    );
+    arp_ev.source.request = Some(r#"{}"#.into());
+    arp_ev.source.success = Some(true);
+    task.evidence.push(arp_ev);
+
+    // Simulate an earlier get_state(interfaces) so only IPv6 config remains unobserved,
+    // plus get_state(ndp) where top-level target was omitted (recorded as None)
+    // and only parameters.device / metadata.source_device identified NakaokuGW.
+    let mut if_ev = crate::Evidence::from_tool(
+        r#"{"interfaces":[{"name":"LAN1","status":"up","ipv4_addresses":["192.0.2.1"],"prefix_len":24}]}"#,
+        Some("NakaokuGW".into()),
+        Some("get_state".into()),
+    );
+    if_ev.source.request = Some(r#"{"device":"NakaokuGW","resource":"interfaces"}"#.into());
+    if_ev.source.success = Some(true);
+    task.evidence.push(if_ev);
+
+    let mut ndp_ev = crate::Evidence::from_tool(
+        r#"{"metadata":{"source_device":"NakaokuGW","resource":"ndp"},"ndp":[{"interface":"LAN1","ip_address":"fe80::1","neighbor_state":"STALE"}]}"#,
+        None,
+        Some("get_state".into()),
+    );
+    ndp_ev.source.request = Some(r#"{"device":"NakaokuGW","resource":"ndp"}"#.into());
+    ndp_ev.source.success = Some(true);
+    task.evidence.push(ndp_ev);
+
+    // Model repeats VERIFY on fetch_routing twice; planner must redirect to fetch_config, never re-observe ndp or ask_user.
+    let approval = Approval(Mutex::new(0));
+    let model = Model {
+        replies: Mutex::new(
+            vec![
+                Ok(r#"{"action_type":"VERIFY","objective":"recheck routing","tool":"fetch_routing","target":"NakaokuGW","parameters":{}}"#.into()),
+                Ok(r#"{"action_type":"VERIFY","objective":"recheck routing","tool":"fetch_routing","target":"NakaokuGW","parameters":{}}"#.into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let planner = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &model,
+        worker: &model,
+        approval: &approval,
+    };
+    let PlanDecision::Observe { tool, target, .. } =
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected deterministic fallback to fetch_config")
+    };
+    assert_eq!(tool, "fetch_config");
+    assert_eq!(target.as_deref(), Some("NakaokuGW"));
+    {
+        let prompts = model.prompts.lock().unwrap();
+        assert_eq!(prompts.len(), 2);
+        assert!(prompts[1].contains("fetch_config"), "{}", prompts[1]);
+    }
+
+    // Also verify finalize_decision populates missing top-level target from parameters.device.
+    let empty_task = TaskSnapshot::new("NakaokuGW のNDPを確認してください");
+    let model_omit_target = Model {
+        replies: Mutex::new(
+            vec![
+                Ok(r#"{"action_type":"OBSERVE","objective":"check ndp","tool":"get_state","target":null,"parameters":{"device":"NakaokuGW","resource":"ndp"}}"#.into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let planner_omit = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &model_omit_target,
+        worker: &model_omit_target,
+        approval: &approval,
+    };
+    let PlanDecision::Observe { tool, target, .. } =
+        crate::block_on(planner_omit.plan_with_cancellation(&empty_task, false)).unwrap()
+    else {
+        panic!("expected Observe decision")
+    };
+    assert_eq!(tool, "get_state");
+    assert_eq!(target.as_deref(), Some("NakaokuGW"));
 }
