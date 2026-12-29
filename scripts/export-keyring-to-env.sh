@@ -17,6 +17,11 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
   exit 1
 fi
 
+if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
+  echo "error: do not run with sudo. Run as your login user so macOS reads your Keychain." >&2
+  exit 1
+fi
+
 if ! command -v security >/dev/null 2>&1; then
   echo "error: macOS 'security' command not found." >&2
   exit 1
@@ -102,33 +107,62 @@ exported_connections = 0
 exported_fields = 0
 missing_connections = 0
 
-for conn_id, name in rows:
-    account = f"{conn_id}:credentials"
+LEGACY_ACCOUNT_MAP = [
+    ("password", "PASSWORD"),
+    ("enable", "ENABLE_PASSWORD"),
+    ("snmp_community", "SNMP_COMMUNITY"),
+    ("snmp_auth_pass", "SNMP_AUTH_PASSPHRASE"),
+    ("snmp_priv_pass", "SNMP_PRIV_PASSPHRASE"),
+]
+
+def read_keychain(account: str):
     proc = subprocess.run(
         ["security", "find-generic-password", "-s", service, "-a", account, "-w"],
         capture_output=True,
         text=True,
     )
     if proc.returncode != 0:
-        missing_connections += 1
-        print(f"skip: {name} (not found or access denied in Keychain)")
-        continue
+        return None
+    return proc.stdout.rstrip("\r\n")
 
+def decode_legacy_value(raw: str) -> str:
+    if not raw:
+        return ""
     try:
-        bundle = decode_bundle(proc.stdout)
-    except Exception as exc:
-        print(f"error: failed to parse entry for {name}: {exc}", file=sys.stderr)
-        continue
+        decoded = bytes.fromhex(raw).decode("utf-8")
+        if all(ch.isprintable() or ch in "\t\n\r" for ch in decoded) and len(raw) % 2 == 0 and len(raw) >= 4:
+            # Prefer plain text unless it looks strictly like hex-encoded bytes from `security`.
+            if raw.startswith("0x") or not raw.isascii():
+                return decoded
+    except ValueError:
+        pass
+    return raw
 
-    if not isinstance(bundle, dict):
-        continue
-
+for conn_id, name in rows:
     norm = normalize_id(conn_id)
     conn_lines = []
-    for json_key, env_suffix in FIELD_MAP:
-        val = bundle.get(json_key)
-        if isinstance(val, str) and val != "":
-            conn_lines.append(f"MIKOMAI_CRED_{norm}_{env_suffix}={format_env_value(val)}")
+
+    # 1) Current bundled format: `{id}:credentials` (JSON)
+    raw_bundle = read_keychain(f"{conn_id}:credentials")
+    if raw_bundle is not None:
+        try:
+            bundle = decode_bundle(raw_bundle)
+        except Exception as exc:
+            print(f"error: failed to parse bundle for {name}: {exc}", file=sys.stderr)
+            bundle = None
+        if isinstance(bundle, dict):
+            for json_key, env_suffix in FIELD_MAP:
+                val = bundle.get(json_key)
+                if isinstance(val, str) and val != "":
+                    conn_lines.append(f"MIKOMAI_CRED_{norm}_{env_suffix}={format_env_value(val)}")
+
+    # 2) Legacy per-field entries: `{id}:password`, `{id}:enable`, etc.
+    if not conn_lines:
+        for legacy_suffix, env_suffix in LEGACY_ACCOUNT_MAP:
+            raw_val = read_keychain(f"{conn_id}:{legacy_suffix}")
+            if raw_val is not None and raw_val != "":
+                val = decode_legacy_value(raw_val)
+                conn_lines.append(f"MIKOMAI_CRED_{norm}_{env_suffix}={format_env_value(val)}")
 
     if conn_lines:
         lines.append(f"# {name} ({conn_id})")
@@ -138,7 +172,7 @@ for conn_id, name in rows:
         exported_fields += len(conn_lines)
     else:
         missing_connections += 1
-        print(f"skip: {name} (entry empty)")
+        print(f"skip: {name} (no matching Keychain entry for {conn_id})")
 
 with open(tmp_path, "w", encoding="utf-8") as f:
     f.write("\n".join(lines))
