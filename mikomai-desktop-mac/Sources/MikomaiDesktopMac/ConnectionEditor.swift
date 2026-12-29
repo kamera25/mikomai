@@ -21,7 +21,8 @@ struct ConnectionEditor: View {
     @State private var snmpPrivProtocol: String
     @State private var snmpPrivPassphrase = ""
     @State private var snmpContextName: String
-    let onSave: (SavedConnection, String?, String?, String?, String?, String?) -> Void
+    @AppStorage("mikomai.desktop.mac.autoFetchDeviceInfoOnSave") private var autoFetchDeviceInfo = true
+    let onSave: (SavedConnection, String?, String?, String?, String?, String?, Bool) -> Void
     let onTestConnection: (SavedConnection, String?, String?, @escaping @Sendable (String) -> Void) async -> ConnectionTestResult
     let onCancelTest: (String) -> Void
     @State private var showsDeviceTypes = false
@@ -42,7 +43,7 @@ struct ConnectionEditor: View {
         onCancelTest: @escaping (String) -> Void = { taskID in
             NativeConnections.cancelTest(taskID: taskID)
         },
-        onSave: @escaping (SavedConnection, String?, String?, String?, String?, String?) -> Void
+        onSave: @escaping (SavedConnection, String?, String?, String?, String?, String?, Bool) -> Void
     ) {
         self._connection = State(initialValue: connection)
         self.isNewConnection = connection.name.isEmpty
@@ -268,6 +269,14 @@ struct ConnectionEditor: View {
                 )
             }
             HStack {
+                Toggle("保存時に機器情報を自動取得", isOn: $autoFetchDeviceInfo)
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 13))
+                    .help("保存時に show version を実行して機器情報を取得し、グラフ DB に登録します。ポート収容図の出力でも利用されます。")
+                Spacer(minLength: 0)
+            }
+            .padding(.top, 2)
+            HStack {
                 AccessibleButton("テスト接続") {
                     startConnectionTest()
                 }
@@ -306,14 +315,15 @@ struct ConnectionEditor: View {
                         enablePassword.isEmpty ? nil : enablePassword,
                         snmpCommunity.isEmpty ? nil : snmpCommunity,
                         snmpAuthPassphrase.isEmpty ? nil : snmpAuthPassphrase,
-                        snmpPrivPassphrase.isEmpty ? nil : snmpPrivPassphrase
+                        snmpPrivPassphrase.isEmpty ? nil : snmpPrivPassphrase,
+                        autoFetchDeviceInfo
                     )
                     dismiss()
                 }
                 .accessibleDefaultAction()
                 .disabled(connection.validationError != nil)
             }
-        }.padding(18).frame(width: 500, height: 700)
+        }.padding(18).frame(width: 620, height: 720)
         .background(KeyboardNavigationScope())
         .onChange(of: connection) { _ in
             if !isTestingConnection { testResult = nil }

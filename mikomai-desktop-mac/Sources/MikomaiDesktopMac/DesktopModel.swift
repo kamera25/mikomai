@@ -280,7 +280,8 @@ final class DesktopModel: ObservableObject {
         enablePassword: String? = nil,
         snmpCommunity: String? = nil,
         snmpAuthPassphrase: String? = nil,
-        snmpPrivPassphrase: String? = nil
+        snmpPrivPassphrase: String? = nil,
+        autoFetchDeviceInfo: Bool = false
     ) async {
         pendingInitialSnmpCommunity = nil
         await connectionStore.save(
@@ -289,7 +290,8 @@ final class DesktopModel: ObservableObject {
             enablePassword: enablePassword,
             snmpCommunity: snmpCommunity,
             snmpAuthPassphrase: snmpAuthPassphrase,
-            snmpPrivPassphrase: snmpPrivPassphrase
+            snmpPrivPassphrase: snmpPrivPassphrase,
+            autoFetchDeviceInfo: autoFetchDeviceInfo
         )
     }
 

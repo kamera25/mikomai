@@ -61,7 +61,7 @@ struct DesktopWindow: View {
                 onCancelTest: { taskID in
                     model.cancelConnectionTest(taskID: taskID)
                 }
-            ) { saved, pwd, enPwd, snmpComm, snmpAuth, snmpPriv in
+            ) { saved, pwd, enPwd, snmpComm, snmpAuth, snmpPriv, autoFetch in
                 Task {
                     await model.saveConnection(
                         saved,
@@ -69,7 +69,8 @@ struct DesktopWindow: View {
                         enablePassword: enPwd,
                         snmpCommunity: snmpComm,
                         snmpAuthPassphrase: snmpAuth,
-                        snmpPrivPassphrase: snmpPriv
+                        snmpPrivPassphrase: snmpPriv,
+                        autoFetchDeviceInfo: autoFetch
                     )
                 }
             }

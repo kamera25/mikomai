@@ -87,6 +87,50 @@ public enum NativeConnections {
     public static func cancelTest(taskID: String, service: any MikomaiServiceProtocol = desktopService) {
         try? service.cancel(taskId: taskID)
     }
+    /// Execute `show version` for a saved device so Rust ingests its system info into the graph DB.
+    @discardableResult
+    public static func fetchVersion(
+        for connection: SavedConnection,
+        timeoutSeconds: UInt32 = 20,
+        service: any MikomaiServiceProtocol = desktopService
+    ) async -> Result<String, Error> {
+        let taskID: String
+        do {
+            taskID = try service.submit(command: .readDevice(
+                target: connection.id.uuidString,
+                commands: ["show version"],
+                timeoutSeconds: timeoutSeconds
+            ))
+        } catch {
+            return .failure(error)
+        }
+        while true {
+            if Task.isCancelled {
+                try? service.cancel(taskId: taskID)
+                return .failure(CancellationError())
+            }
+            let snapshot: Snapshot
+            do {
+                snapshot = try service.taskSnapshot(taskId: taskID)
+            } catch {
+                return .failure(error)
+            }
+            switch snapshot.state {
+            case .completed:
+                return .success(snapshot.result)
+            case .failed, .cancelled, .unknown:
+                let message = snapshot.result.isEmpty ? "機器情報の取得に失敗しました。" : snapshot.result
+                return .failure(AppError.Failure(code: .internal, retryable: false, userMessage: message))
+            default:
+                do {
+                    try await Task.sleep(nanoseconds: 20_000_000)
+                } catch {
+                    try? service.cancel(taskId: taskID)
+                    return .failure(error)
+                }
+            }
+        }
+    }
 }
 
 enum NativeTaskCompletion {

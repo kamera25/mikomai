@@ -204,6 +204,9 @@ impl Engine {
                     },
                 )
                 .map_err(AppError::storage)?;
+                let has_show_version = commands
+                    .iter()
+                    .any(|c| c.trim().eq_ignore_ascii_case("show version"));
                 let result = crate::native_execution::read_task(
                     id,
                     &connection,
@@ -214,6 +217,19 @@ impl Engine {
                 )
                 .await?;
                 if result.status == "completed" {
+                    if has_show_version {
+                        let output = result.payload["output"].as_str().unwrap_or("");
+                        if let Err(err) = crate::native_execution::ingest_show_version_for(
+                            self.service(),
+                            &connection,
+                            output,
+                            "read_device",
+                        ) {
+                            eprintln!(
+                                "[mikomai] failed to ingest show version for {target}: {err}"
+                            );
+                        }
+                    }
                     Ok((TaskEventKind::Completed, result.payload.to_string()))
                 } else {
                     Ok((

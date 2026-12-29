@@ -735,6 +735,8 @@ fn graph_observation(
                 "routing"
             } else if command.contains("interface") {
                 "interfaces"
+            } else if command.contains("version") {
+                "system"
             } else {
                 return None;
             }
@@ -760,6 +762,10 @@ fn graph_observation(
                 Some(interfaces.clone()),
                 Some(interfaces),
             ))
+        }
+        "system" => {
+            let parsed = crate::native_execution::parse_show_version(output, None);
+            Some((GraphDataKind::System, None, Some(parsed.to_canonical_json())))
         }
         "config" => Some((GraphDataKind::Config, None, None)),
         "lldp" => Some((GraphDataKind::Lldp, None, None)),

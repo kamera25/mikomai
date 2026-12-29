@@ -35,7 +35,8 @@ final class ConnectionStore: ObservableObject {
         enablePassword: String? = nil,
         snmpCommunity: String? = nil,
         snmpAuthPassphrase: String? = nil,
-        snmpPrivPassphrase: String? = nil
+        snmpPrivPassphrase: String? = nil,
+        autoFetchDeviceInfo: Bool = false
     ) async {
         guard connection.validationError == nil, !updatingConnections.contains(connection.id) else { return }
         updatingConnections.insert(connection.id)
@@ -61,6 +62,16 @@ final class ConnectionStore: ObservableObject {
             connections = ConnectionInventoryPolicy.saving(updated, into: connections)
             persist()
             if editingConnection?.id == connection.id { editingConnection = nil }
+            if autoFetchDeviceInfo {
+                let target = updated
+                let svc = service
+                Task.detached(priority: .utility) {
+                    let result = await NativeConnections.fetchVersion(for: target, service: svc)
+                    if case let .failure(error) = result {
+                        fputs("[mikomai] auto-fetch show version failed for \(target.name): \(error.localizedDescription)\n", stderr)
+                    }
+                }
+            }
         } catch {
             onPersistenceError?(error.localizedDescription)
         }

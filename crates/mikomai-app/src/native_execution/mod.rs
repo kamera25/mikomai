@@ -2,12 +2,16 @@
 mod approved;
 mod commands;
 mod host;
+mod version;
 #[cfg(test)]
 mod tests;
 
 pub use approved::execute_approved_with_cancel;
 pub(crate) use commands::{arp_command, cpu_command, cpu_usage, show_config};
 pub use commands::{execute_tool, execute_tool_for};
+pub use version::{
+    ingest_show_version_for, latest_system_info_for, parse_show_version, ParsedSystemInfo,
+};
 
 use crate::error::{AppError, AppResult};
 use commands::validate_show;

@@ -363,9 +363,10 @@ fn run_agent_chat_inner(
                 .collect::<Vec<_>>();
             let reference_material =
                 llm_runtime::selected_references_for_model(&reference_material)?;
+            let registered_devices = registry.devices().to_vec();
             let planner = FfiAgentPlanner {
                 service: app_service.clone(),
-                inventory: registry.devices().to_vec(),
+                inventory: registered_devices.clone(),
                 devices,
                 tools,
                 history,
@@ -411,6 +412,41 @@ fn run_agent_chat_inner(
                 // Retain the failed attempt so the planner can recover without
                 // blindly repeating the deterministic command.
                 task.evidence.push(evidence);
+            }
+            if mikomai_core::plotter::is_port_diagram_request(&task.task.goal) {
+                let goal_lower = task.task.goal.to_lowercase();
+                for device in &registered_devices {
+                    let name_hit = !device.hostname.is_empty()
+                        && goal_lower.contains(&device.hostname.to_lowercase());
+                    let ip_hit = device
+                        .ip
+                        .as_deref()
+                        .is_some_and(|ip| !ip.is_empty() && goal_lower.contains(&ip.to_lowercase()));
+                    if !name_hit && !ip_hit {
+                        continue;
+                    }
+                    let mut candidates = vec![device.hostname.as_str()];
+                    if let Some(id) = device.id.as_deref() {
+                        candidates.push(id);
+                    }
+                    if let Some(ip) = device.ip.as_deref() {
+                        candidates.push(ip);
+                    }
+                    if let Some((device_name, info)) =
+                        crate::native_execution::latest_system_info_for(&app_service, &candidates)
+                    {
+                        let evidence = mikomai_core::Evidence::from_tool(
+                            serde_json::json!({
+                                "device_name": device_name,
+                                "system": info.to_canonical_json(),
+                            })
+                            .to_string(),
+                            Some(device_name),
+                            Some("graph_system_info".into()),
+                        );
+                        task.evidence.push(evidence);
+                    }
+                }
             }
             mikomai_core::vision::retain_attachment_context(&mut task, &attachments);
             let task_id = task.task.id;

@@ -31,9 +31,43 @@ pub fn execute_tool_for(
     }
     if tool == "self_network_port_diagram" {
         let spec_value = args.get("spec").unwrap_or(args);
-        let spec: mikomai_topology::port_diagram::PortDiagramSpec =
+        let mut spec: mikomai_topology::port_diagram::PortDiagramSpec =
             serde_json::from_value(spec_value.clone())
                 .map_err(|e| AppError::invalid_input(format!("invalid port diagram spec: {e}")))?;
+        let needs_model = spec
+            .model
+            .as_deref()
+            .map(str::trim)
+            .is_none_or(str::is_empty);
+        let needs_hostname = spec
+            .hostname
+            .as_deref()
+            .map(str::trim)
+            .is_none_or(str::is_empty);
+        if needs_model || needs_hostname {
+            let mut candidates = Vec::<&str>::new();
+            if let Some(h) = spec.hostname.as_deref().filter(|s| !s.trim().is_empty()) {
+                candidates.push(h);
+            }
+            if let Some(id) = target["id"].as_str().filter(|s| !s.trim().is_empty()) {
+                candidates.push(id);
+            }
+            if let Some(h) = target["hostname"].as_str().filter(|s| !s.trim().is_empty()) {
+                candidates.push(h);
+            }
+            if !candidates.is_empty() {
+                if let Some((device_name, info)) =
+                    super::version::latest_system_info_for(service, &candidates)
+                {
+                    if needs_model {
+                        spec.model = info.model;
+                    }
+                    if needs_hostname {
+                        spec.hostname = info.hostname.or(Some(device_name));
+                    }
+                }
+            }
+        }
         let user_catalog = service.data_dir().map(|d| d.join("port_layouts.json"));
         let svg = mikomai_topology::port_diagram::render_port_diagram_svg_with_user_file(
             &spec,
