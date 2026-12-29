@@ -237,10 +237,18 @@ fn mac_table_command_is_selected_per_vendor() {
         super::commands::resource_command("mac_table", &yamaha, &json!({})).unwrap(),
         "show status switching-hub macaddress"
     );
+    assert_eq!(
+        super::commands::resource_command("ndp", &yamaha, &json!({})).unwrap(),
+        "show ipv6 neighbor cache"
+    );
     let cisco = json!({"deviceType":"cisco_ios"});
     assert_eq!(
         super::commands::resource_command("mac_table", &cisco, &json!({})).unwrap(),
         "show mac address-table"
+    );
+    assert_eq!(
+        super::commands::resource_command("ndp", &cisco, &json!({})).unwrap(),
+        "show ipv6 neighbors"
     );
 }
 #[test]

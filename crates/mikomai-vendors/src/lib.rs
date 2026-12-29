@@ -10,6 +10,7 @@ use std::sync::LazyLock;
 
 const DEFAULT_SHOW_CONFIG: &str = "show running-config";
 const DEFAULT_ARP: &str = "show ip arp";
+const DEFAULT_NDP: &str = "show ipv6 neighbors";
 const DEFAULT_CPU: &str = "show processes cpu";
 const DEFAULT_MAC_TABLE: &str = "show mac address-table";
 const DEFAULT_FORBIDDEN: &[&str] = &[
@@ -118,6 +119,10 @@ pub trait VendorDriver: Send + Sync {
         DEFAULT_ARP
     }
 
+    fn ndp_command(&self) -> &'static str {
+        DEFAULT_NDP
+    }
+
     fn cpu_command(&self) -> &'static str {
         DEFAULT_CPU
     }
@@ -197,6 +202,7 @@ struct RawVendorProfile {
     default_netmiko_ssh: String,
     show_config_command: Option<String>,
     arp_command: Option<String>,
+    ndp_command: Option<String>,
     cpu_command: Option<String>,
     mac_table_command: Option<String>,
     interface_command: Option<InterfaceCommandProfile>,
@@ -221,6 +227,7 @@ struct DataDrivenDriver {
     metadata: &'static VendorMetadata,
     show_config_command: &'static str,
     arp_command: &'static str,
+    ndp_command: &'static str,
     cpu_command: &'static str,
     mac_table_command: &'static str,
     interface_command: Option<CompiledInterfaceCommand>,
@@ -248,6 +255,10 @@ impl VendorDriver for DataDrivenDriver {
 
     fn arp_command(&self) -> &'static str {
         self.arp_command
+    }
+
+    fn ndp_command(&self) -> &'static str {
+        self.ndp_command
     }
 
     fn cpu_command(&self) -> &'static str {
@@ -404,6 +415,7 @@ fn load_catalog() -> &'static [&'static dyn VendorDriver] {
                     .map(leak_str)
                     .unwrap_or(DEFAULT_SHOW_CONFIG),
                 arp_command: raw.arp_command.map(leak_str).unwrap_or(DEFAULT_ARP),
+                ndp_command: raw.ndp_command.map(leak_str).unwrap_or(DEFAULT_NDP),
                 cpu_command: raw.cpu_command.map(leak_str).unwrap_or(DEFAULT_CPU),
                 mac_table_command: raw
                     .mac_table_command
@@ -590,6 +602,14 @@ mod tests {
         assert_eq!(
             driver_for_device_type("yamaha").mac_table_command(),
             "show status switching-hub macaddress"
+        );
+        assert_eq!(
+            driver_for_device_type("yamaha").ndp_command(),
+            "show ipv6 neighbor cache"
+        );
+        assert_eq!(
+            driver_for_device_type("cisco_ios").ndp_command(),
+            "show ipv6 neighbors"
         );
         assert_eq!(
             driver_for_device_type("furukawa_fitelnet").mac_table_command(),

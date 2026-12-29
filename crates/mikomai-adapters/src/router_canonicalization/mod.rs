@@ -410,6 +410,10 @@ where
         "% ambiguous command",
         "permission denied",
         "command not found",
+        "エラー:",
+        "エラー：",
+        "コマンド名を確認してください",
+        "パラメータが誤っています",
         "--more--",
         "<--- more --->",
     ]
@@ -773,6 +777,73 @@ port 2:0";
             "yamaha",
             Utc::now(),
             |_, _| panic!("truncated Yamaha MAC cache must fail instead of falling back")
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn canonicalizes_yamaha_ndp_cache_with_default_vrf_and_router_flags() {
+        let raw = "\
+F   Neighbor                         Linklayer Address      Interface   State
+-------------------------------------------------------------------------------------
+    fe80::2a0:deff:fe00:1            00:a0:de:00:00:01      LAN1        STALE
+R   fe80::2a0:deff:fe00:2            00:a0:de:00:00:02      LAN1        REACHABLE
+S   2001:db8::10                     00:a0:de:00:00:03      LAN2        PERMANENT    R
+    2001:db8::20                     (incomplete)           LAN1        INCOMPLETE";
+        let result = canonicalize(
+            raw,
+            "ndp",
+            "NakaokuGW",
+            "yamaha",
+            Utc::now(),
+            |_, _| panic!("Yamaha NDP parser must not invoke LLM"),
+        )
+        .unwrap();
+        let entries = result.canonical["ndp"].as_array().unwrap();
+        assert_eq!(entries.len(), 4);
+        assert_eq!(entries[0]["vrf"], "global");
+        assert_eq!(entries[0]["ip_address"], "fe80::2a0:deff:fe00:1");
+        assert_eq!(entries[0]["link_layer_address"], "00:a0:de:00:00:01");
+        assert_eq!(entries[0]["interface"], "LAN1");
+        assert_eq!(entries[0]["neighbor_state"], "STALE");
+        assert!(entries[0].get("is_router").is_none());
+
+        assert_eq!(entries[1]["is_router"], true);
+        assert_eq!(entries[1]["neighbor_state"], "REACHABLE");
+
+        assert_eq!(entries[2]["interface"], "LAN2");
+        assert_eq!(entries[2]["origin"], "static");
+        assert_eq!(entries[2]["is_router"], true);
+
+        assert_eq!(entries[3]["ip_address"], "2001:db8::20");
+        assert!(entries[3].get("link_layer_address").is_none());
+        assert_eq!(entries[3]["neighbor_state"], "INCOMPLETE");
+        assert_eq!(result.evidence["mode"], "yamaha_ndp_table_parser");
+    }
+
+    #[test]
+    fn canonicalizes_empty_yamaha_ndp_cache_and_rejects_yamaha_cli_error() {
+        let empty_raw = "\
+F   Neighbor                         Linklayer Address      Interface   State
+-------------------------------------------------------------------------------------";
+        let result = canonicalize(
+            empty_raw,
+            "ndp",
+            "NakaokuGW",
+            "yamaha",
+            Utc::now(),
+            |_, _| panic!("empty Yamaha NDP cache must not invoke LLM"),
+        )
+        .unwrap();
+        assert_eq!(result.canonical["ndp"].as_array().unwrap().len(), 0);
+
+        assert!(canonicalize(
+            "エラー: コマンド名を確認してください",
+            "ndp",
+            "NakaokuGW",
+            "yamaha",
+            Utc::now(),
+            |_, _| panic!("Yamaha CLI error must fail before LLM canonicalization")
         )
         .is_err());
     }

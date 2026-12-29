@@ -60,6 +60,7 @@
       "default_netmiko_ssh": "yamaha",
       "show_config_command": "show config",
       "arp_command": "show arp",
+      "ndp_command": "show ipv6 neighbor cache",
       "cpu_command": "show status cpu",
       "mac_table_command": "show status switching-hub macaddress",
       "interface_command": {

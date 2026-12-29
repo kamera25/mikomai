@@ -196,6 +196,10 @@ pub(crate) fn arp_command(connection: &Value) -> &str {
     mikomai_vendors::driver_for_device_type(connection["deviceType"].as_str().unwrap_or(""))
         .arp_command()
 }
+pub(crate) fn ndp_command(connection: &Value) -> &str {
+    mikomai_vendors::driver_for_device_type(connection["deviceType"].as_str().unwrap_or(""))
+        .ndp_command()
+}
 pub(crate) fn cpu_command(connection: &Value) -> &str {
     mikomai_vendors::driver_for_device_type(connection["deviceType"].as_str().unwrap_or(""))
         .cpu_command()
@@ -240,7 +244,7 @@ pub(super) fn resource_command(
         "config" => show_config(connection),
         "routes" => "show ip route",
         "arp" => arp_command(connection),
-        "ndp" => "show ipv6 neighbors",
+        "ndp" => ndp_command(connection),
         "interfaces" => "show interfaces",
         "lldp" => "show lldp neighbors detail",
         "mac_table" | "mac_entry" => {
