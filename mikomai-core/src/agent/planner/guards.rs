@@ -280,7 +280,7 @@ pub(super) fn is_cli_error_output(content: &str) -> bool {
         || lower.contains("command not found")
 }
 
-fn contains_ascii_word(haystack: &str, needle: &str) -> bool {
+pub(super) fn contains_ascii_word(haystack: &str, needle: &str) -> bool {
     let mut start = 0;
     while let Some(offset) = haystack[start..].find(needle) {
         let idx = start + offset;
@@ -428,16 +428,53 @@ pub(super) fn is_multi_section_compound_goal(goal: &str) -> bool {
     ]
     .iter()
     .any(|kw| lower.contains(kw));
-    [
+    let live_sections = [
         asks_system,
         asks_interfaces || goal_asks_error_counters(&lower),
         asks_routing,
         asks_neighbor,
     ]
-        .into_iter()
-        .filter(|&flag| flag)
-        .count()
-        >= 2
+    .into_iter()
+    .filter(|&flag| flag)
+    .count();
+    let non_interface_live_section =
+        asks_system || goal_asks_error_counters(&lower) || asks_routing || asks_neighbor;
+    live_sections >= 2 || (non_interface_live_section && goal_asks_config(&lower))
+}
+
+fn goal_asks_config(goal_lower: &str) -> bool {
+    [
+        "ipv6アドレス",
+        "ipv4/ipv6アドレス",
+        "ipv6設定",
+        "ipv6 設定",
+        "ipv4/ipv6設定",
+        "ipv4/ipv6 設定",
+        "割り当てipv6",
+        "割り当てipv4/ipv6",
+        "アドレス構成",
+        "現在の設定",
+        "設定から",
+        "設定内容",
+        "設定確認",
+        "設定状況",
+        "設定を取得",
+        "設定を実機",
+        "設定を確認",
+        "設定と",
+        "設定の整合",
+        "整合し",
+        "整合性",
+        "vlan",
+        "nat",
+        "dhcp",
+        "pppoe",
+        "フィルタ",
+        "config",
+        "コンフィグ",
+    ]
+    .iter()
+    .any(|kw| goal_lower.contains(kw))
 }
 
 pub(super) fn deterministic_missing_observation_fallback(
@@ -713,37 +750,7 @@ pub(super) fn missing_compound_readonly_target(
         }
     }
 
-    let asks_config_or_ipv6_addr = [
-        "ipv6アドレス",
-        "ipv4/ipv6アドレス",
-        "ipv6設定",
-        "ipv6 設定",
-        "ipv4/ipv6設定",
-        "ipv4/ipv6 設定",
-        "割り当てipv6",
-        "割り当てipv4/ipv6",
-        "アドレス構成",
-        "設定内容",
-        "設定確認",
-        "設定状況",
-        "設定を取得",
-        "設定を実機",
-        "設定を確認",
-        "設定と",
-        "設定の整合",
-        "整合し",
-        "整合性",
-        "vlan",
-        "nat",
-        "dhcp",
-        "pppoe",
-        "フィルタ",
-        "config",
-        "コンフィグ",
-    ]
-    .iter()
-    .any(|kw| goal_lower.contains(kw));
-    if asks_config_or_ipv6_addr && has_tool("fetch_config") && !has_observed_tool("fetch_config") {
+    if goal_asks_config(&goal_lower) && has_tool("fetch_config") && !has_observed_tool("fetch_config") {
         return Some(PlanDecision::Observe {
             tool: "fetch_config".into(),
             target: Some(target_device),

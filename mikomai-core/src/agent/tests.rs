@@ -2803,3 +2803,177 @@ fn yamaha_system_and_lan1_lan2_counters_recover_from_cli_error_to_show_status_la
     assert_eq!(target.as_deref(), Some("NakaokuGW"));
     assert_eq!(args["command"], "show status lan2");
 }
+
+#[test]
+fn two_evidence_dhcp_config_and_arp_preserves_full_config_in_prompt_and_finishes_on_duplicate() {
+    let inventory = vec![RegisteredDevice {
+        id: Some("dev-1".into()),
+        hostname: "NakaokuGW".into(),
+        ip: Some("192.0.2.1".into()),
+        device_type: Some("yamaha".into()),
+    }];
+    let devices = vec!["NakaokuGW".into()];
+    let tools = vec!["fetch_config".into(), "get_state".into()];
+    let mut task = TaskSnapshot::new(
+        "NakaokuGW の現在の設定から DHCP サーバーの配布アドレス範囲と LAN1 の IP アドレスを読み取り、実機の ARP テーブルに載っている 192.0.2.0/24 の端末がその配布範囲内に収まっているか、範囲外のアドレスがないか実測値で確認して",
+    );
+
+    let padding = (0..70)
+        .map(|i| format!("ip filter {} pass * * tcp * *", 200100 + i))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let config_text = format!(
+        "# NVR510\nip lan1 address 192.0.2.1/24\n{padding}\ndhcp service server\ndhcp scope 1 192.0.2.2-192.0.2.191/24\ndns host lan1\n"
+    );
+    assert!(config_text.len() > 1600 && config_text.len() < 4096);
+    let mut cfg_ev = crate::Evidence::from_tool(
+        config_text,
+        Some("NakaokuGW".into()),
+        Some("fetch_config".into()),
+    );
+    cfg_ev.source.request = Some("{}".into());
+    cfg_ev.source.success = Some(true);
+    task.evidence.push(cfg_ev);
+
+    let arp_entries: Vec<serde_json::Value> = [2, 3, 4, 8, 10, 11, 12, 13, 14, 15, 16, 20, 22, 27]
+        .into_iter()
+        .map(|host| {
+            serde_json::json!({
+                "age_seconds": 100,
+                "interface": "LAN1(port1)",
+                "ip_address": format!("192.0.2.{host}"),
+                "mac_address": format!("aa:bb:cc:dd:ee:{host:02x}"),
+                "type": "dynamic"
+            })
+        })
+        .collect();
+    let arp_json = serde_json::json!({ "arp_table": arp_entries }).to_string();
+    assert!(arp_json.len() > 1600 && arp_json.len() < 4096);
+    let mut arp_ev = crate::Evidence::from_tool(
+        arp_json,
+        Some("NakaokuGW".into()),
+        Some("get_state".into()),
+    );
+    arp_ev.source.request = Some(r#"{"device":"NakaokuGW","resource":"arp"}"#.into());
+    arp_ev.source.success = Some(true);
+    task.evidence.push(arp_ev);
+
+    let model = Model {
+        replies: Mutex::new(
+            vec![
+                Ok(r#"{"action_type":"OBSERVE","objective":"再確認","tool":"fetch_config","target":"NakaokuGW","parameters":{}}"#.into()),
+                Ok(r#"{"action_type":"OBSERVE","objective":"ARP再確認","tool":"get_state","target":"NakaokuGW","parameters":{"device":"NakaokuGW","resource":"arp"}}"#.into()),
+                Ok("DHCP範囲は 192.0.2.2-192.0.2.191/24、LAN1は 192.0.2.1/24 で、ARPテーブルの192.0.2.0/24端末はすべて範囲内です。".into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let approval = Approval(Mutex::new(0));
+    let planner = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &model,
+        worker: &model,
+        approval: &approval,
+    };
+
+    let PlanDecision::Complete { brief } =
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected Complete instead of AskUser stop when all required observations succeeded")
+    };
+    assert!(brief.contains("192.0.2.2-192.0.2.191/24"), "{brief}");
+
+    let prompts = model.prompts.lock().unwrap();
+    assert_eq!(prompts.len(), 3);
+    assert!(
+        prompts[0].contains("dhcp scope 1 192.0.2.2-192.0.2.191/24"),
+        "full dhcp scope must remain visible in 2-evidence planner prompt"
+    );
+    assert!(
+        prompts[0].contains("192.0.2.27"),
+        "all 14 LAN1 ARP entries must remain visible in 2-evidence planner prompt"
+    );
+    assert!(!prompts[0].contains("[truncated for planner context"));
+}
+
+#[test]
+fn compact_observation_for_planner_preserves_summary_for_medium_tables() {
+    let entries: Vec<serde_json::Value> = (1..=15)
+        .map(|i| {
+            serde_json::json!({
+                "age_seconds": 600,
+                "interface": if i == 1 { "LAN2" } else { "LAN1(port1)" },
+                "ip_address": format!("192.0.2.{i}"),
+                "mac_address": format!("aa:bb:cc:dd:ee:{i:02x}"),
+                "type": "dynamic"
+            })
+        })
+        .collect();
+    let raw = serde_json::json!({ "arp_table": entries }).to_string();
+    let compacted = super::planner::compact_observation_for_planner(&raw, 1600);
+    let parsed: serde_json::Value =
+        serde_json::from_str(&compacted).expect("compacted output should stay valid JSON");
+    assert_eq!(parsed["arp_table_total_count"], 15);
+    assert_eq!(parsed["arp_table_summary"]["by_interface"]["LAN2"], 1);
+    assert_eq!(parsed["arp_table"].as_array().unwrap().len(), 3);
+}
+
+#[test]
+fn compound_config_and_arp_goal_replans_missing_fetch_config_after_arp() {
+    let inventory = vec![RegisteredDevice {
+        id: Some("dev-1".into()),
+        hostname: "NakaokuGW".into(),
+        ip: Some("192.0.2.1".into()),
+        device_type: Some("yamaha".into()),
+    }];
+    let devices = vec!["NakaokuGW".into()];
+    let tools = vec!["fetch_config".into(), "get_state".into()];
+    let mut task = TaskSnapshot::new(
+        "NakaokuGW の現在の設定から DHCP サーバーの配布アドレス範囲と LAN1 の IP アドレスを読み取り、実機の ARP テーブルに載っている 192.0.2.0/24 の端末がその配布範囲内に収まっているか確認して",
+    );
+    let mut arp_ev = crate::Evidence::from_tool(
+        r#"{"arp_table":[{"interface":"LAN1(port1)","ip_address":"192.0.2.2","mac_address":"00:00:5e:00:53:12"}]}"#,
+        Some("NakaokuGW".into()),
+        Some("get_state".into()),
+    );
+    arp_ev.source.request = Some(r#"{"device":"NakaokuGW","resource":"arp"}"#.into());
+    arp_ev.source.success = Some(true);
+    task.evidence.push(arp_ev);
+
+    let model = Model {
+        replies: Mutex::new(
+            vec![
+                Ok(r#"{"action_type":"FINISH","objective":"完了","final_answer":"ARPのみ確認"}"#.into()),
+                Ok(r#"{"action_type":"OBSERVE","objective":"設定確認","tool":"fetch_config","target":"NakaokuGW","parameters":{}}"#.into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let approval = Approval(Mutex::new(0));
+    let planner = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &model,
+        worker: &model,
+        approval: &approval,
+    };
+
+    let PlanDecision::Observe { tool, target, .. } =
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected premature FINISH to replan to fetch_config")
+    };
+    assert_eq!(tool, "fetch_config");
+    assert_eq!(target.as_deref(), Some("NakaokuGW"));
+}

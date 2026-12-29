@@ -2,8 +2,11 @@
 use super::super::inventory::observation_succeeded;
 use crate::TaskSnapshot;
 
+const MAX_TOTAL_PLANNER_EVIDENCE_BYTES: usize = 8192;
+
 pub(super) fn format_evidence_for_planner(task: &TaskSnapshot) -> String {
-    let multi_evidence = task.evidence.len() > 1;
+    let per_item_budget =
+        (MAX_TOTAL_PLANNER_EVIDENCE_BYTES / task.evidence.len().max(1)).clamp(1600, 4096);
     task.evidence
         .iter()
         .map(|item| {
@@ -16,7 +19,7 @@ pub(super) fn format_evidence_for_planner(task: &TaskSnapshot) -> String {
                     .as_deref()
                     .and_then(|request| serde_json::from_str::<serde_json::Value>(request).ok()),
                 "success": observation_succeeded(item),
-                "output": compact_observation_for_planner(&item.content, multi_evidence)
+                "output": compact_observation_for_planner(&item.content, per_item_budget)
             })
             .to_string()
         })
@@ -60,9 +63,8 @@ Tunnel checks: use get_state with target set to the registered device name (requ
     prompt
 }
 
-pub(super) fn compact_observation_for_planner(raw: &str, multi_evidence: bool) -> String {
+pub(in crate::agent) fn compact_observation_for_planner(raw: &str, max_bytes: usize) -> String {
     let compacted = crate::response::compact_observation_for_prompt(raw);
-    let max_bytes = if multi_evidence { 1600 } else { 4096 };
     if compacted.len() <= max_bytes {
         return compacted;
     }
@@ -87,9 +89,34 @@ pub(super) fn compact_observation_for_planner(raw: &str, multi_evidence: bool) -
             for key in &sample_keys {
                 obj.remove(key);
             }
-            let without_samples = serde_json::Value::Object(obj).to_string();
+            let without_samples = serde_json::Value::Object(obj.clone()).to_string();
             if without_samples.len() <= max_bytes {
                 return without_samples;
+            }
+        }
+        let array_keys: Vec<String> = obj
+            .iter()
+            .filter_map(|(k, v)| {
+                v.as_array()
+                    .filter(|arr| arr.len() > 3)
+                    .map(|_| k.clone())
+            })
+            .collect();
+        if !array_keys.is_empty() {
+            for key in &array_keys {
+                if let Some(arr) = obj.get_mut(key).and_then(serde_json::Value::as_array_mut) {
+                    arr.truncate(3);
+                }
+            }
+            obj.insert(
+                "note".into(),
+                serde_json::json!(
+                    "Table truncated for planner context; counts reflect all observed entries."
+                ),
+            );
+            let shrunk = serde_json::Value::Object(obj).to_string();
+            if shrunk.len() <= max_bytes {
+                return shrunk;
             }
         }
     }

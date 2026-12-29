@@ -14,12 +14,15 @@ use crate::port::{InferencePort, OperationProposalPort, PlanDecision, PortFuture
 use crate::TaskSnapshot;
 
 use guards::{
-    deterministic_missing_observation_fallback, is_cli_error_output, is_multi_section_compound_goal,
-    missing_arp_or_ndp_target, missing_compound_readonly_target,
-    missing_config_target_before_ask_human, missing_ipv6_routing_target,
-    missing_system_state_after_network_show_error, missing_tunnel_endpoint_config_target,
+    contains_ascii_word, deterministic_missing_observation_fallback, is_cli_error_output,
+    is_multi_section_compound_goal, matching_registered_devices, missing_arp_or_ndp_target,
+    missing_compound_readonly_target, missing_config_target_before_ask_human,
+    missing_ipv6_routing_target, missing_system_state_after_network_show_error,
+    missing_tunnel_endpoint_config_target,
 };
 use prompt::{build_planner_prompt, compact_reference_for_planner, format_evidence_for_planner};
+#[cfg(test)]
+pub(super) use prompt::compact_observation_for_planner;
 use shortcuts::{
     try_handle_deterministic_routes, try_handle_diagram_request, try_handle_last_evidence,
 };
@@ -241,6 +244,22 @@ impl AgentPlanner<'_> {
                             planning_tools,
                         ) {
                             return Ok(ReplanOutcome::EarlyReturn(fallback));
+                        }
+                        if can_finish_from_evidence_on_duplicate(
+                            task,
+                            self.inventory,
+                            statistics_host.is_some(),
+                        ) {
+                            return Ok(ReplanOutcome::Decision(PlannerDecision {
+                                action: crate::ActionType::Finish,
+                                objective: task.task.goal.clone(),
+                                tool: None,
+                                target: None,
+                                parameters: serde_json::json!({}),
+                                reason: vec![],
+                                expected_observation: vec![],
+                                final_answer: None,
+                            }));
                         }
                         return Ok(ReplanOutcome::EarlyReturn(PlanDecision::AskUser {
                             message: format!(
@@ -482,6 +501,46 @@ fn is_retryable_planner_error(message: &str, has_statistics_host: bool) -> bool 
                 | "action Verify requires a tool"
         )
         || has_statistics_host
+}
+
+fn can_finish_from_evidence_on_duplicate(
+    task: &TaskSnapshot,
+    inventory: &[RegisteredDevice],
+    has_statistics_host: bool,
+) -> bool {
+    if has_statistics_host || crate::intent::is_configuration_change_request(&task.task.goal) {
+        return false;
+    }
+    if task.evidence.is_empty()
+        || task
+            .evidence
+            .iter()
+            .any(|item| !observation_succeeded(item) || is_cli_error_output(&item.content))
+    {
+        return false;
+    }
+    let has_probe_evidence = task.evidence.iter().any(|item| {
+        matches!(
+            item.source.tool.as_deref(),
+            Some(
+                "self_network_test_connection"
+                    | "self_network_test_net_connection"
+                    | "self_network_ping"
+                    | "self_network_traceroute"
+            )
+        )
+    });
+    let goal_lower = task.task.goal.to_lowercase();
+    let asks_probe = ["tcp", "udp", "ping", "traceroute", "port"]
+        .iter()
+        .any(|kw| contains_ascii_word(&goal_lower, kw))
+        || ["ピング", "トレース", "ポート"]
+            .iter()
+            .any(|kw| goal_lower.contains(kw));
+    if has_probe_evidence || asks_probe {
+        return false;
+    }
+    matching_registered_devices(&task.task.goal, inventory).len() <= 1
 }
 
 fn should_finish_from_evidence_on_planner_error(
