@@ -1,0 +1,163 @@
+//! Append-only L0 `canonical_snapshots` persistence and coverage checks.
+
+use super::facts::propagate_stale_from_ref_on;
+use super::types::{CanonicalSnapshotRow, FactRefKind, ObservationCoverage, SnapshotStatus};
+use crate::error::{StoreError, StoreResult};
+use crate::SqliteStore;
+use rusqlite::{params, OptionalExtension};
+use std::collections::BTreeSet;
+
+impl SqliteStore {
+    /// Appends a new canonical snapshot without overwriting prior versions.
+    /// Existing `valid = 1` snapshots for the same `(device_id, source_kind)`
+    /// are soft-invalidated (`valid = 0`) and stale propagation runs for each.
+    /// Returns the sorted deduplicated list of `fact_id`s newly marked `stale = 1`.
+    pub fn append_canonical_snapshot(
+        &self,
+        row: &CanonicalSnapshotRow,
+    ) -> StoreResult<Vec<String>> {
+        self.with_transaction(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT snapshot_id FROM canonical_snapshots
+                 WHERE device_id IS ?1 AND source_kind = ?2 AND valid = 1",
+            )?;
+            let old_ids: Vec<String> = stmt
+                .query_map(params![row.device_id, row.source_kind], |r| r.get(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            drop(stmt);
+
+            let mut staled = BTreeSet::new();
+            if !old_ids.is_empty() {
+                conn.execute(
+                    "UPDATE canonical_snapshots SET valid = 0
+                     WHERE device_id IS ?1 AND source_kind = ?2 AND valid = 1",
+                    params![row.device_id, row.source_kind],
+                )?;
+                for old_id in &old_ids {
+                    for fid in propagate_stale_from_ref_on(conn, FactRefKind::Canonical, old_id)? {
+                        staled.insert(fid);
+                    }
+                }
+            }
+
+            conn.execute(
+                "INSERT INTO canonical_snapshots (
+                    snapshot_id, device_id, source_kind, status, content_hash,
+                    payload_json, raw_command, observed_at, ttl_sec, valid
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1)",
+                params![
+                    row.snapshot_id,
+                    row.device_id,
+                    row.source_kind,
+                    row.status.as_str(),
+                    row.content_hash,
+                    row.payload_json,
+                    row.raw_command,
+                    row.observed_at,
+                    row.ttl_sec,
+                ],
+            )
+            .map_err(|e| StoreError::sqlite(format!("Failed to insert canonical snapshot: {e}")))?;
+
+            Ok(staled.into_iter().collect())
+        })
+    }
+
+    pub fn get_canonical_snapshot(
+        &self,
+        snapshot_id: &str,
+    ) -> StoreResult<Option<CanonicalSnapshotRow>> {
+        self.with_conn(|conn| {
+            let row = conn
+                .query_row(
+                    "SELECT snapshot_id, device_id, source_kind, status, content_hash,
+                            payload_json, raw_command, observed_at, ttl_sec, valid
+                     FROM canonical_snapshots WHERE snapshot_id = ?1",
+                    params![snapshot_id],
+                    |r| Ok(decode_snapshot_row(r)),
+                )
+                .optional()?;
+            row.transpose()
+        })
+    }
+
+    pub fn latest_canonical_snapshot(
+        &self,
+        device_id: Option<&str>,
+        source_kind: &str,
+    ) -> StoreResult<Option<CanonicalSnapshotRow>> {
+        self.with_conn(|conn| {
+            let row = conn
+                .query_row(
+                    "SELECT snapshot_id, device_id, source_kind, status, content_hash,
+                            payload_json, raw_command, observed_at, ttl_sec, valid
+                     FROM canonical_snapshots
+                     WHERE device_id IS ?1 AND source_kind = ?2 AND valid = 1
+                     ORDER BY observed_at DESC, snapshot_id DESC
+                     LIMIT 1",
+                    params![device_id, source_kind],
+                    |r| Ok(decode_snapshot_row(r)),
+                )
+                .optional()?;
+            row.transpose()
+        })
+    }
+
+    /// Distinguishes `observed_empty` from `unobserved` for a `(device_id, source_kind)`.
+    pub fn check_observation_coverage(
+        &self,
+        device_id: Option<&str>,
+        source_kind: &str,
+    ) -> StoreResult<ObservationCoverage> {
+        match self.latest_canonical_snapshot(device_id, source_kind)? {
+            None => Ok(ObservationCoverage::Unobserved),
+            Some(row) => match row.status {
+                SnapshotStatus::ObservedData => Ok(ObservationCoverage::ObservedData(row)),
+                SnapshotStatus::ObservedEmpty => Ok(ObservationCoverage::ObservedEmpty(row)),
+                SnapshotStatus::Error => Ok(ObservationCoverage::Error(row)),
+            },
+        }
+    }
+
+    /// Soft-invalidates a canonical snapshot (`valid = 0`) and propagates `stale = 1`
+    /// transitively to dependent facts.
+    pub fn invalidate_canonical_snapshot(&self, snapshot_id: &str) -> StoreResult<Vec<String>> {
+        self.with_transaction(|conn| {
+            let changed = conn.execute(
+                "UPDATE canonical_snapshots SET valid = 0 WHERE snapshot_id = ?1 AND valid = 1",
+                params![snapshot_id],
+            )?;
+            if changed == 0 {
+                let exists: bool = conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM canonical_snapshots WHERE snapshot_id = ?1)",
+                    params![snapshot_id],
+                    |r| r.get(0),
+                )?;
+                if !exists {
+                    return Err(StoreError::not_found(format!(
+                        "canonical snapshot '{snapshot_id}' not found"
+                    )));
+                }
+                return Ok(Vec::new());
+            }
+            propagate_stale_from_ref_on(conn, FactRefKind::Canonical, snapshot_id)
+        })
+    }
+}
+
+fn decode_snapshot_row(row: &rusqlite::Row<'_>) -> StoreResult<CanonicalSnapshotRow> {
+    let status_raw: String = row.get(3)?;
+    let valid_int: i64 = row.get(9)?;
+    Ok(CanonicalSnapshotRow {
+        snapshot_id: row.get(0)?,
+        device_id: row.get(1)?,
+        source_kind: row.get(2)?,
+        status: SnapshotStatus::from_db(&status_raw)?,
+        content_hash: row.get(4)?,
+        payload_json: row.get(5)?,
+        raw_command: row.get(6)?,
+        observed_at: row.get(7)?,
+        ttl_sec: row.get(8)?,
+        valid: valid_int != 0,
+    })
+}

@@ -1,0 +1,657 @@
+//! Unit tests for the DB-driven fact/intent SQLite store.
+
+use super::*;
+use crate::SqliteStore;
+
+fn sample_run(run_id: &str) -> RunRow {
+    RunRow {
+        run_id: run_id.into(),
+        session_id: "sess-1".into(),
+        user_prompt: "198.51.100.20 の経路と収容ポートを確認して".into(),
+        status: RunStatus::Running,
+        step_count: 0,
+        created_at: "2026-12-30T10:00:00Z".into(),
+        updated_at: "2026-12-30T10:00:00Z".into(),
+    }
+}
+
+fn sample_snapshot(
+    snapshot_id: &str,
+    device_id: Option<&str>,
+    source_kind: &str,
+    status: SnapshotStatus,
+    hash: &str,
+    payload: &str,
+    observed_at: &str,
+) -> CanonicalSnapshotRow {
+    CanonicalSnapshotRow {
+        snapshot_id: snapshot_id.into(),
+        device_id: device_id.map(str::to_owned),
+        source_kind: source_kind.into(),
+        status,
+        content_hash: hash.into(),
+        payload_json: payload.into(),
+        raw_command: Some("show ip route".into()),
+        observed_at: observed_at.into(),
+        ttl_sec: 300,
+        valid: true,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sample_fact(
+    fact_id: &str,
+    tier: FactTier,
+    fact_type: &str,
+    subject_id: &str,
+    dedup_key: &str,
+    title: &str,
+    body_json: &str,
+    observed_at: &str,
+) -> NewFactInput {
+    NewFactInput {
+        fact_id: fact_id.into(),
+        tier,
+        provenance: FactProvenance::Deterministic,
+        fact_type: fact_type.into(),
+        subject_id: subject_id.into(),
+        dedup_key: dedup_key.into(),
+        title: title.into(),
+        body_json: body_json.into(),
+        anomaly_flags: Vec::new(),
+        observed_at: observed_at.into(),
+        fts_keywords: String::new(),
+    }
+}
+
+#[test]
+fn migration_v6_creates_all_fact_intent_tables() {
+    let store = SqliteStore::in_memory().unwrap();
+    let tables = store.table_names().unwrap();
+    for expected in [
+        "runs",
+        "canonical_snapshots",
+        "facts",
+        "fact_refs",
+        "intents",
+        "episodic_cards",
+        "cards_fts",
+    ] {
+        assert!(
+            tables.iter().any(|t| t == expected),
+            "missing table {expected}"
+        );
+    }
+}
+
+#[test]
+fn runs_lifecycle_roundtrips_and_updates_status() {
+    let store = SqliteStore::in_memory().unwrap();
+    store.create_run(&sample_run("run-1")).unwrap();
+    let loaded = store.get_run("run-1").unwrap().unwrap();
+    assert_eq!(loaded.status, RunStatus::Running);
+    assert_eq!(loaded.step_count, 0);
+
+    store
+        .update_run_status("run-1", RunStatus::Completed, 3, "2026-12-30T10:01:00Z")
+        .unwrap();
+    let updated = store.get_run("run-1").unwrap().unwrap();
+    assert_eq!(updated.status, RunStatus::Completed);
+    assert_eq!(updated.step_count, 3);
+
+    let list = store.list_runs_for_session("sess-1", 10).unwrap();
+    assert_eq!(list.len(), 1);
+}
+
+#[test]
+fn observed_empty_is_distinct_from_unobserved_and_append_soft_invalidates() {
+    let store = SqliteStore::in_memory().unwrap();
+
+    // Unobserved before any snapshot is recorded
+    assert_eq!(
+        store
+            .check_observation_coverage(Some("R1"), "routing_v6")
+            .unwrap(),
+        ObservationCoverage::Unobserved
+    );
+
+    // Explicit observed_empty snapshot
+    store
+        .append_canonical_snapshot(&sample_snapshot(
+            "snap-v6-empty",
+            Some("R1"),
+            "routing_v6",
+            SnapshotStatus::ObservedEmpty,
+            "h1",
+            "[]",
+            "2026-12-30T10:00:00Z",
+        ))
+        .unwrap();
+    assert!(matches!(
+        store
+            .check_observation_coverage(Some("R1"), "routing_v6")
+            .unwrap(),
+        ObservationCoverage::ObservedEmpty(_)
+    ));
+
+    // Append observed_data snapshot: old row stays in DB with valid = false
+    store
+        .append_canonical_snapshot(&sample_snapshot(
+            "snap-v6-data",
+            Some("R1"),
+            "routing_v6",
+            SnapshotStatus::ObservedData,
+            "h2",
+            r#"[{"prefix":"2001:db8::/32"}]"#,
+            "2026-12-30T10:01:00Z",
+        ))
+        .unwrap();
+    assert!(matches!(
+        store
+            .check_observation_coverage(Some("R1"), "routing_v6")
+            .unwrap(),
+        ObservationCoverage::ObservedData(ref s) if s.snapshot_id == "snap-v6-data"
+    ));
+    let old = store
+        .get_canonical_snapshot("snap-v6-empty")
+        .unwrap()
+        .unwrap();
+    assert!(!old.valid);
+}
+
+#[test]
+fn fact_upsert_deduplicates_matching_content_and_replaces_changed_content() {
+    let store = SqliteStore::in_memory().unwrap();
+    store
+        .append_canonical_snapshot(&sample_snapshot(
+            "snap-1",
+            Some("R1"),
+            "routing_v4",
+            SnapshotStatus::ObservedData,
+            "h1",
+            r#"[{"prefix":"192.0.2.0/24"}]"#,
+            "2026-12-30T10:00:00Z",
+        ))
+        .unwrap();
+
+    let ref_to_snap = vec![FactRefRow {
+        parent_fact_id: "F-1".into(),
+        ref_kind: FactRefKind::Canonical,
+        ref_id: "snap-1".into(),
+        ref_hash: "h1".into(),
+    }];
+
+    let first = store
+        .upsert_fact(
+            &sample_fact(
+                "F-1",
+                FactTier::L1,
+                "routing_summary",
+                "R1",
+                "v4",
+                "[F-1] R1 | routing(v4) | 1件 | 0m ago",
+                r#"{"count":1}"#,
+                "2026-12-30T10:00:00Z",
+            ),
+            &ref_to_snap,
+        )
+        .unwrap();
+    assert_eq!(
+        first,
+        FactUpsertOutcome::Inserted {
+            fact_id: "F-1".into()
+        }
+    );
+
+    // Identical content deduplicates and increments seen_count
+    let dup = store
+        .upsert_fact(
+            &sample_fact(
+                "F-1-dup",
+                FactTier::L1,
+                "routing_summary",
+                "R1",
+                "v4",
+                "[F-1] R1 | routing(v4) | 1件 | 0m ago",
+                r#"{"count":1}"#,
+                "2026-12-30T10:02:00Z",
+            ),
+            &ref_to_snap,
+        )
+        .unwrap();
+    assert_eq!(
+        dup,
+        FactUpsertOutcome::Deduplicated {
+            fact_id: "F-1".into(),
+            seen_count: 2
+        }
+    );
+    let row = store.get_fact("F-1").unwrap().unwrap();
+    assert_eq!(row.seen_count, 2);
+    assert_eq!(row.first_seen_at, "2026-12-30T10:00:00Z");
+    assert_eq!(row.last_seen_at, "2026-12-30T10:02:00Z");
+
+    // Changed content invalidates F-1 and inserts F-2
+    let replaced = store
+        .upsert_fact(
+            &sample_fact(
+                "F-2",
+                FactTier::L1,
+                "routing_summary",
+                "R1",
+                "v4",
+                "[F-2] R1 | routing(v4) | 2件 | 0m ago",
+                r#"{"count":2}"#,
+                "2026-12-30T10:03:00Z",
+            ),
+            &[FactRefRow {
+                parent_fact_id: "F-2".into(),
+                ref_kind: FactRefKind::Canonical,
+                ref_id: "snap-1".into(),
+                ref_hash: "h1".into(),
+            }],
+        )
+        .unwrap();
+    assert_eq!(
+        replaced,
+        FactUpsertOutcome::Replaced {
+            fact_id: "F-2".into(),
+            invalidated_fact_ids: vec!["F-1".into()],
+            staled_fact_ids: vec![],
+        }
+    );
+    assert!(!store.get_fact("F-1").unwrap().unwrap().valid);
+    assert!(store.get_fact("F-2").unwrap().unwrap().valid);
+}
+
+#[test]
+fn fact_refs_enforce_strict_tier_dag_and_reject_missing_targets() {
+    let store = SqliteStore::in_memory().unwrap();
+    store
+        .append_canonical_snapshot(&sample_snapshot(
+            "snap-1",
+            Some("R1"),
+            "arp",
+            SnapshotStatus::ObservedData,
+            "h1",
+            r#"[{"ip":"198.51.100.20","mac":"00:00:5e:00:53:01"}]"#,
+            "2026-12-30T10:00:00Z",
+        ))
+        .unwrap();
+
+    // Missing canonical snapshot rejected
+    let err = store
+        .upsert_fact(
+            &sample_fact(
+                "F-bad-snap",
+                FactTier::L1,
+                "arp_entry",
+                "198.51.100.20",
+                "k",
+                "t",
+                "{}",
+                "2026-12-30T10:00:00Z",
+            ),
+            &[FactRefRow {
+                parent_fact_id: "F-bad-snap".into(),
+                ref_kind: FactRefKind::Canonical,
+                ref_id: "does-not-exist".into(),
+                ref_hash: "h".into(),
+            }],
+        )
+        .unwrap_err();
+    assert_eq!(err.kind, crate::error::StoreErrorKind::NotFound);
+
+    // Valid L1 -> canonical
+    store
+        .upsert_fact(
+            &sample_fact(
+                "L1-a",
+                FactTier::L1,
+                "arp_entry",
+                "198.51.100.20",
+                "a",
+                "L1 a",
+                "{}",
+                "2026-12-30T10:00:00Z",
+            ),
+            &[FactRefRow {
+                parent_fact_id: "L1-a".into(),
+                ref_kind: FactRefKind::Canonical,
+                ref_id: "snap-1".into(),
+                ref_hash: "h1".into(),
+            }],
+        )
+        .unwrap();
+
+    // L1 -> L1 rejected
+    let err = store
+        .upsert_fact(
+            &sample_fact(
+                "L1-b",
+                FactTier::L1,
+                "arp_entry",
+                "198.51.100.20",
+                "b",
+                "L1 b",
+                "{}",
+                "2026-12-30T10:00:00Z",
+            ),
+            &[FactRefRow {
+                parent_fact_id: "L1-b".into(),
+                ref_kind: FactRefKind::Fact,
+                ref_id: "L1-a".into(),
+                ref_hash: "h".into(),
+            }],
+        )
+        .unwrap_err();
+    assert_eq!(err.kind, crate::error::StoreErrorKind::InvalidInput);
+
+    // Valid L2 -> L1 and L2 -> canonical
+    store
+        .upsert_fact(
+            &sample_fact(
+                "L2-a",
+                FactTier::L2,
+                "diagnosis",
+                "198.51.100.20",
+                "d1",
+                "L2 a",
+                "{}",
+                "2026-12-30T10:00:00Z",
+            ),
+            &[
+                FactRefRow {
+                    parent_fact_id: "L2-a".into(),
+                    ref_kind: FactRefKind::Fact,
+                    ref_id: "L1-a".into(),
+                    ref_hash: "h".into(),
+                },
+                FactRefRow {
+                    parent_fact_id: "L2-a".into(),
+                    ref_kind: FactRefKind::Canonical,
+                    ref_id: "snap-1".into(),
+                    ref_hash: "h1".into(),
+                },
+            ],
+        )
+        .unwrap();
+
+    // L2 -> L2 rejected (no L2 chains or cycles)
+    let err = store
+        .upsert_fact(
+            &sample_fact(
+                "L2-b",
+                FactTier::L2,
+                "diagnosis",
+                "198.51.100.20",
+                "d2",
+                "L2 b",
+                "{}",
+                "2026-12-30T10:00:00Z",
+            ),
+            &[FactRefRow {
+                parent_fact_id: "L2-b".into(),
+                ref_kind: FactRefKind::Fact,
+                ref_id: "L2-a".into(),
+                ref_hash: "h".into(),
+            }],
+        )
+        .unwrap_err();
+    assert_eq!(err.kind, crate::error::StoreErrorKind::InvalidInput);
+
+    // Self-reference rejected via add_fact_ref
+    let err = store
+        .add_fact_ref(&FactRefRow {
+            parent_fact_id: "L2-a".into(),
+            ref_kind: FactRefKind::Fact,
+            ref_id: "L2-a".into(),
+            ref_hash: "h".into(),
+        })
+        .unwrap_err();
+    assert_eq!(err.kind, crate::error::StoreErrorKind::InvalidInput);
+}
+
+#[test]
+fn canonical_replacement_and_l1_invalidation_propagate_stale_transitively() {
+    let store = SqliteStore::in_memory().unwrap();
+    store
+        .append_canonical_snapshot(&sample_snapshot(
+            "snap-v1",
+            Some("R1"),
+            "routing_v4",
+            SnapshotStatus::ObservedData,
+            "h1",
+            r#"[{"prefix":"203.0.113.0/24"}]"#,
+            "2026-12-30T10:00:00Z",
+        ))
+        .unwrap();
+    store
+        .upsert_fact(
+            &sample_fact(
+                "L1-rt",
+                FactTier::L1,
+                "routing",
+                "R1",
+                "v4",
+                "R1 routing v4",
+                "{}",
+                "2026-12-30T10:00:00Z",
+            ),
+            &[FactRefRow {
+                parent_fact_id: "L1-rt".into(),
+                ref_kind: FactRefKind::Canonical,
+                ref_id: "snap-v1".into(),
+                ref_hash: "h1".into(),
+            }],
+        )
+        .unwrap();
+    store
+        .upsert_fact(
+            &sample_fact(
+                "L2-diag",
+                FactTier::L2,
+                "diag",
+                "R1",
+                "default_check",
+                "R1 default route missing",
+                "{}",
+                "2026-12-30T10:00:00Z",
+            ),
+            &[FactRefRow {
+                parent_fact_id: "L2-diag".into(),
+                ref_kind: FactRefKind::Fact,
+                ref_id: "L1-rt".into(),
+                ref_hash: "h1".into(),
+            }],
+        )
+        .unwrap();
+
+    // Appending a new canonical snapshot invalidates snap-v1 and stales L1-rt AND L2-diag
+    let staled = store
+        .append_canonical_snapshot(&sample_snapshot(
+            "snap-v2",
+            Some("R1"),
+            "routing_v4",
+            SnapshotStatus::ObservedData,
+            "h2",
+            r#"[{"prefix":"0.0.0.0/0"}]"#,
+            "2026-12-30T10:05:00Z",
+        ))
+        .unwrap();
+    assert_eq!(staled, vec!["L1-rt".to_string(), "L2-diag".to_string()]);
+    assert!(store.get_fact("L1-rt").unwrap().unwrap().stale);
+    assert!(store.get_fact("L2-diag").unwrap().unwrap().stale);
+    assert!(store.list_live_facts(Some("R1"), 10).unwrap().is_empty());
+
+    // Direct L1 invalidation also propagates stale to L2
+    store
+        .upsert_fact(
+            &sample_fact(
+                "L1-fresh",
+                FactTier::L1,
+                "routing",
+                "R2",
+                "v4",
+                "R2 routing v4",
+                "{}",
+                "2026-12-30T10:06:00Z",
+            ),
+            &[FactRefRow {
+                parent_fact_id: "L1-fresh".into(),
+                ref_kind: FactRefKind::Canonical,
+                ref_id: "snap-v2".into(),
+                ref_hash: "h2".into(),
+            }],
+        )
+        .unwrap();
+    store
+        .upsert_fact(
+            &sample_fact(
+                "L2-fresh",
+                FactTier::L2,
+                "diag",
+                "R2",
+                "check",
+                "R2 check",
+                "{}",
+                "2026-12-30T10:06:00Z",
+            ),
+            &[FactRefRow {
+                parent_fact_id: "L2-fresh".into(),
+                ref_kind: FactRefKind::Fact,
+                ref_id: "L1-fresh".into(),
+                ref_hash: "h2".into(),
+            }],
+        )
+        .unwrap();
+    let staled2 = store.invalidate_fact("L1-fresh").unwrap();
+    assert_eq!(staled2, vec!["L2-fresh".to_string()]);
+    assert!(!store.get_fact("L1-fresh").unwrap().unwrap().valid);
+    assert!(store.get_fact("L2-fresh").unwrap().unwrap().stale);
+}
+
+#[test]
+fn intents_and_episodic_cards_with_fts5_search_exclude_stale_facts() {
+    let store = SqliteStore::in_memory().unwrap();
+    store.create_run(&sample_run("run-1")).unwrap();
+    store
+        .enqueue_intents(&[
+            IntentRow {
+                intent_id: "int-1".into(),
+                run_id: "run-1".into(),
+                lane: IntentLane::SessionIo,
+                tool_kind: "fetch_routing".into(),
+                device_id: Some("R1".into()),
+                params_json: r#"{"family":"both"}"#.into(),
+                status: IntentStatus::Queued,
+                result_fact_ids: Vec::new(),
+                error_summary: None,
+                created_at: "2026-12-30T10:00:00Z".into(),
+                finished_at: None,
+            },
+            IntentRow {
+                intent_id: "int-2".into(),
+                run_id: "run-1".into(),
+                lane: IntentLane::LocalDb,
+                tool_kind: "locate_endpoint".into(),
+                device_id: None,
+                params_json: r#"{"ip":"198.51.100.20"}"#.into(),
+                status: IntentStatus::Queued,
+                result_fact_ids: Vec::new(),
+                error_summary: None,
+                created_at: "2026-12-30T10:00:01Z".into(),
+                finished_at: None,
+            },
+        ])
+        .unwrap();
+
+    let queued = store
+        .list_intents_for_run("run-1", Some(IntentStatus::Queued))
+        .unwrap();
+    assert_eq!(queued.len(), 2);
+
+    store
+        .update_intent_status(
+            "int-1",
+            IntentStatus::Failed,
+            &[],
+            Some("SSH timeout on R1"),
+            Some("2026-12-30T10:00:10Z"),
+        )
+        .unwrap();
+    let failed = store
+        .list_intents_for_run("run-1", Some(IntentStatus::Failed))
+        .unwrap();
+    assert_eq!(failed.len(), 1);
+    assert_eq!(
+        failed[0].error_summary.as_deref(),
+        Some("SSH timeout on R1")
+    );
+
+    // Live fact + snapshot + episodic card indexed in cards_fts
+    store
+        .append_canonical_snapshot(&sample_snapshot(
+            "snap-arp",
+            Some("SW-A"),
+            "arp",
+            SnapshotStatus::ObservedData,
+            "ha",
+            "[]",
+            "2026-12-30T10:00:00Z",
+        ))
+        .unwrap();
+    store
+        .upsert_fact(
+            &NewFactInput {
+                fact_id: "F-104".into(),
+                tier: FactTier::L1,
+                provenance: FactProvenance::Deterministic,
+                fact_type: "endpoint".into(),
+                subject_id: "198.51.100.20".into(),
+                dedup_key: "port".into(),
+                title: "[F-104] 198.51.100.20 | SW-A Gi0/12 | 0m ago".into(),
+                body_json: r#"{"port":"Gi0/12"}"#.into(),
+                anomaly_flags: vec!["ipv6_default_missing".into()],
+                observed_at: "2026-12-30T10:00:00Z".into(),
+                fts_keywords: "収容ポート Gi0/12".into(),
+            },
+            &[FactRefRow {
+                parent_fact_id: "F-104".into(),
+                ref_kind: FactRefKind::Canonical,
+                ref_id: "snap-arp".into(),
+                ref_hash: "ha".into(),
+            }],
+        )
+        .unwrap();
+    store
+        .insert_episodic_card(
+            &EpisodicCardRow {
+                card_id: "H-012".into(),
+                run_id: "run-1".into(),
+                subject_entities: vec!["198.51.100.20".into(), "SW-A".into()],
+                title: "[H-012] PAST_CHAT | 198.51.100.20 | 収容ポート特定(SW-A Gi0/12) | 10m ago"
+                    .into(),
+                summary: "198.51.100.20 は SW-A Gi0/12 に収容".into(),
+                created_at: "2026-12-30T09:50:00Z".into(),
+            },
+            "収容ポート特定 198.51.100.20 SW-A Gi0/12",
+        )
+        .unwrap();
+
+    let hits = store
+        .search_cards_fts("198.51.100.20 収容ポート", 10)
+        .unwrap();
+    assert_eq!(hits.len(), 2);
+    assert!(hits.iter().any(|h| h.card_id == "F-104"));
+    assert!(hits.iter().any(|h| h.card_id == "H-012"));
+
+    // Invalidating the canonical snapshot hides the staled live_fact from FTS search
+    store.invalidate_canonical_snapshot("snap-arp").unwrap();
+    let after = store
+        .search_cards_fts("198.51.100.20 収容ポート", 10)
+        .unwrap();
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].card_id, "H-012");
+    assert_eq!(after[0].card_kind, "past_context");
+}

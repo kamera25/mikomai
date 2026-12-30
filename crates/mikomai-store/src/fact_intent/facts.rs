@@ -1,0 +1,421 @@
+//! L1/L2 `facts` deduplicating UPSERT, strict DAG `fact_refs`, and stale propagation.
+
+use super::cards::{delete_card_fts_on, sync_fact_fts_on};
+use super::types::{
+    FactProvenance, FactRefKind, FactRefRow, FactRow, FactTier, FactUpsertOutcome, NewFactInput,
+};
+use crate::error::{StoreError, StoreResult};
+use crate::SqliteStore;
+use rusqlite::{params, Connection, OptionalExtension};
+use std::collections::{BTreeSet, HashSet, VecDeque};
+
+impl SqliteStore {
+    /// Upserts a deterministic or user-input fact with strict DAG reference checks.
+    ///
+    /// - If a `valid = 1` fact with identical `(fact_type, subject_id, dedup_key)` and
+    ///   identical content exists, increments `seen_count`, updates `last_seen_at`,
+    ///   clears `stale = 0`, and returns `FactUpsertOutcome::Deduplicated`.
+    /// - If content differs, soft-invalidates the prior row(s) (`valid = 0`), propagates
+    ///   `stale = 1` to dependents, inserts the new row, and returns `Replaced`.
+    /// - Otherwise inserts the new row and returns `Inserted`.
+    pub fn upsert_fact(
+        &self,
+        input: &NewFactInput,
+        refs: &[FactRefRow],
+    ) -> StoreResult<FactUpsertOutcome> {
+        self.with_transaction(|conn| {
+            validate_fact_refs_on(conn, &input.fact_id, input.tier, refs)?;
+            let anomaly_flags_json = serde_json::to_string(&input.anomaly_flags)?;
+
+            let mut stmt = conn.prepare(
+                "SELECT fact_id, tier, provenance, fact_type, subject_id, dedup_key, title,
+                        body_json, anomaly_flags_json, seen_count, first_seen_at, last_seen_at,
+                        valid, stale
+                 FROM facts
+                 WHERE fact_type = ?1 AND subject_id = ?2 AND dedup_key = ?3 AND valid = 1
+                 ORDER BY last_seen_at DESC, fact_id DESC",
+            )?;
+            let mut rows =
+                stmt.query(params![input.fact_type, input.subject_id, input.dedup_key])?;
+            let mut existing = Vec::new();
+            while let Some(row) = rows.next()? {
+                existing.push(decode_fact_row(row)?);
+            }
+            drop(rows);
+            drop(stmt);
+
+            if let Some(first) = existing.first() {
+                let first_flags_json = serde_json::to_string(&first.anomaly_flags)?;
+                let same_content = first.tier == input.tier
+                    && first.provenance == input.provenance
+                    && first.title == input.title
+                    && first.body_json == input.body_json
+                    && first_flags_json == anomaly_flags_json;
+
+                if same_content {
+                    let new_seen = first.seen_count + 1;
+                    conn.execute(
+                        "UPDATE facts
+                         SET seen_count = ?2, last_seen_at = ?3, stale = 0
+                         WHERE fact_id = ?1",
+                        params![first.fact_id, new_seen, input.observed_at],
+                    )?;
+                    if !refs.is_empty() {
+                        validate_fact_refs_on(conn, &first.fact_id, first.tier, refs)?;
+                        conn.execute(
+                            "DELETE FROM fact_refs WHERE parent_fact_id = ?1",
+                            params![first.fact_id],
+                        )?;
+                        insert_fact_refs_on(conn, &first.fact_id, refs)?;
+                    }
+                    sync_fact_fts_on(
+                        conn,
+                        &first.fact_id,
+                        &input.subject_id,
+                        &input.title,
+                        &input.fts_keywords,
+                    )?;
+                    return Ok(FactUpsertOutcome::Deduplicated {
+                        fact_id: first.fact_id.clone(),
+                        seen_count: new_seen,
+                    });
+                }
+
+                if existing.iter().any(|row| row.fact_id == input.fact_id) {
+                    return Err(StoreError::invalid_input(format!(
+                        "replacement fact for '{}' must use a new fact_id",
+                        input.fact_id
+                    )));
+                }
+
+                let mut invalidated_fact_ids = Vec::with_capacity(existing.len());
+                let mut staled = BTreeSet::new();
+                for old in &existing {
+                    conn.execute(
+                        "UPDATE facts SET valid = 0 WHERE fact_id = ?1",
+                        params![old.fact_id],
+                    )?;
+                    delete_card_fts_on(conn, &old.fact_id, "live_fact")?;
+                    invalidated_fact_ids.push(old.fact_id.clone());
+                    for fid in propagate_stale_from_ref_on(conn, FactRefKind::Fact, &old.fact_id)? {
+                        staled.insert(fid);
+                    }
+                }
+                insert_fact_row_on(conn, input, &anomaly_flags_json)?;
+                insert_fact_refs_on(conn, &input.fact_id, refs)?;
+                sync_fact_fts_on(
+                    conn,
+                    &input.fact_id,
+                    &input.subject_id,
+                    &input.title,
+                    &input.fts_keywords,
+                )?;
+                return Ok(FactUpsertOutcome::Replaced {
+                    fact_id: input.fact_id.clone(),
+                    invalidated_fact_ids,
+                    staled_fact_ids: staled.into_iter().collect(),
+                });
+            }
+
+            insert_fact_row_on(conn, input, &anomaly_flags_json)?;
+            insert_fact_refs_on(conn, &input.fact_id, refs)?;
+            sync_fact_fts_on(
+                conn,
+                &input.fact_id,
+                &input.subject_id,
+                &input.title,
+                &input.fts_keywords,
+            )?;
+            Ok(FactUpsertOutcome::Inserted {
+                fact_id: input.fact_id.clone(),
+            })
+        })
+    }
+
+    pub fn add_fact_ref(&self, fact_ref: &FactRefRow) -> StoreResult<()> {
+        self.with_transaction(|conn| {
+            let tier_raw: Option<i64> = conn
+                .query_row(
+                    "SELECT tier FROM facts WHERE fact_id = ?1",
+                    params![fact_ref.parent_fact_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let tier = match tier_raw {
+                Some(t) => FactTier::from_db(t)?,
+                None => {
+                    return Err(StoreError::not_found(format!(
+                        "parent fact '{}' not found",
+                        fact_ref.parent_fact_id
+                    )));
+                }
+            };
+            let single = std::slice::from_ref(fact_ref);
+            validate_fact_refs_on(conn, &fact_ref.parent_fact_id, tier, single)?;
+            insert_fact_refs_on(conn, &fact_ref.parent_fact_id, single)
+        })
+    }
+
+    pub fn get_fact(&self, fact_id: &str) -> StoreResult<Option<FactRow>> {
+        self.with_conn(|conn| {
+            let row = conn
+                .query_row(
+                    "SELECT fact_id, tier, provenance, fact_type, subject_id, dedup_key, title,
+                            body_json, anomaly_flags_json, seen_count, first_seen_at, last_seen_at,
+                            valid, stale
+                     FROM facts WHERE fact_id = ?1",
+                    params![fact_id],
+                    |r| Ok(decode_fact_row(r)),
+                )
+                .optional()?;
+            row.transpose()
+        })
+    }
+
+    pub fn list_live_facts(
+        &self,
+        subject_id: Option<&str>,
+        limit: usize,
+    ) -> StoreResult<Vec<FactRow>> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT fact_id, tier, provenance, fact_type, subject_id, dedup_key, title,
+                        body_json, anomaly_flags_json, seen_count, first_seen_at, last_seen_at,
+                        valid, stale
+                 FROM facts
+                 WHERE valid = 1 AND stale = 0
+                   AND (?1 IS NULL OR subject_id = ?1)
+                 ORDER BY last_seen_at DESC, fact_id DESC
+                 LIMIT ?2",
+            )?;
+            let mut rows = stmt.query(params![subject_id, limit as i64])?;
+            let mut out = Vec::new();
+            while let Some(row) = rows.next()? {
+                out.push(decode_fact_row(row)?);
+            }
+            Ok(out)
+        })
+    }
+
+    pub fn list_fact_refs(&self, parent_fact_id: &str) -> StoreResult<Vec<FactRefRow>> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT parent_fact_id, ref_kind, ref_id, ref_hash
+                 FROM fact_refs
+                 WHERE parent_fact_id = ?1
+                 ORDER BY ref_kind ASC, ref_id ASC",
+            )?;
+            let mut rows = stmt.query(params![parent_fact_id])?;
+            let mut out = Vec::new();
+            while let Some(row) = rows.next()? {
+                out.push(FactRefRow {
+                    parent_fact_id: row.get(0)?,
+                    ref_kind: FactRefKind::from_db(&row.get::<_, String>(1)?)?,
+                    ref_id: row.get(2)?,
+                    ref_hash: row.get(3)?,
+                });
+            }
+            Ok(out)
+        })
+    }
+
+    /// Soft-invalidates a fact (`valid = 0`), removes it from `cards_fts`, and
+    /// propagates `stale = 1` transitively to dependent facts.
+    pub fn invalidate_fact(&self, fact_id: &str) -> StoreResult<Vec<String>> {
+        self.with_transaction(|conn| {
+            let changed = conn.execute(
+                "UPDATE facts SET valid = 0 WHERE fact_id = ?1 AND valid = 1",
+                params![fact_id],
+            )?;
+            if changed == 0 {
+                let exists: bool = conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM facts WHERE fact_id = ?1)",
+                    params![fact_id],
+                    |r| r.get(0),
+                )?;
+                if !exists {
+                    return Err(StoreError::not_found(format!("fact '{fact_id}' not found")));
+                }
+                return Ok(Vec::new());
+            }
+            delete_card_fts_on(conn, fact_id, "live_fact")?;
+            propagate_stale_from_ref_on(conn, FactRefKind::Fact, fact_id)
+        })
+    }
+
+    /// Reverse-traverses `fact_refs` starting at `(ref_kind, ref_id)` and marks all
+    /// reachable `valid = 1` dependent facts `stale = 1`.
+    pub fn propagate_stale_from_ref(
+        &self,
+        ref_kind: FactRefKind,
+        ref_id: &str,
+    ) -> StoreResult<Vec<String>> {
+        self.with_transaction(|conn| propagate_stale_from_ref_on(conn, ref_kind, ref_id))
+    }
+}
+
+fn validate_fact_refs_on(
+    conn: &Connection,
+    parent_fact_id: &str,
+    parent_tier: FactTier,
+    refs: &[FactRefRow],
+) -> StoreResult<()> {
+    for r in refs {
+        if r.ref_kind == FactRefKind::Fact && r.ref_id == parent_fact_id {
+            return Err(StoreError::invalid_input(format!(
+                "fact '{parent_fact_id}' cannot reference itself"
+            )));
+        }
+        match (parent_tier, r.ref_kind) {
+            (FactTier::L1, FactRefKind::Fact) => {
+                return Err(StoreError::invalid_input(format!(
+                    "L1 fact '{parent_fact_id}' can only reference canonical snapshots, not fact '{}'",
+                    r.ref_id
+                )));
+            }
+            (_, FactRefKind::Canonical) => {
+                let exists: bool = conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM canonical_snapshots WHERE snapshot_id = ?1)",
+                    params![r.ref_id],
+                    |row| row.get(0),
+                )?;
+                if !exists {
+                    return Err(StoreError::not_found(format!(
+                        "referenced canonical snapshot '{}' not found",
+                        r.ref_id
+                    )));
+                }
+            }
+            (FactTier::L2, FactRefKind::Fact) => {
+                let target_tier_raw: Option<i64> = conn
+                    .query_row(
+                        "SELECT tier FROM facts WHERE fact_id = ?1",
+                        params![r.ref_id],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                let target_tier = match target_tier_raw {
+                    Some(t) => FactTier::from_db(t)?,
+                    None => {
+                        return Err(StoreError::not_found(format!(
+                            "referenced fact '{}' not found",
+                            r.ref_id
+                        )));
+                    }
+                };
+                if target_tier != FactTier::L1 {
+                    return Err(StoreError::invalid_input(format!(
+                        "L2 fact '{parent_fact_id}' can only reference L1 facts or canonical snapshots, not L2 fact '{}'",
+                        r.ref_id
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn propagate_stale_from_ref_on(
+    conn: &Connection,
+    ref_kind: FactRefKind,
+    ref_id: &str,
+) -> StoreResult<Vec<String>> {
+    let mut queue = VecDeque::new();
+    queue.push_back((ref_kind, ref_id.to_owned()));
+    let mut visited = HashSet::new();
+    let mut newly_staled = BTreeSet::new();
+
+    while let Some((kind, id)) = queue.pop_front() {
+        let mut stmt = conn.prepare(
+            "SELECT DISTINCT parent_fact_id FROM fact_refs WHERE ref_kind = ?1 AND ref_id = ?2",
+        )?;
+        let parents: Vec<String> = stmt
+            .query_map(params![kind.as_str(), id], |r| r.get(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(stmt);
+
+        for parent_id in parents {
+            if visited.insert(parent_id.clone()) {
+                let changed = conn.execute(
+                    "UPDATE facts SET stale = 1 WHERE fact_id = ?1 AND valid = 1 AND stale = 0",
+                    params![parent_id],
+                )?;
+                if changed > 0 {
+                    delete_card_fts_on(conn, &parent_id, "live_fact")?;
+                    newly_staled.insert(parent_id.clone());
+                }
+                queue.push_back((FactRefKind::Fact, parent_id));
+            }
+        }
+    }
+
+    Ok(newly_staled.into_iter().collect())
+}
+
+fn insert_fact_row_on(
+    conn: &Connection,
+    input: &NewFactInput,
+    anomaly_flags_json: &str,
+) -> StoreResult<()> {
+    conn.execute(
+        "INSERT INTO facts (
+            fact_id, tier, provenance, fact_type, subject_id, dedup_key, title,
+            body_json, anomaly_flags_json, seen_count, first_seen_at, last_seen_at,
+            valid, stale
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1, ?10, ?10, 1, 0)",
+        params![
+            input.fact_id,
+            input.tier.as_i64(),
+            input.provenance.as_str(),
+            input.fact_type,
+            input.subject_id,
+            input.dedup_key,
+            input.title,
+            input.body_json,
+            anomaly_flags_json,
+            input.observed_at,
+        ],
+    )
+    .map_err(|e| StoreError::sqlite(format!("Failed to insert fact: {e}")))?;
+    Ok(())
+}
+
+fn insert_fact_refs_on(
+    conn: &Connection,
+    parent_fact_id: &str,
+    refs: &[FactRefRow],
+) -> StoreResult<()> {
+    for r in refs {
+        conn.execute(
+            "INSERT OR REPLACE INTO fact_refs (parent_fact_id, ref_kind, ref_id, ref_hash)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![parent_fact_id, r.ref_kind.as_str(), r.ref_id, r.ref_hash],
+        )?;
+    }
+    Ok(())
+}
+
+fn decode_fact_row(row: &rusqlite::Row<'_>) -> StoreResult<FactRow> {
+    let tier_raw: i64 = row.get(1)?;
+    let provenance_raw: String = row.get(2)?;
+    let flags_json: String = row.get(8)?;
+    let valid_int: i64 = row.get(12)?;
+    let stale_int: i64 = row.get(13)?;
+    let anomaly_flags: Vec<String> = serde_json::from_str(&flags_json)?;
+    Ok(FactRow {
+        fact_id: row.get(0)?,
+        tier: FactTier::from_db(tier_raw)?,
+        provenance: FactProvenance::from_db(&provenance_raw)?,
+        fact_type: row.get(3)?,
+        subject_id: row.get(4)?,
+        dedup_key: row.get(5)?,
+        title: row.get(6)?,
+        body_json: row.get(7)?,
+        anomaly_flags,
+        seen_count: row.get(9)?,
+        first_seen_at: row.get(10)?,
+        last_seen_at: row.get(11)?,
+        valid: valid_int != 0,
+        stale: stale_int != 0,
+    })
+}
