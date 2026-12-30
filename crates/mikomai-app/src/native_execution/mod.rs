@@ -54,6 +54,36 @@ pub fn snapshot_for(
     value["port"] = json!(connection["port"].as_str().unwrap_or(""));
     Ok(value)
 }
+fn worker_credentials_json(loaded: &mikomai_core::port::DeviceSecretValues) -> Value {
+    json!({
+        "password": loaded.password,
+        "enable_password": loaded.enable_password,
+        "private_key": loaded.private_key,
+        "passphrase": loaded.passphrase,
+    })
+}
+
+fn wipe_secret_json(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            for entry in map.values_mut() {
+                wipe_secret_json(entry);
+            }
+        }
+        Value::Array(items) => {
+            for item in items.iter_mut() {
+                wipe_secret_json(item);
+            }
+        }
+        Value::String(text) => {
+            unsafe { text.as_bytes_mut().fill(0) };
+            std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+            text.clear();
+        }
+        _ => {}
+    }
+}
+
 fn pool_for(
     service: &crate::MikomaiService,
 ) -> crate::error::AppResult<std::sync::Arc<WorkerPool>> {
@@ -259,7 +289,7 @@ pub async fn test_connection_task(
         loaded.enable_password = override_enable.to_owned();
     }
     let secrets = zeroize::Zeroizing::new(loaded.secret_values());
-    let credentials = loaded.to_worker_json();
+    let credentials = worker_credentials_json(&loaded);
     let port = connection
         .port
         .parse::<u16>()
@@ -281,7 +311,7 @@ pub async fn test_connection_task(
         .next()
         .execute(worker_request.clone(), &secrets, cancel.clone())
         .await?;
-    mikomai_core::port::wipe_secret_json(&mut worker_request);
+    wipe_secret_json(&mut worker_request);
     if result.status == "cancelled" {
         return Err(AppError::internal("cancelled"));
     }
@@ -401,7 +431,7 @@ pub(super) async fn device_locked(
         return Err(AppError::invalid_state(message));
     }
     let secrets = zeroize::Zeroizing::new(loaded.secret_values());
-    let mut credentials = loaded.to_worker_json();
+    let mut credentials = worker_credentials_json(&loaded);
     let transport = match connection["connectionType"]
         .as_str()
         .unwrap_or("SSH")
@@ -413,7 +443,7 @@ pub(super) async fn device_locked(
         _ => "ssh",
     };
     let request = json!({"op":op,"transport":transport,"device_type":crate::native_features::canonical_device_id(connection["deviceType"].as_str().unwrap_or("cisco_ios")),"host":connection["host"],"username":connection["username"],"port":connection["port"].as_str().and_then(|s|s.parse::<u16>().ok()).unwrap_or(if transport=="telnet" {23} else {22}),"commands":commands,"credentials":credentials,"timeout":timeout});
-    mikomai_core::port::wipe_secret_json(&mut credentials);
+    wipe_secret_json(&mut credentials);
     drop(loaded);
     let result: WorkerResult = pool_for(service)?
         .next()

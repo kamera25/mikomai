@@ -225,39 +225,14 @@ impl DeviceSecretValues {
         out
     }
 
-    pub fn to_worker_json(&self) -> serde_json::Value {
+    pub fn to_zeroized_json_string(&self) -> String {
         serde_json::json!({
             "password": self.password,
             "enable_password": self.enable_password,
             "private_key": self.private_key,
             "passphrase": self.passphrase,
         })
-    }
-
-    pub fn to_zeroized_json_string(&self) -> String {
-        self.to_worker_json().to_string()
-    }
-}
-
-/// Recursively wipe secret string fields inside a JSON value.
-pub fn wipe_secret_json(value: &mut serde_json::Value) {
-    match value {
-        serde_json::Value::Object(map) => {
-            for entry in map.values_mut() {
-                wipe_secret_json(entry);
-            }
-        }
-        serde_json::Value::Array(items) => {
-            for item in items.iter_mut() {
-                wipe_secret_json(item);
-            }
-        }
-        serde_json::Value::String(text) => {
-            unsafe { text.as_bytes_mut().fill(0) };
-            std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
-            text.clear();
-        }
-        _ => {}
+        .to_string()
     }
 }
 
