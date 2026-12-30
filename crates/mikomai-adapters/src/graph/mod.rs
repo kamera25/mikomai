@@ -45,6 +45,13 @@ impl PortableGraph {
         ))
     }
 
+    pub fn observation_analytics_port(
+        &self,
+    ) -> std::sync::Arc<dyn mikomai_core::domain::observation_analytics::ObservationAnalyticsPort>
+    {
+        std::sync::Arc::new(crate::fact_pipeline::SqliteObservationAnalytics)
+    }
+
     /// Open (or create) the canonical SQLite WAL store at `path`.
     /// Performs crash recovery for any operations left in `executing` state.
     pub async fn initialize_at(path: &Path) -> AdapterResult<Self> {

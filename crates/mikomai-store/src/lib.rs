@@ -10,6 +10,7 @@ pub mod error;
 pub mod fact_intent;
 pub mod graph;
 pub mod mib;
+pub mod observation_analytics;
 pub mod rag;
 
 pub use rusqlite::{params, Connection};

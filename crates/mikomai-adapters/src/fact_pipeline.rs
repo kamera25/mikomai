@@ -12,6 +12,10 @@ use mikomai_core::domain::fact_intent::{
 use mikomai_core::domain::index_card::{
     format_age_label, format_live_fact_title, format_past_context_title, CardKind, IndexCard,
 };
+use mikomai_core::domain::observation_analytics::{
+    ArpNdpDualStackSummary, DefaultRouteInfo, DualStackMacEntry, ObservationAnalyticsPort,
+    ObservationAnalyticsReport, TableAggregate,
+};
 use mikomai_core::domain::planner_action::IntentLaneSpec;
 use mikomai_core::error::{CoreError, CoreResult};
 use mikomai_store::error::{StoreError, StoreErrorKind};
@@ -19,6 +23,9 @@ use mikomai_store::fact_intent::{
     CanonicalSnapshotRow, CardFtsHit, EpisodicCardRow, FactProvenance, FactRefKind, FactRefRow,
     FactRow, FactTier, FactUpsertOutcome, IntentLane, IntentRow, IntentStatus, NewFactInput,
     ObservationCoverage, RunRow, RunStatus, SnapshotStatus,
+};
+use mikomai_store::observation_analytics::{
+    analyze_observations, normalize_mac_address, ObservationInput,
 };
 use mikomai_store::SqliteStore;
 use serde::Deserialize;
@@ -250,6 +257,74 @@ pub fn project_episodic_to_card(card: &EpisodicCardRow, now_rfc3339: &str) -> In
     }
 }
 
+/// Stateless SQLite-backed implementation of `ObservationAnalyticsPort`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SqliteObservationAnalytics;
+
+impl ObservationAnalyticsPort for SqliteObservationAnalytics {
+    fn analyze_evidence(
+        &self,
+        evidence: &[mikomai_core::Evidence],
+    ) -> CoreResult<ObservationAnalyticsReport> {
+        let inputs: Vec<ObservationInput> = evidence
+            .iter()
+            .map(|item| ObservationInput {
+                tool: item.source.tool.clone(),
+                request: item.source.request.clone(),
+                success: item.source.success,
+                content: item.content.clone(),
+            })
+            .collect();
+        let output = analyze_observations(&inputs).map_err(store_err)?;
+        Ok(ObservationAnalyticsReport {
+            tables: output
+                .tables
+                .into_iter()
+                .map(|t| TableAggregate {
+                    table_key: t.table_key,
+                    total: t.total,
+                    by_iface: t.by_iface,
+                    state_field: t.state_field,
+                    by_state: t.by_state,
+                    by_iface_state: t.by_iface_state,
+                })
+                .collect(),
+            arp_ndp_dual_stack: output.arp_ndp_dual_stack.map(|ds| ArpNdpDualStackSummary {
+                arp_total: ds.arp_total,
+                ndp_total: ds.ndp_total,
+                arp_by_iface: ds.arp_by_iface,
+                arp_unique_macs_by_iface: ds.arp_unique_macs_by_iface,
+                ndp_by_iface: ds.ndp_by_iface,
+                ndp_unique_macs_by_iface: ds.ndp_unique_macs_by_iface,
+                dual_stack_macs: ds
+                    .dual_stack_macs
+                    .into_iter()
+                    .map(|e| DualStackMacEntry {
+                        mac: e.mac,
+                        ipv4_entries: e.ipv4_entries,
+                        ipv6_entries: e.ipv6_entries,
+                        ndp_total_count: e.ndp_total_count,
+                        ndp_by_iface: e.ndp_by_iface,
+                    })
+                    .collect(),
+                ipv6_to_macs: ds.ipv6_to_macs,
+                all_macs: ds.all_macs,
+            }),
+            default_routes: output
+                .default_routes
+                .into_iter()
+                .map(|r| DefaultRouteInfo {
+                    family: r.family,
+                    destination: r.destination,
+                    gateway: r.gateway,
+                    interface: r.interface,
+                    route_type: r.route_type,
+                })
+                .collect(),
+        })
+    }
+}
+
 fn ingest_tool_observation(
     store: &SqliteStore,
     tool_kind: &str,
@@ -265,6 +340,26 @@ fn ingest_tool_observation(
         "mac_table" | "mac_entry" => {
             ingest_mac_observation(store, device_id, raw_command, payload_json, observed_at)
         }
+        "arp" | "fetch_arp" => ingest_neighbor_observation(
+            store,
+            "arp",
+            "arp_table",
+            "mac_address",
+            device_id,
+            raw_command,
+            payload_json,
+            observed_at,
+        ),
+        "ndp" => ingest_neighbor_observation(
+            store,
+            "ndp",
+            "ndp",
+            "link_layer_address",
+            device_id,
+            raw_command,
+            payload_json,
+            observed_at,
+        ),
         "graph_neighbors" | "locate_endpoint" | "graph_path" | "graph_impact" => {
             ingest_graph_observation(
                 store,
@@ -277,6 +372,117 @@ fn ingest_tool_observation(
         }
         _ => Ok(Vec::new()),
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn ingest_neighbor_observation(
+    store: &SqliteStore,
+    source_kind: &str,
+    table_key: &str,
+    mac_field: &str,
+    device_id: Option<&str>,
+    raw_command: Option<&str>,
+    payload_json: &str,
+    observed_at: &str,
+) -> CoreResult<Vec<IndexCard>> {
+    let mut total = 0usize;
+    let mut by_iface = std::collections::BTreeMap::<String, usize>::new();
+    let mut unique_macs = std::collections::BTreeSet::<String>::new();
+    if let Ok(serde_json::Value::Object(obj)) =
+        serde_json::from_str::<serde_json::Value>(payload_json)
+    {
+        if let Some(arr) = obj.get(table_key).and_then(serde_json::Value::as_array) {
+            total = arr.len();
+            for entry in arr {
+                let iface = entry
+                    .get("interface")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("unknown");
+                *by_iface.entry(iface.to_string()).or_default() += 1;
+                if let Some(mac) = entry
+                    .get(mac_field)
+                    .and_then(serde_json::Value::as_str)
+                    .map(normalize_mac_address)
+                    .filter(|m| !m.is_empty())
+                {
+                    unique_macs.insert(mac);
+                }
+            }
+        }
+    }
+
+    let subject = device_id.unwrap_or("unknown");
+    let status = if total == 0 {
+        SnapshotStatus::ObservedEmpty
+    } else {
+        SnapshotStatus::ObservedData
+    };
+    let hash = sha256_hex(payload_json);
+    let snap_id = format!("snap-{source_kind}-{}", short_id());
+    store
+        .append_canonical_snapshot(&CanonicalSnapshotRow {
+            snapshot_id: snap_id.clone(),
+            device_id: device_id.map(str::to_owned),
+            source_kind: source_kind.into(),
+            status,
+            content_hash: hash.clone(),
+            payload_json: payload_json.into(),
+            raw_command: raw_command.map(str::to_owned),
+            observed_at: observed_at.into(),
+            ttl_sec: DEFAULT_SNAPSHOT_TTL_SEC,
+            valid: true,
+        })
+        .map_err(store_err)?;
+
+    let fact_id = format!("F-{}", short_id());
+    let metric = format!("{total}件 (unique MAC: {})", unique_macs.len());
+    let title = format_live_fact_title(
+        &fact_id,
+        subject,
+        source_kind,
+        &metric,
+        &[],
+        "0s ago",
+    );
+    let body = serde_json::json!({
+        "table_key": table_key,
+        "count": total,
+        "unique_mac_count": unique_macs.len(),
+        "by_interface": by_iface,
+    })
+    .to_string();
+    let outcome = store
+        .upsert_fact(
+            &NewFactInput {
+                fact_id: fact_id.clone(),
+                tier: FactTier::L1,
+                provenance: FactProvenance::Deterministic,
+                fact_type: format!("{source_kind}_table_summary"),
+                subject_id: subject.into(),
+                dedup_key: source_kind.into(),
+                title: title.clone(),
+                body_json: body.clone(),
+                anomaly_flags: Vec::new(),
+                observed_at: observed_at.into(),
+                fts_keywords: format!("{subject} {source_kind} {table_key}"),
+            },
+            &[FactRefRow {
+                parent_fact_id: fact_id,
+                ref_kind: FactRefKind::Canonical,
+                ref_id: snap_id,
+                ref_hash: hash,
+            }],
+        )
+        .map_err(store_err)?;
+    Ok(vec![IndexCard {
+        card_id: outcome_fact_id(outcome),
+        kind: CardKind::LiveFact,
+        subject_id: subject.into(),
+        title,
+        anomaly_flags: Vec::new(),
+        body: Some(body),
+        age_label: "0s ago".into(),
+    }])
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -1086,5 +1292,174 @@ mod tests {
             .iter()
             .any(|f| f == "unresolved_peer"));
         assert!(gr_cards[0].title.contains("!unresolved_peer"));
+    }
+
+    #[test]
+    fn arp_and_ndp_observations_ingest_into_fact_graph_with_normalized_mac_counts() {
+        let store = SqliteStore::in_memory().unwrap();
+        let port = SqliteFactIntentPort::new(store);
+
+        let arp_cards = port
+            .record_tool_observation(
+                "arp",
+                Some("NakaokuGW"),
+                Some("show arp"),
+                r#"{"arp_table":[
+                    {"ip_address":"192.0.2.10","mac_address":"00-00-5E-00-53-01","interface":"LAN1"},
+                    {"ip_address":"192.0.2.11","mac_address":"0000.5e00.5301","interface":"LAN1"},
+                    {"ip_address":"198.51.100.1","mac_address":"00:00:5e:00:53:02","interface":"LAN2"}
+                ]}"#,
+                "2026-12-30T10:00:00Z",
+            )
+            .unwrap();
+        assert_eq!(arp_cards.len(), 1);
+        assert!(arp_cards[0].title.contains("3件 (unique MAC: 2)"), "{:?}", arp_cards[0]);
+        assert!(matches!(
+            port.check_observation_coverage(Some("NakaokuGW"), "arp")
+                .unwrap(),
+            ObservationState::ObservedData { .. }
+        ));
+
+        let ndp_cards = port
+            .record_tool_observation(
+                "ndp",
+                Some("NakaokuGW"),
+                Some("show ipv6 neighbor"),
+                r#"{"ndp":[]}"#,
+                "2026-12-30T10:01:00Z",
+            )
+            .unwrap();
+        assert_eq!(ndp_cards.len(), 1);
+        assert!(matches!(
+            port.check_observation_coverage(Some("NakaokuGW"), "ndp")
+                .unwrap(),
+            ObservationState::ObservedEmpty { .. }
+        ));
+    }
+
+    #[test]
+    fn sqlite_analytics_end_to_end_with_present_completion() {
+        use mikomai_core::port::{InferencePort, PortFuture};
+        struct MockInference(&'static str);
+        impl InferencePort for MockInference {
+            fn complete<'a>(&'a self, _: &'a str) -> PortFuture<'a, String> {
+                Box::pin(async move { Ok(self.0.to_string()) })
+            }
+        }
+
+        let analytics = SqliteObservationAnalytics;
+
+        // (a) Large table count + minority omission
+        let mut ndp_entries: Vec<serde_json::Value> = (0..20)
+            .map(|i| {
+                serde_json::json!({
+                    "interface": "LAN1",
+                    "ip_address": format!("2001:db8::{i:x}"),
+                    "neighbor_state": "STALE",
+                    "link_layer_address": format!("00:00:5e:00:53:{:02x}", i % 10)
+                })
+            })
+            .collect();
+        ndp_entries.push(serde_json::json!({
+            "interface": "LAN2",
+            "ip_address": "2001:db8:1::1",
+            "neighbor_state": "DELAY",
+            "link_layer_address": "00:00:5e:00:53:10"
+        }));
+        let mut table_task = mikomai_core::TaskSnapshot::new("NakaokuGWのNDP状態を確認してください");
+        table_task.evidence.push(mikomai_core::Evidence::from_tool(
+            serde_json::json!({"ndp": ndp_entries}).to_string(),
+            Some("NakaokuGW".into()),
+            Some("get_state".into()),
+        ));
+        let table_out = mikomai_core::block_on(
+            mikomai_core::response::present_completion_with_analytics(
+                &table_task,
+                "draft",
+                "",
+                "",
+                "",
+                &MockInference("LAN1で20件のSTALEを確認しました。"),
+                Some(&analytics),
+            ),
+        );
+        assert!(table_out.contains("合計: 21件"), "{table_out}");
+        assert!(table_out.contains("LAN1: 20件、LAN2: 1件"), "{table_out}");
+
+        // (b) ARP x NDP dual-stack join & IPv6 mismatch detection
+        let arp = serde_json::json!({
+            "arp_table": [
+                {"ip_address": "192.0.2.10", "mac_address": "00-00-5E-00-53-01", "interface": "LAN1(port1)"},
+                {"ip_address": "198.51.100.1", "mac_address": "00:00:5e:00:53:02", "interface": "LAN2"}
+            ]
+        })
+        .to_string();
+        let ndp = serde_json::json!({
+            "ndp": [
+                {"ip_address": "2001:db8::10", "link_layer_address": "0000.5e00.5301", "interface": "LAN1", "neighbor_state": "STALE"},
+                {"ip_address": "2001:db8::2", "link_layer_address": "00:00:5e:00:53:02", "interface": "LAN2", "neighbor_state": "REACHABLE"}
+            ]
+        })
+        .to_string();
+        let mut ds_task = mikomai_core::TaskSnapshot::new(
+            "ARP テーブルと NDP ネイバーテーブルを実機から取得し、同一の MAC アドレスが IPv4 と IPv6 の両方で観測されている端末を比較して",
+        );
+        ds_task.evidence.push(mikomai_core::Evidence::from_tool(
+            arp,
+            Some("NakaokuGW".into()),
+            Some("get_state".into()),
+        ));
+        ds_task.evidence.push(mikomai_core::Evidence::from_tool(
+            ndp,
+            Some("NakaokuGW".into()),
+            Some("get_state".into()),
+        ));
+        let ds_out = mikomai_core::block_on(
+            mikomai_core::response::present_completion_with_analytics(
+                &ds_task,
+                "draft",
+                "",
+                "",
+                "",
+                &MockInference(
+                    "| `00:00:5e:00:53:01` | 192.0.2.10 | 2001:db8::2 |\n| `00:00:5e:00:53:02` | 198.51.100.1 | 2001:db8::2 |",
+                ),
+                Some(&analytics),
+            ),
+        );
+        assert!(ds_out.contains("【観測実測照合補足 (ARP × NDP)】"), "{ds_out}");
+        assert!(ds_out.contains("`00:00:5e:00:53:01` | IPv4: 192.0.2.10 (LAN1(port1)) | NDP実測: 1件 (LAN1: 1件) | IPv6例: 2001:db8::10 (LAN1)"), "{ds_out}");
+
+        // (c) Yamaha default route extraction & supplement
+        let yamaha_routing = "\
+宛先ネットワーク    ゲートウェイ     インタフェース  種別  付加情報
+default             -                 TUNNEL[1]    static
+宛先ネットワーク         ゲートウェイ             インタフェース  タイプ
+default                  fe80::200:5eff:fe00:5301
+                                                  LAN2(DHCP)      static";
+        let mut rt_task = mikomai_core::TaskSnapshot::new(
+            "NakaokuGW のIPv4とIPv6のデフォルトルートを確認して報告してください。",
+        );
+        let mut ev = mikomai_core::Evidence::from_tool(
+            yamaha_routing,
+            Some("NakaokuGW".into()),
+            Some("fetch_routing".into()),
+        );
+        ev.source.success = Some(true);
+        rt_task.evidence.push(ev);
+        let rt_out = mikomai_core::block_on(
+            mikomai_core::response::present_completion_with_analytics(
+                &rt_task,
+                "draft",
+                "",
+                "",
+                "",
+                &MockInference("IPv4デフォルトルートはゲートウェイ指定なしです。"),
+                Some(&analytics),
+            ),
+        );
+        assert!(rt_out.contains("【デフォルトルート観測詳細】"), "{rt_out}");
+        assert!(rt_out.contains("`TUNNEL[1]`"), "{rt_out}");
+        assert!(rt_out.contains("`LAN2(DHCP)`"), "{rt_out}");
     }
 }

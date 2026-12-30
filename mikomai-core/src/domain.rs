@@ -5,6 +5,7 @@ pub mod fact_intent;
 pub mod harness;
 pub mod index_card;
 pub mod observation;
+pub mod observation_analytics;
 pub mod operation;
 pub mod planner_action;
 pub mod task;
@@ -20,6 +21,10 @@ pub use index_card::{
     format_age_label, format_live_fact_title, format_past_context_title, CardKind, IndexCard,
 };
 pub use observation::{ActionType, Decision, Observation};
+pub use observation_analytics::{
+    ArpNdpDualStackSummary, DefaultRouteInfo, DualStackMacEntry, ObservationAnalyticsPort,
+    ObservationAnalyticsReport, TableAggregate,
+};
 pub use operation::{ChangePlanner, OperationClass, OperationGate, OperationPlan, OperationStatus};
 pub use planner_action::{
     validate_supporting_facts, ChoiceSpec, IntentLaneSpec, IntentSpec, OperationPlanSpec,

@@ -1,4 +1,7 @@
 //! User-facing response policy, shared by CLI, desktop, and agent completion.
+use crate::domain::observation_analytics::{
+    ArpNdpDualStackSummary, DefaultRouteInfo, ObservationAnalyticsPort, TableAggregate,
+};
 use crate::error::CoreResult;
 use crate::port::{InferencePort, StreamingInferencePort};
 
@@ -279,6 +282,32 @@ pub async fn present_completion(
     attachments: &str,
     inference: &dyn InferencePort,
 ) -> String {
+    present_completion_with_analytics(
+        task,
+        brief,
+        history,
+        references,
+        attachments,
+        inference,
+        None,
+    )
+    .await
+}
+
+/// Same as `present_completion`, delegating relational table aggregation,
+/// ARP x NDP joins, and default-route extraction to the SQL analytics port.
+pub async fn present_completion_with_analytics(
+    task: &crate::TaskSnapshot,
+    brief: &str,
+    history: &str,
+    references: &str,
+    attachments: &str,
+    inference: &dyn InferencePort,
+    analytics: Option<&dyn ObservationAnalyticsPort>,
+) -> String {
+    let report = analytics
+        .and_then(|port| port.analyze_evidence(&task.evidence).ok())
+        .unwrap_or_default();
     let observations = format_observations_for_presentation(&task.evidence);
     let bounded_references = if !task.evidence.is_empty() && references.len() > 2400 {
         let mut end = 2400;
@@ -325,9 +354,8 @@ pub async fn present_completion(
             "\nIPv6/DHCPv6 config note: Extracted IPv6/RA/DHCPv6 directives from the retrieved config:\n{ipv6_list}\nDo NOT include or cite IPv4 DHCP directives (such as 'dhcp scope ...' or 'dhcp service ...' with IPv4 addresses) as DHCPv6 or IPv6 settings."
         )
     }).unwrap_or_default();
-    let arp_ndp_summary = extract_arp_ndp_dual_stack_summary(&task.evidence);
+    let arp_ndp_summary = report.arp_ndp_dual_stack.as_ref();
     let arp_ndp_hint = arp_ndp_summary
-        .as_ref()
         .map(format_arp_ndp_prompt_hint)
         .unwrap_or_default();
     let filter_summary = extract_secure_filter_summary(&task.task.goal, &task.evidence);
@@ -356,11 +384,11 @@ pub async fn present_completion(
         answer = strip_ipv4_dhcp_from_ipv6_answer(answer, summary);
     }
     let mut supplements = Vec::new();
-    if let Some(supplement) = deterministic_large_table_supplement(&answer, &task.evidence) {
+    if let Some(supplement) = deterministic_large_table_supplement(&answer, &report.tables) {
         supplements.push(supplement);
     }
     if let Some(supplement) =
-        deterministic_default_route_supplement(&task.task.goal, &answer, &task.evidence)
+        deterministic_default_route_supplement(&task.task.goal, &answer, &report.default_routes)
     {
         supplements.push(supplement);
     }
@@ -369,7 +397,7 @@ pub async fn present_completion(
             supplements.push(supplement);
         }
     }
-    if let Some(summary) = arp_ndp_summary.as_ref() {
+    if let Some(summary) = arp_ndp_summary {
         if let Some(supplement) =
             deterministic_arp_ndp_supplement(&task.task.goal, &answer, summary)
         {
@@ -572,10 +600,7 @@ fn has_contradictory_majority_claim<'a>(
 
 /// Ensures canonicalized table observations never suffer miscounted totals,
 /// omitted minority interfaces/states, or contradictory per-interface counts.
-fn deterministic_large_table_supplement(
-    answer: &str,
-    evidence: &[crate::Evidence],
-) -> Option<String> {
+fn deterministic_large_table_supplement(answer: &str, tables: &[TableAggregate]) -> Option<String> {
     let answer_lower = answer.to_ascii_lowercase();
     let answer_ints = extract_standalone_integers(answer);
     let answer_lines_with_ints: Vec<(String, Vec<usize>)> = answer
@@ -583,134 +608,80 @@ fn deterministic_large_table_supplement(
         .map(|line| (line.to_ascii_lowercase(), extract_standalone_integers(line)))
         .collect();
 
-    let mut table_keys = Vec::new();
-    for item in evidence {
-        if let Ok(serde_json::Value::Object(obj)) =
-            serde_json::from_str::<serde_json::Value>(&item.content)
-        {
-            for (key, value) in &obj {
-                if value.as_array().is_some_and(|a| {
-                    a.len() >= 2 && a.first().is_some_and(serde_json::Value::is_object)
-                }) {
-                    table_keys.push(key.clone());
-                }
+    let single_table = tables.len() == 1;
+    let mut blocks = Vec::new();
+    for table in tables {
+        let key = table.table_key.as_str();
+        let total = table.total;
+        let is_large = total > 20;
+        let is_known_table = matches!(key, "arp_table" | "ndp" | "mac_entry");
+        if !is_large && !is_known_table {
+            continue;
+        }
+        let total_mismatched = has_mismatched_total_line(answer, key, total, single_table);
+        if !is_large && !total_mismatched {
+            continue;
+        }
+
+        let majority_contradiction = has_contradictory_majority_claim(answer, &table.by_state);
+        if is_large && !total_mismatched && majority_contradiction.is_none() {
+            let total_present = answer_ints.contains(&total);
+            let all_ifaces_present = table.by_iface.iter().all(|(name, count)| {
+                answer_lower.contains(&name.to_ascii_lowercase()) && answer_ints.contains(count)
+            });
+            let all_states_present = table.by_state.iter().all(|(name, count)| {
+                answer_lower.contains(&name.to_ascii_lowercase()) && answer_ints.contains(count)
+            });
+            let all_cross_present = table.by_iface_state.iter().all(|(iface, state_counts)| {
+                let iface_lower = iface.to_ascii_lowercase();
+                let multi_int_lines: Vec<&Vec<usize>> = answer_lines_with_ints
+                    .iter()
+                    .filter(|(line_lower, ints)| {
+                        line_lower.contains(&iface_lower) && ints.len() >= 2
+                    })
+                    .map(|(_, ints)| ints)
+                    .collect();
+                state_counts.values().all(|expected| {
+                    answer_ints.contains(expected)
+                        && (multi_int_lines.is_empty()
+                            || multi_int_lines.iter().any(|ints| ints.contains(expected)))
+                })
+            });
+            if total_present && all_ifaces_present && all_states_present && all_cross_present {
+                continue;
             }
         }
-    }
-    let single_table = table_keys.len() == 1;
 
-    let mut blocks = Vec::new();
-    for item in evidence {
-        let Ok(serde_json::Value::Object(obj)) =
-            serde_json::from_str::<serde_json::Value>(&item.content)
-        else {
-            continue;
-        };
-        for (key, value) in &obj {
-            let Some(arr) = value
-                .as_array()
-                .filter(|a| a.len() >= 2 && a.first().is_some_and(serde_json::Value::is_object))
-            else {
-                continue;
-            };
-            let total = arr.len();
-            let is_large = total > 20;
-            let is_known_table = matches!(key.as_str(), "arp_table" | "ndp" | "mac_entry");
-            if !is_large && !is_known_table {
-                continue;
+        let mut lines = vec![
+            format!("【観測実測集計補足 ({key})】"),
+            format!("- 合計: {total}件"),
+        ];
+        if !table.by_iface.is_empty() {
+            lines.push(format!(
+                "- インターフェース別: {}",
+                format_count_map(&table.by_iface)
+            ));
+        }
+        if let Some(field) = table.state_field.as_deref() {
+            if !table.by_state.is_empty() {
+                lines.push(format!("- {field}別: {}", format_count_map(&table.by_state)));
             }
-            let total_mismatched = has_mismatched_total_line(answer, key, total, single_table);
-            if !is_large && !total_mismatched {
-                continue;
-            }
-
-            let mut by_iface = std::collections::BTreeMap::<String, usize>::new();
-            let mut state_field_name = None;
-            let mut by_state = std::collections::BTreeMap::<String, usize>::new();
-            let mut by_iface_state = std::collections::BTreeMap::<
-                String,
-                std::collections::BTreeMap<String, usize>,
-            >::new();
-            for entry in arr {
-                let iface_opt = entry.get("interface").and_then(|v| v.as_str());
-                if let Some(iface) = iface_opt {
-                    *by_iface.entry(iface.to_string()).or_default() += 1;
-                }
-                for field in ["neighbor_state", "status"] {
-                    if let Some(state) = entry.get(field).and_then(|v| v.as_str()) {
-                        state_field_name = Some(field);
-                        *by_state.entry(state.to_string()).or_default() += 1;
-                        if let Some(iface) = iface_opt {
-                            *by_iface_state
-                                .entry(iface.to_string())
-                                .or_default()
-                                .entry(state.to_string())
-                                .or_default() += 1;
-                        }
-                        break;
-                    }
-                }
-            }
-
-            let majority_contradiction = has_contradictory_majority_claim(answer, &by_state);
-            if is_large && !total_mismatched && majority_contradiction.is_none() {
-                let total_present = answer_ints.contains(&total);
-                let all_ifaces_present = by_iface.iter().all(|(name, count)| {
-                    answer_lower.contains(&name.to_ascii_lowercase()) && answer_ints.contains(count)
-                });
-                let all_states_present = by_state.iter().all(|(name, count)| {
-                    answer_lower.contains(&name.to_ascii_lowercase()) && answer_ints.contains(count)
-                });
-                let all_cross_present = by_iface_state.iter().all(|(iface, state_counts)| {
-                    let iface_lower = iface.to_ascii_lowercase();
-                    let multi_int_lines: Vec<&Vec<usize>> = answer_lines_with_ints
-                        .iter()
-                        .filter(|(line_lower, ints)| {
-                            line_lower.contains(&iface_lower) && ints.len() >= 2
-                        })
-                        .map(|(_, ints)| ints)
-                        .collect();
-                    state_counts.values().all(|expected| {
-                        answer_ints.contains(expected)
-                            && (multi_int_lines.is_empty()
-                                || multi_int_lines.iter().any(|ints| ints.contains(expected)))
-                    })
-                });
-                if total_present && all_ifaces_present && all_states_present && all_cross_present {
-                    continue;
-                }
-            }
-
-            let mut lines = vec![
-                format!("【観測実測集計補足 ({key})】"),
-                format!("- 合計: {total}件"),
-            ];
-            if !by_iface.is_empty() {
+            if let Some((max_state, max_count)) = majority_contradiction {
                 lines.push(format!(
-                    "- インターフェース別: {}",
-                    format_count_map(&by_iface)
+                    "- 最多状態: {max_state} ({max_count}件 / {total}件)"
                 ));
             }
-            if let Some(field) = state_field_name {
-                if !by_state.is_empty() {
-                    lines.push(format!("- {field}別: {}", format_count_map(&by_state)));
-                }
-                if let Some((max_state, max_count)) = majority_contradiction {
-                    lines.push(format!(
-                        "- 最多状態: {max_state} ({max_count}件 / {total}件)"
-                    ));
-                }
-                if !by_iface_state.is_empty() {
-                    let cross_parts = by_iface_state
-                        .iter()
-                        .map(|(iface, counts)| format!("{iface} ({})", format_count_map(counts)))
-                        .collect::<Vec<_>>()
-                        .join("、");
-                    lines.push(format!("- インターフェース×{field}別: {cross_parts}"));
-                }
+            if !table.by_iface_state.is_empty() {
+                let cross_parts = table
+                    .by_iface_state
+                    .iter()
+                    .map(|(iface, counts)| format!("{iface} ({})", format_count_map(counts)))
+                    .collect::<Vec<_>>()
+                    .join("、");
+                lines.push(format!("- インターフェース×{field}別: {cross_parts}"));
             }
-            blocks.push(lines.join("\n"));
         }
+        blocks.push(lines.join("\n"));
     }
     if blocks.is_empty() {
         None
@@ -719,223 +690,12 @@ fn deterministic_large_table_supplement(
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct DefaultRouteInfo {
-    family: &'static str,
-    destination: String,
-    gateway: String,
-    interface: String,
-    route_type: Option<String>,
-}
-
-fn is_route_evidence(item: &crate::Evidence) -> bool {
-    if item.source.success == Some(false) {
-        return false;
-    }
-    match item.source.tool.as_deref() {
-        Some("fetch_routing") => true,
-        Some("get_state") => item.source.request.as_deref().is_some_and(|raw| {
-            serde_json::from_str::<serde_json::Value>(raw)
-                .ok()
-                .is_some_and(|args| args["resource"] == "routes")
-        }),
-        Some("network_show") => item
-            .source
-            .request
-            .as_deref()
-            .is_some_and(|raw| raw.to_ascii_lowercase().contains("route")),
-        _ => false,
-    }
-}
-
-fn is_ip_or_cidr_token(token: &str) -> bool {
-    let token = token.trim_matches(|ch: char| matches!(ch, ',' | '(' | ')' | '[' | ']'));
-    if let Some((ip, prefix)) = token.split_once('/') {
-        ip.parse::<std::net::IpAddr>().is_ok() && prefix.parse::<u8>().is_ok()
-    } else {
-        token.parse::<std::net::IpAddr>().is_ok()
-    }
-}
-
-fn extract_default_route_summaries(raw: &str) -> Vec<DefaultRouteInfo> {
-    let mut routes = Vec::new();
-    if let Ok(serde_json::Value::Object(obj)) = serde_json::from_str::<serde_json::Value>(raw) {
-        if let Some(arr) = obj.get("routes").and_then(|v| v.as_array()) {
-            for entry in arr {
-                let dest = entry
-                    .get("destination")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or_default()
-                    .trim();
-                if !matches!(dest, "default" | "0.0.0.0/0" | "::/0") {
-                    continue;
-                }
-                let gateway = entry
-                    .get("gateway")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("-")
-                    .trim()
-                    .to_string();
-                let interface = entry
-                    .get("interface")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .trim()
-                    .to_string();
-                let route_type = entry
-                    .get("flags")
-                    .or_else(|| entry.get("type"))
-                    .and_then(|v| v.as_str())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned);
-                let family = if dest == "::/0" || gateway.contains(':') {
-                    "IPv6"
-                } else if dest == "0.0.0.0/0" || gateway.parse::<std::net::Ipv4Addr>().is_ok() {
-                    "IPv4"
-                } else {
-                    "IPv4/IPv6"
-                };
-                if !interface.is_empty() || (!gateway.is_empty() && gateway != "-") {
-                    routes.push(DefaultRouteInfo {
-                        family,
-                        destination: dest.to_string(),
-                        gateway,
-                        interface,
-                        route_type,
-                    });
-                }
-            }
-            if !routes.is_empty() {
-                return routes;
-            }
-        }
-    }
-
-    let lines: Vec<&str> = raw.lines().collect();
-    let mut section_family: Option<&'static str> = None;
-    let mut flags_before_netif = false;
-    let mut idx = 0;
-    while idx < lines.len() {
-        let line = lines[idx];
-        let trimmed = line.trim();
-        let lower = trimmed.to_ascii_lowercase();
-        if trimmed.contains("タイプ") || lower.contains("ipv6") || lower.contains("inet6") {
-            section_family = Some("IPv6");
-        } else if trimmed.contains("付加情報")
-            || trimmed.contains("種別")
-            || lower.contains("show ip route")
-            || lower.contains("inet.0")
-        {
-            section_family = Some("IPv4");
-        }
-        if lower.contains("flags") && lower.contains("netif") {
-            flags_before_netif = true;
-        } else if trimmed.contains("ゲートウェイ") && trimmed.contains("インタフェース")
-        {
-            flags_before_netif = false;
-        }
-
-        let words: Vec<&str> = trimmed.split_whitespace().collect();
-        if words.is_empty() {
-            idx += 1;
-            continue;
-        }
-        let dest_pos = if matches!(words[0], "default" | "0.0.0.0/0" | "::/0") {
-            Some(0)
-        } else if words.len() >= 2
-            && words[0].len() <= 6
-            && words[0]
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '*')
-            && matches!(words[1], "default" | "0.0.0.0/0" | "::/0")
-        {
-            Some(1)
-        } else {
-            None
-        };
-
-        let Some(pos) = dest_pos else {
-            idx += 1;
-            continue;
-        };
-
-        let dest = words[pos].to_string();
-        let mut rest: Vec<String> = words[pos + 1..].iter().map(|s| (*s).to_string()).collect();
-        let mut next_idx = idx + 1;
-        while next_idx < lines.len() {
-            let next_raw = lines[next_idx];
-            let next_trim = next_raw.trim();
-            if next_trim.is_empty() || !(next_raw.starts_with(' ') || next_raw.starts_with('\t')) {
-                break;
-            }
-            let first = next_trim.split_whitespace().next().unwrap_or_default();
-            if matches!(first, "default" | "0.0.0.0/0" | "::/0")
-                || is_ip_or_cidr_token(first)
-                || next_trim.contains("宛先ネットワーク")
-                || next_trim.to_ascii_lowercase().starts_with("destination")
-            {
-                break;
-            }
-            rest.extend(next_trim.split_whitespace().map(str::to_string));
-            next_idx += 1;
-        }
-
-        let mut gateway = String::new();
-        let mut interface = String::new();
-        let mut route_type = None;
-
-        if let Some(via_pos) = rest.iter().position(|t| t.eq_ignore_ascii_case("via")) {
-            if let Some(gw) = rest.get(via_pos + 1) {
-                gateway = gw.trim_end_matches(',').to_string();
-            }
-            if let Some(iface) = rest.get(via_pos + 2) {
-                interface = iface.trim_end_matches(',').to_string();
-            }
-        } else if let Some(dir_pos) = rest.windows(2).position(|w| {
-            w[0].eq_ignore_ascii_case("directly") && w[1].eq_ignore_ascii_case("connected")
-        }) {
-            gateway = "-".to_string();
-            if let Some(iface) = rest.get(dir_pos + 2) {
-                interface = iface.trim_matches(',').to_string();
-            }
-        } else if flags_before_netif && rest.len() >= 3 {
-            gateway = rest[0].clone();
-            route_type = Some(rest[1].clone());
-            interface = rest[2].clone();
-        } else if rest.len() >= 2 {
-            gateway = rest[0].clone();
-            interface = rest[1].clone();
-            route_type = rest.get(2).cloned();
-        }
-
-        if !interface.is_empty() || (!gateway.is_empty() && gateway != "-") {
-            let family = if dest == "::/0" || gateway.contains(':') {
-                "IPv6"
-            } else if dest == "0.0.0.0/0" || gateway.parse::<std::net::Ipv4Addr>().is_ok() {
-                "IPv4"
-            } else {
-                section_family.unwrap_or("IPv4/IPv6")
-            };
-            routes.push(DefaultRouteInfo {
-                family,
-                destination: dest,
-                gateway,
-                interface,
-                route_type,
-            });
-        }
-        idx = next_idx;
-    }
-    routes
-}
-
 /// Ensures routing answers for default-route queries never omit the observed
 /// outgoing interface (e.g. `TUNNEL[1]`, `LAN2(DHCP)`) or next-hop gateway.
 fn deterministic_default_route_supplement(
     goal: &str,
     answer: &str,
-    evidence: &[crate::Evidence],
+    defaults: &[DefaultRouteInfo],
 ) -> Option<String> {
     let goal_lower = goal.to_lowercase();
     let asks_route = [
@@ -950,19 +710,7 @@ fn deterministic_default_route_supplement(
     ]
     .iter()
     .any(|kw| goal_lower.contains(kw));
-    if !asks_route {
-        return None;
-    }
-
-    let mut defaults = Vec::new();
-    for item in evidence.iter().filter(|item| is_route_evidence(item)) {
-        for route in extract_default_route_summaries(&item.content) {
-            if !defaults.contains(&route) {
-                defaults.push(route);
-            }
-        }
-    }
-    if defaults.is_empty() {
+    if !asks_route || defaults.is_empty() {
         return None;
     }
 
@@ -990,7 +738,7 @@ fn deterministic_default_route_supplement(
     }
 
     let mut lines = vec!["【デフォルトルート観測詳細】".to_string()];
-    for route in &defaults {
+    for route in defaults {
         let gw_text = if route.gateway.is_empty() || route.gateway == "-" {
             "なし (`-`)".to_string()
         } else {
@@ -1441,172 +1189,6 @@ fn deterministic_vlan_config_supplement(
     Some(lines.join("\n"))
 }
 
-struct DualStackMacEntry {
-    mac: String,
-    ipv4_entries: Vec<(String, String)>,
-    ipv6_entries: Vec<(String, String)>,
-    ndp_total_count: usize,
-    ndp_by_iface: std::collections::BTreeMap<String, usize>,
-}
-
-struct ArpNdpDualStackSummary {
-    arp_total: usize,
-    ndp_total: usize,
-    arp_by_iface: std::collections::BTreeMap<String, usize>,
-    arp_unique_macs_by_iface: std::collections::BTreeMap<String, usize>,
-    ndp_by_iface: std::collections::BTreeMap<String, usize>,
-    ndp_unique_macs_by_iface: std::collections::BTreeMap<String, usize>,
-    dual_stack_macs: Vec<DualStackMacEntry>,
-    /// All observed IPv6 -> set of lowercase MACs across raw NDP entries.
-    ipv6_to_macs: std::collections::HashMap<String, std::collections::BTreeSet<String>>,
-    /// All known lowercase MACs observed in ARP or NDP.
-    all_macs: std::collections::BTreeSet<String>,
-}
-
-fn normalize_mac(raw: &str) -> String {
-    raw.trim().to_ascii_lowercase()
-}
-
-fn extract_arp_ndp_dual_stack_summary(
-    evidence: &[crate::Evidence],
-) -> Option<ArpNdpDualStackSummary> {
-    let mut arp_total = 0usize;
-    let mut ndp_total = 0usize;
-    let mut arp_by_mac = std::collections::BTreeMap::<String, Vec<(String, String)>>::new();
-    let mut ndp_by_mac = std::collections::BTreeMap::<
-        String,
-        (
-            Vec<(String, String)>,
-            usize,
-            std::collections::BTreeMap<String, usize>,
-        ),
-    >::new();
-    let mut arp_by_iface = std::collections::BTreeMap::<String, usize>::new();
-    let mut arp_iface_macs =
-        std::collections::BTreeMap::<String, std::collections::BTreeSet<String>>::new();
-    let mut ndp_by_iface = std::collections::BTreeMap::<String, usize>::new();
-    let mut ndp_iface_macs =
-        std::collections::BTreeMap::<String, std::collections::BTreeSet<String>>::new();
-    let mut ipv6_to_macs =
-        std::collections::HashMap::<String, std::collections::BTreeSet<String>>::new();
-    let mut all_macs = std::collections::BTreeSet::<String>::new();
-
-    for item in evidence {
-        if item.source.success == Some(false) {
-            continue;
-        }
-        let Ok(serde_json::Value::Object(obj)) =
-            serde_json::from_str::<serde_json::Value>(&item.content)
-        else {
-            continue;
-        };
-        if let Some(arr) = obj.get("arp_table").and_then(serde_json::Value::as_array) {
-            for entry in arr {
-                let Some(ip) = entry.get("ip_address").and_then(serde_json::Value::as_str) else {
-                    continue;
-                };
-                let iface = entry
-                    .get("interface")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("unknown");
-                let mac_opt = entry
-                    .get("mac_address")
-                    .and_then(serde_json::Value::as_str)
-                    .map(normalize_mac)
-                    .filter(|m| !m.is_empty());
-                arp_total += 1;
-                *arp_by_iface.entry(iface.to_string()).or_default() += 1;
-                if let Some(mac) = mac_opt {
-                    all_macs.insert(mac.clone());
-                    arp_iface_macs
-                        .entry(iface.to_string())
-                        .or_default()
-                        .insert(mac.clone());
-                    let list = arp_by_mac.entry(mac).or_default();
-                    let pair = (ip.to_string(), iface.to_string());
-                    if !list.contains(&pair) {
-                        list.push(pair);
-                    }
-                }
-            }
-        }
-        if let Some(arr) = obj.get("ndp").and_then(serde_json::Value::as_array) {
-            for entry in arr {
-                let Some(ip) = entry.get("ip_address").and_then(serde_json::Value::as_str) else {
-                    continue;
-                };
-                let iface = entry
-                    .get("interface")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("unknown");
-                let mac_opt = entry
-                    .get("link_layer_address")
-                    .and_then(serde_json::Value::as_str)
-                    .map(normalize_mac)
-                    .filter(|m| !m.is_empty());
-                ndp_total += 1;
-                *ndp_by_iface.entry(iface.to_string()).or_default() += 1;
-                if let Some(mac) = mac_opt {
-                    all_macs.insert(mac.clone());
-                    ndp_iface_macs
-                        .entry(iface.to_string())
-                        .or_default()
-                        .insert(mac.clone());
-                    ipv6_to_macs
-                        .entry(ip.to_ascii_lowercase())
-                        .or_default()
-                        .insert(mac.clone());
-                    let slot = ndp_by_mac.entry(mac).or_default();
-                    slot.1 += 1;
-                    *slot.2.entry(iface.to_string()).or_default() += 1;
-                    let pair = (ip.to_string(), iface.to_string());
-                    if !slot.0.contains(&pair) {
-                        slot.0.push(pair);
-                    }
-                }
-            }
-        }
-    }
-
-    if arp_total == 0 || ndp_total == 0 {
-        return None;
-    }
-
-    let mut dual_stack_macs = Vec::new();
-    for (mac, ipv4_entries) in arp_by_mac {
-        if let Some((ipv6_entries, ndp_total_count, mac_ndp_by_iface)) = ndp_by_mac.remove(&mac) {
-            dual_stack_macs.push(DualStackMacEntry {
-                mac,
-                ipv4_entries,
-                ipv6_entries,
-                ndp_total_count,
-                ndp_by_iface: mac_ndp_by_iface,
-            });
-        }
-    }
-
-    let arp_unique_macs_by_iface = arp_iface_macs
-        .into_iter()
-        .map(|(k, v)| (k, v.len()))
-        .collect();
-    let ndp_unique_macs_by_iface = ndp_iface_macs
-        .into_iter()
-        .map(|(k, v)| (k, v.len()))
-        .collect();
-
-    Some(ArpNdpDualStackSummary {
-        arp_total,
-        ndp_total,
-        arp_by_iface,
-        arp_unique_macs_by_iface,
-        ndp_by_iface,
-        ndp_unique_macs_by_iface,
-        dual_stack_macs,
-        ipv6_to_macs,
-        all_macs,
-    })
-}
-
 fn format_arp_ndp_prompt_hint(summary: &ArpNdpDualStackSummary) -> String {
     let mut lines = vec![format!(
         "\nARP x NDP deterministic cross-reference (computed from ALL raw entries — ARP: {}, NDP: {}; DO NOT invent, swap, or copy IPv6 addresses across MACs, and DO NOT report sample counts as totals):",
@@ -1976,17 +1558,27 @@ mod tests {
 
     #[test]
     fn present_completion_appends_exact_supplement_when_counts_or_minorities_are_omitted() {
+        use crate::domain::observation_analytics::ObservationAnalyticsReport;
         struct MockInference(&'static str);
         impl InferencePort for MockInference {
             fn complete<'a>(&'a self, _: &'a str) -> crate::port::PortFuture<'a, String> {
                 Box::pin(async move { Ok(self.0.to_string()) })
             }
         }
+        struct StubAnalytics(ObservationAnalyticsReport);
+        impl ObservationAnalyticsPort for StubAnalytics {
+            fn analyze_evidence(
+                &self,
+                _: &[crate::Evidence],
+            ) -> CoreResult<ObservationAnalyticsReport> {
+                Ok(self.0.clone())
+            }
+        }
         let mut entries = Vec::new();
         for i in 0..20 {
             entries.push(serde_json::json!({
                 "interface": "LAN1",
-                "ip_address": format!("240b::{i:x}"),
+                "ip_address": format!("2001:db8::{i:x}"),
                 "neighbor_state": "STALE"
             }));
         }
@@ -2001,20 +1593,36 @@ mod tests {
             Some("NakaokuGW".into()),
             Some("get_state".into()),
         ));
+        let analytics = StubAnalytics(ObservationAnalyticsReport {
+            tables: vec![TableAggregate {
+                table_key: "ndp".into(),
+                total: 21,
+                by_iface: [("LAN1".into(), 20), ("LAN2".into(), 1)].into(),
+                state_field: Some("neighbor_state".into()),
+                by_state: [("DELAY".into(), 1), ("STALE".into(), 20)].into(),
+                by_iface_state: [
+                    ("LAN1".into(), [("STALE".into(), 20)].into()),
+                    ("LAN2".into(), [("DELAY".into(), 1)].into()),
+                ]
+                .into(),
+            }],
+            ..Default::default()
+        });
 
-        let defective = crate::block_on(present_completion(
+        let defective = crate::block_on(present_completion_with_analytics(
             &task,
             "draft",
             "",
             "",
             "",
             &MockInference("LAN1で合計20件のSTALEエントリを確認しました。"),
+            Some(&analytics),
         ));
         assert!(defective.contains("合計: 21件"));
         assert!(defective.contains("LAN1: 20件、LAN2: 1件"));
         assert!(defective.contains("DELAY: 1件、STALE: 20件"));
 
-        let complete = crate::block_on(present_completion(
+        let complete = crate::block_on(present_completion_with_analytics(
             &task,
             "draft",
             "",
@@ -2023,38 +1631,60 @@ mod tests {
             &MockInference(
                 "合計21件（LAN1: 20件、LAN2: 1件 / STALE: 20件、DELAY: 1件）を確認しました。",
             ),
+            Some(&analytics),
         ));
         assert!(!complete.contains("観測実測集計補足"));
     }
 
     #[test]
     fn present_completion_supplements_missing_default_route_interface_for_yamaha_output() {
+        use crate::domain::observation_analytics::ObservationAnalyticsReport;
         struct MockInference(&'static str);
         impl InferencePort for MockInference {
             fn complete<'a>(&'a self, _: &'a str) -> crate::port::PortFuture<'a, String> {
                 Box::pin(async move { Ok(self.0.to_string()) })
             }
         }
-        let yamaha_routing = "\
-宛先ネットワーク    ゲートウェイ     インタフェース  種別  付加情報
-default             -                 TUNNEL[1]    static  
-192.0.2.0/24     192.0.2.1           LAN1  implicit  
-宛先ネットワーク         ゲートウェイ             インタフェース  タイプ
-default                  fe80::200:5eff:fe00:5301 
-                                                  LAN2(DHCP)      static
-2001:db8:1::/64   -                        LAN1            implicit";
+        struct StubAnalytics(ObservationAnalyticsReport);
+        impl ObservationAnalyticsPort for StubAnalytics {
+            fn analyze_evidence(
+                &self,
+                _: &[crate::Evidence],
+            ) -> CoreResult<ObservationAnalyticsReport> {
+                Ok(self.0.clone())
+            }
+        }
         let mut task = TaskSnapshot::new(
             "NakaokuGW のIPv4とIPv6のデフォルトルートを読み取り専用で確認し、ゲートウェイまたは経路先を報告してください。",
         );
+        let analytics = StubAnalytics(ObservationAnalyticsReport {
+            default_routes: vec![
+                DefaultRouteInfo {
+                    family: "IPv4".into(),
+                    destination: "default".into(),
+                    gateway: "-".into(),
+                    interface: "TUNNEL[1]".into(),
+                    route_type: Some("static".into()),
+                },
+                DefaultRouteInfo {
+                    family: "IPv6".into(),
+                    destination: "default".into(),
+                    gateway: "fe80::200:5eff:fe00:5301".into(),
+                    interface: "LAN2(DHCP)".into(),
+                    route_type: Some("static".into()),
+                },
+            ],
+            ..Default::default()
+        });
         let mut ev = crate::Evidence::from_tool(
-            yamaha_routing,
+            "default route stub",
             Some("NakaokuGW".into()),
             Some("fetch_routing".into()),
         );
         ev.source.success = Some(true);
         task.evidence.push(ev);
 
-        let omitted = crate::block_on(present_completion(
+        let omitted = crate::block_on(present_completion_with_analytics(
             &task,
             "draft",
             "",
@@ -2063,6 +1693,7 @@ default                  fe80::200:5eff:fe00:5301
             &MockInference(
                 "IPv4デフォルトルート: ゲートウェイは指定されていません (static)。\nIPv6デフォルトルート: ゲートウェイは `fe80::200:5eff:fe00:5301` です。",
             ),
+            Some(&analytics),
         ));
         assert!(
             omitted.contains("【デフォルトルート観測詳細】"),
@@ -2072,7 +1703,7 @@ default                  fe80::200:5eff:fe00:5301
         assert!(omitted.contains("`LAN2(DHCP)`"), "{omitted}");
         assert!(omitted.contains("`fe80::200:5eff:fe00:5301`"), "{omitted}");
 
-        let complete = crate::block_on(present_completion(
+        let complete = crate::block_on(present_completion_with_analytics(
             &task,
             "draft",
             "",
@@ -2081,6 +1712,7 @@ default                  fe80::200:5eff:fe00:5301
             &MockInference(
                 "IPv4デフォルトルートはゲートウェイ指定なし（`-`）で `TUNNEL[1]` 経由 (static)、IPv6デフォルトルートはゲートウェイ `fe80::200:5eff:fe00:5301` / `LAN2(DHCP)` 経由 (static) です。",
             ),
+            Some(&analytics),
         ));
         assert!(
             !complete.contains("【デフォルトルート観測詳細】"),
@@ -2090,10 +1722,20 @@ default                  fe80::200:5eff:fe00:5301
 
     #[test]
     fn compact_and_supplement_catch_small_arp_miscount_and_ndp_cross_tab_contradiction() {
+        use crate::domain::observation_analytics::ObservationAnalyticsReport;
         struct MockInference(&'static str);
         impl InferencePort for MockInference {
             fn complete<'a>(&'a self, _: &'a str) -> crate::port::PortFuture<'a, String> {
                 Box::pin(async move { Ok(self.0.to_string()) })
+            }
+        }
+        struct StubAnalytics(ObservationAnalyticsReport);
+        impl ObservationAnalyticsPort for StubAnalytics {
+            fn analyze_evidence(
+                &self,
+                _: &[crate::Evidence],
+            ) -> CoreResult<ObservationAnalyticsReport> {
+                Ok(self.0.clone())
             }
         }
 
@@ -2113,45 +1755,48 @@ default                  fe80::200:5eff:fe00:5301
         assert_eq!(arp_compact["arp_table"].as_array().unwrap().len(), 15);
         assert_eq!(arp_compact["arp_table_summary"]["by_interface"]["LAN2"], 1);
 
-        let mut ndp_entries = Vec::new();
-        for i in 0..1006 {
-            ndp_entries.push(serde_json::json!({
-                "interface": "LAN1",
-                "ip_address": format!("2001:db8:10::{i:x}"),
-                "neighbor_state": "STALE"
-            }));
-        }
-        for i in 0..6 {
-            ndp_entries.push(serde_json::json!({
-                "interface": "LAN1",
-                "ip_address": format!("2001:db8:11::{i:x}"),
-                "neighbor_state": "REACHABLE"
-            }));
-        }
-        for i in 0..2 {
-            ndp_entries.push(serde_json::json!({
-                "interface": "LAN1",
-                "ip_address": format!("2001:db8:12::{i:x}"),
-                "neighbor_state": "DELAY"
-            }));
-        }
-        ndp_entries.push(serde_json::json!({
-            "interface": "LAN2",
-            "ip_address": "fe80::1",
-            "neighbor_state": "REACHABLE"
-        }));
-
         let mut task = TaskSnapshot::new("NakaokuGW の ARP と NDP の状態を確認してください。");
         task.evidence.push(crate::Evidence::from_tool(
             arp_raw,
             Some("NakaokuGW".into()),
             Some("get_state".into()),
         ));
-        task.evidence.push(crate::Evidence::from_tool(
-            serde_json::json!({"ndp": ndp_entries}).to_string(),
-            Some("NakaokuGW".into()),
-            Some("get_state".into()),
-        ));
+        let analytics = StubAnalytics(ObservationAnalyticsReport {
+            tables: vec![
+                TableAggregate {
+                    table_key: "arp_table".into(),
+                    total: 15,
+                    by_iface: [("LAN1(port1)".into(), 14), ("LAN2".into(), 1)].into(),
+                    ..Default::default()
+                },
+                TableAggregate {
+                    table_key: "ndp".into(),
+                    total: 1015,
+                    by_iface: [("LAN1".into(), 1014), ("LAN2".into(), 1)].into(),
+                    state_field: Some("neighbor_state".into()),
+                    by_state: [
+                        ("DELAY".into(), 2),
+                        ("REACHABLE".into(), 7),
+                        ("STALE".into(), 1006),
+                    ]
+                    .into(),
+                    by_iface_state: [
+                        (
+                            "LAN1".into(),
+                            [
+                                ("DELAY".into(), 2),
+                                ("REACHABLE".into(), 6),
+                                ("STALE".into(), 1006),
+                            ]
+                            .into(),
+                        ),
+                        ("LAN2".into(), [("REACHABLE".into(), 1)].into()),
+                    ]
+                    .into(),
+                },
+            ],
+            ..Default::default()
+        });
 
         let contradictory = "\
 **ARPテーブル (NakaokuGW):**
@@ -2164,13 +1809,14 @@ default                  fe80::200:5eff:fe00:5301
 | `LAN2` | 1 | 0 | 0 | - |
 合計: 1015件 (LAN1: 1014件, LAN2: 1件, REACHABLE: 7件, STALE: 1006件, DELAY: 2件)";
 
-        let out = crate::block_on(present_completion(
+        let out = crate::block_on(present_completion_with_analytics(
             &task,
             "draft",
             "",
             "",
             "",
             &MockInference(contradictory),
+            Some(&analytics),
         ));
         assert!(out.contains("【観測実測集計補足 (arp_table)】"), "{out}");
         assert!(out.contains("- 合計: 15件"), "{out}");
@@ -2191,13 +1837,14 @@ default                  fe80::200:5eff:fe00:5301
 | `LAN1` | 6 | 1006 | 2 | - |
 | `LAN2` | 1 | 0 | 0 | - |
 合計: 1015件 (LAN1: 1014件, LAN2: 1件, REACHABLE: 7件, STALE: 1006件, DELAY: 2件)";
-        let clean = crate::block_on(present_completion(
+        let clean = crate::block_on(present_completion_with_analytics(
             &task,
             "draft",
             "",
             "",
             "",
             &MockInference(consistent),
+            Some(&analytics),
         ));
         assert!(!clean.contains("観測実測集計補足"), "{clean}");
 
@@ -2205,13 +1852,14 @@ default                  fe80::200:5eff:fe00:5301
 **IPv6 NDP (NakaokuGW):**
 総NDPエントリ数: 1015 (LAN1: 1014件 (REACHABLE: 6件, STALE: 1006件, DELAY: 2件), LAN2: 1件 (REACHABLE: 1件))
 全体として、REACHABLE 状態の近隣機器が多く観測されており、一部の STALE 状態のエントリが存在します。";
-        let flagged = crate::block_on(present_completion(
+        let flagged = crate::block_on(present_completion_with_analytics(
             &task,
             "draft",
             "",
             "",
             "",
             &MockInference(contradicted),
+            Some(&analytics),
         ));
         assert!(flagged.contains("【観測実測集計補足 (ndp)】"), "{flagged}");
         assert!(
@@ -2431,40 +2079,61 @@ dhcp scope 1 192.0.2.2-192.0.2.191/24";
 
     #[test]
     fn present_completion_supplements_arp_ndp_cross_reference_on_ipv6_mismatch() {
+        use crate::domain::observation_analytics::{DualStackMacEntry, ObservationAnalyticsReport};
         struct MockInference(&'static str);
         impl InferencePort for MockInference {
             fn complete<'a>(&'a self, _: &'a str) -> crate::port::PortFuture<'a, String> {
                 Box::pin(async move { Ok(self.0.to_string()) })
             }
         }
-        let arp = serde_json::json!({
-            "arp_table": [
-                {"ip_address": "192.0.2.10", "mac_address": "00:00:5e:00:53:01", "interface": "LAN1(port1)"},
-                {"ip_address": "198.51.100.1", "mac_address": "00:00:5e:00:53:02", "interface": "LAN2"}
-            ]
-        }).to_string();
-        let ndp = serde_json::json!({
-            "ndp": [
-                {"ip_address": "2001:db8::10", "link_layer_address": "00:00:5e:00:53:01", "interface": "LAN1", "neighbor_state": "STALE"},
-                {"ip_address": "2001:db8::2", "link_layer_address": "00:00:5e:00:53:02", "interface": "LAN2", "neighbor_state": "REACHABLE"}
-            ]
-        }).to_string();
-        let mut task = TaskSnapshot::new(
+        struct StubAnalytics(ObservationAnalyticsReport);
+        impl ObservationAnalyticsPort for StubAnalytics {
+            fn analyze_evidence(
+                &self,
+                _: &[crate::Evidence],
+            ) -> CoreResult<ObservationAnalyticsReport> {
+                Ok(self.0.clone())
+            }
+        }
+        let task = TaskSnapshot::new(
             "ARP テーブルと NDP ネイバーテーブルを実機から取得し、同一の MAC アドレスが IPv4 と IPv6 の両方で観測されている端末を比較して",
         );
-        task.evidence.push(crate::Evidence::from_tool(
-            arp,
-            Some("NakaokuGW".into()),
-            Some("get_state".into()),
-        ));
-        task.evidence.push(crate::Evidence::from_tool(
-            ndp,
-            Some("NakaokuGW".into()),
-            Some("get_state".into()),
-        ));
+        let analytics = StubAnalytics(ObservationAnalyticsReport {
+            arp_ndp_dual_stack: Some(ArpNdpDualStackSummary {
+                arp_total: 2,
+                ndp_total: 2,
+                arp_by_iface: [("LAN1(port1)".into(), 1), ("LAN2".into(), 1)].into(),
+                arp_unique_macs_by_iface: [("LAN1(port1)".into(), 1), ("LAN2".into(), 1)].into(),
+                ndp_by_iface: [("LAN1".into(), 1), ("LAN2".into(), 1)].into(),
+                ndp_unique_macs_by_iface: [("LAN1".into(), 1), ("LAN2".into(), 1)].into(),
+                dual_stack_macs: vec![
+                    DualStackMacEntry {
+                        mac: "00:00:5e:00:53:01".into(),
+                        ipv4_entries: vec![("192.0.2.10".into(), "LAN1(port1)".into())],
+                        ipv6_entries: vec![("2001:db8::10".into(), "LAN1".into())],
+                        ndp_total_count: 1,
+                        ndp_by_iface: [("LAN1".into(), 1)].into(),
+                    },
+                    DualStackMacEntry {
+                        mac: "00:00:5e:00:53:02".into(),
+                        ipv4_entries: vec![("198.51.100.1".into(), "LAN2".into())],
+                        ipv6_entries: vec![("2001:db8::2".into(), "LAN2".into())],
+                        ndp_total_count: 1,
+                        ndp_by_iface: [("LAN2".into(), 1)].into(),
+                    },
+                ],
+                ipv6_to_macs: [
+                    ("2001:db8::10".into(), ["00:00:5e:00:53:01".into()].into()),
+                    ("2001:db8::2".into(), ["00:00:5e:00:53:02".into()].into()),
+                ]
+                .into(),
+                all_macs: ["00:00:5e:00:53:01".into(), "00:00:5e:00:53:02".into()].into(),
+            }),
+            ..Default::default()
+        });
 
         // Swapped IPv6: 00:00:5e:00:53:01 paired with 2001:db8::2 (belongs to 00:00:5e:00:53:02).
-        let wrong = crate::block_on(present_completion(
+        let wrong = crate::block_on(present_completion_with_analytics(
             &task,
             "draft",
             "",
@@ -2473,6 +2142,7 @@ dhcp scope 1 192.0.2.2-192.0.2.191/24";
             &MockInference(
                 "| `00:00:5e:00:53:01` | 192.0.2.10 | 2001:db8::2 |\n| `00:00:5e:00:53:02` | 198.51.100.1 | 2001:db8::2 |",
             ),
+            Some(&analytics),
         ));
         assert!(wrong.contains("【観測実測照合補足 (ARP × NDP)】"), "{wrong}");
         assert!(wrong.contains("`00:00:5e:00:53:01` | IPv4: 192.0.2.10 (LAN1(port1)) | NDP実測: 1件 (LAN1: 1件) | IPv6例: 2001:db8::10 (LAN1)"), "{wrong}");

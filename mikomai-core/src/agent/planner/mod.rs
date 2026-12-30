@@ -8,6 +8,7 @@ use super::inventory::{
     observation_succeeded, observed_request, ping_statistics_target, resolve_registered_hostname,
     RegisteredDevice,
 };
+use crate::domain::observation_analytics::ObservationAnalyticsPort;
 use crate::error::CoreError;
 use crate::planner::PlannerDecision;
 use crate::port::{InferencePort, OperationProposalPort, PlanDecision, PortFuture};
@@ -44,6 +45,15 @@ impl AgentPlanner<'_> {
         &'a self,
         task: &'a TaskSnapshot,
         cancelled: bool,
+    ) -> PortFuture<'a, PlanDecision> {
+        self.plan_with_cancellation_and_analytics(task, cancelled, None)
+    }
+
+    pub fn plan_with_cancellation_and_analytics<'a>(
+        &'a self,
+        task: &'a TaskSnapshot,
+        cancelled: bool,
+        analytics: Option<&'a dyn ObservationAnalyticsPort>,
     ) -> PortFuture<'a, PlanDecision> {
         Box::pin(async move {
             if cancelled {
@@ -103,7 +113,9 @@ impl AgentPlanner<'_> {
                 .await?;
             match decision {
                 ReplanOutcome::EarlyReturn(plan_decision) => Ok(plan_decision),
-                ReplanOutcome::Decision(decision) => self.finalize_decision(task, decision).await,
+                ReplanOutcome::Decision(decision) => {
+                    self.finalize_decision(task, decision, analytics).await
+                }
             }
         })
     }
@@ -404,17 +416,19 @@ impl AgentPlanner<'_> {
         &self,
         task: &TaskSnapshot,
         decision: PlannerDecision,
+        analytics: Option<&dyn ObservationAnalyticsPort>,
     ) -> Result<PlanDecision, CoreError> {
         match decision.action {
             crate::ActionType::Finish => {
                 let factual_brief = decision.final_answer.unwrap_or(decision.objective);
-                let answer = crate::response::present_completion(
+                let answer = crate::response::present_completion_with_analytics(
                     task,
                     &factual_brief,
                     self.history,
                     self.reference_material,
                     self.attachments,
                     self.inference,
+                    analytics,
                 )
                 .await;
                 Ok(PlanDecision::Complete { brief: answer })

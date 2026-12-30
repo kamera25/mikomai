@@ -190,6 +190,14 @@ pub trait GraphPort: Send + Sync {
     fn fact_intent(&self) -> Option<Arc<dyn mikomai_core::domain::fact_intent::FactIntentPort>> {
         None
     }
+
+    // Optional SQLite-backed observation analytics port for table aggregations,
+    // ARP x NDP joins, and default-route extraction
+    fn observation_analytics_port(
+        &self,
+    ) -> Option<Arc<dyn mikomai_core::domain::observation_analytics::ObservationAnalyticsPort>> {
+        None
+    }
 }
 
 pub trait GraphFactory: Send + Sync {

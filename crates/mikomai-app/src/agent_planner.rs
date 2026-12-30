@@ -73,7 +73,12 @@ impl FfiAgentPlanner {
                 "agent_query",
                 serde_json::json!({"task":task, "history":self.history, "attachments":self.attachments, "references":self.reference_material}),
             );
-            planner.plan_with_cancellation(task, cancelled).await
+            let analytics = crate::runtime_support::portable_graph_for(&self.service)
+                .ok()
+                .and_then(|g| g.observation_analytics_port());
+            planner
+                .plan_with_cancellation_and_analytics(task, cancelled, analytics.as_deref())
+                .await
         })
     }
 }

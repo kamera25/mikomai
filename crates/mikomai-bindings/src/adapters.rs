@@ -425,6 +425,12 @@ impl GraphPort for GraphAdapter {
     fn fact_intent(&self) -> Option<Arc<dyn mikomai_core::domain::fact_intent::FactIntentPort>> {
         Some(self.0.fact_intent_port())
     }
+
+    fn observation_analytics_port(
+        &self,
+    ) -> Option<Arc<dyn mikomai_core::domain::observation_analytics::ObservationAnalyticsPort>> {
+        Some(self.0.observation_analytics_port())
+    }
 }
 
 struct DefaultGraphFactory;
