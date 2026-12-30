@@ -31,12 +31,35 @@ pub(crate) struct WatchController {
     stop: watch::Sender<bool>,
     driver: Option<JoinHandle<()>>,
 }
+struct WatchOwnerLease {
+    _file: std::fs::File,
+}
+
+impl WatchOwnerLease {
+    fn try_acquire(database: &std::path::Path) -> AppResult<Self> {
+        let database = std::fs::canonicalize(database)
+            .map_err(|e| AppError::internal(format!("watch store path: {e}")))?;
+        let mut name = database.as_os_str().to_owned();
+        name.push(".watch-owner.lock");
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(std::path::Path::new(&name))
+            .map_err(|e| AppError::internal(format!("watch owner lock: {e}")))?;
+        file.try_lock()
+            .map_err(|_| AppError::internal("Watch scheduler is owned by another service"))?;
+        Ok(Self { _file: file })
+    }
+}
+
 pub(super) struct WatchRuntime {
     pub(super) service: Arc<mikomai_adapters::watch::PortableWatchService>,
     pub(super) active: AtomicBool,
     pub(super) jobs: Mutex<HashMap<String, String>>,
     pub(super) idle: Notify,
-    _owner: mikomai_adapters::watch_owner::WatchOwnerLease,
+    _owner: WatchOwnerLease,
 }
 impl Drop for WatchController {
     fn drop(&mut self) {
@@ -83,8 +106,7 @@ pub(crate) fn start(engine: &Arc<Engine>) -> AppResult<()> {
         return Ok(());
     }
     service.graph()?;
-    let lease =
-        mikomai_adapters::watch_owner::WatchOwnerLease::try_acquire(&service.database_path()?)?;
+    let lease = WatchOwnerLease::try_acquire(&service.database_path()?)?;
     let watches = load_definitions(&service)?;
     let weak_owner = Arc::downgrade(&service);
     let store = Arc::new(mikomai_adapters::watch::PortableWatchService::with_store(
