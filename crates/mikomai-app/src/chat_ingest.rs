@@ -6,8 +6,7 @@ use crate::chat_input::{ChatAttachment, ChatRequest};
 use crate::debug_trace;
 use crate::error::{AppError, AppResult};
 use crate::runtime_support::{
-    expand_tilde, portable_app_data_dir, portable_embedder_for, portable_graph_for,
-    portable_runtime_for, rag_ingested_paths_for,
+    expand_tilde, portable_app_data_dir, portable_runtime_for, rag_ingested_paths_for,
 };
 use std::path::{Path, PathBuf};
 
@@ -116,8 +115,7 @@ pub(crate) fn ingest_attached_documents(
     let mut db_chunks = 0usize;
     let mut db_warning = None;
     let index_attempt = (|| -> AppResult<usize> {
-        let graph = portable_graph_for(service)?;
-        let rag = mikomai_adapters::rag::PortableRag::new(graph, portable_embedder_for(service));
+        let rag = service.rag()?;
         let written: Vec<PathBuf> = summaries
             .iter()
             .flat_map(|s| s.written_files.iter().map(PathBuf::from))
@@ -130,7 +128,7 @@ pub(crate) fn ingest_attached_documents(
                         total += rag.ingest_path(path).await?;
                     }
                 }
-                Ok::<_, mikomai_adapters::error::AdapterError>(total)
+                Ok::<_, mikomai_core::error::CoreError>(total)
             })
             .map_err(AppError::from)
     })();

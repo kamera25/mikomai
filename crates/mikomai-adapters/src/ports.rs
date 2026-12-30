@@ -299,6 +299,76 @@ impl mikomai_core::port::AppleModelFactory for DefaultAppleModelFactory {
     }
 }
 
+impl mikomai_core::port::RagPort for crate::rag::PortableRag {
+    fn ingest_path<'a>(
+        &'a self,
+        path: &'a std::path::Path,
+    ) -> mikomai_core::port::PortFuture<'a, usize> {
+        Box::pin(async move { self.ingest_path(path).await.map_err(adapter_to_core) })
+    }
+
+    fn search<'a>(
+        &'a self,
+        query: &'a str,
+        brand: Option<&'a str>,
+    ) -> mikomai_core::port::PortFuture<'a, mikomai_core::port::RagSearchResult> {
+        Box::pin(async move {
+            let result = self.search(query, brand).await.map_err(adapter_to_core)?;
+            Ok(mikomai_core::port::RagSearchResult {
+                success: result.success,
+                output: result.output,
+                citations: result
+                    .citations
+                    .into_iter()
+                    .map(|c| mikomai_core::port::RagCitation {
+                        source_path: c.source_path,
+                        similarity_score: c.similarity_score,
+                        rank: c.rank,
+                    })
+                    .collect(),
+            })
+        })
+    }
+
+    fn search_hybrid_lexical<'a>(
+        &'a self,
+        query: &'a str,
+        brand: Option<&'a str>,
+    ) -> mikomai_core::port::PortFuture<'a, mikomai_core::port::RagSearchResult> {
+        Box::pin(async move {
+            let result = self
+                .search_hybrid_lexical(query, brand)
+                .await
+                .map_err(adapter_to_core)?;
+            Ok(mikomai_core::port::RagSearchResult {
+                success: result.success,
+                output: result.output,
+                citations: result
+                    .citations
+                    .into_iter()
+                    .map(|c| mikomai_core::port::RagCitation {
+                        source_path: c.source_path,
+                        similarity_score: c.similarity_score,
+                        rank: c.rank,
+                    })
+                    .collect(),
+            })
+        })
+    }
+
+    fn expand_selected_documents_for_brand<'a>(
+        &'a self,
+        paths: &'a [String],
+        brand: Option<&'a str>,
+    ) -> mikomai_core::port::PortFuture<'a, String> {
+        Box::pin(async move {
+            self.expand_selected_documents_for_brand(paths, brand)
+                .await
+                .map_err(adapter_to_core)
+        })
+    }
+}
+
 impl SnmpTransportPort for UdpSnmpTransport {
     fn exchange(
         &self,

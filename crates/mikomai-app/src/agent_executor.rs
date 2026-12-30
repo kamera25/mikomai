@@ -14,7 +14,7 @@ pub(super) struct AgentExecutor {
     pub(super) registry: mikomai_adapters::device::ReadOnlyToolRegistry,
     pub(super) transport: Arc<dyn CredentialedReadOnlyTransport>,
     pub(super) graph: mikomai_adapters::graph::PortableGraph,
-    pub(super) rag: mikomai_adapters::rag::PortableRag,
+    pub(super) rag: Arc<dyn mikomai_core::port::RagPort>,
     pub(super) rag_sources: Vec<PathBuf>,
     pub(super) canonical_inference: fn(&crate::MikomaiService, &str, &str) -> AppResult<String>,
     pub(super) decision_port: Option<Arc<dyn mikomai_core::nev::DecisionPort + Send + Sync>>,

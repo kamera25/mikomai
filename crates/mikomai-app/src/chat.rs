@@ -1,10 +1,7 @@
 //! Knowledge chat, assistant streaming and attachment preparation.
 use crate::chat_input::ChatRequest;
 use crate::error::{AppError, AppResult};
-use crate::runtime_support::{
-    expand_tilde, portable_embedder_for, portable_graph_for, portable_runtime_for,
-    rag_ingested_paths_for,
-};
+use crate::runtime_support::{expand_tilde, portable_runtime_for, rag_ingested_paths_for};
 use crate::{debug_trace, llm_runtime};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -162,8 +159,7 @@ pub(super) fn chat_with_paths(
         )));
     }
 
-    let graph = portable_graph_for(service)?;
-    let rag = mikomai_adapters::rag::PortableRag::new(graph, portable_embedder_for(service));
+    let rag = service.rag()?;
     let retrieval = portable_runtime_for(service)?.block_on(async {
         for source in [&documents, &knowledge_root] {
             if !source.is_dir() {
@@ -172,9 +168,7 @@ pub(super) fn chat_with_paths(
             let should_ingest = rag_ingested_paths_for(service)
                 .lock()
                 .map_err(|_| {
-                    mikomai_adapters::error::AdapterError::lock_poisoned(
-                        "RAG index state is unavailable",
-                    )
+                    mikomai_core::error::CoreError::internal("RAG index state is unavailable")
                 })?
                 .insert(source.clone());
             if should_ingest {
@@ -188,7 +182,7 @@ pub(super) fn chat_with_paths(
             }
         }
         let brand = infer_rag_brand(goal);
-        let result = if portable_embedder_for(service).is_available() {
+        let result = if service.embedder.is_available() {
             match rag.search(goal, brand).await {
                 Ok(res) => res,
                 Err(error) => {

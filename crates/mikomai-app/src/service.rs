@@ -30,6 +30,7 @@ pub struct MikomaiService {
     canonicalizer: OnceLock<std::sync::Arc<dyn mikomai_core::port::CanonicalizerPort>>,
     #[cfg(target_os = "macos")]
     apple_factory: OnceLock<std::sync::Arc<dyn mikomai_core::port::AppleModelFactory>>,
+    rag: OnceLock<std::sync::Arc<dyn mikomai_core::port::RagPort>>,
     pub(crate) operation_plans: SharedMap<String, OperationPlan>,
     pub(crate) generic_execution_claims:
         OnceLock<AppResult<std::sync::Arc<Mutex<HashSet<String>>>>>,
@@ -65,6 +66,7 @@ impl Default for MikomaiService {
             canonicalizer: OnceLock::new(),
             #[cfg(target_os = "macos")]
             apple_factory: OnceLock::new(),
+            rag: OnceLock::new(),
             operation_plans: OnceLock::new(),
             generic_execution_claims: OnceLock::new(),
             pending_agent_tasks: OnceLock::new(),
@@ -196,6 +198,11 @@ impl MikomaiService {
         let _ = self.apple_factory.set(port);
         self
     }
+    /// Inject a concrete `RagPort` implementation from a composition root.
+    pub fn with_rag(self, port: std::sync::Arc<dyn mikomai_core::port::RagPort>) -> Self {
+        let _ = self.rag.set(port);
+        self
+    }
     pub(crate) fn host_network(
         &self,
     ) -> std::sync::Arc<dyn mikomai_core::host_network::HostNetworkPort> {
@@ -232,6 +239,16 @@ impl MikomaiService {
         self.apple_factory
             .get_or_init(|| std::sync::Arc::new(mikomai_adapters::ports::DefaultAppleModelFactory))
             .clone()
+    }
+    pub(crate) fn rag(&self) -> AppResult<std::sync::Arc<dyn mikomai_core::port::RagPort>> {
+        if let Some(rag) = self.rag.get() {
+            return Ok(rag.clone());
+        }
+        let graph = self.graph()?;
+        let embedder = crate::runtime_support::portable_embedder_for(self);
+        let rag: std::sync::Arc<dyn mikomai_core::port::RagPort> =
+            std::sync::Arc::new(mikomai_adapters::rag::PortableRag::new(graph, embedder));
+        Ok(self.rag.get_or_init(|| rag).clone())
     }
     pub fn new() -> Self {
         Self::default()

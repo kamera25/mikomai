@@ -402,10 +402,7 @@ fn run_agent_chat_inner(
                 proposal,
             };
             let graph = crate::runtime_support::portable_graph_for(&app_service)?;
-            let rag = mikomai_adapters::rag::PortableRag::new(
-                graph.clone(),
-                crate::runtime_support::portable_embedder_for(&app_service),
-            );
+            let rag = app_service.rag()?;
             let executor = AgentExecutor {
                 service: app_service.clone(),
                 registry,

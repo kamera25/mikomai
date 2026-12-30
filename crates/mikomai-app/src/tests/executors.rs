@@ -40,10 +40,10 @@ fn named_yamaha_manual_query_executes_filtered_rag_without_device_io() {
             r#"[{"hostname":"NakaokuGW","ip":"192.168.50.1","deviceType":"yamaha"}]"#,
         )
         .unwrap();
-        let rag = mikomai_adapters::rag::PortableRag::new(
+        let rag = std::sync::Arc::new(mikomai_adapters::rag::PortableRag::new(
             graph.clone(),
             std::sync::Arc::new(FixedEmbedding),
-        );
+        ));
         let docs = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../nw-docs");
         runtime
             .block_on(rag.ingest_path(&docs.join("yamaha")))
@@ -112,10 +112,10 @@ fn plotter_validation_and_renderer_errors_remain_observations_for_repair() {
             service: test_engine.service.clone(),
             registry: mikomai_adapters::device::ReadOnlyToolRegistry::new(vec![]).unwrap(),
             transport,
-            rag: mikomai_adapters::rag::PortableRag::new(
+            rag: std::sync::Arc::new(mikomai_adapters::rag::PortableRag::new(
                 graph.clone(),
                 std::sync::Arc::new(mikomai_adapters::embedding_gemma2::EmbeddingGemma2::new()),
-            ),
+            )),
             graph,
             rag_sources: vec![],
             canonical_inference: |_, _, _| unreachable!(),
@@ -168,10 +168,10 @@ fn stored_state_executor_uses_no_transport_or_inference() {
         service: test_engine.service.clone(),
         registry: mikomai_adapters::device::ReadOnlyToolRegistry::default(),
         transport: forbidden,
-        rag: mikomai_adapters::rag::PortableRag::new(
+        rag: std::sync::Arc::new(mikomai_adapters::rag::PortableRag::new(
             graph.clone(),
             std::sync::Arc::new(mikomai_adapters::embedding_gemma2::EmbeddingGemma2::new()),
-        ),
+        )),
         graph,
         rag_sources: vec![],
         canonical_inference: |_, _, _| panic!("inference forbidden"),
@@ -235,10 +235,10 @@ fn interface_executor_canonicalizes_with_llm_and_reads_saved_graph_state() {
         )
         .unwrap(),
         transport: read_lan,
-        rag: mikomai_adapters::rag::PortableRag::new(
+        rag: std::sync::Arc::new(mikomai_adapters::rag::PortableRag::new(
             graph.clone(),
             std::sync::Arc::new(mikomai_adapters::embedding_gemma2::EmbeddingGemma2::new()),
-        ),
+        )),
         graph: graph.clone(),
         rag_sources: vec![],
         decision_port: None,
@@ -337,10 +337,10 @@ fn router_state_executor_canonicalizes_registered_target_and_reuses_graph() {
         )
         .unwrap(),
         transport: read_dns,
-        rag: mikomai_adapters::rag::PortableRag::new(
+        rag: std::sync::Arc::new(mikomai_adapters::rag::PortableRag::new(
             graph.clone(),
             std::sync::Arc::new(mikomai_adapters::embedding_gemma2::EmbeddingGemma2::new()),
-        ),
+        )),
         graph: graph.clone(),
         rag_sources: vec![],
         decision_port: None,
@@ -434,10 +434,10 @@ fn arp_executor_hides_raw_canonicalizes_and_reuses_graph() {
         service: test_engine.service.clone(),
         registry,
         transport: fake_raw_arp_transport(calls.clone()),
-        rag: mikomai_adapters::rag::PortableRag::new(
+        rag: std::sync::Arc::new(mikomai_adapters::rag::PortableRag::new(
             graph.clone(),
             Arc::new(mikomai_adapters::embedding_gemma2::EmbeddingGemma2::new()),
-        ),
+        )),
         graph: graph.clone(),
         rag_sources: vec![],
         decision_port: None,
@@ -548,10 +548,10 @@ fn device_observation_falls_back_to_args_device_when_target_is_omitted() {
             service: test_engine.service.clone(),
             registry,
             transport: fake_raw_arp_transport(calls.clone()),
-            rag: mikomai_adapters::rag::PortableRag::new(
+            rag: Arc::new(mikomai_adapters::rag::PortableRag::new(
                 graph.clone(),
                 Arc::new(mikomai_adapters::embedding_gemma2::EmbeddingGemma2::new()),
-            ),
+            )),
             graph,
             rag_sources: vec![],
             decision_port: None,

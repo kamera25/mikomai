@@ -486,3 +486,39 @@ pub trait AppleModelFactory: Send + Sync {
         cancellation: std::sync::Arc<std::sync::atomic::AtomicBool>,
     ) -> crate::error::CoreResult<Box<dyn AppleSessionPort>>;
 }
+
+/// Citation entry returned by `RagPort`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RagCitation {
+    pub source_path: String,
+    pub similarity_score: f32,
+    pub rank: usize,
+}
+
+/// Search output returned by `RagPort`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RagSearchResult {
+    pub success: bool,
+    pub output: String,
+    pub citations: Vec<RagCitation>,
+}
+
+/// Knowledge retrieval and ingestion port backed by SQLite FTS5 / hybrid RAG.
+pub trait RagPort: Send + Sync {
+    fn ingest_path<'a>(&'a self, path: &'a std::path::Path) -> PortFuture<'a, usize>;
+    fn search<'a>(
+        &'a self,
+        query: &'a str,
+        brand: Option<&'a str>,
+    ) -> PortFuture<'a, RagSearchResult>;
+    fn search_hybrid_lexical<'a>(
+        &'a self,
+        query: &'a str,
+        brand: Option<&'a str>,
+    ) -> PortFuture<'a, RagSearchResult>;
+    fn expand_selected_documents_for_brand<'a>(
+        &'a self,
+        paths: &'a [String],
+        brand: Option<&'a str>,
+    ) -> PortFuture<'a, String>;
+}
