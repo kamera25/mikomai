@@ -63,7 +63,9 @@ flowchart TD
   SwiftUI --> UniFFI
   WinUI --> UniFFI
   UniFFI --> App
+  UniFFI --> AdaptersCrate
   UniFFI --> LlamaBackend
+  CLI --> UniFFI
   CLI --> App
   CLI --> LlamaBackend
   CLI --> AdaptersCrate
@@ -73,11 +75,10 @@ flowchart TD
   App --> LLMContract
   App --> Vendors
   App --> Topology
-  App --> AdaptersCrate
-  App -.->|default-features = false| RagIngest
   AdaptersCrate --> Core
   AdaptersCrate --> Vendors
   AdaptersCrate --> Store
+  AdaptersCrate -.->|default-features = false| RagIngest
   AdaptersCrate -.->|macOS| AppleBackend
   AdaptersCrate --> Worker
   LlamaBackend --> LLMContract

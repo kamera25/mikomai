@@ -34,13 +34,16 @@ flowchart TD
   SwiftUI --> MikomaiBindings
   WinUI --> MikomaiBindings
   MikomaiBindings --> MikomaiApp
+  MikomaiBindings --> MikomaiAdapters
+  MikomaiBindings --> MikomaiLlmCpp
+  CLI --> MikomaiBindings
   CLI --> MikomaiApp
   CLI --> MikomaiAdapters
   CLI --> MikomaiCore
-  MikomaiApp --> MikomaiAdapters
   MikomaiApp --> MikomaiCore
+  MikomaiApp --> MikomaiLlm
   MikomaiAdapters --> MikomaiCore
-  MikomaiAdapters --> MikomaiLlmCpp
+  MikomaiAdapters -.->|optional real-llm-tests| MikomaiLlmCpp
   MikomaiAdapters -.->|macOS cfg| MikomaiLlmApple
   MikomaiLlmCpp --> MikomaiLlm
   MikomaiLlmCpp --> MikomaiCore
