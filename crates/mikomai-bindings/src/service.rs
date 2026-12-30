@@ -96,11 +96,11 @@ impl MikomaiService {
     pub fn new() -> Arc<Self> {
         let llama = Arc::new(mikomai_llm_llamacpp::LocalInference::default());
         let embedder = Arc::new(mikomai_llm_llamacpp::EmbeddingGemma2Gguf::new());
-        let service = Arc::new(
+        let service = Arc::new(wire_default_adapters(
             mikomai_app::MikomaiService::default()
                 .with_local_backend(llama)
                 .with_embedder(embedder),
-        );
+        ));
         Arc::new(Self {
             engine: Arc::new(mikomai_app::api::Engine::new(service)),
         })

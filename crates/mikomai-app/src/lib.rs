@@ -17,6 +17,7 @@ pub mod credentials;
 mod debug_trace;
 mod device;
 pub mod error;
+pub mod graph_port;
 mod history;
 mod llm_runtime;
 pub mod model;
@@ -32,6 +33,7 @@ mod service;
 pub mod snmp_service;
 mod sync;
 pub mod watch;
+pub mod worker_port;
 
 pub use agent_executor::local_arp_state;
 pub use chat::{load_local_model, ChatListener};
@@ -42,6 +44,8 @@ pub use service::MikomaiService;
 
 #[cfg(test)]
 mod approval_boundary;
+#[cfg(test)]
+mod test_adapters;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

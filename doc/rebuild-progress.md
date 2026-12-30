@@ -24,7 +24,7 @@
   - [x] `mikomai-adapters/src/ports.rs` に `OsSecretPort` / `SqliteStorePort` / `UdpSnmpTransport` 実装を追加
   - [x] `mikomai-core/src/snmp.rs` にトランスポート注入可能な `snmp_get_with` / `execute_pdu_with_transport` を導入
   - [x] `planner.rs` と `agent/planner.rs` の責務コメントを整理
-  - [x] `ratchet_check.py --check-deps` で `mikomai-rag-ingest` の純粋依存（`mikomai-store` のみ）と `mikomai-app` からの `mikomai-rag-ingest` 分離を確認（残: `mikomai-app` → `mikomai-adapters` のみ）
+  - [x] `ratchet_check.py --check-deps` で `mikomai-rag-ingest` の純粋依存（`mikomai-store` のみ）および `mikomai-app` からの `mikomai-rag-ingest` / `mikomai-adapters` 分離完了を確認（`PASS: crate dependency direction matches doc/architecture.md`）
 - [x] **P4. UI ロジックの Rust 移行（`HostSuggestionPolicy` 切替完了）**
   - [x] `mikomai-core/src/ui_policy.rs` に `suggest_hosts` / `update_recent_hosts` / `select_history_indices` / `MINIMUM_SELECTION_ROW_HEIGHT_PT` を追加
   - [x] UniFFI `Query::SuggestHosts` / `Query::UpdateRecentHosts` を公開し、Swift / C# バインディングを再生成
@@ -41,7 +41,7 @@
   - [x] `Result<_, String>`（`result_string`: 379 → 5 → 0、`PortDiagramError` 型付き化＋`ratchet_check.py` 正規表現修正で誤マッチ解消、baseline=0）
   - [x] `shared_service()`（34 → 15 → 0）/ `implicit_context_lookups`（53 → 35 → 0）の完全撤去（baseline=0）
   - [x] `DeviceLockManager` の最終仕上げ（`AppError::cancelled` 統一、`lock_recover` poison 回復、`OperationClass::Change`/`ReadOnly` 監査ログ正確化、`service.data_dir()` 優先ロックルート、単体テスト追加）
+  - [x] `mikomai-app` から `mikomai-adapters` 具象依存を完全分離（本番 `[dependencies]` から削除、`mikomai-bindings::wire_default_adapters` へ合成ルート集約、`ratchet_check.py --check-deps` PASS）
   - [ ] 残タスク（継続改善・2026-12-30 実測 `scripts/ratchet_check.py --check-deps`）:
-    - [ ] `mikomai-app` から `mikomai-adapters` 具象依存の分離（`secrets` / `inference` / `headless` / `watch_owner` / `doc_ingest` / `transfer` / `router_schema` / `router_canonicalization` / `apple` 分離完了、`RagPort` 抽出済み、`host_network` / `ports` / `rag` は `service.rs` の既定初期化のみ、非テスト参照 115 → 75 / 12 モジュール残存: `graph` 20, `device` 15, `error` 15, `watch` 6, `device_worker` 5 等）
     - [ ] Windows 実機 / CI 項目の確認（macOS 環境のため未検証）
-    - [ ] その他 baseline 超過指標の整理（`serde_json_value`: 373 / baseline 267、`swift_core_lines`: 2971 / baseline 2491）
+    - [ ] その他 baseline 超過指標の整理（`serde_json_value`: 375 / baseline 267、`swift_core_lines`: 2971 / baseline 2491）

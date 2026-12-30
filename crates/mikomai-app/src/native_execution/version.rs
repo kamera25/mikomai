@@ -3,7 +3,7 @@
 
 use super::commands::sanitize_terminal_output;
 use crate::error::{AppError, AppResult};
-use mikomai_adapters::graph::{GraphDataKind, GraphIngestInput};
+use crate::graph_port::{GraphDataKind, GraphIngestInput};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -253,10 +253,7 @@ pub fn latest_system_info_for(
     }
 
     for name in &expanded {
-        let Ok(rows) = graph
-            .store()
-            .latest_observations(name, "system", None, None, 1)
-        else {
+        let Ok(rows) = graph.latest_observations(name, "system", 1) else {
             continue;
         };
         let Some(row) = rows.into_iter().next() else {
@@ -317,10 +314,7 @@ pub fn latest_interfaces_raw_for(
         }
     }
     for name in &expanded {
-        let Ok(rows) = graph
-            .store()
-            .latest_observations(name, "interfaces", None, None, 20)
-        else {
+        let Ok(rows) = graph.latest_observations(name, "interfaces", 20) else {
             continue;
         };
         if let Some(row) = rows.into_iter().find(|r| !r.raw.trim().is_empty()) {

@@ -338,10 +338,15 @@ mod typed_history_tests {
     #[test]
     fn malformed_history_is_storage_error_and_failed_deletion_preserves_document() {
         let engine = crate::api::test_engine();
-        engine
+        let db_path = engine.service.data_dir().unwrap().join("mikomai.sqlite3");
+        let raw_graph = engine
             .service
-            .graph()
+            .run(mikomai_adapters::graph::PortableGraph::initialize_at(
+                &db_path,
+            ))
             .unwrap()
+            .unwrap();
+        raw_graph
             .store()
             .with_conn(|conn| {
                 conn.execute(
@@ -376,10 +381,7 @@ mod typed_history_tests {
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        let still_present: i64 = engine
-            .service
-            .graph()
-            .unwrap()
+        let still_present: i64 = raw_graph
             .store()
             .with_conn(|conn| {
                 conn.query_row(

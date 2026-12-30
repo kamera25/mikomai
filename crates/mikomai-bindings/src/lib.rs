@@ -2,6 +2,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+mod adapters;
+pub use adapters::wire_default_adapters;
 mod watch_contract;
 pub use watch_contract::*;
 

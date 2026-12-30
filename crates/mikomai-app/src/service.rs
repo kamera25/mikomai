@@ -31,16 +31,18 @@ pub struct MikomaiService {
     #[cfg(target_os = "macos")]
     apple_factory: OnceLock<std::sync::Arc<dyn mikomai_core::port::AppleModelFactory>>,
     rag: OnceLock<std::sync::Arc<dyn mikomai_core::port::RagPort>>,
+    graph_factory: OnceLock<std::sync::Arc<dyn crate::graph_port::GraphFactory>>,
     pub(crate) operation_plans: SharedMap<String, OperationPlan>,
     pub(crate) generic_execution_claims:
         OnceLock<AppResult<std::sync::Arc<Mutex<HashSet<String>>>>>,
     pub(crate) pending_agent_tasks:
         OnceLock<std::sync::Arc<Mutex<HashMap<uuid::Uuid, TaskSnapshot>>>>,
     pub(crate) rag_ingested_paths: OnceLock<std::sync::Arc<Mutex<HashSet<PathBuf>>>>,
-    pub(crate) portable_graph: OnceLock<Mutex<Option<mikomai_adapters::graph::PortableGraph>>>,
+    pub(crate) portable_graph:
+        OnceLock<Mutex<Option<std::sync::Arc<dyn crate::graph_port::GraphPort>>>>,
     pub(crate) embedder: std::sync::Arc<dyn mikomai_llm::TextEmbedder>,
     pub(crate) device_workers:
-        OnceLock<AppResult<std::sync::Arc<mikomai_adapters::device_worker::WorkerPool>>>,
+        OnceLock<AppResult<std::sync::Arc<dyn crate::worker_port::DeviceWorkerPoolPort>>>,
     pub(crate) device_locks: OnceLock<std::sync::Arc<crate::scheduling::DeviceLockManager>>,
     pub(crate) inference_queue: std::sync::Arc<crate::scheduling::InferenceQueue>,
     pub(crate) watch_runtime: OnceLock<std::sync::Arc<Mutex<Option<WatchController>>>>,
@@ -56,7 +58,7 @@ pub struct MikomaiService {
 
 impl Default for MikomaiService {
     fn default() -> Self {
-        Self {
+        let service = Self {
             watch_control_lane: OnceLock::new(),
             model_configuration_lane: OnceLock::new(),
             host_network: OnceLock::new(),
@@ -67,6 +69,7 @@ impl Default for MikomaiService {
             #[cfg(target_os = "macos")]
             apple_factory: OnceLock::new(),
             rag: OnceLock::new(),
+            graph_factory: OnceLock::new(),
             operation_plans: OnceLock::new(),
             generic_execution_claims: OnceLock::new(),
             pending_agent_tasks: OnceLock::new(),
@@ -85,7 +88,10 @@ impl Default for MikomaiService {
             database_path: None,
             data_dir: None,
             document_lock: Mutex::new(()),
-        }
+        };
+        #[cfg(test)]
+        let service = crate::test_adapters::wire(service);
+        service
     }
 }
 
@@ -163,6 +169,14 @@ impl MikomaiService {
         let _ = service.host_network.set(port);
         service
     }
+    /// Inject a concrete `HostNetworkPort` implementation from a composition root.
+    pub fn with_host_network_instance(
+        self,
+        port: std::sync::Arc<dyn mikomai_core::host_network::HostNetworkPort>,
+    ) -> Self {
+        let _ = self.host_network.set(port);
+        self
+    }
     /// Inject a concrete `SecretPort` implementation from a composition root.
     pub fn with_secrets(self, port: std::sync::Arc<dyn mikomai_core::port::SecretPort>) -> Self {
         let _ = self.secrets.set(port);
@@ -198,65 +212,76 @@ impl MikomaiService {
         let _ = self.apple_factory.set(port);
         self
     }
+    /// Inject a concrete `DeviceWorkerPoolPort` implementation from a composition root.
+    pub fn with_device_workers(
+        self,
+        pool: std::sync::Arc<dyn crate::worker_port::DeviceWorkerPoolPort>,
+    ) -> Self {
+        let _ = self.device_workers.set(Ok(pool));
+        self
+    }
     /// Inject a concrete `RagPort` implementation from a composition root.
     pub fn with_rag(self, port: std::sync::Arc<dyn mikomai_core::port::RagPort>) -> Self {
         let _ = self.rag.set(port);
+        self
+    }
+    /// Inject a concrete `GraphFactory` implementation from a composition root.
+    pub fn with_graph_factory(
+        self,
+        factory: std::sync::Arc<dyn crate::graph_port::GraphFactory>,
+    ) -> Self {
+        let _ = self.graph_factory.set(factory);
         self
     }
     pub(crate) fn host_network(
         &self,
     ) -> std::sync::Arc<dyn mikomai_core::host_network::HostNetworkPort> {
         self.host_network
-            .get_or_init(|| std::sync::Arc::new(mikomai_adapters::host_network::SystemHostNetwork))
-            .clone()
+            .get()
+            .cloned()
+            .expect("HostNetworkPort must be wired by the composition root")
     }
     pub(crate) fn secrets(&self) -> std::sync::Arc<dyn mikomai_core::port::SecretPort> {
         self.secrets
-            .get_or_init(|| std::sync::Arc::new(mikomai_adapters::ports::OsSecretPort))
-            .clone()
+            .get()
+            .cloned()
+            .expect("SecretPort must be wired by the composition root")
     }
     pub(crate) fn doc_ingest(&self) -> std::sync::Arc<dyn mikomai_core::port::DocIngestPort> {
         self.doc_ingest
-            .get_or_init(|| std::sync::Arc::new(mikomai_adapters::ports::DefaultDocIngestPort))
-            .clone()
+            .get()
+            .cloned()
+            .expect("DocIngestPort must be wired by the composition root")
     }
     pub(crate) fn transfer(&self) -> std::sync::Arc<dyn mikomai_core::port::TransferPort> {
         self.transfer
-            .get_or_init(|| std::sync::Arc::new(mikomai_adapters::ports::DefaultTransferPort))
-            .clone()
+            .get()
+            .cloned()
+            .expect("TransferPort must be wired by the composition root")
     }
     pub(crate) fn canonicalizer(
         &self,
     ) -> std::sync::Arc<dyn mikomai_core::port::CanonicalizerPort> {
         self.canonicalizer
-            .get_or_init(|| std::sync::Arc::new(mikomai_adapters::ports::DefaultCanonicalizerPort))
-            .clone()
+            .get()
+            .cloned()
+            .expect("CanonicalizerPort must be wired by the composition root")
     }
     #[cfg(target_os = "macos")]
     pub(crate) fn apple_factory(
         &self,
     ) -> std::sync::Arc<dyn mikomai_core::port::AppleModelFactory> {
         self.apple_factory
-            .get_or_init(|| std::sync::Arc::new(mikomai_adapters::ports::DefaultAppleModelFactory))
-            .clone()
+            .get()
+            .cloned()
+            .expect("AppleModelFactory must be wired by the composition root")
     }
     pub(crate) fn rag(&self) -> AppResult<std::sync::Arc<dyn mikomai_core::port::RagPort>> {
-        struct TextEmbedderAdapter(std::sync::Arc<dyn mikomai_llm::TextEmbedder>);
-        impl mikomai_adapters::rag::RagEmbedder for TextEmbedderAdapter {
-            fn is_available(&self) -> bool {
-                self.0.is_available()
-            }
-            fn embed(&self, inputs: &[String]) -> Result<Vec<Vec<f32>>, String> {
-                self.0.embed(inputs).map_err(String::from)
-            }
-        }
         if let Some(rag) = self.rag.get() {
             return Ok(rag.clone());
         }
         let graph = self.graph()?;
-        let embedder = std::sync::Arc::new(TextEmbedderAdapter(self.embedder.clone()));
-        let rag: std::sync::Arc<dyn mikomai_core::port::RagPort> =
-            std::sync::Arc::new(mikomai_adapters::rag::PortableRag::new(graph, embedder));
+        let rag = graph.create_rag(self.embedder.clone());
         Ok(self.rag.get_or_init(|| rag).clone())
     }
     pub fn new() -> Self {
@@ -280,7 +305,7 @@ impl MikomaiService {
         self.data_dir.as_deref()
     }
 
-    pub(crate) fn graph(&self) -> AppResult<mikomai_adapters::graph::PortableGraph> {
+    pub(crate) fn graph(&self) -> AppResult<std::sync::Arc<dyn crate::graph_port::GraphPort>> {
         let mut graph = self
             .portable_graph
             .get_or_init(|| Mutex::new(None))
@@ -292,7 +317,11 @@ impl MikomaiService {
                 .clone()
                 .map(Ok)
                 .unwrap_or_else(crate::runtime_support::resolve_portable_graph_path)?;
-            *graph = Some(self.run(mikomai_adapters::graph::PortableGraph::initialize_at(&path))??);
+            let factory = self
+                .graph_factory
+                .get()
+                .ok_or_else(|| AppError::invalid_state("GraphFactory is not configured"))?;
+            *graph = Some(self.run(factory.initialize_at(&path))??);
         }
         graph
             .as_ref()
@@ -303,21 +332,18 @@ impl MikomaiService {
     pub fn load_document(&self, collection: &str) -> AppResult<Option<serde_json::Value>> {
         let graph = self.graph()?;
         self.run(graph.load_app_document(collection))?
-            .map_err(Into::into)
     }
 
     pub fn save_document(&self, collection: &str, value: &serde_json::Value) -> AppResult<()> {
         validate_document(collection, value)?;
         let graph = self.graph()?;
         self.run(graph.save_app_document(collection, value))?
-            .map_err(Into::into)
     }
 
     pub fn touch_connection_last_connected(&self, id: &str) -> AppResult<()> {
         let graph = self.graph()?;
         let timestamp = chrono::Utc::now().to_rfc3339();
         self.run(graph.touch_connection_last_connected(id, &timestamp))?
-            .map_err(Into::into)
     }
 
     pub(crate) fn run<F: std::future::Future + Send>(&self, future: F) -> AppResult<F::Output>
@@ -366,7 +392,6 @@ impl MikomaiService {
     ) -> AppResult<()> {
         let graph = self.graph()?;
         self.run(graph.save_app_document(collection, value))?
-            .map_err(Into::into)
     }
 
     pub(crate) fn update_internal<T>(

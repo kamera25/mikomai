@@ -118,11 +118,11 @@ mod graph_path_tests {
 pub fn run(args: Vec<String>, json: bool) -> AppResult<String> {
     let llama = std::sync::Arc::new(mikomai_llm_llamacpp::LocalInference::default());
     let embedder = std::sync::Arc::new(mikomai_llm_llamacpp::EmbeddingGemma2Gguf::new());
-    let service = std::sync::Arc::new(
+    let service = std::sync::Arc::new(mikomai_bindings::wire_default_adapters(
         mikomai_app::MikomaiService::default()
             .with_local_backend(llama)
             .with_embedder(embedder),
-    );
+    ));
     let engine = std::sync::Arc::new(mikomai_app::api::Engine::new(service));
     let outcome = engine.with_scope(|| run_scoped(&engine, args, json));
     engine.shutdown();
@@ -522,11 +522,11 @@ fn run_scoped(
                 )?;
                 let mut total = 0usize;
                 for written in &summary.written_files {
-                    total += store.ingest(written)?;
+                    total += store.ingest(written).map_err(|e| AppError::internal(e.to_string()))?;
                 }
                 total
             } else {
-                store.ingest(path)?
+                store.ingest(path).map_err(|e| AppError::internal(e.to_string()))?
             };
             Ok(if json {
                 serde_json::json!({"ok": true, "data": {"chunks": chunks}}).to_string()
@@ -1084,7 +1084,9 @@ fn chat(
                 .map_err(|e| AppError::internal(e.to_string()))?;
             let store = knowledge_store();
             if docs.exists() {
-                store.ingest(&docs)?;
+                store
+                    .ingest(&docs)
+                    .map_err(|e| AppError::internal(e.to_string()))?;
             }
             let planner = KnowledgePlanner::new(&store);
             let executor = EchoToolExecutor;
@@ -1191,7 +1193,9 @@ mod event_wait_tests {
     #[test]
     fn submit_and_wait_returns_contract_result_and_propagates_failure() {
         let root = std::env::temp_dir().join(format!("mikomai-cli-wait-{}", uuid::Uuid::new_v4()));
-        let service = std::sync::Arc::new(mikomai_app::MikomaiService::at(&root));
+        let service = std::sync::Arc::new(mikomai_bindings::wire_default_adapters(
+            mikomai_app::MikomaiService::at(&root),
+        ));
         let engine = std::sync::Arc::new(mikomai_app::api::Engine::new(service));
         let ok = submit_and_wait(
             &engine,

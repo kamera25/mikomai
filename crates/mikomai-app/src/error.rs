@@ -65,19 +65,6 @@ impl AppError {
         };
         mikomai_core::error::CoreError::new(kind, self.user_message)
     }
-    pub(crate) fn into_adapter(self) -> mikomai_adapters::error::AdapterError {
-        use mikomai_adapters::error::AdapterErrorKind as A;
-        let kind = match self.code {
-            ErrorCode::InvalidInput => A::InvalidInput,
-            ErrorCode::NotFound => A::NotFound,
-            ErrorCode::InvalidState => A::InvalidState,
-            ErrorCode::Cancelled => A::Cancelled,
-            ErrorCode::Timeout => A::Timeout,
-            ErrorCode::Storage => A::Storage,
-            ErrorCode::Unknown | ErrorCode::Internal => A::Internal,
-        };
-        mikomai_adapters::error::AdapterError::new(kind, self.user_message)
-    }
 }
 impl std::fmt::Display for AppError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -96,6 +83,7 @@ impl From<mikomai_core::error::CoreError> for AppError {
         }
     }
 }
+#[cfg(test)]
 impl From<mikomai_adapters::error::AdapterError> for AppError {
     fn from(error: mikomai_adapters::error::AdapterError) -> Self {
         use mikomai_adapters::error::AdapterErrorKind as A;

@@ -635,10 +635,15 @@ mod tests {
             query(uuid::Uuid::new_v4().to_string()),
             crate::error::ErrorCode::NotFound
         );
-        engine
+        let db_path = engine.service.data_dir().unwrap().join("mikomai.sqlite3");
+        let raw_graph = engine
             .service
-            .graph()
+            .run(mikomai_adapters::graph::PortableGraph::initialize_at(
+                &db_path,
+            ))
             .unwrap()
+            .unwrap();
+        raw_graph
             .store()
             .with_conn(|conn| {
                 conn.execute(

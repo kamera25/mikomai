@@ -13,7 +13,7 @@ pub(super) struct AgentExecutor {
     pub(super) service: Arc<crate::MikomaiService>,
     pub(super) registry: mikomai_core::device::ReadOnlyToolRegistry,
     pub(super) transport: Arc<dyn CredentialedReadOnlyTransport>,
-    pub(super) graph: mikomai_adapters::graph::PortableGraph,
+    pub(super) graph: Arc<dyn crate::graph_port::GraphPort>,
     pub(super) rag: Arc<dyn mikomai_core::port::RagPort>,
     pub(super) rag_sources: Vec<PathBuf>,
     pub(super) canonical_inference: fn(&crate::MikomaiService, &str, &str) -> AppResult<String>,
@@ -46,7 +46,7 @@ impl ToolExecutorPort for AgentExecutor {
                     }
                 }
                 return Ok(
-                    match mikomai_adapters::state::execute(&self.graph, tool, &args).await {
+                    match self.graph.execute_state(tool, &args).await {
                         Ok(output) => ToolResult {
                             output: output.to_string(),
                             success: true,
@@ -93,16 +93,13 @@ impl ToolExecutorPort for AgentExecutor {
                 let infer = |prompt: &str, grammar: &str| {
                     (self.canonical_inference)(&self.service, prompt, grammar).map_err(AppError::into_core)
                 };
-                let state = mikomai_adapters::arp_state::GraphArpState {
-                    graph: &self.graph,
-                    collect: &collector,
-                    infer: &infer,
-                    os_type,
-                    decision: self.decision_port.as_deref(),
-                    policy: mikomai_core::nev::NevPolicy::from_env(),
-                };
+                let decision = self.decision_port.as_deref();
                 return Ok(
-                    match mikomai_core::network::arp_state::get_state(&state, device).await {
+                    match self
+                        .graph
+                        .get_arp_state(device, os_type, &collector, &infer, decision)
+                        .await
+                    {
                         Ok(table) => ToolResult {
                             success: true,
                             output: table.to_string(),
@@ -139,22 +136,22 @@ impl ToolExecutorPort for AgentExecutor {
                     return Err(AppError::invalid_input(error));
                 }
                 let collector = |name: &str| self.collect_resource(name, args).map_err(AppError::into_core);
-                let state = mikomai_adapters::interface_state::GraphInterfaceState {
-                    graph: &self.graph,
-                    collect: &collector,
-                    infer: &|prompt, grammar| {
-                        (self.canonical_inference)(&self.service, prompt, grammar).map_err(AppError::into_core)
-                    },
-                    os_type,
+                let infer = |prompt: &str, grammar: &str| {
+                    (self.canonical_inference)(&self.service, prompt, grammar)
+                        .map_err(AppError::into_core)
                 };
                 return Ok(
-                    match mikomai_core::network::interface_state::get_state(
-                        &state,
-                        &device.hostname,
-                        args["interface"].as_str().unwrap_or("all"),
-                        args["refresh"].as_bool().unwrap_or(false),
-                    )
-                    .await
+                    match self
+                        .graph
+                        .get_interface_state(
+                            &device.hostname,
+                            args["interface"].as_str().unwrap_or("all"),
+                            args["refresh"].as_bool().unwrap_or(false),
+                            os_type,
+                            &collector,
+                            &infer,
+                        )
+                        .await
                     {
                         Ok(table) => {
                             debug_trace::emit(
@@ -193,26 +190,28 @@ impl ToolExecutorPort for AgentExecutor {
                                     || device.ip.as_deref() == Some(requested)
                             })
                             .ok_or_else(|| AppError::invalid_input("Router observation target is not registered"))?;
-                        let collector =
-                            |name: &str, _resource: &str| self.collect_resource(name, args).map_err(AppError::into_adapter);
-                        let state = mikomai_adapters::router_state::GraphRouterState {
-                            graph: &self.graph,
-                            collect: &collector,
-                            infer: &|prompt, grammar| {
-                                (self.canonical_inference)(&self.service, prompt, grammar).map_err(AppError::into_adapter)
-                            },
-                            os_type: device.device_type.as_deref().unwrap_or("unknown"),
+                        let collector = |name: &str| {
+                            self.collect_resource(name, args).map_err(AppError::into_core)
                         };
+                        let infer = |prompt: &str, grammar: &str| {
+                            (self.canonical_inference)(&self.service, prompt, grammar)
+                                .map_err(AppError::into_core)
+                        };
+                        let os_type = device.device_type.as_deref().unwrap_or("unknown");
                         debug_trace::emit(
                             "router_state_request",
                             serde_json::json!({"device":device.hostname,"resource":resource}),
                         );
                         return Ok(
-                            match state
-                                .get_state(
+                            match self
+                                .graph
+                                .get_router_state(
                                     &device.hostname,
                                     resource,
                                     args["refresh"].as_bool().unwrap_or(false),
+                                    os_type,
+                                    &collector,
+                                    &infer,
                                 )
                                 .await
                             {
@@ -283,7 +282,10 @@ impl ToolExecutorPort for AgentExecutor {
                 });
             }
             if tool == "require_host_registered" {
-                return Ok(mikomai_adapters::graph::require_host_registered());
+                return Ok(ToolResult {
+                    success: false,
+                    output: "ホスト名の登録が必要です。IPアドレスおよびFQDNを直接指定したリモート接続は行えません。".into(),
+                });
             }
             if matches!(
                 tool,
@@ -349,36 +351,31 @@ impl ToolExecutorPort for AgentExecutor {
                 });
             }
             if tool == "query_network_graph" {
-                use mikomai_adapters::graph::GraphQuery;
-                let query = GraphQuery {
-                    query: args
+                let query = serde_json::json!({
+                    "query": args
                         .get("query")
                         .or_else(|| args.get("userMessage"))
                         .or_else(|| args.get("user_message"))
                         .and_then(serde_json::Value::as_str)
-                        .unwrap_or_default()
-                        .to_string(),
-                    device_name: args
+                        .unwrap_or_default(),
+                    "device_name": args
                         .get("deviceName")
                         .or_else(|| args.get("device_name"))
                         .or_else(|| args.get("device"))
-                        .and_then(serde_json::Value::as_str)
-                        .map(str::to_string),
-                    ip_address: args
+                        .and_then(serde_json::Value::as_str),
+                    "ip_address": args
                         .get("ipAddress")
                         .or_else(|| args.get("ip_address"))
                         .or_else(|| args.get("ip"))
-                        .and_then(serde_json::Value::as_str)
-                        .map(str::to_string),
-                    vlan: args
+                        .and_then(serde_json::Value::as_str),
+                    "vlan": args
                         .get("vlan")
                         .and_then(serde_json::Value::as_u64)
                         .and_then(|value| u32::try_from(value).ok()),
-                    acl: args
+                    "acl": args
                         .get("acl")
-                        .and_then(serde_json::Value::as_str)
-                        .map(str::to_string),
-                };
+                        .and_then(serde_json::Value::as_str),
+                });
                 let output = self.graph.query_network(query).await?;
                 return Ok(ToolResult {
                     success: true,
@@ -386,53 +383,35 @@ impl ToolExecutorPort for AgentExecutor {
                 });
             }
             if tool == "get_subgraph" {
-                let request = serde_json::from_value(args.clone())
-                    .map_err(|e| AppError::internal(format!("Invalid get_subgraph arguments: {e}")))?;
-                let output = self.graph.get_subgraph(request).await?;
+                let output = self.graph.get_subgraph(args.clone()).await?;
                 return Ok(ToolResult {
                     success: true,
                     output: serde_json::to_string(&output).map_err(|e| AppError::internal(e.to_string()))?,
                 });
             }
             if tool == "graph_neighbors" {
-                let request: mikomai_adapters::graph::NeighborsRequest =
-                    serde_json::from_value(args.clone()).map_err(|e| {
-                        AppError::invalid_input(format!("Invalid graph_neighbors arguments: {e}"))
-                    })?;
-                let output = self.graph.graph_neighbors(request).await?;
+                let output = self.graph.graph_neighbors(args.clone()).await?;
                 return Ok(ToolResult {
                     success: true,
                     output: serde_json::to_string(&output).map_err(|e| AppError::internal(e.to_string()))?,
                 });
             }
             if tool == "graph_path" {
-                let request: mikomai_adapters::graph::PathRequest =
-                    serde_json::from_value(args.clone()).map_err(|e| {
-                        AppError::invalid_input(format!("Invalid graph_path arguments: {e}"))
-                    })?;
-                let output = self.graph.graph_path(request).await?;
+                let output = self.graph.graph_path(args.clone()).await?;
                 return Ok(ToolResult {
                     success: true,
                     output: serde_json::to_string(&output).map_err(|e| AppError::internal(e.to_string()))?,
                 });
             }
             if tool == "graph_impact" {
-                let request: mikomai_adapters::graph::ImpactRequest =
-                    serde_json::from_value(args.clone()).map_err(|e| {
-                        AppError::invalid_input(format!("Invalid graph_impact arguments: {e}"))
-                    })?;
-                let output = self.graph.graph_impact(request).await?;
+                let output = self.graph.graph_impact(args.clone()).await?;
                 return Ok(ToolResult {
                     success: true,
                     output: serde_json::to_string(&output).map_err(|e| AppError::internal(e.to_string()))?,
                 });
             }
             if tool == "locate_endpoint" {
-                let request: mikomai_adapters::graph::LocateEndpointRequest =
-                    serde_json::from_value(args.clone()).map_err(|e| {
-                        AppError::invalid_input(format!("Invalid locate_endpoint arguments: {e}"))
-                    })?;
-                let output = self.graph.locate_endpoint(request).await?;
+                let output = self.graph.locate_endpoint(args.clone()).await?;
                 return Ok(ToolResult {
                     success: true,
                     output: serde_json::to_string(&output).map_err(|e| AppError::internal(e.to_string()))?,
@@ -442,11 +421,10 @@ impl ToolExecutorPort for AgentExecutor {
                 tool,
                 "find_ip_by_mac" | "find_mac_by_ip" | "find_interface_by_mac"
             ) {
-                use mikomai_adapters::graph::EndpointLookup;
                 let lookup = match tool {
-                    "find_ip_by_mac" => EndpointLookup::IpByMac,
-                    "find_mac_by_ip" => EndpointLookup::MacByIp,
-                    _ => EndpointLookup::InterfaceByMac,
+                    "find_ip_by_mac" => "ip_by_mac",
+                    "find_mac_by_ip" => "mac_by_ip",
+                    _ => "interface_by_mac",
                 };
                 let key = if tool == "find_mac_by_ip" {
                     "ip"
@@ -614,10 +592,10 @@ impl ToolExecutorPort for AgentExecutor {
                         graph_observation(&self.service, tool, args, &decoded.output)
                     {
                         let router_table = match kind {
-                            mikomai_adapters::graph::GraphDataKind::Lldp => Some("lldp"),
-                            mikomai_adapters::graph::GraphDataKind::MacTable => Some("mac_entry"),
-                            mikomai_adapters::graph::GraphDataKind::Bgp => Some("bgp"),
-                            mikomai_adapters::graph::GraphDataKind::Ospf => Some("ospf"),
+                            crate::graph_port::GraphDataKind::Lldp => Some("lldp"),
+                            crate::graph_port::GraphDataKind::MacTable => Some("mac_entry"),
+                            crate::graph_port::GraphDataKind::Bgp => Some("bgp"),
+                            crate::graph_port::GraphDataKind::Ospf => Some("ospf"),
                             _ => None,
                         };
                         let mut normalizer_version = "portable-agent-v1".to_string();
@@ -643,7 +621,7 @@ impl ToolExecutorPort for AgentExecutor {
                             }
                         }
                         self.graph
-                            .ingest(mikomai_adapters::graph::GraphIngestInput {
+                            .ingest(crate::graph_port::GraphIngestInput {
                                 source_id: format!("swift-agent:{}", uuid::Uuid::new_v4()),
                                 collected_at: chrono::Utc::now(),
                                 device_name: device.hostname.clone(),
@@ -755,23 +733,16 @@ pub fn local_arp_state(service: &Arc<crate::MikomaiService>) -> AppResult<serde_
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     };
     let decision = llm_runtime::ServiceDecisionPort(service.clone());
-    let state = mikomai_adapters::arp_state::GraphArpState {
-        graph: &graph,
-        collect: &collector,
-        infer: &|prompt: &str, grammar: &str| {
-            llm_runtime::infer_constrained_for(service, prompt, grammar)
-                .map_err(AppError::into_core)
-        },
-        os_type: std::env::consts::OS,
-        decision: Some(&decision),
-        policy: mikomai_core::nev::NevPolicy::from_env(),
+    let infer = |prompt: &str, grammar: &str| {
+        llm_runtime::infer_constrained_for(service, prompt, grammar).map_err(AppError::into_core)
     };
-    crate::runtime_support::portable_runtime_for(service)?
-        .block_on(mikomai_core::network::arp_state::get_state(
-            &state,
-            "localhost",
-        ))
-        .map_err(AppError::from)
+    crate::runtime_support::portable_runtime_for(service)?.block_on(graph.get_arp_state(
+        "localhost",
+        std::env::consts::OS,
+        &collector,
+        &infer,
+        Some(&decision),
+    ))
 }
 
 fn graph_observation(
@@ -780,11 +751,11 @@ fn graph_observation(
     args: &serde_json::Value,
     output: &str,
 ) -> Option<(
-    mikomai_adapters::graph::GraphDataKind,
+    crate::graph_port::GraphDataKind,
     Option<serde_json::Value>,
     Option<serde_json::Value>,
 )> {
-    use mikomai_adapters::graph::GraphDataKind;
+    use crate::graph_port::GraphDataKind;
     let resource = args
         .get("resource")
         .or_else(|| args.get("resourceType"))

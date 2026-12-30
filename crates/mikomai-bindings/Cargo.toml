@@ -12,9 +12,14 @@ bindgen-cli = ["uniffi/cli"]
 crate-type = ["cdylib", "rlib"]
 [dependencies]
 mikomai-app = { path = "../mikomai-app" }
+mikomai-core = { path = "../../mikomai-core" }
+mikomai-adapters = { path = "../mikomai-adapters" }
+mikomai-llm = { path = "../mikomai-llm" }
 mikomai-llm-llamacpp = { path = "../mikomai-llm-llamacpp" }
 uniffi = { version = "=0.32.2" }
 serde_json = "1"
+chrono = { version = "0.4.46", features = ["serde"] }
+tokio = { version = "1.54.2", features = ["sync"] }
 [[bin]]
 name = "uniffi-bindgen"
 path = "src/bin.rs"

@@ -14,8 +14,8 @@ pub use version::{
 };
 
 use crate::error::{AppError, AppResult};
+use crate::worker_port::{DeviceWorkerPoolPort, WorkerResult};
 use commands::validate_show;
-use mikomai_adapters::device_worker::{WorkerPool, WorkerResult};
 use serde_json::{json, Value};
 use tokio::sync::watch;
 
@@ -86,17 +86,12 @@ fn wipe_secret_json(value: &mut Value) {
 
 fn pool_for(
     service: &crate::MikomaiService,
-) -> crate::error::AppResult<std::sync::Arc<WorkerPool>> {
-    service
-        .device_workers
-        .get_or_init(|| {
-            mikomai_adapters::device_worker::bundled_path()
-                .map(|p| std::sync::Arc::new(WorkerPool::new(&p)))
-                .map_err(AppError::from)
-        })
-        .as_ref()
-        .cloned()
-        .map_err(Clone::clone)
+) -> crate::error::AppResult<std::sync::Arc<dyn DeviceWorkerPoolPort>> {
+    service.device_workers.get().cloned().unwrap_or_else(|| {
+        Err(AppError::invalid_state(
+            "device worker pool is not configured",
+        ))
+    })
 }
 pub async fn read_task(
     engine: &crate::api::Engine,
@@ -448,8 +443,7 @@ pub(super) async fn device_locked(
     let result: WorkerResult = pool_for(service)?
         .next()
         .execute(request, &secrets, cancel)
-        .await
-        .map_err(AppError::from)?;
+        .await?;
     if result.status == "completed" {
         let _ = service.touch_connection_last_connected(id);
     }
@@ -464,7 +458,6 @@ pub fn execute_stored_state_for(
 ) -> crate::error::AppResult<Value> {
     let graph = crate::runtime_support::portable_graph_for(service)?;
     service
-        .run(mikomai_adapters::state::execute(&graph, tool, args))
+        .run(graph.execute_state(tool, args))
         .map_err(crate::error::AppError::internal)?
-        .map_err(crate::error::AppError::internal)
 }

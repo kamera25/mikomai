@@ -73,7 +73,7 @@ pub(super) fn portable_runtime_for(
 
 pub(super) fn portable_graph_for(
     service: &crate::MikomaiService,
-) -> crate::error::AppResult<mikomai_adapters::graph::PortableGraph> {
+) -> crate::error::AppResult<std::sync::Arc<dyn crate::graph_port::GraphPort>> {
     service.graph().map_err(crate::error::AppError::storage)
 }
 

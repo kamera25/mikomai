@@ -106,12 +106,38 @@ for line in sys.stdin:
 "#.replace("__ROOT__", &serde_json::to_string(&root.to_string_lossy()).unwrap()).replace("__MODE__", &serde_json::to_string(mode).unwrap());
             std::fs::write(&worker, script).unwrap();
             std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o700)).unwrap();
+            struct TestWorker(std::sync::Arc<mikomai_adapters::device_worker::DeviceWorker>);
+            impl crate::worker_port::DeviceWorkerPort for TestWorker {
+                fn execute<'a>(
+                    &'a self,
+                    request: serde_json::Value,
+                    secrets: &'a [String],
+                    cancel: tokio::sync::watch::Receiver<bool>,
+                ) -> crate::worker_port::WorkerFuture<
+                    'a,
+                    crate::error::AppResult<crate::worker_port::WorkerResult>,
+                > {
+                    Box::pin(async move {
+                        let res = self.0.execute(request, secrets, cancel).await?;
+                        Ok(crate::worker_port::WorkerResult {
+                            status: res.status,
+                            payload: res.payload,
+                        })
+                    })
+                }
+            }
+            struct TestPool(mikomai_adapters::device_worker::WorkerPool);
+            impl crate::worker_port::DeviceWorkerPoolPort for TestPool {
+                fn next(&self) -> std::sync::Arc<dyn crate::worker_port::DeviceWorkerPort> {
+                    std::sync::Arc::new(TestWorker(self.0.next()))
+                }
+            }
             let service = Arc::new(crate::MikomaiService::at(root.join("db")));
             assert!(service
                 .device_workers
-                .set(Ok(Arc::new(
+                .set(Ok(Arc::new(TestPool(
                     mikomai_adapters::device_worker::WorkerPool::new(&worker)
-                )))
+                ))))
                 .is_ok());
             let engine = Arc::new(Engine::new(service));
             let connection = uuid::Uuid::new_v4().to_string();
@@ -153,10 +179,14 @@ for line in sys.stdin:
                     assert!(std::time::Instant::now() < deadline);
                     std::thread::sleep(std::time::Duration::from_millis(5));
                 }
-                engine
+                let raw_graph = engine
                     .service
-                    .graph()
+                    .run(mikomai_adapters::graph::PortableGraph::initialize_at(
+                        &root.join("db"),
+                    ))
                     .unwrap()
+                    .unwrap();
+                raw_graph
                     .store()
                     .with_conn(|conn| {
                         conn.execute(

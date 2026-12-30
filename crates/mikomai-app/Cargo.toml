@@ -12,7 +12,6 @@ mikomai-core = { path = "../../mikomai-core" }
 mikomai-llm = { path = "../mikomai-llm" }
 mikomai-vendors = { path = "../mikomai-vendors" }
 mikomai-topology = { path = "../mikomai-topology" }
-mikomai-adapters = { path = "../mikomai-adapters" }
 serde_json = "1"
 base64 = "0.23"
 regex = "1"

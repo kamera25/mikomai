@@ -1,7 +1,7 @@
 use super::commands::show_config;
 use super::{device_locked, snapshot_for};
 use crate::error::{AppError, AppResult};
-use mikomai_adapters::device_worker::WorkerResult;
+use crate::worker_port::WorkerResult;
 use mikomai_core::{domain::OperationGate, OperationStatus};
 use serde_json::{json, Value};
 use tokio::sync::watch;
