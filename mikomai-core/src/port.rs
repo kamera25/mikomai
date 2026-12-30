@@ -466,3 +466,23 @@ pub trait CanonicalizerPort: Send + Sync {
         infer: &dyn Fn(&str, &str) -> crate::error::CoreResult<String>,
     ) -> crate::error::CoreResult<CanonicalRouterOutput>;
 }
+
+/// Platform-native inference session (e.g. Apple Foundation Models on macOS).
+pub trait AppleSessionPort: Send + Sync {
+    fn availability(&self) -> ModelAvailability;
+    fn respond(&self, prompt: &str) -> crate::error::CoreResult<String>;
+    fn respond_structured(
+        &self,
+        prompt: &str,
+        schema_json: &str,
+    ) -> crate::error::CoreResult<String>;
+}
+
+/// Factory creating platform-native inference sessions with shared cancellation.
+pub trait AppleModelFactory: Send + Sync {
+    fn open(
+        &self,
+        instructions: &str,
+        cancellation: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> crate::error::CoreResult<Box<dyn AppleSessionPort>>;
+}

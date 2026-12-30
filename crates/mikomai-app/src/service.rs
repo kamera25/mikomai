@@ -28,6 +28,8 @@ pub struct MikomaiService {
     doc_ingest: OnceLock<std::sync::Arc<dyn mikomai_core::port::DocIngestPort>>,
     transfer: OnceLock<std::sync::Arc<dyn mikomai_core::port::TransferPort>>,
     canonicalizer: OnceLock<std::sync::Arc<dyn mikomai_core::port::CanonicalizerPort>>,
+    #[cfg(target_os = "macos")]
+    apple_factory: OnceLock<std::sync::Arc<dyn mikomai_core::port::AppleModelFactory>>,
     pub(crate) operation_plans: SharedMap<String, OperationPlan>,
     pub(crate) generic_execution_claims:
         OnceLock<AppResult<std::sync::Arc<Mutex<HashSet<String>>>>>,
@@ -61,6 +63,8 @@ impl Default for MikomaiService {
             doc_ingest: OnceLock::new(),
             transfer: OnceLock::new(),
             canonicalizer: OnceLock::new(),
+            #[cfg(target_os = "macos")]
+            apple_factory: OnceLock::new(),
             operation_plans: OnceLock::new(),
             generic_execution_claims: OnceLock::new(),
             pending_agent_tasks: OnceLock::new(),
@@ -183,6 +187,15 @@ impl MikomaiService {
         let _ = self.canonicalizer.set(port);
         self
     }
+    /// Inject a concrete `AppleModelFactory` implementation from a composition root.
+    #[cfg(target_os = "macos")]
+    pub fn with_apple_factory(
+        self,
+        port: std::sync::Arc<dyn mikomai_core::port::AppleModelFactory>,
+    ) -> Self {
+        let _ = self.apple_factory.set(port);
+        self
+    }
     pub(crate) fn host_network(
         &self,
     ) -> std::sync::Arc<dyn mikomai_core::host_network::HostNetworkPort> {
@@ -210,6 +223,14 @@ impl MikomaiService {
     ) -> std::sync::Arc<dyn mikomai_core::port::CanonicalizerPort> {
         self.canonicalizer
             .get_or_init(|| std::sync::Arc::new(mikomai_adapters::ports::DefaultCanonicalizerPort))
+            .clone()
+    }
+    #[cfg(target_os = "macos")]
+    pub(crate) fn apple_factory(
+        &self,
+    ) -> std::sync::Arc<dyn mikomai_core::port::AppleModelFactory> {
+        self.apple_factory
+            .get_or_init(|| std::sync::Arc::new(mikomai_adapters::ports::DefaultAppleModelFactory))
             .clone()
     }
     pub fn new() -> Self {

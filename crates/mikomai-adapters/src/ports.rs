@@ -263,6 +263,42 @@ impl mikomai_core::port::CanonicalizerPort for DefaultCanonicalizerPort {
     }
 }
 
+#[cfg(target_os = "macos")]
+struct AppleSessionAdapter(crate::apple::AppleInference);
+
+#[cfg(target_os = "macos")]
+impl mikomai_core::port::AppleSessionPort for AppleSessionAdapter {
+    fn availability(&self) -> mikomai_core::port::ModelAvailability {
+        use mikomai_core::port::InferencePort;
+        self.0.availability()
+    }
+
+    fn respond(&self, prompt: &str) -> CoreResult<String> {
+        self.0.respond(prompt)
+    }
+
+    fn respond_structured(&self, prompt: &str, schema_json: &str) -> CoreResult<String> {
+        self.0.respond_structured(prompt, schema_json)
+    }
+}
+
+/// Default `AppleModelFactory` backed by `mikomai-llm-apple` on macOS.
+#[cfg(target_os = "macos")]
+#[derive(Debug, Default, Clone, Copy)]
+pub struct DefaultAppleModelFactory;
+
+#[cfg(target_os = "macos")]
+impl mikomai_core::port::AppleModelFactory for DefaultAppleModelFactory {
+    fn open(
+        &self,
+        instructions: &str,
+        cancellation: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> CoreResult<Box<dyn mikomai_core::port::AppleSessionPort>> {
+        let session = crate::apple::AppleInference::with_cancellation(instructions, cancellation)?;
+        Ok(Box::new(AppleSessionAdapter(session)))
+    }
+}
+
 impl SnmpTransportPort for UdpSnmpTransport {
     fn exchange(
         &self,

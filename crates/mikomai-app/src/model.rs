@@ -136,7 +136,7 @@ pub fn status(service: &MikomaiService) -> AppResult<ModelStatusRecord> {
     if service.apple_selected.load(Ordering::Relaxed) {
         #[cfg(target_os = "macos")]
         let (readiness, reason) = {
-            use mikomai_core::port::{InferencePort, ModelAvailability};
+            use mikomai_core::port::ModelAvailability;
             let availability = match crate::llm_runtime::apple_session_for(service, "") {
                 Ok(model) => model.availability(),
                 Err(reason) => ModelAvailability::Unavailable {

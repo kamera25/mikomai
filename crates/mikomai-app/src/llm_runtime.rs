@@ -1,7 +1,7 @@
 //! Application-level backend selection. Core never selects OS implementations.
 use crate::error::{AppError, AppResult};
 #[cfg(target_os = "macos")]
-use mikomai_core::port::{InferencePort, ModelAvailability};
+use mikomai_core::port::ModelAvailability;
 use std::sync::atomic::Ordering;
 
 #[cfg(test)]
@@ -53,12 +53,11 @@ pub fn select_for(service: &crate::MikomaiService, name: &str) -> AppResult<Stri
 pub(crate) fn apple_session_for(
     service: &crate::MikomaiService,
     instructions: &str,
-) -> AppResult<mikomai_adapters::apple::AppleInference> {
-    mikomai_adapters::apple::AppleInference::with_cancellation(
-        instructions,
-        service.apple_cancellation.clone(),
-    )
-    .map_err(AppError::from)
+) -> AppResult<Box<dyn mikomai_core::port::AppleSessionPort>> {
+    service
+        .apple_factory()
+        .open(instructions, service.apple_cancellation.clone())
+        .map_err(AppError::from)
 }
 
 fn apple_ready_for(service: &crate::MikomaiService) -> AppResult<()> {
@@ -118,12 +117,10 @@ fn infer_untraced_for(
 ) -> mikomai_core::error::CoreResult<String> {
     if apple_selected_for(service) {
         #[cfg(target_os = "macos")]
-        return mikomai_core::block_on(
-            apple_session_for(service, mikomai_core::response::SYSTEM_PROMPT)
-                .map_err(mikomai_core::error::CoreError::unsupported)?
-                .complete(prompt),
-        )
-        .map_err(mikomai_core::error::CoreError::internal);
+        return apple_session_for(service, mikomai_core::response::SYSTEM_PROMPT)
+            .map_err(mikomai_core::error::CoreError::unsupported)?
+            .respond(prompt)
+            .map_err(mikomai_core::error::CoreError::internal);
         #[cfg(not(target_os = "macos"))]
         return Err(mikomai_core::error::CoreError::unsupported(
             "AFM 3 Core はこの OS では利用できません",
