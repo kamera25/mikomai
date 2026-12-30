@@ -479,7 +479,7 @@ impl ToolExecutorPort for AgentExecutor {
                     .iter()
                     .map(|p| p.join("openconfig"))
                     .find(|p| p.is_dir());
-                let output = mikomai_adapters::doc_ingest::inspect_openconfig_tree_json(
+                let output = self.service.doc_ingest().inspect_openconfig_tree_json(
                     root.as_deref(),
                     domain,
                     vendor_hint,

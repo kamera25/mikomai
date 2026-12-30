@@ -330,3 +330,49 @@ pub trait StorePort: Send + Sync {
     fn load_document_json(&self, collection: &str) -> crate::error::CoreResult<Option<String>>;
     fn save_document_json(&self, collection: &str, json: &str) -> crate::error::CoreResult<()>;
 }
+
+/// Summary of a locally ingested document produced by `DocIngestPort`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalIngestSummary {
+    pub source_name: String,
+    pub format: String,
+    pub vendor: String,
+    pub domain: String,
+    pub command_count: usize,
+    pub constraint_count: usize,
+    pub openconfig_paths: Vec<String>,
+    pub written_files: Vec<String>,
+}
+
+/// Result of validating candidate CLI commands against OpenConfig IR constraints.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IrValidationOutcome {
+    pub valid: bool,
+    pub warnings: usize,
+    pub markdown: String,
+}
+
+/// Document ingestion and OpenConfig IR validation port.
+pub trait DocIngestPort: Send + Sync {
+    fn ingest_local_document(
+        &self,
+        name: &str,
+        mime: &str,
+        bytes: &[u8],
+        target_dir: &std::path::Path,
+    ) -> crate::error::CoreResult<LocalIngestSummary>;
+    fn inspect_openconfig_tree_json(
+        &self,
+        root: Option<&std::path::Path>,
+        domain: Option<&str>,
+        vendor_hint: Option<&str>,
+        query: Option<&str>,
+    ) -> crate::error::CoreResult<String>;
+    fn validate_commands_against_openconfig_dirs(
+        &self,
+        config_text: &str,
+        device_type: &str,
+        model: Option<&str>,
+        dirs: &[&std::path::Path],
+    ) -> Option<IrValidationOutcome>;
+}

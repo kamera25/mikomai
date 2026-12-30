@@ -96,8 +96,9 @@ pub(crate) fn ingest_attached_documents(
             ));
             continue;
         }
-        let summary =
-            mikomai_adapters::doc_ingest::ingest_local_document(name, mime, bytes, &target_dir)?;
+        let summary = service
+            .doc_ingest()
+            .ingest_local_document(name, mime, bytes, &target_dir)?;
         summaries.push(summary);
     }
 

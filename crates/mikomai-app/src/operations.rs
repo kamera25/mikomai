@@ -175,7 +175,7 @@ pub(crate) fn create_config_plan(
     for command in &commands {
         validate_native_config_command(command)?;
     }
-    let ir_report = validate_commands_against_ir(&snapshot, &commands);
+    let ir_report = validate_commands_against_ir(service, &snapshot, &commands);
     let mut final_rationale = rationale.to_owned();
     if let Some(report) = ir_report {
         if !report.valid {
@@ -200,9 +200,10 @@ pub(crate) fn create_config_plan(
 }
 
 fn validate_commands_against_ir(
+    service: &crate::MikomaiService,
     snapshot: &serde_json::Value,
     commands: &[String],
-) -> Option<mikomai_adapters::doc_ingest::IrValidationOutcome> {
+) -> Option<mikomai_core::port::IrValidationOutcome> {
     let device_type = snapshot
         .get("deviceType")
         .or_else(|| snapshot.get("device_type"))
@@ -235,12 +236,9 @@ fn validate_commands_against_ir(
     }
     let refs: Vec<&std::path::Path> = dirs.iter().map(|p| p.as_path()).collect();
     let config_text = commands.join("\n");
-    mikomai_adapters::doc_ingest::validate_commands_against_openconfig_dirs(
-        &config_text,
-        device_type,
-        model,
-        &refs,
-    )
+    service
+        .doc_ingest()
+        .validate_commands_against_openconfig_dirs(&config_text, device_type, model, &refs)
 }
 
 /// The trusted device snapshot replaces any model-supplied identity or credential fields.

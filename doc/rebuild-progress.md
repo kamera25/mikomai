@@ -42,6 +42,6 @@
   - [x] `shared_service()`（34 → 15 → 0）/ `implicit_context_lookups`（53 → 35 → 0）の完全撤去（baseline=0）
   - [x] `DeviceLockManager` の最終仕上げ（`AppError::cancelled` 統一、`lock_recover` poison 回復、`OperationClass::Change`/`ReadOnly` 監査ログ正確化、`service.data_dir()` 優先ロックルート、単体テスト追加）
   - [ ] 残タスク（継続改善・2026-12-30 実測 `scripts/ratchet_check.py --check-deps`）:
-    - [ ] `mikomai-app` から `mikomai-adapters` 具象依存の分離（`secrets` / `inference` / `headless` / `watch_owner` 分離完了、`host_network` は `service.rs` の既定初期化のみ、`with_secrets` 注入 API 追加済み、非テスト参照 115 → 91 / 17 モジュール残存: `graph` 20, `error` 17, `device` 15, `rag` 6, `watch` 6, `device_worker` 5 等）
+    - [ ] `mikomai-app` から `mikomai-adapters` 具象依存の分離（`secrets` / `inference` / `headless` / `watch_owner` / `doc_ingest` 分離完了、`host_network` / `ports` は `service.rs` の既定初期化のみ、`with_secrets` / `with_doc_ingest` 注入 API 追加済み、非テスト参照 115 → 88 / 16 モジュール残存: `graph` 20, `error` 17, `device` 15, `rag` 6, `watch` 6, `device_worker` 5 等）
     - [ ] Windows 実機 / CI 項目の確認（macOS 環境のため未検証）
     - [ ] その他 baseline 超過指標の整理（`serde_json_value`: 373 / baseline 267、`swift_core_lines`: 2971 / baseline 2491）

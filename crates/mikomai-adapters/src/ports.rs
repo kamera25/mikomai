@@ -106,6 +106,64 @@ impl StorePort for SqliteStorePort {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct UdpSnmpTransport;
 
+/// Default `DocIngestPort` implementation backed by `mikomai-rag-ingest`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct DefaultDocIngestPort;
+
+impl mikomai_core::port::DocIngestPort for DefaultDocIngestPort {
+    fn ingest_local_document(
+        &self,
+        name: &str,
+        mime: &str,
+        bytes: &[u8],
+        target_dir: &std::path::Path,
+    ) -> CoreResult<mikomai_core::port::LocalIngestSummary> {
+        let s = crate::doc_ingest::ingest_local_document(name, mime, bytes, target_dir)
+            .map_err(adapter_to_core)?;
+        Ok(mikomai_core::port::LocalIngestSummary {
+            source_name: s.source_name,
+            format: s.format,
+            vendor: s.vendor,
+            domain: s.domain,
+            command_count: s.command_count,
+            constraint_count: s.constraint_count,
+            openconfig_paths: s.openconfig_paths,
+            written_files: s.written_files,
+        })
+    }
+
+    fn inspect_openconfig_tree_json(
+        &self,
+        root: Option<&std::path::Path>,
+        domain: Option<&str>,
+        vendor_hint: Option<&str>,
+        query: Option<&str>,
+    ) -> CoreResult<String> {
+        crate::doc_ingest::inspect_openconfig_tree_json(root, domain, vendor_hint, query)
+            .map_err(adapter_to_core)
+    }
+
+    fn validate_commands_against_openconfig_dirs(
+        &self,
+        config_text: &str,
+        device_type: &str,
+        model: Option<&str>,
+        dirs: &[&std::path::Path],
+    ) -> Option<mikomai_core::port::IrValidationOutcome> {
+        crate::doc_ingest::validate_commands_against_openconfig_dirs(
+            config_text,
+            device_type,
+            model,
+            dirs,
+        )
+        .map(|o| mikomai_core::port::IrValidationOutcome {
+            valid: o.valid,
+            warnings: o.warnings,
+            markdown: o.markdown,
+        })
+    }
+}
+
 impl SnmpTransportPort for UdpSnmpTransport {
     fn exchange(
         &self,
