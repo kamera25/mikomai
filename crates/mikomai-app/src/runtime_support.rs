@@ -77,23 +77,6 @@ pub(super) fn portable_graph_for(
     service.graph().map_err(crate::error::AppError::storage)
 }
 
-struct TextEmbedderAdapter(std::sync::Arc<dyn mikomai_llm::TextEmbedder>);
-
-impl mikomai_adapters::rag::RagEmbedder for TextEmbedderAdapter {
-    fn is_available(&self) -> bool {
-        self.0.is_available()
-    }
-    fn embed(&self, inputs: &[String]) -> Result<Vec<Vec<f32>>, String> {
-        self.0.embed(inputs).map_err(String::from)
-    }
-}
-
-pub(super) fn portable_embedder_for(
-    service: &crate::MikomaiService,
-) -> std::sync::Arc<dyn mikomai_adapters::rag::RagEmbedder> {
-    std::sync::Arc::new(TextEmbedderAdapter(service.embedder.clone()))
-}
-
 pub(super) fn resolve_portable_graph_path() -> AppResult<PathBuf> {
     if let Some(path) = std::env::var_os("MIKOMAI_GRAPH_DB_PATH") {
         return Ok(PathBuf::from(path));

@@ -241,11 +241,20 @@ impl MikomaiService {
             .clone()
     }
     pub(crate) fn rag(&self) -> AppResult<std::sync::Arc<dyn mikomai_core::port::RagPort>> {
+        struct TextEmbedderAdapter(std::sync::Arc<dyn mikomai_llm::TextEmbedder>);
+        impl mikomai_adapters::rag::RagEmbedder for TextEmbedderAdapter {
+            fn is_available(&self) -> bool {
+                self.0.is_available()
+            }
+            fn embed(&self, inputs: &[String]) -> Result<Vec<Vec<f32>>, String> {
+                self.0.embed(inputs).map_err(String::from)
+            }
+        }
         if let Some(rag) = self.rag.get() {
             return Ok(rag.clone());
         }
         let graph = self.graph()?;
-        let embedder = crate::runtime_support::portable_embedder_for(self);
+        let embedder = std::sync::Arc::new(TextEmbedderAdapter(self.embedder.clone()));
         let rag: std::sync::Arc<dyn mikomai_core::port::RagPort> =
             std::sync::Arc::new(mikomai_adapters::rag::PortableRag::new(graph, embedder));
         Ok(self.rag.get_or_init(|| rag).clone())
