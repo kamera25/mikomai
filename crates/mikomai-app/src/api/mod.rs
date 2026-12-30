@@ -6,7 +6,6 @@ mod types;
 
 pub use crate::event_kind::TaskEventKind;
 pub use crate::event_payload::TaskEventPayload;
-pub use context::current_engine;
 pub(crate) use context::{
     current_task_id, current_task_slot, lock_audit, reclaim_task_slot, release_task_slot,
     TaskContext,

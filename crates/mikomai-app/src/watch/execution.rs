@@ -27,8 +27,9 @@ impl mikomai_adapters::watch::WatchPrimitiveExecutor for NativeProbe {
                 .clone()
                 .or_else(|| step.host.clone())
                 .unwrap_or_else(|| "localhost".into());
+            let service = self.decision.0.clone();
             let output = tokio::task::spawn_blocking(move || {
-                context.scope_sync(|| execute_task_step(&step, true))
+                context.scope_sync(|| execute_task_step(&service, &step, true))
             })
             .await
             .map_err(|_| {
@@ -48,7 +49,11 @@ impl mikomai_adapters::watch::WatchPrimitiveExecutor for NativeProbe {
     }
 }
 
-pub(crate) fn execute_task_step(step: &domain::TaskStep, watch_run: bool) -> AppResult<String> {
+pub(crate) fn execute_task_step(
+    service: &crate::MikomaiService,
+    step: &domain::TaskStep,
+    watch_run: bool,
+) -> AppResult<String> {
     step.validate()?;
     let tool = step.tool.wire_name();
     let target = match step.device.as_deref() {
@@ -90,7 +95,12 @@ pub(crate) fn execute_task_step(step: &domain::TaskStep, watch_run: bool) -> App
     if let Some(port) = step.port {
         args.insert("port".into(), serde_json::json!(port));
     }
-    crate::native_execution::execute_tool(tool, &target, &serde_json::Value::Object(args))
+    crate::native_execution::execute_tool_for(
+        service,
+        tool,
+        &target,
+        &serde_json::Value::Object(args),
+    )
 }
 
 pub(crate) fn step_args_json(step: &domain::TaskStep) -> serde_json::Value {
@@ -224,11 +234,12 @@ pub(crate) async fn rerun_agent_task_deterministic(
         let started = std::time::Instant::now();
         let step_clone = step.clone();
         let ctx_clone = context.clone();
+        let svc_clone = service.clone();
         let result = tokio::task::spawn_blocking(move || {
             if let Some(ctx) = ctx_clone {
-                ctx.scope_sync(|| execute_task_step(&step_clone, false))
+                ctx.scope_sync(|| execute_task_step(&svc_clone, &step_clone, false))
             } else {
-                execute_task_step(&step_clone, false)
+                execute_task_step(&svc_clone, &step_clone, false)
             }
         })
         .await
@@ -287,10 +298,11 @@ pub(crate) async fn rerun_agent_task_deterministic(
 }
 
 pub(crate) fn register_task_from_history(
-    service: &Arc<crate::MikomaiService>,
+    engine: &Arc<crate::api::Engine>,
     task_id: uuid::Uuid,
     schedule_text: &str,
 ) -> AppResult<WatchChangeRecord> {
+    let service = &engine.service;
     let history = crate::audit::agent_history(service, &task_id.to_string())?;
     if history.deterministic_steps.is_empty() {
         return Err(AppError::internal(
@@ -338,8 +350,7 @@ pub(crate) fn register_task_from_history(
         notification: domain::NotificationPolicy::default(),
     };
     ir.validate()?;
-    let engine = crate::api::current_engine();
-    let _ = start(&engine);
+    let _ = start(engine);
     WatchMutation::Create {
         request: domain::CreateWatchRequest { name, ir },
     }

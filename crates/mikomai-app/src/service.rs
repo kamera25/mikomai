@@ -315,11 +315,6 @@ impl MikomaiService {
     }
 }
 
-/// Compatibility access for legacy callback signatures. No process singleton:
-/// each caller must enter the context of the service it owns.
-pub(crate) fn shared_service() -> std::sync::Arc<MikomaiService> {
-    crate::api::current_engine().service.clone()
-}
 impl Drop for MikomaiService {
     fn drop(&mut self) {
         if let Some(state) = self.watch_runtime.take() {
@@ -515,20 +510,38 @@ mod tests {
     }
 
     #[test]
-    fn nested_legacy_contexts_use_the_owned_service_and_restore_the_caller() {
+    fn nested_task_contexts_use_the_owned_service_and_restore_the_caller() {
         let test_engine = crate::api::test_engine();
         test_engine.with_scope(|| {
             let first = std::sync::Arc::new(crate::api::Engine::default());
             let second = std::sync::Arc::new(crate::api::Engine::default());
             first.with_scope(|| {
-                assert!(std::sync::Arc::ptr_eq(&shared_service(), &first.service));
+                assert!(std::sync::Arc::ptr_eq(
+                    &crate::api::TaskContext::current().unwrap().engine.service,
+                    &first.service
+                ));
                 second.with_scope(|| {
-                    assert!(std::sync::Arc::ptr_eq(&shared_service(), &second.service));
+                    assert!(std::sync::Arc::ptr_eq(
+                        &crate::api::TaskContext::current().unwrap().engine.service,
+                        &second.service
+                    ));
                 });
-                assert!(std::sync::Arc::ptr_eq(&shared_service(), &first.service));
+                assert!(std::sync::Arc::ptr_eq(
+                    &crate::api::TaskContext::current().unwrap().engine.service,
+                    &first.service
+                ));
                 assert_eq!(
-                    shared_service().runtime().unwrap().handle().id(),
-                    crate::runtime_support::portable_runtime().unwrap().id()
+                    crate::api::TaskContext::current()
+                        .unwrap()
+                        .engine
+                        .service
+                        .runtime()
+                        .unwrap()
+                        .handle()
+                        .id(),
+                    crate::runtime_support::portable_runtime_for(&first.service)
+                        .unwrap()
+                        .id()
                 );
             });
         })

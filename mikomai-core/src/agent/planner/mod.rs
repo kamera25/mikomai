@@ -20,9 +20,9 @@ use guards::{
     missing_ipv6_routing_target, missing_system_state_after_network_show_error,
     missing_tunnel_endpoint_config_target,
 };
-use prompt::{build_planner_prompt, compact_reference_for_planner, format_evidence_for_planner};
 #[cfg(test)]
 pub(super) use prompt::compact_observation_for_planner;
+use prompt::{build_planner_prompt, compact_reference_for_planner, format_evidence_for_planner};
 use shortcuts::{
     try_handle_deterministic_routes, try_handle_diagram_request, try_handle_last_evidence,
 };
@@ -369,10 +369,10 @@ impl AgentPlanner<'_> {
                 ));
             }
         }
-        let has_cli_error = task
-            .evidence
-            .iter()
-            .any(|item| item.source.tool.as_deref() == Some("network_show") && is_cli_error_output(&item.content));
+        let has_cli_error = task.evidence.iter().any(|item| {
+            item.source.tool.as_deref() == Some("network_show")
+                && is_cli_error_output(&item.content)
+        });
         if (matches!(
             proposed.action,
             crate::ActionType::Finish | crate::ActionType::AskHuman
@@ -430,7 +430,11 @@ impl AgentPlanner<'_> {
                 if target.is_none()
                     && matches!(
                         tool.as_str(),
-                        "get_state" | "fetch_config" | "fetch_routing" | "fetch_arp" | "network_show"
+                        "get_state"
+                            | "fetch_config"
+                            | "fetch_routing"
+                            | "fetch_arp"
+                            | "network_show"
                     )
                 {
                     target = decision

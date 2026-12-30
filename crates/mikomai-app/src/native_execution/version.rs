@@ -514,7 +514,11 @@ pub fn hydrate_yamaha_port_spec(
     if !has_matching_subport {
         let mut hydrated = parsed.ports;
         for pp in &mut hydrated {
-            if let Some(existing) = spec.ports.iter().find(|sp| port_matches(&sp.port, &pp.port)) {
+            if let Some(existing) = spec
+                .ports
+                .iter()
+                .find(|sp| port_matches(&sp.port, &pp.port))
+            {
                 if existing.label.is_some() {
                     pp.label = existing.label.clone();
                 }
@@ -541,7 +545,11 @@ pub fn hydrate_yamaha_port_spec(
         spec.ports = hydrated;
     } else {
         for sp in &mut spec.ports {
-            if let Some(pp) = parsed.ports.iter().find(|pp| port_matches(&sp.port, &pp.port)) {
+            if let Some(pp) = parsed
+                .ports
+                .iter()
+                .find(|pp| port_matches(&sp.port, &pp.port))
+            {
                 if sp.status.is_none()
                     || (matches!(sp.status, Some(PortStatus::Unused))
                         && sp.connected_to.is_none()
@@ -619,7 +627,8 @@ mod tests {
 
     #[test]
     fn ingests_show_version_and_enriches_port_diagram_svg() {
-        let dir = std::env::temp_dir().join(format!("mikomai-version-test-{}", uuid::Uuid::new_v4()));
+        let dir =
+            std::env::temp_dir().join(format!("mikomai-version-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("create tempdir");
         let service = crate::MikomaiService::default().with_data_dir(&dir);
         let connection = json!({
@@ -652,7 +661,9 @@ mod tests {
             }),
         )
         .expect("port diagram should render with graph DB model");
-        assert!(output.starts_with("__PORTABLE_ARTIFACT__![ポート収容図](data:image/svg+xml;base64,"));
+        assert!(
+            output.starts_with("__PORTABLE_ARTIFACT__![ポート収容図](data:image/svg+xml;base64,")
+        );
         let b64 = output
             .split("base64,")
             .nth(1)
@@ -665,8 +676,14 @@ mod tests {
                 .expect("decode svg"),
         )
         .expect("utf8 svg");
-        assert!(svg.contains("RTX1210"), "SVG should contain model from graph DB");
-        assert!(svg.contains("branch-rtx"), "SVG should contain device hostname");
+        assert!(
+            svg.contains("RTX1210"),
+            "SVG should contain model from graph DB"
+        );
+        assert!(
+            svg.contains("branch-rtx"),
+            "SVG should contain device hostname"
+        );
 
         // Error output must not pollute the graph DB with an empty system observation.
         let err_conn = json!({
@@ -741,7 +758,10 @@ WAN1:\n\
         hydrate_yamaha_port_spec(&mut spec, raw);
         let svg = mikomai_topology::port_diagram::render_port_diagram_svg(&spec)
             .expect("NVR510 svg should render");
-        assert!(svg.contains("#3B82F6"), "UP ports (LAN1-1, WAN) must be blue");
+        assert!(
+            svg.contains("#3B82F6"),
+            "UP ports (LAN1-1, WAN) must be blue"
+        );
         assert!(svg.contains("#374151"), "Link Down ports must be dark gray");
         assert!(svg.contains("備考"), "SVG should include 備考 section");
         assert!(svg.contains("192.168.50.1/24"));
@@ -789,7 +809,10 @@ WAN1:\n\
             .unwrap();
         hydrate_yamaha_port_spec(&mut guessed_unused_spec, raw);
         assert_eq!(guessed_unused_spec.ports[0].status, Some(PortStatus::Up));
-        assert_eq!(guessed_unused_spec.ports[1].status, Some(PortStatus::Shutdown));
+        assert_eq!(
+            guessed_unused_spec.ports[1].status,
+            Some(PortStatus::Shutdown)
+        );
         assert_eq!(
             guessed_unused_spec.ports[4].ip.as_deref(),
             Some("124.245.62.138/30 (DHCP)")
@@ -802,7 +825,8 @@ WAN1:\n\
 
     #[test]
     fn latest_interfaces_raw_skips_empty_failed_observations() {
-        let dir = std::env::temp_dir().join(format!("mikomai-if-raw-test-{}", uuid::Uuid::new_v4()));
+        let dir =
+            std::env::temp_dir().join(format!("mikomai-if-raw-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("create tempdir");
         let service = crate::MikomaiService::default().with_data_dir(&dir);
         let graph = crate::runtime_support::portable_graph_for(&service).expect("graph");

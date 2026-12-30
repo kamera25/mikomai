@@ -8,7 +8,9 @@ use mikomai_core::port::ToolResult;
 use serde_json::{json, Value};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-pub(crate) struct NativeReadOnlyTransport;
+pub(crate) struct NativeReadOnlyTransport {
+    pub(crate) service: std::sync::Arc<crate::MikomaiService>,
+}
 
 impl CredentialedReadOnlyTransport for NativeReadOnlyTransport {
     fn execute_read_only(
@@ -22,7 +24,7 @@ impl CredentialedReadOnlyTransport for NativeReadOnlyTransport {
             .map_err(|e| mikomai_adapters::error::AdapterError::serialization(e.to_string()))?;
         let name = tool.as_str();
         let result = catch_unwind(AssertUnwindSafe(|| {
-            crate::native_execution::execute_tool(name, &target_json, args)
+            crate::native_execution::execute_tool_for(&self.service, name, &target_json, args)
         }))
         .unwrap_or_else(|_| Err(AppError::internal("native tool failed")));
         crate::debug_trace::emit(

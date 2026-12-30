@@ -1,7 +1,7 @@
 //! Agent tool execution and canonical network observations.
 use crate::error::{AppError, AppResult};
 use crate::operations::operation_plans_for;
-use crate::runtime_support::{portable_graph, portable_runtime, rag_ingested_paths};
+use crate::runtime_support::rag_ingested_paths_for;
 use crate::{debug_trace, llm_runtime};
 use mikomai_adapters::device::CredentialedReadOnlyTransport;
 use mikomai_core::port::{PortFuture, ToolExecutorPort, ToolResult};
@@ -378,7 +378,7 @@ impl ToolExecutorPort for AgentExecutor {
                         .and_then(serde_json::Value::as_str)
                         .map(str::to_string),
                 };
-                let output = portable_runtime()?.block_on(self.graph.query_network(query))?;
+                let output = self.graph.query_network(query).await?;
                 return Ok(ToolResult {
                     success: true,
                     output: serde_json::to_string(&output).map_err(|e| AppError::internal(e.to_string()))?,
@@ -387,7 +387,7 @@ impl ToolExecutorPort for AgentExecutor {
             if tool == "get_subgraph" {
                 let request = serde_json::from_value(args.clone())
                     .map_err(|e| AppError::internal(format!("Invalid get_subgraph arguments: {e}")))?;
-                let output = portable_runtime()?.block_on(self.graph.get_subgraph(request))?;
+                let output = self.graph.get_subgraph(request).await?;
                 return Ok(ToolResult {
                     success: true,
                     output: serde_json::to_string(&output).map_err(|e| AppError::internal(e.to_string()))?,
@@ -398,7 +398,7 @@ impl ToolExecutorPort for AgentExecutor {
                     serde_json::from_value(args.clone()).map_err(|e| {
                         AppError::invalid_input(format!("Invalid graph_neighbors arguments: {e}"))
                     })?;
-                let output = portable_runtime()?.block_on(self.graph.graph_neighbors(request))?;
+                let output = self.graph.graph_neighbors(request).await?;
                 return Ok(ToolResult {
                     success: true,
                     output: serde_json::to_string(&output).map_err(|e| AppError::internal(e.to_string()))?,
@@ -409,7 +409,7 @@ impl ToolExecutorPort for AgentExecutor {
                     serde_json::from_value(args.clone()).map_err(|e| {
                         AppError::invalid_input(format!("Invalid graph_path arguments: {e}"))
                     })?;
-                let output = portable_runtime()?.block_on(self.graph.graph_path(request))?;
+                let output = self.graph.graph_path(request).await?;
                 return Ok(ToolResult {
                     success: true,
                     output: serde_json::to_string(&output).map_err(|e| AppError::internal(e.to_string()))?,
@@ -420,7 +420,7 @@ impl ToolExecutorPort for AgentExecutor {
                     serde_json::from_value(args.clone()).map_err(|e| {
                         AppError::invalid_input(format!("Invalid graph_impact arguments: {e}"))
                     })?;
-                let output = portable_runtime()?.block_on(self.graph.graph_impact(request))?;
+                let output = self.graph.graph_impact(request).await?;
                 return Ok(ToolResult {
                     success: true,
                     output: serde_json::to_string(&output).map_err(|e| AppError::internal(e.to_string()))?,
@@ -431,7 +431,7 @@ impl ToolExecutorPort for AgentExecutor {
                     serde_json::from_value(args.clone()).map_err(|e| {
                         AppError::invalid_input(format!("Invalid locate_endpoint arguments: {e}"))
                     })?;
-                let output = portable_runtime()?.block_on(self.graph.locate_endpoint(request))?;
+                let output = self.graph.locate_endpoint(request).await?;
                 return Ok(ToolResult {
                     success: true,
                     output: serde_json::to_string(&output).map_err(|e| AppError::internal(e.to_string()))?,
@@ -461,8 +461,7 @@ impl ToolExecutorPort for AgentExecutor {
                     .or_else(|| args.get("device_name"))
                     .or_else(|| args.get("deviceName"))
                     .and_then(serde_json::Value::as_str);
-                let output = portable_runtime()?
-                    .block_on(self.graph.find_endpoint(lookup, value, device))?;
+                let output = self.graph.find_endpoint(lookup, value, device).await?;
                 return Ok(ToolResult {
                     success: true,
                     output: serde_json::to_string(&output).map_err(|e| AppError::internal(e.to_string()))?,
@@ -519,13 +518,13 @@ impl ToolExecutorPort for AgentExecutor {
                     if !source.is_dir() {
                         continue;
                     }
-                    let should_ingest = rag_ingested_paths()
+                    let should_ingest = rag_ingested_paths_for(&self.service)
                         .lock()
                         .map_err(|_| AppError::internal("RAG index state is unavailable"))?
                         .insert(source.clone());
                     if should_ingest {
                         if let Err(error) = self.rag.ingest_path(source).await {
-                            rag_ingested_paths()
+                            rag_ingested_paths_for(&self.service)
                                 .lock()
                                 .ok()
                                 .map(|mut paths| paths.remove(source));
@@ -740,8 +739,8 @@ impl AgentExecutor {
 }
 
 /// Standalone CLI uses the same Graph -> collect -> constrained canonicalize path.
-pub fn local_arp_state() -> AppResult<serde_json::Value> {
-    let graph = portable_graph()?;
+pub fn local_arp_state(service: &Arc<crate::MikomaiService>) -> AppResult<serde_json::Value> {
+    let graph = crate::runtime_support::portable_graph_for(service)?;
     let collector = |_: &str| {
         #[cfg(target_os = "macos")]
         let output = std::process::Command::new("/usr/sbin/arp")
@@ -757,20 +756,19 @@ pub fn local_arp_state() -> AppResult<serde_json::Value> {
         }
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     };
-    let service = crate::api::current_engine().service.clone();
     let decision = llm_runtime::ServiceDecisionPort(service.clone());
     let state = mikomai_adapters::arp_state::GraphArpState {
         graph: &graph,
         collect: &collector,
         infer: &|prompt: &str, grammar: &str| {
-            llm_runtime::infer_constrained_for(&service, prompt, grammar)
+            llm_runtime::infer_constrained_for(service, prompt, grammar)
                 .map_err(AppError::into_core)
         },
         os_type: std::env::consts::OS,
         decision: Some(&decision),
         policy: mikomai_core::nev::NevPolicy::from_env(),
     };
-    portable_runtime()?
+    crate::runtime_support::portable_runtime_for(service)?
         .block_on(mikomai_core::network::arp_state::get_state(
             &state,
             "localhost",
@@ -851,7 +849,11 @@ fn graph_observation(
             {
                 return None;
             }
-            Some((GraphDataKind::System, None, Some(parsed.to_canonical_json())))
+            Some((
+                GraphDataKind::System,
+                None,
+                Some(parsed.to_canonical_json()),
+            ))
         }
         "config" => Some((GraphDataKind::Config, None, None)),
         "lldp" => Some((GraphDataKind::Lldp, None, None)),

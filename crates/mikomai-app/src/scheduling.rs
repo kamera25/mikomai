@@ -165,14 +165,11 @@ impl DeviceLockManager {
         cancel: &mut watch::Receiver<bool>,
     ) -> AppResult<DeviceLease> {
         if *cancel.borrow() {
-            return Err(AppError::internal("cancelled"));
+            return Err(AppError::cancelled("cancelled"));
         }
         let start = Instant::now();
         let exclusive = write || serial;
-        let lock = self
-            .devices
-            .lock()
-            .map_err(|_| AppError::internal("device locks poisoned"))?
+        let lock = crate::sync::lock_recover(&self.devices)
             .entry(key.into())
             .or_insert_with(|| Arc::new(RwLock::new(())))
             .clone();
@@ -435,5 +432,40 @@ mod tests {
         };
         drop(waiting);
         assert!(!crate::sync::lock_recover(&queue.state).active);
+    }
+
+    #[tokio::test]
+    async fn device_lock_manager_handles_pre_cancelled_acquire() {
+        let manager = Arc::new(DeviceLockManager::default());
+        let root = std::env::temp_dir().join(format!("mikomai-lock-{}", uuid::Uuid::new_v4()));
+        let (stop, mut cancelled) = watch::channel(true);
+        let err = manager
+            .acquire(
+                "device:cancelled",
+                true,
+                false,
+                false,
+                root.clone(),
+                &mut cancelled,
+            )
+            .await
+            .err()
+            .expect("pre-cancelled acquire must fail");
+        assert_eq!(err.code, crate::error::ErrorCode::Cancelled);
+        stop.send(false).unwrap();
+
+        let lease = manager
+            .acquire(
+                "device:acquired",
+                false,
+                false,
+                false,
+                root.clone(),
+                &mut cancelled,
+            )
+            .await
+            .expect("non-cancelled acquire must succeed");
+        drop(lease);
+        let _ = std::fs::remove_dir_all(root);
     }
 }

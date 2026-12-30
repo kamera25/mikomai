@@ -32,7 +32,7 @@ fn named_yamaha_manual_query_executes_filtered_rag_without_device_io() {
             .store(false, std::sync::atomic::Ordering::Relaxed);
         let root =
             std::env::temp_dir().join(format!("mikomai-yamaha-manual-{}", uuid::Uuid::new_v4()));
-        let runtime = crate::runtime_support::portable_runtime().unwrap();
+        let runtime = crate::runtime_support::portable_runtime_for(&test_engine.service).unwrap();
         let graph = runtime
             .block_on(mikomai_adapters::graph::PortableGraph::initialize_at(&root))
             .unwrap();
@@ -97,7 +97,7 @@ fn plotter_validation_and_renderer_errors_remain_observations_for_repair() {
             .store(false, std::sync::atomic::Ordering::Relaxed);
         let root =
             std::env::temp_dir().join(format!("mikomai-plotter-errors-{}", uuid::Uuid::new_v4()));
-        let runtime = crate::runtime_support::portable_runtime().unwrap();
+        let runtime = crate::runtime_support::portable_runtime_for(&test_engine.service).unwrap();
         let graph = runtime
             .block_on(mikomai_adapters::graph::PortableGraph::initialize_at(&root))
             .unwrap();
@@ -155,7 +155,7 @@ fn stored_state_executor_uses_no_transport_or_inference() {
         Arc::new(FnTransport::new(|_, _, _| panic!("transport forbidden")));
     let root =
         std::env::temp_dir().join(format!("mikomai-state-executor-{}", uuid::Uuid::new_v4()));
-    let runtime = crate::runtime_support::portable_runtime().unwrap();
+    let runtime = crate::runtime_support::portable_runtime_for(&test_engine.service).unwrap();
     let graph = runtime
         .block_on(mikomai_adapters::graph::PortableGraph::initialize_at(&root))
         .unwrap();
@@ -224,7 +224,7 @@ fn interface_executor_canonicalizes_with_llm_and_reads_saved_graph_state() {
             .to_string())
         }));
     let root = std::env::temp_dir().join(format!("mikomai-interface-{}", uuid::Uuid::new_v4()));
-    let runtime = crate::runtime_support::portable_runtime().unwrap();
+    let runtime = crate::runtime_support::portable_runtime_for(&test_engine.service).unwrap();
     let graph = runtime
         .block_on(mikomai_adapters::graph::PortableGraph::initialize_at(&root))
         .unwrap();
@@ -326,7 +326,7 @@ fn router_state_executor_canonicalizes_registered_target_and_reuses_graph() {
             .to_string())
         }));
     let root = std::env::temp_dir().join(format!("mikomai-router-ffi-{}", uuid::Uuid::new_v4()));
-    let runtime = crate::runtime_support::portable_runtime().unwrap();
+    let runtime = crate::runtime_support::portable_runtime_for(&test_engine.service).unwrap();
     let graph = runtime
         .block_on(mikomai_adapters::graph::PortableGraph::initialize_at(&root))
         .unwrap();
@@ -416,7 +416,7 @@ fn arp_executor_hides_raw_canonicalizes_and_reuses_graph() {
     use std::sync::Arc;
     test_engine.service.llama.reset_cancellation();
     let root = std::env::temp_dir().join(format!("mikomai-arp-executor-{}", uuid::Uuid::new_v4()));
-    let graph = crate::runtime_support::portable_runtime()
+    let graph = crate::runtime_support::portable_runtime_for(&test_engine.service)
         .unwrap()
         .block_on(mikomai_adapters::graph::PortableGraph::initialize_at(&root))
         .unwrap();
@@ -448,7 +448,7 @@ fn arp_executor_hides_raw_canonicalizes_and_reuses_graph() {
         },
     };
     let args = serde_json::json!({"device":"id-router","resource":"arp"});
-    let first = crate::runtime_support::portable_runtime()
+    let first = crate::runtime_support::portable_runtime_for(&test_engine.service)
         .unwrap()
         .block_on(executor.execute(uuid::Uuid::new_v4(), "get_state", Some("id-router"), &args))
         .unwrap();
@@ -456,13 +456,13 @@ fn arp_executor_hides_raw_canonicalizes_and_reuses_graph() {
     let canonical: serde_json::Value = serde_json::from_str(&first.output).unwrap();
     assert_eq!(canonical["arp_table"][0]["interface"], "unusual0");
     assert!(!first.output.contains("unusual0 aa:bb"));
-    let second = crate::runtime_support::portable_runtime()
+    let second = crate::runtime_support::portable_runtime_for(&test_engine.service)
         .unwrap()
         .block_on(executor.execute(uuid::Uuid::new_v4(), "get_state", Some("router"), &args))
         .unwrap();
     assert_eq!(first.output, second.output);
     assert_eq!(calls.lock().unwrap().len(), 1);
-    let raw = crate::runtime_support::portable_runtime()
+    let raw = crate::runtime_support::portable_runtime_for(&test_engine.service)
         .unwrap()
         .block_on(graph.fresh_arp_observation("router"))
         .unwrap()
@@ -493,7 +493,7 @@ fn local_arp_mac_planner_reads_native_observation_without_llm() {
 
     };
     let mut task = TaskSnapshot::new("localhost のARPテーブルにea:f1:92:50:7b:c3は存在する？");
-    let decision = crate::runtime_support::portable_runtime()
+    let decision = crate::runtime_support::portable_runtime_for(&test_engine.service)
         .unwrap()
         .block_on(planner.plan_with_cancellation(&task, false))
         .unwrap();
@@ -505,7 +505,7 @@ fn local_arp_mac_planner_reads_native_observation_without_llm() {
         Some("localhost".into()),
         Some("get_state".into()),
     ));
-    let decision = crate::runtime_support::portable_runtime()
+    let decision = crate::runtime_support::portable_runtime_for(&test_engine.service)
         .unwrap()
         .block_on(planner.plan_with_cancellation(&task, false))
         .unwrap();
@@ -513,7 +513,7 @@ fn local_arp_mac_planner_reads_native_observation_without_llm() {
         matches!(decision, PlanDecision::Complete { brief } if brief.contains("見つかりました") && brief.contains("192.0.2.10"))
     );
     task.evidence.last_mut().unwrap().content.clear();
-    let decision = crate::runtime_support::portable_runtime()
+    let decision = crate::runtime_support::portable_runtime_for(&test_engine.service)
         .unwrap()
         .block_on(planner.plan_with_cancellation(&task, false))
         .unwrap();
@@ -530,7 +530,7 @@ fn device_observation_falls_back_to_args_device_when_target_is_omitted() {
     let test_engine = crate::api::test_engine();
     test_engine.with_scope(|| {
         let root = std::env::temp_dir().join(format!("mikomai-target-fb-{}", uuid::Uuid::new_v4()));
-        let graph = crate::runtime_support::portable_runtime()
+        let graph = crate::runtime_support::portable_runtime_for(&test_engine.service)
             .unwrap()
             .block_on(mikomai_adapters::graph::PortableGraph::initialize_at(&root))
             .unwrap();
@@ -561,7 +561,7 @@ fn device_observation_falls_back_to_args_device_when_target_is_omitted() {
             "device": "NakaokuGW",
             "command": "show status switching-hub macaddress"
         });
-        let result = crate::runtime_support::portable_runtime()
+        let result = crate::runtime_support::portable_runtime_for(&test_engine.service)
             .unwrap()
             .block_on(executor.execute(uuid::Uuid::new_v4(), "network_show", None, &args))
             .unwrap();

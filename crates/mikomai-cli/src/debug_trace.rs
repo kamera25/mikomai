@@ -82,12 +82,13 @@ impl<W: Write> Trace<W> {
                 .or_else(|| payload["evidence"].as_str().map(str::to_owned))
                 .unwrap_or_else(|| payload["output"].to_string());
             let succeeded = payload["success"].as_bool().unwrap_or(true);
-            self.probe_results.push(crate::feedback::ProbeResultSnapshot {
-                command,
-                output,
-                succeeded,
-                tool,
-            });
+            self.probe_results
+                .push(crate::feedback::ProbeResultSnapshot {
+                    command,
+                    output,
+                    succeeded,
+                    tool,
+                });
         } else if matches!(event_type, "task_started" | "state_updated" | "finished") {
             let detail = payload["answer"]
                 .as_str()

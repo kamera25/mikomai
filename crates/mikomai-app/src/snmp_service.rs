@@ -2,7 +2,7 @@
 
 use crate::connections::ConnectionRecord;
 use crate::error::{AppError, AppResult};
-use crate::runtime_support::{portable_graph, portable_runtime};
+use crate::runtime_support::{portable_graph_for, portable_runtime_for};
 use mikomai_core::mib::{
     parse_mib_text, resolve_symbol_to_oid, translate_oid, MibModuleRecord, MibObjectRecord,
 };
@@ -85,9 +85,9 @@ pub fn target_from_record(
 }
 
 /// Ensure built-in IETF/IANA standard MIBs are seeded into SQLite, and return all MIB objects.
-pub fn load_mib_objects() -> AppResult<Vec<MibObjectRecord>> {
-    let graph = portable_graph().map_err(AppError::storage)?;
-    portable_runtime()
+pub fn load_mib_objects(service: &crate::MikomaiService) -> AppResult<Vec<MibObjectRecord>> {
+    let graph = portable_graph_for(service).map_err(AppError::storage)?;
+    portable_runtime_for(service)
         .map_err(AppError::internal)?
         .block_on(async {
             let _ = graph.seed_builtin_mibs().await;
@@ -97,9 +97,9 @@ pub fn load_mib_objects() -> AppResult<Vec<MibObjectRecord>> {
 }
 
 /// List all MIB modules currently installed in SQLite (auto-seeding built-ins).
-pub fn list_mib_modules() -> AppResult<Vec<MibModuleRecord>> {
-    let graph = portable_graph().map_err(AppError::storage)?;
-    portable_runtime()
+pub fn list_mib_modules(service: &crate::MikomaiService) -> AppResult<Vec<MibModuleRecord>> {
+    let graph = portable_graph_for(service).map_err(AppError::storage)?;
+    portable_runtime_for(service)
         .map_err(AppError::internal)?
         .block_on(async {
             let _ = graph.seed_builtin_mibs().await;
@@ -109,7 +109,12 @@ pub fn list_mib_modules() -> AppResult<Vec<MibModuleRecord>> {
 }
 
 /// Parse and install a dropped MIB file into SQLite MIB-DB.
-pub fn install_mib_bytes(filename: &str, bytes: &[u8], vendor: &str) -> AppResult<MibModuleRecord> {
+pub fn install_mib_bytes(
+    service: &crate::MikomaiService,
+    filename: &str,
+    bytes: &[u8],
+    vendor: &str,
+) -> AppResult<MibModuleRecord> {
     let text = std::str::from_utf8(bytes).map_err(|_| {
         AppError::invalid_input(format!(
             "MIB ファイルは UTF-8/ASCII テキストである必要があります: {filename}"
@@ -126,8 +131,8 @@ pub fn install_mib_bytes(filename: &str, bytes: &[u8], vendor: &str) -> AppResul
     };
     let (module, objects) =
         parse_mib_text(text, fallback, vendor_label).map_err(AppError::invalid_input)?;
-    let graph = portable_graph().map_err(AppError::storage)?;
-    portable_runtime()
+    let graph = portable_graph_for(service).map_err(AppError::storage)?;
+    portable_runtime_for(service)
         .map_err(AppError::internal)?
         .block_on(async {
             let _ = graph.seed_builtin_mibs().await;
@@ -138,17 +143,17 @@ pub fn install_mib_bytes(filename: &str, bytes: &[u8], vendor: &str) -> AppResul
 }
 
 /// Delete a user-installed MIB module from SQLite.
-pub fn delete_mib_module(module_name: &str) -> AppResult<()> {
-    let graph = portable_graph().map_err(AppError::storage)?;
-    portable_runtime()
+pub fn delete_mib_module(service: &crate::MikomaiService, module_name: &str) -> AppResult<()> {
+    let graph = portable_graph_for(service).map_err(AppError::storage)?;
+    portable_runtime_for(service)
         .map_err(AppError::internal)?
         .block_on(async { graph.delete_mib_module(module_name).await })
         .map_err(AppError::storage)
 }
 
 /// Resolve an OID or symbol (e.g. `"sysDescr.0"`, `"IF-MIB::ifName"`) using SQLite MIB-DB.
-pub fn resolve_oid(input: &str) -> AppResult<String> {
-    let objects = load_mib_objects().unwrap_or_else(|_| {
+pub fn resolve_oid(service: &crate::MikomaiService, input: &str) -> AppResult<String> {
+    let objects = load_mib_objects(service).unwrap_or_else(|_| {
         mikomai_core::mib::builtin_mib_modules()
             .into_iter()
             .flat_map(|(_, o)| o)
@@ -161,8 +166,8 @@ pub fn resolve_oid(input: &str) -> AppResult<String> {
 }
 
 /// Format SNMP varbinds with MIB symbol translation (e.g. `SNMPv2-MIB::sysDescr.0 = STRING: ...`).
-pub fn format_varbinds_with_mib(vbs: &[SnmpVarBind]) -> String {
-    let objects = load_mib_objects().unwrap_or_else(|_| {
+pub fn format_varbinds_with_mib(service: &crate::MikomaiService, vbs: &[SnmpVarBind]) -> String {
+    let objects = load_mib_objects(service).unwrap_or_else(|_| {
         mikomai_core::mib::builtin_mib_modules()
             .into_iter()
             .flat_map(|(_, o)| o)
@@ -178,14 +183,19 @@ pub fn format_varbinds_with_mib(vbs: &[SnmpVarBind]) -> String {
 }
 
 /// Execute SNMP GET or WALK tool call against a registered connection.
-pub fn execute_snmp_tool(tool: &str, connection: &Value, args: &Value) -> AppResult<String> {
+pub fn execute_snmp_tool(
+    service: &crate::MikomaiService,
+    tool: &str,
+    connection: &Value,
+    args: &Value,
+) -> AppResult<String> {
     let timeout = args["timeout"].as_u64().unwrap_or(5);
     let target = target_from_connection_value(connection, timeout)?;
     let raw_oid = args["oid"]
         .as_str()
         .or_else(|| args["symbol"].as_str())
         .unwrap_or("1.3.6.1.2.1.1");
-    let resolved = resolve_oid(raw_oid)?;
+    let resolved = resolve_oid(service, raw_oid)?;
     let vbs = match tool {
         "snmp_get" => snmp_get(&target, &[resolved.as_str()])?,
         "snmp_walk" => {
@@ -201,7 +211,7 @@ pub fn execute_snmp_tool(tool: &str, connection: &Value, args: &Value) -> AppRes
     if vbs.is_empty() {
         return Ok(format!("SNMP 応答は空でした（OID: {resolved}）"));
     }
-    Ok(format_varbinds_with_mib(&vbs))
+    Ok(format_varbinds_with_mib(service, &vbs))
 }
 
 /// Default OID subtree for standard `get_state` resources so SNMP can fulfill or back up SSH/Telnet.

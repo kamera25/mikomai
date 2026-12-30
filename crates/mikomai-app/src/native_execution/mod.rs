@@ -2,13 +2,13 @@
 mod approved;
 mod commands;
 mod host;
-mod version;
 #[cfg(test)]
 mod tests;
+mod version;
 
 pub use approved::execute_approved_with_cancel;
+pub use commands::execute_tool_for;
 pub(crate) use commands::{arp_command, cpu_command, cpu_usage, show_config};
-pub use commands::{execute_tool, execute_tool_for};
 pub use version::{
     ingest_show_version_for, latest_system_info_for, parse_show_version, ParsedSystemInfo,
 };
@@ -41,9 +41,6 @@ pub fn connection_for(
         .cloned()
         .ok_or_else(|| crate::error::AppError::not_found("registered device not found"))
 }
-pub fn connection(target: &str) -> AppResult<Value> {
-    connection_for(&crate::shared_service(), target)
-}
 pub fn snapshot_for(
     service: &crate::MikomaiService,
     connection: &Value,
@@ -56,9 +53,6 @@ pub fn snapshot_for(
     value["connectionType"] = json!(connection["connectionType"].as_str().unwrap_or("SSH"));
     value["port"] = json!(connection["port"].as_str().unwrap_or(""));
     Ok(value)
-}
-pub fn snapshot(connection: &Value) -> AppResult<Value> {
-    snapshot_for(&crate::shared_service(), connection)
 }
 fn pool_for(
     service: &crate::MikomaiService,
@@ -74,10 +68,8 @@ fn pool_for(
         .cloned()
         .map_err(Clone::clone)
 }
-fn pool() -> AppResult<std::sync::Arc<WorkerPool>> {
-    pool_for(&crate::shared_service())
-}
 pub async fn read_task(
+    engine: &crate::api::Engine,
     task_id: &str,
     connection: &Value,
     commands: Vec<String>,
@@ -101,11 +93,12 @@ pub async fn read_task(
             .map_err(|_| AppError::internal("invalid device ID"))?
         )
     };
-    let _lease = crate::api::current_engine()
+    let _lease = engine
         .wait_device(task_id, &key, false, serial, cancel)
         .await?;
     let _permit = scheduler.acquire(cancel).await?;
     device_locked(
+        engine.service(),
         connection,
         "show",
         json!(commands),
@@ -208,6 +201,7 @@ pub(super) fn keyring_disabled_credential_error(
 }
 
 pub async fn test_connection_task(
+    engine: &crate::api::Engine,
     task_id: &str,
     request: crate::connections::ConnectionTestRequest,
     cancel: &mut watch::Receiver<bool>,
@@ -232,11 +226,9 @@ pub async fn test_connection_task(
             .as_ref()
             .map(|s| s.enable_password.is_empty())
             .unwrap_or(true);
-    if let Some(message) = keyring_disabled_credential_error(
-        keyring_disabled,
-        missing_password,
-        missing_enable,
-    ) {
+    if let Some(message) =
+        keyring_disabled_credential_error(keyring_disabled, missing_password, missing_enable)
+    {
         return Ok((false, message.to_string()));
     }
     let protocol = normalized_protocol_label(connection.connection_type.as_deref());
@@ -254,7 +246,7 @@ pub async fn test_connection_task(
                 .map_err(|_| AppError::internal("invalid device ID"))?
         )
     };
-    let _lease = crate::api::current_engine()
+    let _lease = engine
         .wait_device(task_id, &key, false, transport == "serial", cancel)
         .await?;
     let _permit = scheduler.acquire(cancel).await?;
@@ -285,7 +277,7 @@ pub async fn test_connection_task(
         "timeout": request.timeout_seconds as f64
     });
     drop(loaded);
-    let result = pool()?
+    let result = pool_for(engine.service())?
         .next()
         .execute(worker_request.clone(), &secrets, cancel.clone())
         .await?;
@@ -295,13 +287,14 @@ pub async fn test_connection_task(
     }
     let formatted = format_connection_test_result(connection, &result);
     if formatted.0 {
-        let _ = crate::api::current_engine()
+        let _ = engine
             .service()
             .touch_connection_last_connected(&connection.id);
     }
     Ok(formatted)
 }
 pub async fn device(
+    service: &crate::MikomaiService,
     connection: &Value,
     op: &str,
     commands: Value,
@@ -331,16 +324,14 @@ pub async fn device(
         )
     };
     let change = matches!(op, "config" | "console");
-    let locks = crate::shared_service()
-        .device_locks
-        .get_or_init(Default::default)
-        .clone();
+    let locks = service.device_locks.get_or_init(Default::default).clone();
     let slot = crate::api::current_task_slot();
     crate::api::release_task_slot();
     let _lease = if !watch_run {
-        if let Some(task_id) = crate::api::current_task_id() {
-            crate::api::current_engine()
-                .wait_device(&task_id, &key, change, transport == "serial", cancel)
+        if let Some(context) = crate::api::TaskContext::current().filter(|ctx| !ctx.id.is_empty()) {
+            context
+                .engine
+                .wait_device(&context.id, &key, change, transport == "serial", cancel)
                 .await?
         } else {
             locks
@@ -376,18 +367,17 @@ pub async fn device(
     let standalone = slot.is_none();
     crate::api::reclaim_task_slot(slot, cancel).await?;
     let _permit = if standalone {
-        Some(
-            crate::api::current_engine()
-                .scheduler
-                .acquire(cancel)
-                .await?,
-        )
+        let engine = crate::api::TaskContext::current()
+            .ok_or_else(|| AppError::invalid_state("task context missing"))?
+            .engine;
+        Some(engine.scheduler.acquire(cancel).await?)
     } else {
         None
     };
-    device_locked(connection, op, commands, timeout, cancel.clone()).await
+    device_locked(service, connection, op, commands, timeout, cancel.clone()).await
 }
 pub(super) async fn device_locked(
+    service: &crate::MikomaiService,
     connection: &Value,
     op: &str,
     commands: Value,
@@ -425,15 +415,13 @@ pub(super) async fn device_locked(
     let request = json!({"op":op,"transport":transport,"device_type":crate::native_features::canonical_device_id(connection["deviceType"].as_str().unwrap_or("cisco_ios")),"host":connection["host"],"username":connection["username"],"port":connection["port"].as_str().and_then(|s|s.parse::<u16>().ok()).unwrap_or(if transport=="telnet" {23} else {22}),"commands":commands,"credentials":credentials,"timeout":timeout});
     mikomai_adapters::secrets::wipe(&mut credentials);
     drop(loaded);
-    let result: WorkerResult = pool()?
+    let result: WorkerResult = pool_for(service)?
         .next()
         .execute(request, &secrets, cancel)
         .await
         .map_err(AppError::from)?;
     if result.status == "completed" {
-        let _ = crate::api::current_engine()
-            .service()
-            .touch_connection_last_connected(id);
+        let _ = service.touch_connection_last_connected(id);
     }
     Ok(result)
 }

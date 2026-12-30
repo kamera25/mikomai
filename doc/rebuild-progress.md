@@ -38,8 +38,10 @@
   - [x] 旧 `__MIKOMAI_RESUME__*` / `__MIKOMAI_RESUME_SAVED__*` 受信分岐を削除し、`ChatSink::stream` で通常ストリームを型付き直接送出
   - [x] `KnowledgeStore` を `doc-*.json` 群から SQLite `knowledge_docs` テーブルへ移行し、`chat.rs` の重複フォールバックを撤去
   - [x] `__MIKOMAI_CHOICE__` を型付き `TaskEventPayload::Choice` イベントへ置換し、`TaskEventPayload::from_legacy` および `Engine::event(String)` を完全撤去
-  - [ ] 残タスク（継続改善）:
-    - [ ] `Result<_, String>`（現在 379）の残りファイルを段階的に型付き化
-    - [ ] `shared_service()`（現在 34）/ `implicit_context_lookups`（現在 53）の完全撤去
-    - [ ] `mikomai-app` から `mikomai-adapters` 具象依存の分離
-    - [ ] Windows 実機 / CI 項目および `DeviceLockManager` の最終仕上げ
+  - [x] `Result<_, String>`（`result_string`: 379 → 5 → 0、`PortDiagramError` 型付き化＋`ratchet_check.py` 正規表現修正で誤マッチ解消、baseline=0）
+  - [x] `shared_service()`（34 → 15 → 0）/ `implicit_context_lookups`（53 → 35 → 0）の完全撤去（baseline=0）
+  - [x] `DeviceLockManager` の最終仕上げ（`AppError::cancelled` 統一、`lock_recover` poison 回復、`OperationClass::Change`/`ReadOnly` 監査ログ正確化、`service.data_dir()` 優先ロックルート、単体テスト追加）
+  - [ ] 残タスク（継続改善・2026-12-30 実測 `scripts/ratchet_check.py --check-deps`）:
+    - [ ] `mikomai-app` から `mikomai-adapters` 具象依存の分離（`crates/mikomai-app/Cargo.toml` の本番依存に残存）
+    - [ ] Windows 実機 / CI 項目の確認
+    - [ ] その他 baseline 超過指標の整理（`serde_json_value`: 373 / baseline 267、`swift_core_lines`: 2971 / baseline 2491）

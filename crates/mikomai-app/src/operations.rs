@@ -3,7 +3,6 @@ use crate::attachment_upload;
 use crate::audit::audit_operation_for;
 use crate::device::strip_model_credentials;
 use crate::error::{AppError, AppResult};
-use crate::service::shared_service;
 use mikomai_core::domain::{ChangePlanner, OperationGate, OperationPlan};
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -103,19 +102,21 @@ pub(super) fn validate_native_config_command(command: &str) -> AppResult<()> {
     Ok(())
 }
 
-fn persist_new_plan(plan: OperationPlan) -> AppResult<OperationPlan> {
-    let service = shared_service();
-    let plans_owner = operation_plans_for(&service)?;
+fn persist_new_plan(
+    service: &std::sync::Arc<crate::MikomaiService>,
+    plan: OperationPlan,
+) -> AppResult<OperationPlan> {
+    let plans_owner = operation_plans_for(service)?;
     let mut plans = plans_owner
         .lock()
         .map_err(|_| AppError::internal("operation plan state is unavailable"))?;
     plans.insert(plan.id.to_string(), plan.clone());
-    if let Err(error) = persist_operation_plans_for(&service, &plans) {
+    if let Err(error) = persist_operation_plans_for(service, &plans) {
         plans.remove(&plan.id.to_string());
         return Err(error);
     }
     audit_operation_for(
-        &service,
+        service,
         &plan,
         "planned",
         &serde_json::json!({"rationale":&plan.rationale,"args":&plan.args}),
@@ -142,20 +143,22 @@ pub(crate) fn config_commands(proposal: &str) -> AppResult<Vec<String>> {
 }
 
 pub(crate) fn prepare_config_plan(
+    service: &std::sync::Arc<crate::MikomaiService>,
     connection_id: &str,
     proposal: &str,
     rationale: &str,
 ) -> AppResult<OperationPlan> {
     let commands = config_commands(proposal)?;
-    let connection = crate::native_execution::connection(connection_id)?;
-    let snapshot = crate::native_execution::snapshot(&connection)?;
+    let connection = crate::native_execution::connection_for(service, connection_id)?;
+    let snapshot = crate::native_execution::snapshot_for(service, &connection)?;
     let target = connection["name"]
         .as_str()
         .ok_or_else(|| AppError::invalid_input("device name missing"))?;
-    create_config_plan(target, snapshot, commands, rationale)
+    create_config_plan(service, target, snapshot, commands, rationale)
 }
 
 pub(crate) fn create_config_plan(
+    service: &std::sync::Arc<crate::MikomaiService>,
     target: &str,
     snapshot: serde_json::Value,
     commands: Vec<String>,
@@ -185,12 +188,15 @@ pub(crate) fn create_config_plan(
             final_rationale = format!("{final_rationale}\n\n{}", report.markdown.trim_end());
         }
     }
-    persist_new_plan(ChangePlanner::create(
-        "network_config".into(),
-        Some(target.into()),
-        serde_json::json!({"deviceName":target,"deviceSnapshot":snapshot,"commands":commands}),
-        final_rationale,
-    )?)
+    persist_new_plan(
+        service,
+        ChangePlanner::create(
+            "network_config".into(),
+            Some(target.into()),
+            serde_json::json!({"deviceName":target,"deviceSnapshot":snapshot,"commands":commands}),
+            final_rationale,
+        )?,
+    )
 }
 
 fn validate_commands_against_ir(
@@ -239,6 +245,7 @@ fn validate_commands_against_ir(
 
 /// The trusted device snapshot replaces any model-supplied identity or credential fields.
 pub(crate) fn create_generic_plan(
+    service: &std::sync::Arc<crate::MikomaiService>,
     target: &str,
     tool_id: &str,
     snapshot: serde_json::Value,
@@ -280,12 +287,10 @@ pub(crate) fn create_generic_plan(
         serde_json::Value::String(target.into()),
     );
     fields.insert("deviceSnapshot".into(), snapshot);
-    persist_new_plan(ChangePlanner::create(
-        tool_id.into(),
-        Some(target.into()),
-        args,
-        rationale.into(),
-    )?)
+    persist_new_plan(
+        service,
+        ChangePlanner::create(tool_id.into(), Some(target.into()), args, rationale.into())?,
+    )
 }
 
 pub(crate) fn validate_plan_id(id: &str) -> Result<String, crate::error::AppError> {
@@ -785,13 +790,13 @@ mod typed_plan_tests {
         let engine = crate::api::test_engine();
         engine.with_scope(|| {
             let trusted = serde_json::json!({"id":"trusted", "host":"192.0.2.10", "username":"registered-admin"});
-            let plan = create_generic_plan("registered-device", "network_ftp_upload", trusted.clone(), serde_json::json!({"deviceName":"fake", "deviceSnapshot":{"id":"fake","password":"secret"}, "password":"secret", "nested":{"token":"secret","remote_path":"file.txt"}}), "理由").unwrap();
+            let plan = create_generic_plan(&engine.service, "registered-device", "network_ftp_upload", trusted.clone(), serde_json::json!({"deviceName":"fake", "deviceSnapshot":{"id":"fake","password":"secret"}, "password":"secret", "nested":{"token":"secret","remote_path":"file.txt"}}), "理由").unwrap();
             assert_eq!(plan.args["deviceSnapshot"], trusted);
             assert_eq!(plan.args["deviceName"], "registered-device");
             assert!(plan.args.get("password").is_none());
             assert!(plan.args["nested"].get("token").is_none());
             assert_eq!(plan.args["nested"]["remote_path"], "file.txt");
-            assert!(create_generic_plan("registered-device", "unregistered_tool", trusted, serde_json::json!({}), "理由").is_err());
+            assert!(create_generic_plan(&engine.service, "registered-device", "unregistered_tool", trusted, serde_json::json!({}), "理由").is_err());
         });
     }
     #[test]
@@ -801,7 +806,9 @@ mod typed_plan_tests {
         let id = uuid::Uuid::new_v4().to_string();
         engine.service.save_document("connections", &serde_json::json!([{"id":id,"name":"registered-device","host":"192.0.2.10","username":"admin","deviceType":"furukawa_fitelnet","connectionType":"SSH","port":"22"}])).unwrap();
         engine.with_scope(|| {
-                let proposal = crate::operation_proposal::NativeOperationProposal;
+                let proposal = crate::operation_proposal::NativeOperationProposal {
+                    service: engine.service.clone(),
+                };
                 let args = serde_json::json!({"deviceSnapshot":{"id":"fake"},"password":"secret","remote_path":"file.txt"});
                 let plan = mikomai_core::block_on(proposal.propose(&id, "network_ftp_upload", &args, "reason")).unwrap();
                 assert_eq!(plan.args["deviceSnapshot"]["id"], id);

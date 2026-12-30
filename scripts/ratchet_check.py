@@ -53,7 +53,7 @@ def collect_metrics():
     return {
         "shared_service": shared_service,
         "implicit_context_lookups": shared_service + current_engine,
-        "result_string": _count_regex(rs_files, r"Result<[^>]*,\s*String>"),
+        "result_string": _count_regex(rs_files, r"\bResult<[^>]*,\s*String>"),
         "serde_json_value": _count_regex(rs_files, r"serde_json::Value"),
         "thread_local": _count_regex(rs_files, r"\bthread_local!"),
         "extern_c": _count_regex(rs_files, r'extern\s+"C"'),

@@ -58,7 +58,12 @@ impl AliasIndex {
         }
     }
 
-    fn resolve_peer(&self, name: Option<&str>, ip: Option<&str>, mac: Option<&str>) -> Option<String> {
+    fn resolve_peer(
+        &self,
+        name: Option<&str>,
+        ip: Option<&str>,
+        mac: Option<&str>,
+    ) -> Option<String> {
         if let Some(ip_str) = ip {
             let addr_part = ip_str.split_once('/').map_or(ip_str, |(a, _)| a).trim();
             if let Ok(parsed) = addr_part.parse::<IpAddr>() {
@@ -224,7 +229,7 @@ impl PortableGraph {
             .collect())
     }
 
-    fn active_entities(&self, table: &str) -> AdapterResult<Vec<(String, String, Option<String>, Value)>> {
+    fn active_entities(&self, table: &str) -> AdapterResult<Vec<mikomai_store::graph::EntityRow>> {
         let active = self.active_entity_ids(table)?;
         Ok(self
             .store
@@ -251,7 +256,13 @@ impl PortableGraph {
         let mut aliases = AliasIndex::default();
         for (_id, name, obs_id, observed_at) in &devices {
             aliases.insert_name(name, name);
-            self.record_alias(name, "hostname", name, obs_id.as_deref(), observed_at.as_deref())?;
+            self.record_alias(
+                name,
+                "hostname",
+                name,
+                obs_id.as_deref(),
+                observed_at.as_deref(),
+            )?;
         }
         for (_id, _key, device_opt, record) in &interfaces {
             let Some(device) = device_opt.as_deref() else {
@@ -357,14 +368,11 @@ impl PortableGraph {
                     if a.device != changed_device && b.device != changed_device {
                         continue;
                     }
-                    let (left, right) = if a.device <= b.device {
-                        (a, b)
-                    } else {
-                        (b, a)
-                    };
+                    let (left, right) = if a.device <= b.device { (a, b) } else { (b, a) };
                     let from_id = record_key(&left.device);
                     let to_id = record_key(&right.device);
-                    let has_lldp = lldp_pairs.contains(&(left.device.clone(), right.device.clone()))
+                    let has_lldp = lldp_pairs
+                        .contains(&(left.device.clone(), right.device.clone()))
                         || lldp_pairs.contains(&(right.device.clone(), left.device.clone()));
                     let confidence = if has_lldp {
                         "confirmed_lldp_and_l3"
@@ -394,8 +402,12 @@ impl PortableGraph {
                 }
             }
         }
-        self.store
-            .invalidate_incident_edges_not_in("l3_adjacent", &changed_key, &keep_l3, &now_rfc3339)?;
+        self.store.invalidate_incident_edges_not_in(
+            "l3_adjacent",
+            &changed_key,
+            &keep_l3,
+            &now_rfc3339,
+        )?;
 
         // 2. peer_lldp edges originating from changed_device (plus unresolved_peer nodes).
         let mut keep_lldp = Vec::new();
@@ -422,7 +434,8 @@ impl PortableGraph {
                     continue;
                 }
                 let to_id = record_key(&target_dev);
-                let bidirectional = lldp_pairs.contains(&(target_dev.clone(), changed_device.to_owned()));
+                let bidirectional =
+                    lldp_pairs.contains(&(target_dev.clone(), changed_device.to_owned()));
                 let has_l3 = l3_pairs.contains(&(changed_device.to_owned(), target_dev.clone()));
                 let confidence = match (bidirectional, has_l3) {
                     (true, true) => "confirmed_lldp_and_l3",
@@ -447,10 +460,7 @@ impl PortableGraph {
                 )?;
                 keep_lldp.push(edge_key);
             } else {
-                let label = sys_name
-                    .or(mgmt_ip)
-                    .or(chassis)
-                    .unwrap_or("unknown_peer");
+                let label = sys_name.or(mgmt_ip).or(chassis).unwrap_or("unknown_peer");
                 let unresolved_id = record_key(&format!("unresolved:{label}"));
                 let unresolved_data = json!({
                     "key": format!("unresolved:{label}"),
@@ -630,8 +640,12 @@ impl PortableGraph {
                 }
             }
         }
-        self.store
-            .invalidate_edges_not_in("peer_tunnel", &changed_key, &keep_tunnel, &now_rfc3339)?;
+        self.store.invalidate_edges_not_in(
+            "peer_tunnel",
+            &changed_key,
+            &keep_tunnel,
+            &now_rfc3339,
+        )?;
 
         let mut keep_ipsec = Vec::new();
         for (_id, _key, dev_opt, record) in &ipsec_rows {
@@ -659,8 +673,12 @@ impl PortableGraph {
                 }
             }
         }
-        self.store
-            .invalidate_edges_not_in("peer_ipsec", &changed_key, &keep_ipsec, &now_rfc3339)?;
+        self.store.invalidate_edges_not_in(
+            "peer_ipsec",
+            &changed_key,
+            &keep_ipsec,
+            &now_rfc3339,
+        )?;
 
         // 4. endpoint_seen_on edges combining mac_entry + ARP table.
         let mut mac_to_ip: HashMap<String, BTreeSet<String>> = HashMap::new();

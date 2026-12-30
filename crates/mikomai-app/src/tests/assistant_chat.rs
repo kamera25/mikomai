@@ -33,7 +33,8 @@ fn typed_dispatch_matches_shared_agent_policy_and_device_context() {
 
 #[test]
 fn assistant_chat_rejects_oversized_attachment_before_inference() {
-    crate::api::test_engine().with_scope(|| {
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
         let mut request = assistant_request("質問", "", "", "");
         request
             .attachments
@@ -41,14 +42,15 @@ fn assistant_chat_rejects_oversized_attachment_before_inference() {
                 name: "note.md".into(),
                 text: "x".repeat(1024 * 1024 + 1),
             });
-        let error = crate::chat::assistant_chat(&request, None).unwrap_err();
+        let error = crate::chat::assistant_chat(&test_engine.service, &request, None).unwrap_err();
         assert!(error.user_message.contains("128 KiB"));
     });
 }
 
 #[test]
 fn assistant_chat_rejects_image_pdf_and_non_text_attachment_markers() {
-    crate::api::test_engine().with_scope(|| {
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
         for (name, expected) in [
             ("diagram.png", "画像添付は未対応"),
             ("notes.pdf", "PDFからテキストを抽出"),
@@ -61,7 +63,8 @@ fn assistant_chat_rejects_image_pdf_and_non_text_attachment_markers() {
                     name: name.into(),
                     text: "raw bytes".into(),
                 });
-            let error = crate::chat::assistant_chat(&request, None).unwrap_err();
+            let error =
+                crate::chat::assistant_chat(&test_engine.service, &request, None).unwrap_err();
             assert!(
                 error.user_message.contains(expected),
                 "expected {expected:?}, got {error:?}"
@@ -72,7 +75,8 @@ fn assistant_chat_rejects_image_pdf_and_non_text_attachment_markers() {
 
 #[test]
 fn assistant_chat_keeps_supported_text_attachment_on_text_only_boundary() {
-    crate::api::test_engine().with_scope(|| {
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
         for text in [
             "router config".to_owned(),
             "x".repeat(128 * 1024),
@@ -85,7 +89,8 @@ fn assistant_chat_keeps_supported_text_attachment_on_text_only_boundary() {
                     name: "notes.md".into(),
                     text,
                 });
-            let error = crate::chat::assistant_chat(&request, None).unwrap_err();
+            let error =
+                crate::chat::assistant_chat(&test_engine.service, &request, None).unwrap_err();
             assert!(
                 error.user_message.contains("モデルが未ロードです"),
                 "{error}"
@@ -98,16 +103,19 @@ fn assistant_chat_keeps_supported_text_attachment_on_text_only_boundary() {
                 name: "notes.md".into(),
                 text: "x".repeat(128 * 1024 + 1),
             });
-        assert!(crate::chat::assistant_chat(&request, None)
-            .unwrap_err()
-            .user_message
-            .contains("128 KiB"));
+        assert!(
+            crate::chat::assistant_chat(&test_engine.service, &request, None)
+                .unwrap_err()
+                .user_message
+                .contains("128 KiB")
+        );
     });
 }
 
 #[test]
 fn rust_chat_callback_streams_answer_and_does_not_outlive_request() {
-    crate::api::test_engine().with_scope(|| {
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
         let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let captured = events.clone();
         let listener: std::sync::Arc<dyn crate::chat::ChatListener> =
@@ -120,7 +128,8 @@ fn rust_chat_callback_streams_answer_and_does_not_outlive_request() {
             "/nonexistent-mikomai-docs",
             "/nonexistent-mikomai-index",
         );
-        let answer = crate::chat::assistant_chat(&request, Some(listener)).unwrap();
+        let answer =
+            crate::chat::assistant_chat(&test_engine.service, &request, Some(listener)).unwrap();
         let streamed: String = events
             .lock()
             .unwrap()
@@ -133,13 +142,17 @@ fn rust_chat_callback_streams_answer_and_does_not_outlive_request() {
         let before = events.lock().unwrap().len();
         crate::debug_trace::emit("after_request", serde_json::json!({}));
         assert_eq!(events.lock().unwrap().len(), before);
-        assert_eq!(crate::chat::assistant_chat(&request, None).unwrap(), answer);
+        assert_eq!(
+            crate::chat::assistant_chat(&test_engine.service, &request, None).unwrap(),
+            answer
+        );
     });
 }
 
 #[test]
 fn worker_greeting_uses_the_same_legacy_reply_without_model_or_rag() {
-    crate::api::test_engine().with_scope(|| {
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
         for greeting in ["こんにちは", "こんにちは！", "やっほー", "やっほー！"]
         {
             let request = assistant_request(greeting, "", "nw-docs", "");
@@ -149,7 +162,9 @@ fn worker_greeting_uses_the_same_legacy_reply_without_model_or_rag() {
                 std::sync::Arc::new(move |text: &str, done| {
                     captured.lock().unwrap().push((text.to_owned(), done))
                 });
-            let answer = crate::chat::assistant_chat(&request, Some(listener)).unwrap();
+            let answer =
+                crate::chat::assistant_chat(&test_engine.service, &request, Some(listener))
+                    .unwrap();
             let expected = mikomai_core::dispatch::legacy_shortcut(greeting)
                 .unwrap()
                 .reply
@@ -165,14 +180,15 @@ fn worker_greeting_uses_the_same_legacy_reply_without_model_or_rag() {
 
 #[test]
 fn assistant_chat_proceeds_to_model_when_docs_missing() {
-    crate::api::test_engine().with_scope(|| {
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
         let request = assistant_request(
             "F220のVLAN設定方法を教えて",
             "",
             "/nonexistent/documents/dir",
             "/nonexistent/knowledge/dir",
         );
-        let error = crate::chat::assistant_chat(&request, None).unwrap_err();
+        let error = crate::chat::assistant_chat(&test_engine.service, &request, None).unwrap_err();
         assert!(
             error.user_message.contains("モデルが未ロードです"),
             "{error}"
@@ -200,11 +216,11 @@ fn knowledge_chat_reports_errors_and_uses_selected_documents() {
     .expect("write temporary knowledge document");
 
     let query = "F220 VLAN";
-    assert!(crate::chat::chat_with_paths("", docs.clone(), index.clone())
+    assert!(crate::chat::chat_with_paths(&test_engine.service, "", docs.clone(), index.clone())
         .unwrap_err().user_message.contains("chat message is required"));
-    let answer = crate::chat::chat_with_paths(query, docs.clone(), index.clone()).unwrap();
+    let answer = crate::chat::chat_with_paths(&test_engine.service, query, docs.clone(), index.clone()).unwrap();
     assert!(answer.contains("NATIVE-FFI-ANSWER-7319"));
-    let missing = crate::chat::chat_with_paths(query, root.join("missing-docs"), index)
+    let missing = crate::chat::chat_with_paths(&test_engine.service, query, root.join("missing-docs"), index)
         .unwrap_err();
     assert!(missing.user_message.contains("documents directory is missing"));
     fs::remove_dir_all(root).expect("remove temporary FFI test data");
@@ -240,7 +256,7 @@ fn real_model_smoke_when_local_gguf_is_configured() {
     let question = CString::new("F220のVLAN設定方法を教えて").unwrap();
     crate::model::load(&test_engine.service, model_path.to_str().unwrap()).unwrap();
     let request = assistant_request(question.to_str().unwrap(), history.to_str().unwrap(), docs.to_str().unwrap(), index.to_str().unwrap());
-    let text = crate::chat::assistant_chat(&request, None).unwrap();
+    let text = crate::chat::assistant_chat(&test_engine.service, &request, None).unwrap();
     assert!(!text.trim().is_empty());
     println!("Real model F220 answer:\n{text}");
 

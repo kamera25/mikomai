@@ -428,8 +428,9 @@ fn infer_standard_once<'a, F: FnMut(&str, bool)>(
         );
     if !context_reused {
         *cached = None;
-        let ctx = create_standard_context(loaded, n_ctx, vision.is_some(), standard_fa, gpu_offload)
-            .map_err(|e| (e, false))?;
+        let ctx =
+            create_standard_context(loaded, n_ctx, vision.is_some(), standard_fa, gpu_offload)
+                .map_err(|e| (e, false))?;
         *cached = Some(CachedContext::Standard {
             ctx,
             tokens: Vec::new(),
@@ -519,9 +520,7 @@ fn infer_standard_once<'a, F: FnMut(&str, bool)>(
         let mtmd = &mut cached_mtmd.as_mut().expect("mtmd initialized").ctx;
         if !mtmd.support_vision() {
             return Err((
-                CoreError::internal(
-                    "このモデルとmmprojの組み合わせは画像入力に対応していません",
-                ),
+                CoreError::internal("このモデルとmmprojの組み合わせは画像入力に対応していません"),
                 false,
             ));
         }
@@ -538,10 +537,7 @@ fn infer_standard_once<'a, F: FnMut(&str, bool)>(
             })
             .collect::<Result<Vec<_>, _>>()?;
         if bitmaps.iter().any(MtmdBitmap::is_audio) {
-            return Err((
-                CoreError::internal("画像以外の入力は使用できません"),
-                false,
-            ));
+            return Err((CoreError::internal("画像以外の入力は使用できません"), false));
         }
         let media = request
             .images
@@ -680,9 +676,12 @@ fn infer_standard_once<'a, F: FnMut(&str, bool)>(
         )
         .map_err(|e| (e, emitted_any))?;
         batch.clear();
-        batch
-            .add(token, pos, &[0], true)
-            .map_err(|e| (CoreError::internal(format!("decode batch failed: {e}")), emitted_any))?;
+        batch.add(token, pos, &[0], true).map_err(|e| {
+            (
+                CoreError::internal(format!("decode batch failed: {e}")),
+                emitted_any,
+            )
+        })?;
         pos += 1;
         ctx.decode(&mut batch).map_err(|e| {
             (

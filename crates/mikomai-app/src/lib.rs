@@ -38,7 +38,6 @@ pub use chat::{load_local_model, ChatListener};
 pub use debug_trace::with_listener as with_debug_listener;
 pub use device::test_tcp_connection_core;
 pub use llm_runtime::nev_fast_route_for;
-use service::shared_service;
 pub use service::MikomaiService;
 
 #[cfg(test)]

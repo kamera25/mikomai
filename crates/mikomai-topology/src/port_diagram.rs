@@ -100,6 +100,33 @@ pub struct PortCatalog {
     pub models: BTreeMap<String, PortModelEntry>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PortDiagramError {
+    UnknownTemplate { model_id: String, template: String },
+    MissingPorts,
+    EmptySlots,
+}
+
+impl std::fmt::Display for PortDiagramError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnknownTemplate { model_id, template } => {
+                write!(
+                    f,
+                    "Model '{model_id}' references unknown template '{template}'"
+                )
+            }
+            Self::MissingPorts => write!(
+                f,
+                "未登録の機種です。ポート一覧（ports）または登録済みテンプレートを指定してください。"
+            ),
+            Self::EmptySlots => write!(f, "ポート情報が空です。"),
+        }
+    }
+}
+
+impl std::error::Error for PortDiagramError {}
+
 impl PortCatalog {
     pub fn builtin() -> Self {
         let parsed: PortCatalogFile =
@@ -167,14 +194,14 @@ impl PortCatalog {
     pub fn resolve_slots(
         &self,
         spec: &PortDiagramSpec,
-    ) -> Result<(Vec<ResolvedSlot>, Option<String>), String> {
+    ) -> Result<(Vec<ResolvedSlot>, Option<String>), PortDiagramError> {
         if let Some(model_name) = spec.model.as_deref() {
             if let Some(entry) = self.find_model(model_name) {
                 let tpl = self.templates.get(&entry.template).ok_or_else(|| {
-                    format!(
-                        "Model '{}' references unknown template '{}'",
-                        entry.id, entry.template
-                    )
+                    PortDiagramError::UnknownTemplate {
+                        model_id: entry.id.clone(),
+                        template: entry.template.clone(),
+                    }
                 })?;
                 let mut slots = Vec::with_capacity(tpl.ports.len());
                 for slot in &tpl.ports {
@@ -215,10 +242,7 @@ impl PortCatalog {
         }
         // Dynamic fallback: synthesize slots from explicit ports list.
         if spec.ports.is_empty() {
-            return Err(
-                "未登録の機種です。ポート一覧（ports）または登録済みテンプレートを指定してください。"
-                    .to_string(),
-            );
+            return Err(PortDiagramError::MissingPorts);
         }
         let use_two_rows = spec.ports.len() > 10;
         let mut slots = Vec::with_capacity(spec.ports.len());
@@ -531,14 +555,14 @@ fn find_assignment<'a>(
     find_assignment_with_index(spec, slot, all_slots).map(|(_, assignment)| assignment)
 }
 
-pub fn render_port_diagram_svg(spec: &PortDiagramSpec) -> Result<String, String> {
+pub fn render_port_diagram_svg(spec: &PortDiagramSpec) -> Result<String, PortDiagramError> {
     render_port_diagram_svg_with_catalog(spec, &PortCatalog::builtin())
 }
 
 pub fn render_port_diagram_svg_with_user_file(
     spec: &PortDiagramSpec,
     user_catalog_path: Option<&Path>,
-) -> Result<String, String> {
+) -> Result<String, PortDiagramError> {
     let catalog = PortCatalog::load_with_user_file(user_catalog_path);
     render_port_diagram_svg_with_catalog(spec, &catalog)
 }
@@ -546,10 +570,10 @@ pub fn render_port_diagram_svg_with_user_file(
 pub fn render_port_diagram_svg_with_catalog(
     spec: &PortDiagramSpec,
     catalog: &PortCatalog,
-) -> Result<String, String> {
+) -> Result<String, PortDiagramError> {
     let (slots, resolved_model) = catalog.resolve_slots(spec)?;
     if slots.is_empty() {
-        return Err("ポート情報が空です。".to_string());
+        return Err(PortDiagramError::EmptySlots);
     }
 
     let has_top = slots.iter().any(|s| s.row == PortRow::Top);
@@ -579,8 +603,20 @@ pub fn render_port_diagram_svg_with_catalog(
                 .is_some_and(|t| !t.trim().is_empty())
     });
 
-    let top_callout_space = if has_top_labels { 76.0 } else if has_top { 24.0 } else { 16.0 };
-    let bottom_callout_space = if has_bottom_labels { 76.0 } else if has_bottom { 24.0 } else { 16.0 };
+    let top_callout_space = if has_top_labels {
+        76.0
+    } else if has_top {
+        24.0
+    } else {
+        16.0
+    };
+    let bottom_callout_space = if has_bottom_labels {
+        76.0
+    } else if has_bottom {
+        24.0
+    } else {
+        16.0
+    };
     let chassis_h = if has_top && has_bottom { 112.0 } else { 70.0 };
 
     let chassis_y = title_h + top_callout_space;
@@ -649,7 +685,8 @@ pub fn render_port_diagram_svg_with_catalog(
         };
         let is_connected = connected_to.is_some() || matches!(status, PortStatus::Up);
         let kind = assignment.and_then(|a| a.kind).unwrap_or(slot.kind);
-        let remark = assignment.and_then(|a| format_port_remark(a.ip.as_deref(), a.note.as_deref()));
+        let remark =
+            assignment.and_then(|a| format_port_remark(a.ip.as_deref(), a.note.as_deref()));
 
         let rel_cx = chassis_pad_x + 24.0 + (slot.col as f64) * col_step;
         let cy = match (has_top, has_bottom, slot.row) {
@@ -773,7 +810,8 @@ pub fn render_port_diagram_svg_with_catalog(
     let mut legend_items: Vec<(String, String)> = Vec::new();
     if !spec.legend.is_empty() {
         for item in &spec.legend {
-            let color = resolve_color(&item.color).unwrap_or_else(|| COLOR_USED_DEFAULT.to_string());
+            let color =
+                resolve_color(&item.color).unwrap_or_else(|| COLOR_USED_DEFAULT.to_string());
             legend_items.push((item.label.clone(), color));
         }
     }
@@ -1153,9 +1191,7 @@ mod tests {
         let g210 = catalog
             .find_model("Si-R G210")
             .expect("Si-R G210 should exist");
-        let rtx1210 = catalog
-            .find_model("RTX1210")
-            .expect("RTX1210 should exist");
+        let rtx1210 = catalog.find_model("RTX1210").expect("RTX1210 should exist");
         assert_eq!(f220.template, g210.template);
         assert_eq!(f220.template, rtx1210.template);
         assert!(catalog.find_model("NVR510").is_some());

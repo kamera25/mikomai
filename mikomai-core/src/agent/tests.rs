@@ -2450,7 +2450,8 @@ fn compound_health_check_preserves_ndp_summary_and_enforces_routing_counters_and
 }
 
 #[test]
-fn routing_ipv6_config_arp_ndp_recognizes_device_param_target_and_redirects_duplicate_verify_to_fetch_config() {
+fn routing_ipv6_config_arp_ndp_recognizes_device_param_target_and_redirects_duplicate_verify_to_fetch_config(
+) {
     let inventory = vec![RegisteredDevice {
         id: Some("dev-1".into()),
         hostname: "NakaokuGW".into(),
@@ -2675,9 +2676,18 @@ fn repeated_invalid_planner_json_after_observations_finishes_via_presentation() 
     let model = Model {
         replies: Mutex::new(
             vec![
-                Ok("{\"action_type\":\"FINISH\",\"objective\":\"done\",\"reason\":[invalid]}".into()),
-                Ok("{\"action_type\":\"FINISH\",\"objective\":\"done\",\"reason\":[invalid]}".into()),
-                Ok("LAN1 port 1 の端末対応表: 00:00:5e:00:53:12 / 192.0.2.2 / VLAN 1（一致）。".into()),
+                Ok(
+                    "{\"action_type\":\"FINISH\",\"objective\":\"done\",\"reason\":[invalid]}"
+                        .into(),
+                ),
+                Ok(
+                    "{\"action_type\":\"FINISH\",\"objective\":\"done\",\"reason\":[invalid]}"
+                        .into(),
+                ),
+                Ok(
+                    "LAN1 port 1 の端末対応表: 00:00:5e:00:53:12 / 192.0.2.2 / VLAN 1（一致）。"
+                        .into(),
+                ),
             ]
             .into(),
         ),
@@ -2849,11 +2859,8 @@ fn two_evidence_dhcp_config_and_arp_preserves_full_config_in_prompt_and_finishes
         .collect();
     let arp_json = serde_json::json!({ "arp_table": arp_entries }).to_string();
     assert!(arp_json.len() > 1600 && arp_json.len() < 4096);
-    let mut arp_ev = crate::Evidence::from_tool(
-        arp_json,
-        Some("NakaokuGW".into()),
-        Some("get_state".into()),
-    );
+    let mut arp_ev =
+        crate::Evidence::from_tool(arp_json, Some("NakaokuGW".into()), Some("get_state".into()));
     arp_ev.source.request = Some(r#"{"device":"NakaokuGW","resource":"arp"}"#.into());
     arp_ev.source.success = Some(true);
     task.evidence.push(arp_ev);

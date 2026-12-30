@@ -92,15 +92,12 @@ pub fn execute_approved_with_cancel(
             .map_err(|_| AppError::internal("invalid device ID"))?
         )
     };
+    let engine = crate::api::TaskContext::current()
+        .ok_or_else(|| AppError::invalid_state("task context missing"))?
+        .engine;
     let locks = service.device_locks.get_or_init(Default::default).clone();
     let _lease = if let Some(task_id) = crate::api::current_task_id() {
-        service.run(crate::api::current_engine().wait_device(
-            &task_id,
-            &key,
-            true,
-            serial,
-            &mut cancel,
-        ))??
+        service.run(engine.wait_device(&task_id, &key, true, serial, &mut cancel))??
     } else {
         service.run(locks.acquire(
             &key,
@@ -111,7 +108,7 @@ pub fn execute_approved_with_cancel(
             &mut cancel,
         ))??
     };
-    let _permit = service.run(crate::api::current_engine().scheduler.acquire(&mut cancel))??;
+    let _permit = service.run(engine.scheduler.acquire(&mut cancel))??;
     let refreshed = crate::native_execution::connection_for(
         &service,
         approved["id"]
@@ -151,6 +148,7 @@ pub fn execute_approved_with_cancel(
     // A failed preflight/read cannot claim or send a configuration change.
     let before = if plan.tool_id == "network_config" {
         let result = service.run(device_locked(
+            &service,
             &connection,
             "show",
             json!([show_config(&connection)]),
@@ -198,6 +196,7 @@ pub fn execute_approved_with_cancel(
         }
         service
             .run(device_locked(
+                &service,
                 &connection,
                 "config",
                 plan.args["commands"].clone(),
@@ -232,6 +231,7 @@ pub fn execute_approved_with_cancel(
                 let rejected = is_config_output_rejected(&output);
                 let after = service
                     .run(device_locked(
+                        &service,
                         &connection,
                         "show",
                         json!([show_config(&connection)]),

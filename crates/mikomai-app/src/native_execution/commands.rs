@@ -4,10 +4,6 @@ use crate::error::{AppError, AppResult};
 use serde_json::{json, Value};
 use tokio::sync::watch;
 
-pub fn execute_tool(tool: &str, target: &Value, args: &Value) -> AppResult<String> {
-    execute_tool_for(&crate::shared_service(), tool, target, args)
-}
-
 pub fn execute_tool_for(
     service: &crate::MikomaiService,
     tool: &str,
@@ -81,7 +77,7 @@ pub fn execute_tool_for(
             &spec,
             user_catalog.as_deref(),
         )
-        .map_err(AppError::invalid_input)?;
+        .map_err(|e| AppError::invalid_input(e.to_string()))?;
         use base64::Engine;
         return Ok(format!(
             "__PORTABLE_ARTIFACT__![ポート収容図](data:image/svg+xml;base64,{})",
@@ -116,7 +112,7 @@ pub fn execute_tool_for(
         .ok_or_else(|| AppError::invalid_input("target missing"))?;
     let connection = connection_for(service, name)?;
     if matches!(tool, "snmp_get" | "snmp_walk") {
-        return crate::snmp_service::execute_snmp_tool(tool, &connection, args);
+        return crate::snmp_service::execute_snmp_tool(service, tool, &connection, args);
     }
     let resource = args["resource"].as_str().unwrap_or("");
     let prefer_snmp = args["transport"]
@@ -129,7 +125,12 @@ pub fn execute_tool_for(
         if let Some(oid) = crate::snmp_service::resource_to_snmp_oid(resource) {
             let mut snmp_args = args.clone();
             snmp_args["oid"] = json!(oid);
-            return crate::snmp_service::execute_snmp_tool("snmp_walk", &connection, &snmp_args);
+            return crate::snmp_service::execute_snmp_tool(
+                service,
+                "snmp_walk",
+                &connection,
+                &snmp_args,
+            );
         }
     }
     let commands = match tool {
@@ -144,6 +145,7 @@ pub fn execute_tool_for(
         _ => return Err(AppError::internal("unsupported read-only tool")),
     };
     let result = match service.run(device(
+        service,
         &connection,
         "show",
         json!(commands),
@@ -158,9 +160,12 @@ pub fn execute_tool_for(
                 if let Some(oid) = crate::snmp_service::resource_to_snmp_oid(resource) {
                     let mut snmp_args = args.clone();
                     snmp_args["oid"] = json!(oid);
-                    if let Ok(output) =
-                        crate::snmp_service::execute_snmp_tool("snmp_walk", &connection, &snmp_args)
-                    {
+                    if let Ok(output) = crate::snmp_service::execute_snmp_tool(
+                        service,
+                        "snmp_walk",
+                        &connection,
+                        &snmp_args,
+                    ) {
                         return Ok(output);
                     }
                 }
@@ -173,9 +178,12 @@ pub fn execute_tool_for(
             if let Some(oid) = crate::snmp_service::resource_to_snmp_oid(resource) {
                 let mut snmp_args = args.clone();
                 snmp_args["oid"] = json!(oid);
-                if let Ok(output) =
-                    crate::snmp_service::execute_snmp_tool("snmp_walk", &connection, &snmp_args)
-                {
+                if let Ok(output) = crate::snmp_service::execute_snmp_tool(
+                    service,
+                    "snmp_walk",
+                    &connection,
+                    &snmp_args,
+                ) {
                     return Ok(output);
                 }
             }

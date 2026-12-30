@@ -4,7 +4,9 @@ use mikomai_core::OperationPlan;
 use serde_json::Value;
 use std::sync::Arc;
 
-pub(crate) struct NativeOperationProposal;
+pub(crate) struct NativeOperationProposal {
+    pub(crate) service: Arc<crate::MikomaiService>,
+}
 impl OperationProposalPort for NativeOperationProposal {
     fn propose<'a>(
         &'a self,
@@ -14,12 +16,13 @@ impl OperationProposalPort for NativeOperationProposal {
         rationale: &'a str,
     ) -> PortFuture<'a, OperationPlan> {
         Box::pin(async move {
-            let connection = crate::native_execution::connection(target)
+            let connection = crate::native_execution::connection_for(&self.service, target)
                 .map_err(crate::error::AppError::into_core)?;
             crate::operations::create_generic_plan(
+                &self.service,
                 target,
                 tool,
-                crate::native_execution::snapshot(&connection)
+                crate::native_execution::snapshot_for(&self.service, &connection)
                     .map_err(crate::error::AppError::into_core)?,
                 args.clone(),
                 rationale,

@@ -40,7 +40,7 @@ fn choice_resume_keeps_agent_task_and_continues_to_the_next_tool() {
         proposal: None,
 
     };
-    let decision = crate::runtime_support::portable_runtime()
+    let decision = crate::runtime_support::portable_runtime_for(&test_engine.service)
         .unwrap()
         .block_on(mikomai_core::port::PlannerPort::plan(&planner, &resumed))
         .unwrap();
@@ -220,8 +220,14 @@ fn named_port_check_reaches_native_callback_with_registered_ip() {
         request.documents_dir = "/nonexistent-mikomai-port-check".into();
         request.knowledge_dir = "/nonexistent-mikomai-port-check".into();
         let (listener, events) = capture_listener();
-        let response =
-            crate::agent_chat::run_agent_chat(&request, Some(listener), transport, None).unwrap();
+        let response = crate::agent_chat::run_agent_chat(
+            test_engine.service.clone(),
+            &request,
+            Some(listener),
+            transport,
+            None,
+        )
+        .unwrap();
         assert_eq!(response, "TCP observed");
         let events = events.lock().unwrap();
         let debug: Vec<serde_json::Value> = events
@@ -264,6 +270,7 @@ fn fast_router_streams_exact_tool_output_without_agent_or_rag() {
             request.knowledge_dir = "/nonexistent-mikomai-fast-route".into();
             let (listener, events) = capture_listener();
             let response = crate::agent_chat::run_agent_chat(
+                test_engine.service.clone(),
                 &request,
                 Some(listener),
                 transport.clone(),
@@ -324,6 +331,7 @@ fn local_routing_streams_observed_result_without_model_or_rag() {
             request.knowledge_dir = "/nonexistent-mikomai-fast-route".into();
             let (listener, events) = capture_listener();
             let response = crate::agent_chat::run_agent_chat(
+                test_engine.service.clone(),
                 &request,
                 Some(listener),
                 transport.clone(),
@@ -374,8 +382,14 @@ fn local_routing_failure_never_generates_an_answer() {
             }));
         let request = agent_request("localhost のデフォルトルートはどこ？", vec![]);
         let (listener, events) = capture_listener();
-        let error = crate::agent_chat::run_agent_chat(&request, Some(listener), transport, None)
-            .unwrap_err();
+        let error = crate::agent_chat::run_agent_chat(
+            test_engine.service.clone(),
+            &request,
+            Some(listener),
+            transport,
+            None,
+        )
+        .unwrap_err();
         assert!(
             error.user_message.contains("route: not in table"),
             "{error}"
@@ -406,6 +420,7 @@ fn agent_greetings_preserve_legacy_reply_without_progress_or_model() {
             let request = agent_request(greeting, vec![]);
             let (listener, events) = capture_listener();
             let answer = crate::agent_chat::run_agent_chat(
+                test_engine.service.clone(),
                 &request,
                 Some(listener),
                 fake_watch_transport(),
@@ -472,6 +487,7 @@ fn registered_arp_agent_runs_one_read_and_completes_without_llm() {
         let request = agent_request("F220 のARPを確認して", arp_chat_devices(&["branch-router"]));
         let calls: Arc<Mutex<Vec<ToolCallRecord>>> = Arc::new(Mutex::new(Vec::new()));
         let result = crate::agent_chat::run_agent_chat(
+            test_engine.service.clone(),
             &request,
             None,
             fake_arp_transport(calls.clone()),
@@ -500,6 +516,7 @@ fn router_arp_mac_lookup_reads_canonical_cisco_table_through_callback() {
         );
         let calls: Arc<Mutex<Vec<ToolCallRecord>>> = Arc::new(Mutex::new(Vec::new()));
         let result = crate::agent_chat::run_agent_chat(
+            test_engine.service.clone(),
             &request,
             None,
             fake_arp_transport(calls.clone()),
@@ -531,6 +548,7 @@ fn router_arp_mac_lookup_reads_canonical_yamaha_table_through_callback() {
         );
         let calls: Arc<Mutex<Vec<ToolCallRecord>>> = Arc::new(Mutex::new(Vec::new()));
         let result = crate::agent_chat::run_agent_chat(
+            test_engine.service.clone(),
             &request,
             None,
             fake_arp_transport(calls.clone()),
@@ -564,7 +582,7 @@ fn agent_planner_stops_before_planning_another_tool() {
             proposal: None,
         };
         let task = mikomai_core::TaskSnapshot::new("router-01 のARPを確認");
-        let decision = crate::runtime_support::portable_runtime()
+        let decision = crate::runtime_support::portable_runtime_for(&test_engine.service)
             .unwrap()
             .block_on(planner.plan_with_cancellation(&task, true));
         assert!(
@@ -580,6 +598,7 @@ fn agent_completion_returns_after_snapshot_update_and_can_run_again() {
     test_engine.with_scope(|| {
         let (sender, receiver) = std::sync::mpsc::channel();
         let context = crate::api::TaskContext::current().unwrap();
+        let service = test_engine.service.clone();
         std::thread::spawn(move || {
             context.scope_sync(|| {
                 // Missing ARP target deterministically asks the user, exercising
@@ -587,6 +606,7 @@ fn agent_completion_returns_after_snapshot_update_and_can_run_again() {
                 for _ in 0..2 {
                     let request = agent_request("ARPでMAC 00:11:22:33:44:55を確認", vec![]);
                     let result = crate::agent_chat::run_agent_chat(
+                        service.clone(),
                         &request,
                         None,
                         fake_watch_transport(),

@@ -743,7 +743,10 @@ mod traversal_tests {
         let core = neighbors.iter().find(|n| n["device"] == "CoreSW").unwrap();
         assert_eq!(core["depth"], 1);
         assert_eq!(core["confidence"], "confirmed_lldp_and_l3");
-        let branch = neighbors.iter().find(|n| n["device"] == "BranchSW").unwrap();
+        let branch = neighbors
+            .iter()
+            .find(|n| n["device"] == "BranchSW")
+            .unwrap();
         assert_eq!(branch["depth"], 2);
         let unresolved = res["unresolved_peers"].as_array().unwrap();
         assert!(unresolved.iter().any(|u| u["name"] == "UnregAP"));

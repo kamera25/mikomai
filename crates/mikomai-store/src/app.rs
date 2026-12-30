@@ -34,7 +34,9 @@ pub fn sync_connections_on(conn: &Connection, value: &Value) -> StoreResult<()> 
         std::collections::HashMap::new();
     {
         let mut prev = conn
-            .prepare("SELECT id, last_connected_at FROM connections WHERE last_connected_at IS NOT NULL")
+            .prepare(
+                "SELECT id, last_connected_at FROM connections WHERE last_connected_at IS NOT NULL",
+            )
             .map_err(|e| {
                 StoreError::sqlite(format!(
                     "Failed to read existing connection timestamps: {e}"

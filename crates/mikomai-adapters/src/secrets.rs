@@ -49,7 +49,13 @@ fn keyring_disabled_error() -> AdapterError {
 
 fn normalized_cred_id(id: &str) -> String {
     id.chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_uppercase()
+            } else {
+                '_'
+            }
+        })
         .collect()
 }
 
@@ -680,7 +686,11 @@ mod tests {
         set_keyring_disabled(false);
 
         assert!(device.password.is_empty() && device.enable_password.is_empty());
-        assert!(snmp.community.is_empty() && snmp.auth_passphrase.is_empty() && snmp.priv_passphrase.is_empty());
+        assert!(
+            snmp.community.is_empty()
+                && snmp.auth_passphrase.is_empty()
+                && snmp.priv_passphrase.is_empty()
+        );
         assert_eq!(fp, CredentialBundle::default().fingerprint());
         assert!(write_err.message.contains(DISABLE_KEYRING_ENV));
         assert!(snmp_write_err.message.contains(DISABLE_KEYRING_ENV));

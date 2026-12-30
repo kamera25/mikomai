@@ -211,7 +211,8 @@ impl LocalInference {
         streaming: bool,
         on_token: F,
     ) -> CoreResult<String> {
-        self.worker()?.infer(prompt, vision, grammar, streaming, on_token)
+        self.worker()?
+            .infer(prompt, vision, grammar, streaming, on_token)
     }
 }
 

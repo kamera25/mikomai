@@ -1,6 +1,5 @@
 //! Shared runtime, storage paths and RAG ingestion state.
 use crate::error::{AppError, AppResult};
-use crate::service::shared_service;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -72,18 +71,10 @@ pub(super) fn portable_runtime_for(
         .map_err(crate::error::AppError::internal)
 }
 
-pub(super) fn portable_runtime() -> AppResult<tokio::runtime::Handle> {
-    portable_runtime_for(&shared_service())
-}
-
 pub(super) fn portable_graph_for(
     service: &crate::MikomaiService,
 ) -> crate::error::AppResult<mikomai_adapters::graph::PortableGraph> {
     service.graph().map_err(crate::error::AppError::storage)
-}
-
-pub(super) fn portable_graph() -> AppResult<mikomai_adapters::graph::PortableGraph> {
-    portable_graph_for(&shared_service())
 }
 
 struct TextEmbedderAdapter(std::sync::Arc<dyn mikomai_llm::TextEmbedder>);
@@ -101,10 +92,6 @@ pub(super) fn portable_embedder_for(
     service: &crate::MikomaiService,
 ) -> std::sync::Arc<dyn mikomai_adapters::rag::RagEmbedder> {
     std::sync::Arc::new(TextEmbedderAdapter(service.embedder.clone()))
-}
-
-pub(super) fn portable_embedder() -> std::sync::Arc<dyn mikomai_adapters::rag::RagEmbedder> {
-    portable_embedder_for(&shared_service())
 }
 
 pub(super) fn resolve_portable_graph_path() -> AppResult<PathBuf> {
@@ -131,10 +118,6 @@ pub(super) fn rag_ingested_paths_for(
         .rag_ingested_paths
         .get_or_init(|| std::sync::Arc::new(Mutex::new(std::collections::HashSet::new())))
         .clone()
-}
-
-pub(super) fn rag_ingested_paths() -> std::sync::Arc<Mutex<std::collections::HashSet<PathBuf>>> {
-    rag_ingested_paths_for(&shared_service())
 }
 
 pub(super) fn expand_tilde(path: &Path) -> PathBuf {

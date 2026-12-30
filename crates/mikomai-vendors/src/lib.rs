@@ -324,7 +324,10 @@ impl VendorDriver for DataDrivenDriver {
     }
 
     fn tunnel_command(&self) -> &'static str {
-        self.tunnel_commands.first().copied().unwrap_or(DEFAULT_TUNNEL)
+        self.tunnel_commands
+            .first()
+            .copied()
+            .unwrap_or(DEFAULT_TUNNEL)
     }
 
     fn tunnel_commands(&self) -> Vec<String> {

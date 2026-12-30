@@ -796,14 +796,9 @@ F   Neighbor                         Linklayer Address      Interface   State
 R   fe80::2a0:deff:fe00:2            00:a0:de:00:00:02      LAN1        REACHABLE
 S   2001:db8::10                     00:a0:de:00:00:03      LAN2        PERMANENT    R
     2001:db8::20                     (incomplete)           LAN1        INCOMPLETE";
-        let result = canonicalize(
-            raw,
-            "ndp",
-            "NakaokuGW",
-            "yamaha",
-            Utc::now(),
-            |_, _| panic!("Yamaha NDP parser must not invoke LLM"),
-        )
+        let result = canonicalize(raw, "ndp", "NakaokuGW", "yamaha", Utc::now(), |_, _| {
+            panic!("Yamaha NDP parser must not invoke LLM")
+        })
         .unwrap();
         let entries = result.canonical["ndp"].as_array().unwrap();
         assert_eq!(entries.len(), 4);
@@ -868,14 +863,9 @@ F   Neighbor                         Linklayer Address      Interface   State
             ));
         }
         assert!(raw.lines().count() > 512);
-        let result = canonicalize(
-            &raw,
-            "ndp",
-            "NakaokuGW",
-            "yamaha",
-            Utc::now(),
-            |_, _| panic!("Large Yamaha NDP parser must not invoke LLM or hit 512-line limit"),
-        )
+        let result = canonicalize(&raw, "ndp", "NakaokuGW", "yamaha", Utc::now(), |_, _| {
+            panic!("Large Yamaha NDP parser must not invoke LLM or hit 512-line limit")
+        })
         .unwrap();
         let entries = result.canonical["ndp"].as_array().unwrap();
         assert_eq!(entries.len(), 600);
@@ -902,14 +892,9 @@ CPU:    0%(5sec)   0%(1min)   0%(5min)    メモリ: 20% used
 現在の時刻: 2026/12/29 15:30:04 +09:00
 起動からの経過時間: 600日 00:28:48
 セキュリティクラス レベル: 1, FORGET: ON, TELNET: OFF";
-        let result = canonicalize(
-            raw,
-            "system",
-            "NakaokuGW",
-            "yamaha",
-            Utc::now(),
-            |_, _| panic!("Yamaha system parser must not invoke LLM"),
-        )
+        let result = canonicalize(raw, "system", "NakaokuGW", "yamaha", Utc::now(), |_, _| {
+            panic!("Yamaha system parser must not invoke LLM")
+        })
         .unwrap();
         let records = result.canonical["system"].as_array().unwrap();
         assert_eq!(records.len(), 1);
@@ -970,14 +955,9 @@ TUNNEL[1]:
     105 packets [9660 octets]
   Transmitted:
     105 packets [9660 octets]";
-        let result = canonicalize(
-            raw,
-            "tunnel",
-            "NakaokuGW",
-            "yamaha",
-            Utc::now(),
-            |_, _| panic!("Yamaha tunnel parser must not invoke LLM"),
-        )
+        let result = canonicalize(raw, "tunnel", "NakaokuGW", "yamaha", Utc::now(), |_, _| {
+            panic!("Yamaha tunnel parser must not invoke LLM")
+        })
         .unwrap();
         let records = result.canonical["tunnel"].as_array().unwrap();
         assert_eq!(records.len(), 1);

@@ -341,8 +341,15 @@ pub(crate) fn observed_request<'a>(
                     object.remove("device");
                 }
                 object.retain(|key, _| {
-                    ["device", "resource", "interface", "refresh", "mac", "family"]
-                        .contains(&key.as_str())
+                    [
+                        "device",
+                        "resource",
+                        "interface",
+                        "refresh",
+                        "mac",
+                        "family",
+                    ]
+                    .contains(&key.as_str())
                 });
                 object
                     .entry("refresh")

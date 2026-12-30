@@ -2,7 +2,8 @@
 use crate::chat_input::ChatRequest;
 use crate::error::{AppError, AppResult};
 use crate::runtime_support::{
-    expand_tilde, portable_embedder, portable_graph, portable_runtime, rag_ingested_paths,
+    expand_tilde, portable_embedder_for, portable_graph_for, portable_runtime_for,
+    rag_ingested_paths_for,
 };
 use crate::{debug_trace, llm_runtime};
 use std::path::PathBuf;
@@ -29,6 +30,7 @@ impl<F: Fn(&str, bool) + Send + Sync> ChatListener for F {
 }
 
 pub(crate) fn assistant_chat(
+    service: &Arc<crate::MikomaiService>,
     request: &ChatRequest,
     listener: Option<Arc<dyn ChatListener>>,
 ) -> AppResult<String> {
@@ -38,7 +40,7 @@ pub(crate) fn assistant_chat(
         let history = request.history_text();
         let docs = expand_tilde(&PathBuf::from(&request.documents_dir));
         let index = expand_tilde(&PathBuf::from(&request.knowledge_dir));
-        let ingest_outcome = crate::chat_ingest::ingest_attached_documents(request)?;
+        let ingest_outcome = crate::chat_ingest::ingest_attached_documents(service, request)?;
         if let Some(outcome) = &ingest_outcome {
             if outcome.ingest_only {
                 if let Some(listener) = &listener {
@@ -48,7 +50,7 @@ pub(crate) fn assistant_chat(
                 return Ok(outcome.summary_markdown.clone());
             }
         }
-        let attachments = prepare_typed_attachments(request)?;
+        let attachments = prepare_typed_attachments(service, request)?;
         if attachments.is_empty() {
             if let Some(reply) =
                 mikomai_core::dispatch::legacy_shortcut(question).and_then(|s| s.reply)
@@ -63,7 +65,7 @@ pub(crate) fn assistant_chat(
         let fetch_references = mikomai_core::reference_context::needs_selected_references(question);
         let reference_start = std::time::Instant::now();
         let evidence = if fetch_references && docs.is_dir() {
-            chat_with_paths(question, docs, index).unwrap_or_else(|err| {
+            chat_with_paths(service, question, docs, index).unwrap_or_else(|err| {
                 eprintln!("RAG lookup failed: {err}");
                 String::new()
             })
@@ -84,7 +86,7 @@ pub(crate) fn assistant_chat(
             references: &evidence,
             attachments: &attachments,
         };
-        let answer = llm_runtime::answer_streaming(&response, &mut |chunk, done| {
+        let answer = llm_runtime::answer_streaming(service, &response, &mut |chunk, done| {
             if let Some(listener) = &listener {
                 listener.stream(chunk, done);
             }
@@ -96,11 +98,15 @@ pub(crate) fn assistant_chat(
     })
 }
 
-pub(crate) fn prepare_typed_attachments(request: &ChatRequest) -> AppResult<String> {
-    prepare_typed_attachments_for(&request.message, request)
+pub(crate) fn prepare_typed_attachments(
+    service: &crate::MikomaiService,
+    request: &ChatRequest,
+) -> AppResult<String> {
+    prepare_typed_attachments_for(service, &request.message, request)
 }
 
 pub(crate) fn prepare_typed_attachments_for(
+    service: &crate::MikomaiService,
     question: &str,
     request: &ChatRequest,
 ) -> AppResult<String> {
@@ -122,8 +128,7 @@ pub(crate) fn prepare_typed_attachments_for(
             ChatAttachment::Text { .. } | ChatAttachment::File { .. } => None,
         })
         .collect::<Vec<_>>();
-    let service = crate::api::current_engine().service.clone();
-    if llm_runtime::apple_selected_for(&service) && !images.is_empty() {
+    if llm_runtime::apple_selected_for(service) && !images.is_empty() {
         return Err(AppError::internal("AFM 3 Core は現在、画像添付に対応していません。Gemma の Vision モデルを選択してください。"));
     }
     mikomai_core::block_on(mikomai_core::vision::analyze_attachments(
@@ -136,11 +141,12 @@ pub(crate) fn prepare_typed_attachments_for(
 }
 
 /// The CLI model commands still use the service-scoped model adapter.
-pub fn load_local_model(path: &str) -> AppResult<()> {
-    crate::model::load(&crate::api::current_engine().service, path).map(|_| ())
+pub fn load_local_model(service: &crate::MikomaiService, path: &str) -> AppResult<()> {
+    crate::model::load(service, path).map(|_| ())
 }
 
 pub(super) fn chat_with_paths(
+    service: &crate::MikomaiService,
     goal: &str,
     documents: PathBuf,
     knowledge_root: PathBuf,
@@ -156,14 +162,14 @@ pub(super) fn chat_with_paths(
         )));
     }
 
-    let graph = portable_graph()?;
-    let rag = mikomai_adapters::rag::PortableRag::new(graph, portable_embedder());
-    let retrieval = portable_runtime()?.block_on(async {
+    let graph = portable_graph_for(service)?;
+    let rag = mikomai_adapters::rag::PortableRag::new(graph, portable_embedder_for(service));
+    let retrieval = portable_runtime_for(service)?.block_on(async {
         for source in [&documents, &knowledge_root] {
             if !source.is_dir() {
                 continue;
             }
-            let should_ingest = rag_ingested_paths()
+            let should_ingest = rag_ingested_paths_for(service)
                 .lock()
                 .map_err(|_| {
                     mikomai_adapters::error::AdapterError::lock_poisoned(
@@ -173,7 +179,7 @@ pub(super) fn chat_with_paths(
                 .insert(source.clone());
             if should_ingest {
                 if let Err(error) = rag.ingest_path(source).await {
-                    rag_ingested_paths()
+                    rag_ingested_paths_for(service)
                         .lock()
                         .ok()
                         .map(|mut paths| paths.remove(source));
@@ -182,7 +188,7 @@ pub(super) fn chat_with_paths(
             }
         }
         let brand = infer_rag_brand(goal);
-        let result = if portable_embedder().is_available() {
+        let result = if portable_embedder_for(service).is_available() {
             match rag.search(goal, brand).await {
                 Ok(res) => res,
                 Err(error) => {

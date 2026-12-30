@@ -43,7 +43,7 @@ fn operation_plan_binds_hash_approval_and_single_execution_claim() {
     let test_engine = crate::api::test_engine();
     test_engine.with_scope(|| {
         let snapshot = serde_json::json!({"id":"device-1","host":"192.0.2.10"});
-        let plan = crate::operations::create_config_plan("edge-01", snapshot.clone(), vec!["hostname edge-01".into()], "Approved maintenance window").unwrap();
+        let plan = crate::operations::create_config_plan(&test_engine.service, "edge-01", snapshot.clone(), vec!["hostname edge-01".into()], "Approved maintenance window").unwrap();
         let id = plan.id.to_string();
         let hash = &plan.plan_hash;
         assert!(claim_operation_fixture(&test_engine.service, &id, hash).is_err());
@@ -53,7 +53,7 @@ fn operation_plan_binds_hash_approval_and_single_execution_claim() {
         crate::operations::approve_plan_for(&test_engine.service, &id, hash).unwrap();
         claim_operation_fixture(&test_engine.service, &id, hash).unwrap();
         assert!(claim_operation_fixture(&test_engine.service, &id, hash).is_err());
-        let generic_plan = crate::operations::create_generic_plan("edge-01", "network_config", snapshot, serde_json::json!({"commands":["hostname edge-01"]}), "Approved maintenance window").unwrap();
+        let generic_plan = crate::operations::create_generic_plan(&test_engine.service, "edge-01", "network_config", snapshot, serde_json::json!({"commands":["hostname edge-01"]}), "Approved maintenance window").unwrap();
         assert_eq!(generic_plan.tool_id, "network_config");
         assert!(crate::operations::validate_native_config_command("hostname edge-01").is_ok());
         assert!(crate::operations::validate_native_config_command("hostname edge-01; reload").is_err());
@@ -215,6 +215,7 @@ fn async_upload_worker(service: &std::sync::Arc<crate::MikomaiService>, ftp: boo
     let args = CString::new(serde_json::json!({"port":port, "remote_path":"config.txt", "local_path":source, "attachment_sha256": expected_hash}).to_string()).unwrap();
     let reason = CString::new("worker acceptance check").unwrap();
     let created = crate::operations::create_generic_plan(
+        service,
         target.to_str().unwrap(),
         tool.to_str().unwrap(),
         serde_json::from_str(snapshot.to_str().unwrap()).unwrap(),
@@ -279,7 +280,7 @@ fn async_upload_worker(service: &std::sync::Arc<crate::MikomaiService>, ftp: boo
 fn opaque_tftp_attachment_bypasses_vision_and_preserves_original_bytes() {
     let test_engine = crate::api::test_engine();
     test_engine.with_scope(|| {
-        opaque_attachment_upload("TFTP", "network_tftp_upload", 69);
+        opaque_attachment_upload(&test_engine.service, "TFTP", "network_tftp_upload", 69);
     })
 }
 
@@ -287,16 +288,22 @@ fn opaque_tftp_attachment_bypasses_vision_and_preserves_original_bytes() {
 fn opaque_ftp_attachment_bypasses_vision_and_preserves_original_bytes() {
     let test_engine = crate::api::test_engine();
     test_engine.with_scope(|| {
-        opaque_attachment_upload("FTP", "network_ftp_upload", 21);
+        opaque_attachment_upload(&test_engine.service, "FTP", "network_ftp_upload", 21);
     })
 }
 
-fn opaque_attachment_upload(protocol: &str, expected_tool: &'static str, port: u16) {
+fn opaque_attachment_upload(
+    service: &Arc<crate::MikomaiService>,
+    protocol: &str,
+    expected_tool: &'static str,
+    port: u16,
+) {
     use std::sync::{
         atomic::{AtomicUsize, Ordering},
         Mutex,
     };
     struct State {
+        service: Arc<crate::MikomaiService>,
         expected_tool: &'static str,
         args: Mutex<Option<serde_json::Value>>,
         records: Mutex<Vec<String>>,
@@ -304,6 +311,7 @@ fn opaque_attachment_upload(protocol: &str, expected_tool: &'static str, port: u
         plans: AtomicUsize,
     }
     let state = std::sync::Arc::new(State {
+        service: service.clone(),
         expected_tool,
         args: Mutex::new(None),
         records: Mutex::new(vec![]),
@@ -334,6 +342,7 @@ fn opaque_attachment_upload(protocol: &str, expected_tool: &'static str, port: u
                 assert_eq!(tool, self.expected_tool);
                 *self.args.lock().unwrap() = Some(args.clone());
                 crate::operations::create_generic_plan(
+                    &self.service,
                     target,
                     tool,
                     serde_json::json!({"id":"test-server","host":"192.168.50.200"}),
@@ -358,6 +367,7 @@ fn opaque_attachment_upload(protocol: &str, expected_tool: &'static str, port: u
             data: png.clone(),
         });
     let answer = crate::agent_chat::run_agent_chat(
+        service.clone(),
         &request,
         Some(listener.clone()),
         transport.clone(),
@@ -389,6 +399,7 @@ fn opaque_attachment_upload(protocol: &str, expected_tool: &'static str, port: u
     // Missing attachment asks for a file without touching Vision or the model.
     let missing_request = agent_request(&question, vec![]);
     let response = crate::agent_chat::run_agent_chat(
+        service.clone(),
         &missing_request,
         Some(listener),
         transport,

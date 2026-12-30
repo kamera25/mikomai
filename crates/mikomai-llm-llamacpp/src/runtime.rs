@@ -425,140 +425,140 @@ fn run(rx: Receiver<Request>, state: Arc<InferenceState>) {
                     let mut cached_mtmd: Option<CachedMtmd> = None;
                     let mut force_cpu_reload = false;
                     let mut next = Some(request);
-                loop {
-                    let Some(request) = next.take().or_else(|| rx.recv().ok()) else {
-                        return;
-                    };
-                    match request {
-                        control @ (Request::Load(..)
-                        | Request::Unload(..)
-                        | Request::Shutdown(..)) => {
-                            pending = Some(control);
-                            break;
-                        }
-                        Request::ScoreChoice {
-                            system,
-                            prompt,
-                            option_keys,
-                            retried_cpu,
-                            reply,
-                        } => {
-                            let result = score_choice_loaded(
-                                &state,
-                                model,
-                                &mut decision,
-                                &system,
-                                &prompt,
-                                &option_keys,
-                            );
-                            if result.is_err() || state.cancelled.load(Ordering::Relaxed) {
-                                decision = None;
-                            }
-                            if let Err(ref err) = result {
-                                if !retried_cpu
-                                    && model.gpu_layers > 0
-                                    && std::env::var_os("MIKOMAI_N_GPU_LAYERS").is_none()
-                                    && crate::policy::is_recoverable_gpu_decode_error(err)
-                                    && !state.cancelled.load(Ordering::Relaxed)
-                                {
-                                    eprintln!(
-                                        "mikomai-llm-llamacpp: GPU decision decode failed ({err}); reloading model on CPU"
-                                    );
-                                    pending = Some(Request::ScoreChoice {
-                                        system,
-                                        prompt,
-                                        option_keys,
-                                        retried_cpu: true,
-                                        reply,
-                                    });
-                                    force_cpu_reload = true;
-                                    break;
-                                }
-                            }
-                            let _ = reply.send(result);
-                        }
-                        req @ Request::Infer { .. } => {
-                            let new_wanted_mtp = desired_mtp_path(&state, &model.path);
-                            if new_wanted_mtp != active_mtp_path
-                                && new_wanted_mtp != failed_mtp_path
-                            {
-                                pending = Some(req);
+                    loop {
+                        let Some(request) = next.take().or_else(|| rx.recv().ok()) else {
+                            return;
+                        };
+                        match request {
+                            control @ (Request::Load(..)
+                            | Request::Unload(..)
+                            | Request::Shutdown(..)) => {
+                                pending = Some(control);
                                 break;
                             }
-                            let Request::Infer {
+                            Request::ScoreChoice {
+                                system,
                                 prompt,
-                                vision,
-                                grammar,
-                                streaming,
+                                option_keys,
                                 retried_cpu,
                                 reply,
-                            } = req
-                            else {
-                                unreachable!()
-                            };
-                            let mut vision_context = None;
-                            let cache = if vision.is_some() {
-                                &mut vision_context
-                            } else if grammar.is_some() {
-                                &mut constrained
-                            } else {
-                                &mut answer
-                            };
-                            let mtp_for_request = if vision.is_none() && grammar.is_none() {
-                                loaded_mtp.as_ref()
-                            } else {
-                                None
-                            };
-                            let mut streamed_any = false;
-                            let result = infer_loaded(
-                                &state,
-                                model,
-                                mtp_for_request,
-                                cache,
-                                &mut cached_mtmd,
-                                InferOptions {
-                                    prompt: &prompt,
-                                    vision: vision.as_ref(),
-                                    grammar: grammar.as_deref(),
-                                    streaming,
-                                },
-                                |text, done| {
-                                    if !text.is_empty() {
-                                        streamed_any = true;
-                                    }
-                                    let _ = reply.send(Event::Token(text.to_owned(), done));
-                                },
-                            );
-                            // On errors, no partially decoded prefix is reusable.
-                            if result.is_err() || state.cancelled.load(Ordering::Relaxed) {
-                                *cache = None;
-                            }
-                            if let Err(ref err) = result {
-                                if !retried_cpu
-                                    && (!streaming || !streamed_any)
-                                    && model.gpu_layers > 0
-                                    && std::env::var_os("MIKOMAI_N_GPU_LAYERS").is_none()
-                                    && crate::policy::is_recoverable_gpu_decode_error(err)
-                                    && !state.cancelled.load(Ordering::Relaxed)
-                                {
-                                    eprintln!(
-                                        "mikomai-llm-llamacpp: GPU decode failed ({err}); reloading model on CPU"
+                            } => {
+                                let result = score_choice_loaded(
+                                    &state,
+                                    model,
+                                    &mut decision,
+                                    &system,
+                                    &prompt,
+                                    &option_keys,
+                                );
+                                if result.is_err() || state.cancelled.load(Ordering::Relaxed) {
+                                    decision = None;
+                                }
+                                if let Err(ref err) = result {
+                                    if !retried_cpu
+                                        && model.gpu_layers > 0
+                                        && std::env::var_os("MIKOMAI_N_GPU_LAYERS").is_none()
+                                        && crate::policy::is_recoverable_gpu_decode_error(err)
+                                        && !state.cancelled.load(Ordering::Relaxed)
+                                    {
+                                        eprintln!(
+                                        "mikomai-llm-llamacpp: GPU decision decode failed ({err}); reloading model on CPU"
                                     );
-                                    pending = Some(Request::Infer {
-                                        prompt,
-                                        vision,
-                                        grammar,
-                                        streaming,
-                                        retried_cpu: true,
-                                        reply,
-                                    });
-                                    force_cpu_reload = true;
+                                        pending = Some(Request::ScoreChoice {
+                                            system,
+                                            prompt,
+                                            option_keys,
+                                            retried_cpu: true,
+                                            reply,
+                                        });
+                                        force_cpu_reload = true;
+                                        break;
+                                    }
+                                }
+                                let _ = reply.send(result);
+                            }
+                            req @ Request::Infer { .. } => {
+                                let new_wanted_mtp = desired_mtp_path(&state, &model.path);
+                                if new_wanted_mtp != active_mtp_path
+                                    && new_wanted_mtp != failed_mtp_path
+                                {
+                                    pending = Some(req);
                                     break;
                                 }
+                                let Request::Infer {
+                                    prompt,
+                                    vision,
+                                    grammar,
+                                    streaming,
+                                    retried_cpu,
+                                    reply,
+                                } = req
+                                else {
+                                    unreachable!()
+                                };
+                                let mut vision_context = None;
+                                let cache = if vision.is_some() {
+                                    &mut vision_context
+                                } else if grammar.is_some() {
+                                    &mut constrained
+                                } else {
+                                    &mut answer
+                                };
+                                let mtp_for_request = if vision.is_none() && grammar.is_none() {
+                                    loaded_mtp.as_ref()
+                                } else {
+                                    None
+                                };
+                                let mut streamed_any = false;
+                                let result = infer_loaded(
+                                    &state,
+                                    model,
+                                    mtp_for_request,
+                                    cache,
+                                    &mut cached_mtmd,
+                                    InferOptions {
+                                        prompt: &prompt,
+                                        vision: vision.as_ref(),
+                                        grammar: grammar.as_deref(),
+                                        streaming,
+                                    },
+                                    |text, done| {
+                                        if !text.is_empty() {
+                                            streamed_any = true;
+                                        }
+                                        let _ = reply.send(Event::Token(text.to_owned(), done));
+                                    },
+                                );
+                                // On errors, no partially decoded prefix is reusable.
+                                if result.is_err() || state.cancelled.load(Ordering::Relaxed) {
+                                    *cache = None;
+                                }
+                                if let Err(ref err) = result {
+                                    if !retried_cpu
+                                        && (!streaming || !streamed_any)
+                                        && model.gpu_layers > 0
+                                        && std::env::var_os("MIKOMAI_N_GPU_LAYERS").is_none()
+                                        && crate::policy::is_recoverable_gpu_decode_error(err)
+                                        && !state.cancelled.load(Ordering::Relaxed)
+                                    {
+                                        eprintln!(
+                                        "mikomai-llm-llamacpp: GPU decode failed ({err}); reloading model on CPU"
+                                    );
+                                        pending = Some(Request::Infer {
+                                            prompt,
+                                            vision,
+                                            grammar,
+                                            streaming,
+                                            retried_cpu: true,
+                                            reply,
+                                        });
+                                        force_cpu_reload = true;
+                                        break;
+                                    }
+                                }
+                                let _ = reply.send(Event::Done(result));
                             }
-                            let _ = reply.send(Event::Done(result));
                         }
-                    }
                     }
                     drop(cached_mtmd);
                     force_cpu_reload

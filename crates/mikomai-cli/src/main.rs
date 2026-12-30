@@ -403,6 +403,7 @@ fn run_scoped(
                 mikomai_app::native_execution::connection_for(engine.service(), target_name)
                     ?;
             mikomai_app::snmp_service::execute_snmp_tool(
+                engine.service(),
                 "snmp_get",
                 &connection,
                 &serde_json::json!({"oid": oid, "timeout": timeout}),
@@ -417,6 +418,7 @@ fn run_scoped(
                 mikomai_app::native_execution::connection_for(engine.service(), target_name)
                     ?;
             mikomai_app::snmp_service::execute_snmp_tool(
+                engine.service(),
                 "snmp_walk",
                 &connection,
                 &serde_json::json!({"oid": oid, "max_items": max_items}),
@@ -424,7 +426,7 @@ fn run_scoped(
 
         }
         Some("mib-list") => {
-            let modules = mikomai_app::snmp_service::list_mib_modules()?;
+            let modules = mikomai_app::snmp_service::list_mib_modules(engine.service())?;
             if json {
                 let data: Vec<_> = modules
                     .iter()
@@ -448,7 +450,7 @@ fn run_scoped(
                 .file_name()
                 .and_then(|s| s.to_str())
                 .unwrap_or("custom.mib");
-            let module = mikomai_app::snmp_service::install_mib_bytes(name, &bytes, vendor)?;
+            let module = mikomai_app::snmp_service::install_mib_bytes(engine.service(), name, &bytes, vendor)?;
             Ok(if json {
                 mikomai_app::snmp_service::mib_module_to_json(&module).to_string()
             } else {
@@ -457,12 +459,12 @@ fn run_scoped(
         }
         Some("mib-delete") => {
             let name = args.get(1).ok_or_else(|| AppError::invalid_input("MIB module name required"))?;
-            mikomai_app::snmp_service::delete_mib_module(name)?;
+            mikomai_app::snmp_service::delete_mib_module(engine.service(), name)?;
             Ok(format!("Deleted MIB {name}"))
         }
         Some("mib-resolve") => {
             let query = args.get(1).ok_or_else(|| AppError::invalid_input("OID or symbol required"))?;
-            let objects = mikomai_app::snmp_service::load_mib_objects()?;
+            let objects = mikomai_app::snmp_service::load_mib_objects(engine.service())?;
             if let Some(sym) = mikomai_core::mib::translate_oid(query, &objects) {
                 Ok(sym)
             } else if let Some(oid) = mikomai_core::mib::resolve_symbol_to_oid(query, &objects) {
@@ -774,7 +776,7 @@ fn chat(
         model_configuration?;
         let answer = if !attachments.is_empty() {
             if let Some(path) = model_path.as_deref() {
-                mikomai_app::load_local_model(path)?;
+                mikomai_app::load_local_model(engine.service(), path)?;
             }
             let rx = subscribe_events(engine);
             let id = engine.submit(mikomai_app::api::Command::Chat {
@@ -847,7 +849,8 @@ fn chat(
         } else if local_ndp {
             let args = serde_json::json!({"device":"localhost","resource":"ndp"});
             trace.emit("agent_event", serde_json::json!({"event_type":"tool_call", "tool":"get_state", "target":"localhost", "args":args, "command":"/usr/sbin/ndp -a"}));
-            let raw = mikomai_app::native_execution::execute_tool(
+            let raw = mikomai_app::native_execution::execute_tool_for(
+                engine.service(),
                 "self_network_ndp",
                 &serde_json::Value::Null,
                 &args,
@@ -860,7 +863,8 @@ fn chat(
             let args =
                 serde_json::json!({"resource":"interfaces","interface":interface,"refresh":true});
             trace.emit("agent_event", serde_json::json!({"event_type":"tool_call","tool":"get_state","target":device,"args":args}));
-            let output = mikomai_app::native_execution::execute_tool(
+            let output = mikomai_app::native_execution::execute_tool_for(
+                engine.service(),
                 "get_state",
                 &serde_json::json!({"hostname":device}),
                 &args,
@@ -887,7 +891,8 @@ fn chat(
             answer
         } else if let Some(route) = local_route {
             trace.emit(if next_hop.is_some() { "agent_event" } else { "fast_route" }, serde_json::json!({"event_type":"tool_call", "tool":route.tool, "target":"localhost", "args":route.args}));
-            let raw = mikomai_app::native_execution::execute_tool(
+            let raw = mikomai_app::native_execution::execute_tool_for(
+                engine.service(),
                 "self_network_route",
                 &serde_json::Value::Null,
                 &route.args,
@@ -911,9 +916,9 @@ fn chat(
             let args = serde_json::json!({"device":"localhost", "resource":"arp", "mac":mac});
             trace.emit("agent_event", serde_json::json!({"event_type":"tool_call", "tool":"get_state", "target":"localhost", "args":args}));
             if let Some(path) = model_path.as_deref() {
-                mikomai_app::load_local_model(path)?;
+                mikomai_app::load_local_model(engine.service(), path)?;
             }
-            let table = mikomai_app::local_arp_state()?;
+            let table = mikomai_app::local_arp_state(engine.service())?;
             trace.emit("agent_event", serde_json::json!({"event_type":"observation", "tool":"get_state", "target":"localhost", "success":true, "output":table}));
             let answer = mikomai_core::network::arp::mac_lookup_answer(
                 "localhost",
@@ -923,7 +928,7 @@ fn chat(
             trace.stream(&answer, true);
             answer
         } else if let Some(path) = model_path {
-            mikomai_app::load_local_model(&path)?;
+            mikomai_app::load_local_model(engine.service(), &path)?;
             let captured = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
             let sink_buf = captured.clone();
             let listener: std::sync::Arc<dyn mikomai_app::ChatListener> =
@@ -946,7 +951,8 @@ fn chat(
                     "fast_route",
                     serde_json::json!({"event_type":"tool_call","tool":tool,"target":"localhost","args":shortcut.args,"source":"nev"}),
                 );
-                match mikomai_app::native_execution::execute_tool(
+                match mikomai_app::native_execution::execute_tool_for(
+                    engine.service(),
                     tool,
                     &serde_json::Value::Null,
                     &shortcut.args,

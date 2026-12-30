@@ -6,7 +6,7 @@ fn real_image_reaches_core_through_native_chat() {
     test_engine.with_scope(|| {
         let model = std::env::var("MIKOMAI_TEST_VISION_MODEL").expect("vision model path");
         let projector = std::env::var("MIKOMAI_TEST_VISION_PROJECTOR").expect("projector path");
-        load_local_model(&model).unwrap();
+        load_local_model(&test_engine.service, &model).unwrap();
         test_engine
             .service
             .llama
@@ -40,7 +40,7 @@ fn real_image_reaches_core_through_native_chat() {
                     mime_type: "image/png".into(),
                     data: image.to_vec(),
                 });
-            let answer = crate::chat::assistant_chat(&request, None).unwrap();
+            let answer = crate::chat::assistant_chat(&test_engine.service, &request, None).unwrap();
             assert!(
                 answer.contains(expected),
                 "expected {expected}, got {answer}"
@@ -54,8 +54,11 @@ fn real_image_reaches_core_through_native_chat() {
 fn real_large_image_with_tftp_prompt_does_not_abort_native_decode() {
     let test_engine = crate::api::test_engine();
     test_engine.with_scope(|| {
-        load_local_model(&std::env::var("MIKOMAI_TEST_VISION_MODEL").expect("vision model path"))
-            .unwrap();
+        load_local_model(
+            &test_engine.service,
+            &std::env::var("MIKOMAI_TEST_VISION_MODEL").expect("vision model path"),
+        )
+        .unwrap();
         let projector = std::env::var("MIKOMAI_TEST_VISION_PROJECTOR").expect("projector path");
         test_engine
             .service
@@ -78,7 +81,7 @@ fn real_large_image_with_tftp_prompt_does_not_abort_native_decode() {
                 mime_type: "image/png".into(),
                 data: include_bytes!("../tests/fixtures/red-rectangle-large.png").to_vec(),
             });
-        let answer = crate::chat::assistant_chat(&request, None).unwrap();
+        let answer = crate::chat::assistant_chat(&test_engine.service, &request, None).unwrap();
         assert!(!answer.trim().is_empty());
         println!("Large-image TFTP prompt answer: {answer}");
     })

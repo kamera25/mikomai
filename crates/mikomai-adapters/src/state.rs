@@ -289,14 +289,14 @@ mod tests {
     #[tokio::test]
     async fn get_state_readback_ignores_concurrent_newer_incomplete_observation() {
         use mikomai_core::network::interface_state::get_state;
-        let root = std::env::temp_dir().join(format!(
-            "mikomai-interface-race-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("mikomai-interface-race-{}", uuid::Uuid::new_v4()));
         let graph = PortableGraph::initialize_at(&root).await.unwrap();
         let state = crate::interface_state::GraphInterfaceState {
             graph: &graph,
-            collect: &|_| Ok("GigabitEthernet0/0 is up, line protocol is up\n  Internet address is 192.0.2.1/24".into()),
+            collect: &|_| {
+                Ok("GigabitEthernet0/0 is up, line protocol is up\n  Internet address is 192.0.2.1/24".into())
+            },
             infer: &|_, _| {
                 // Simulate a concurrent refresh starting while canonicalize is in flight:
                 // it persists a newer raw observation without canonical JSON yet.

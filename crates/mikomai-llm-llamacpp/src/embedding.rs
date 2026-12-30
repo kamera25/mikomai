@@ -226,10 +226,10 @@ fn skip_gguf_bytes<R: std::io::Read>(reader: &mut R, n: u64) -> Option<()> {
 
 fn skip_gguf_value<R: std::io::Read>(reader: &mut R, value_type: u32) -> Option<()> {
     match value_type {
-        0 | 1 | 7 => skip_gguf_bytes(reader, 1),   // u8, i8, bool
-        2 | 3 => skip_gguf_bytes(reader, 2),       // u16, i16
-        4 | 5 | 6 => skip_gguf_bytes(reader, 4),   // u32, i32, f32
-        10 | 11 | 12 => skip_gguf_bytes(reader, 8), // u64, i64, f64
+        0 | 1 | 7 => skip_gguf_bytes(reader, 1), // u8, i8, bool
+        2 | 3 => skip_gguf_bytes(reader, 2),     // u16, i16
+        4..=6 => skip_gguf_bytes(reader, 4),     // u32, i32, f32
+        10..=12 => skip_gguf_bytes(reader, 8),   // u64, i64, f64
         8 => {
             read_gguf_string(reader)?;
             Some(())

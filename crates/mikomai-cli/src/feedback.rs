@@ -199,7 +199,11 @@ pub fn record_bad_from_last_task(
     Ok(entry)
 }
 
-pub fn format_bad_output(entry: &FeedbackLogEntry, log_path: &Path, json: bool) -> AppResult<String> {
+pub fn format_bad_output(
+    entry: &FeedbackLogEntry,
+    log_path: &Path,
+    json: bool,
+) -> AppResult<String> {
     if json {
         return serde_json::to_string(&serde_json::json!({
             "ok": true,
@@ -210,14 +214,8 @@ pub fn format_bad_output(entry: &FeedbackLogEntry, log_path: &Path, json: bool) 
     }
     let mut lines = vec![
         "Badとしてフィードバックを記録しました。".to_owned(),
-        format!(
-            "task_id: {}",
-            entry.task_id.as_deref().unwrap_or("(none)")
-        ),
-        format!(
-            "prompt: {}",
-            entry.user_prompt.as_deref().unwrap_or("")
-        ),
+        format!("task_id: {}", entry.task_id.as_deref().unwrap_or("(none)")),
+        format!("prompt: {}", entry.user_prompt.as_deref().unwrap_or("")),
     ];
     if let Some(comment) = entry.comment.as_deref() {
         lines.push(format!("comment: {comment}"));
@@ -231,7 +229,10 @@ mod tests {
     use super::*;
 
     fn temp_dir(label: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("mikomai-cli-feedback-{label}-{}", uuid::Uuid::new_v4()))
+        std::env::temp_dir().join(format!(
+            "mikomai-cli-feedback-{label}-{}",
+            uuid::Uuid::new_v4()
+        ))
     }
 
     #[test]
@@ -261,14 +262,17 @@ mod tests {
         };
         save_last_task(&last_task, &record).unwrap();
 
-        let entry = record_bad_from_last_task(&last_task, &log_path, Some("  VLAN番号が違う  "))
-            .unwrap();
+        let entry =
+            record_bad_from_last_task(&last_task, &log_path, Some("  VLAN番号が違う  ")).unwrap();
         assert_eq!(entry.rating, "bad");
         assert_eq!(entry.status, "pending");
         assert_eq!(entry.task_id.as_deref(), Some("task-123"));
         assert_eq!(entry.comment.as_deref(), Some("VLAN番号が違う"));
         assert_eq!(entry.session_title.as_deref(), Some("CLI"));
-        assert_eq!(entry.user_prompt.as_deref(), Some("F220のVLAN設定方法を教えて"));
+        assert_eq!(
+            entry.user_prompt.as_deref(),
+            Some("F220のVLAN設定方法を教えて")
+        );
         assert_eq!(entry.assistant_response, "間違った回答");
         assert_eq!(entry.user_attachments, vec!["config.txt".to_owned()]);
         assert_eq!(entry.probe_results.len(), 1);
@@ -285,10 +289,9 @@ mod tests {
         assert_eq!(lines[0]["message_id"], record.message_id);
         assert_eq!(lines[0]["status"], "pending");
         assert_eq!(lines[0]["comment"], "VLAN番号が違う");
-        assert!(chrono::DateTime::parse_from_rfc3339(
-            lines[0]["timestamp"].as_str().unwrap()
-        )
-        .is_ok());
+        assert!(
+            chrono::DateTime::parse_from_rfc3339(lines[0]["timestamp"].as_str().unwrap()).is_ok()
+        );
 
         let _ = std::fs::remove_dir_all(dir);
     }

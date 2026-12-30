@@ -74,8 +74,9 @@ impl PlannerDecision {
                     Ok(value) => value,
                     Err(_) => {
                         let repaired = repair_planner_json_commas(&sanitized);
-                        serde_json::from_str(&repaired)
-                            .map_err(|_| CoreError::internal(format!("invalid planner JSON: {error}")))?
+                        serde_json::from_str(&repaired).map_err(|_| {
+                            CoreError::internal(format!("invalid planner JSON: {error}"))
+                        })?
                     }
                 }
             }
@@ -411,8 +412,16 @@ impl PlannerDecision {
             let non_local_target = self
                 .target
                 .as_deref()
-                .or_else(|| self.parameters.get("device").and_then(serde_json::Value::as_str))
-                .or_else(|| self.parameters.get("host").and_then(serde_json::Value::as_str))
+                .or_else(|| {
+                    self.parameters
+                        .get("device")
+                        .and_then(serde_json::Value::as_str)
+                })
+                .or_else(|| {
+                    self.parameters
+                        .get("host")
+                        .and_then(serde_json::Value::as_str)
+                })
                 .map(str::trim)
                 .is_some_and(|v| !v.is_empty() && !v.eq_ignore_ascii_case("localhost"));
             if non_local_target {
@@ -472,12 +481,9 @@ impl PlannerDecision {
             ));
         }
         match self.action {
-            ActionType::Observe | ActionType::Verify if self.tool.is_none() => {
-                Err(CoreError::validation(format!(
-                    "action {:?} requires a tool",
-                    self.action
-                )))
-            }
+            ActionType::Observe | ActionType::Verify if self.tool.is_none() => Err(
+                CoreError::validation(format!("action {:?} requires a tool", self.action)),
+            ),
             ActionType::Configure | ActionType::Rollback if self.target.is_none() => Err(
                 CoreError::internal(format!("action {:?} requires a target device", self.action)),
             ),
@@ -514,11 +520,8 @@ pub(crate) fn sanitize_invalid_json_escapes(raw: &str) -> String {
                 Some('u') => {
                     let mut lookahead = chars.clone();
                     lookahead.next(); // consume 'u'
-                    let valid_hex = (0..4).all(|_| {
-                        lookahead
-                            .next()
-                            .is_some_and(|hex| hex.is_ascii_hexdigit())
-                    });
+                    let valid_hex =
+                        (0..4).all(|_| lookahead.next().is_some_and(|hex| hex.is_ascii_hexdigit()));
                     if valid_hex {
                         out.push('\\');
                         out.push(chars.next().unwrap());
@@ -588,8 +591,7 @@ pub(crate) fn repair_planner_json_commas(raw: &str) -> String {
             last_non_ws = Some(ch);
             continue;
         }
-        let starts_value =
-            matches!(ch, '"' | '{' | '[' | '-' | '0'..='9' | 't' | 'f' | 'n');
+        let starts_value = matches!(ch, '"' | '{' | '[' | '-' | '0'..='9' | 't' | 'f' | 'n');
         let prev_delimited = saw_ws_since_prev || matches!(last_non_ws, Some('"' | '}' | ']'));
         if prev_ended_value && prev_delimited && starts_value {
             out.push(',');
@@ -768,8 +770,7 @@ pub fn build_goal_decision_schema(devices: &[String], tools: &[String], goal: &s
             || lower.contains("which switch")
             || lower.contains("which port")
             || lower.contains("locate"))
-            && (crate::dispatch::mac_address_in_goal(goal).is_some()
-                || goal_contains_ip(goal));
+            && (crate::dispatch::mac_address_in_goal(goal).is_some() || goal_contains_ip(goal));
         let is_neighbors = lower.contains("隣接")
             || lower.contains("つながっている機器")
             || lower.contains("隣り合")
@@ -806,14 +807,30 @@ pub fn build_goal_decision_schema(devices: &[String], tools: &[String], goal: &s
                 serde_json::json!({"anyOf":[{"type":"string","enum":allowed},{"type":"null"}]});
             let parameters = &mut schema["properties"]["parameters"];
             if let Some(properties) = parameters["properties"].as_object_mut() {
-                properties.entry("device").or_insert_with(|| serde_json::json!({"type":"string"}));
-                properties.entry("depth").or_insert_with(|| serde_json::json!({"type":"integer","minimum":1,"maximum":8}));
-                properties.entry("src").or_insert_with(|| serde_json::json!({"type":"string"}));
-                properties.entry("dst").or_insert_with(|| serde_json::json!({"type":"string"}));
-                properties.entry("ip").or_insert_with(|| serde_json::json!({"type":"string"}));
-                properties.entry("mac").or_insert_with(|| serde_json::json!({"type":"string"}));
-                properties.entry("include_stale").or_insert_with(|| serde_json::json!({"type":"boolean"}));
-                properties.entry("interface").or_insert_with(|| serde_json::json!({"type":"string"}));
+                properties
+                    .entry("device")
+                    .or_insert_with(|| serde_json::json!({"type":"string"}));
+                properties.entry("depth").or_insert_with(
+                    || serde_json::json!({"type":"integer","minimum":1,"maximum":8}),
+                );
+                properties
+                    .entry("src")
+                    .or_insert_with(|| serde_json::json!({"type":"string"}));
+                properties
+                    .entry("dst")
+                    .or_insert_with(|| serde_json::json!({"type":"string"}));
+                properties
+                    .entry("ip")
+                    .or_insert_with(|| serde_json::json!({"type":"string"}));
+                properties
+                    .entry("mac")
+                    .or_insert_with(|| serde_json::json!({"type":"string"}));
+                properties
+                    .entry("include_stale")
+                    .or_insert_with(|| serde_json::json!({"type":"boolean"}));
+                properties
+                    .entry("interface")
+                    .or_insert_with(|| serde_json::json!({"type":"string"}));
             }
         }
     }
@@ -1090,10 +1107,7 @@ mod tests {
             r#"{"action_type":"OBSERVE","objective":"check status","tool":"network_show","target":"NakaokuGW","parameters":{"command":"show status \| grep version"}}"#,
         )
         .unwrap();
-        assert_eq!(
-            piped.parameters["command"],
-            "show status \\| grep version"
-        );
+        assert_eq!(piped.parameters["command"], "show status \\| grep version");
         assert_eq!(
             piped.validate(&allowed).unwrap_err().message,
             "network_show accepts one bounded read-only show command"
@@ -1169,52 +1183,45 @@ mod tests {
             "find_ip_by_mac".into(),
             "find_interface_by_mac".into(),
         ];
-        let locate: serde_json::Value = serde_json::from_str(
-            &super::build_goal_decision_schema(
-                &["CoreSW".into()],
-                &tools,
-                "198.51.100.20 はどのスイッチのどのポートにつながってる？",
-            ),
-        )
+        let locate: serde_json::Value = serde_json::from_str(&super::build_goal_decision_schema(
+            &["CoreSW".into()],
+            &tools,
+            "198.51.100.20 はどのスイッチのどのポートにつながってる？",
+        ))
         .unwrap();
         assert!(locate["properties"]["tool"]["anyOf"][0]["enum"]
             .as_array()
             .unwrap()
             .contains(&serde_json::json!("locate_endpoint")));
 
-        let neighbors: serde_json::Value = serde_json::from_str(
-            &super::build_goal_decision_schema(
+        let neighbors: serde_json::Value =
+            serde_json::from_str(&super::build_goal_decision_schema(
                 &["CoreSW".into()],
                 &tools,
                 "CoreSW に隣接している機器を一覧して",
-            ),
-        )
-        .unwrap();
+            ))
+            .unwrap();
         assert!(neighbors["properties"]["tool"]["anyOf"][0]["enum"]
             .as_array()
             .unwrap()
             .contains(&serde_json::json!("graph_neighbors")));
 
-        let impact: serde_json::Value = serde_json::from_str(
-            &super::build_goal_decision_schema(
-                &["CoreSW".into()],
-                &tools,
-                "CoreSW を止めると影響する機器は？",
-            ),
-        )
+        let impact: serde_json::Value = serde_json::from_str(&super::build_goal_decision_schema(
+            &["CoreSW".into()],
+            &tools,
+            "CoreSW を止めると影響する機器は？",
+        ))
         .unwrap();
         assert!(impact["properties"]["tool"]["anyOf"][0]["enum"]
             .as_array()
             .unwrap()
             .contains(&serde_json::json!("graph_impact")));
 
-        let path: serde_json::Value = serde_json::from_str(
-            &super::build_goal_decision_schema(
-                &["EdgeGW".into(), "BranchSW".into()],
-                &tools,
-                "EdgeGW から BranchSW までの経路は？",
-            ),
-        )
+        let path: serde_json::Value = serde_json::from_str(&super::build_goal_decision_schema(
+            &["EdgeGW".into(), "BranchSW".into()],
+            &tools,
+            "EdgeGW から BranchSW までの経路は？",
+        ))
         .unwrap();
         assert!(path["properties"]["tool"]["anyOf"][0]["enum"]
             .as_array()

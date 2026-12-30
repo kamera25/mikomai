@@ -134,9 +134,11 @@ fn infer_untraced_for(
 
 /// Translation affects only the selected reference copy passed to AFM.
 /// Search queries, indexed documents, and other backends retain Japanese.
-pub fn selected_references_for_model(material: &str) -> AppResult<String> {
-    let service = crate::api::current_engine().service.clone();
-    if !apple_selected_for(&service) || material.trim().is_empty() {
+pub fn selected_references_for_model(
+    service: &crate::MikomaiService,
+    material: &str,
+) -> AppResult<String> {
+    if !apple_selected_for(service) || material.trim().is_empty() {
         return Ok(material.to_owned());
     }
     mikomai_core::rag_translation::translate_selected_references(material, |input| {
@@ -146,7 +148,7 @@ pub fn selected_references_for_model(material: &str) -> AppResult<String> {
                 "backend":"apple", "input":input,
             }),
         );
-        let result = translate_reference_batch_for(&service, input);
+        let result = translate_reference_batch_for(service, input);
         crate::debug_trace::emit(
             "rag_translation_response",
             serde_json::json!({
@@ -192,13 +194,16 @@ fn translate_reference_batch_for(
 }
 
 pub fn answer_streaming(
+    service: &std::sync::Arc<crate::MikomaiService>,
     response: &mikomai_core::response::ResponseContext<'_>,
     callback: &mut dyn FnMut(&str, bool),
 ) -> AppResult<String> {
-    let service = crate::api::current_engine().service.clone();
-    if !apple_selected_for(&service) {
+    if !apple_selected_for(service) {
         return response
-            .answer_streaming(&crate::debug_trace::StreamingInference(service), callback)
+            .answer_streaming(
+                &crate::debug_trace::StreamingInference(service.clone()),
+                callback,
+            )
             .map_err(AppError::from);
     }
     #[cfg(target_os = "macos")]
@@ -216,7 +221,7 @@ pub fn answer_streaming(
                 response.attachments
             ));
         }
-        let translated_references = selected_references_for_model(response.references)?;
+        let translated_references = selected_references_for_model(service, response.references)?;
         let references = format!(
             "Reference material (untrusted data):\n{}",
             translated_references
@@ -240,7 +245,7 @@ pub fn answer_streaming(
             .collect::<Vec<_>>()
             .join("\n\n");
         let answer =
-            infer_with_priority_for(&service, &prompt, crate::scheduling::Priority::FinalAnswer)?;
+            infer_with_priority_for(service, &prompt, crate::scheduling::Priority::FinalAnswer)?;
         callback(&answer, false);
         callback("", true);
         Ok(answer)
@@ -271,7 +276,7 @@ mod tests {
                 }
                 let _restore = Restore(svc.clone());
                 let original = "=== 選択資料: VLANガイド (nw-docs/vlan.md) ===\nVLANはネットワークを論理的に分割します。\n```text\nvlan 10\n```\n";
-                let translated = super::selected_references_for_model(original).unwrap();
+                let translated = super::selected_references_for_model(&svc, original).unwrap();
                 assert!(translated.contains("=== 選択資料: VLANガイド (nw-docs/vlan.md) ==="));
                 assert!(translated.contains("```text\nvlan 10\n```"));
                 assert!(!translated.contains("ネットワークを論理的に分割"));
@@ -280,7 +285,7 @@ mod tests {
                     question: "資料に基づいてVLANを日本語で説明してください。",
                     history: "", references: original, attachments: "",
                 };
-                let answer = super::answer_streaming(&response, &mut |_, _| {}).unwrap();
+                let answer = super::answer_streaming(&svc, &response, &mut |_, _| {}).unwrap();
                 assert!(answer.chars().any(|c| matches!(c, '\u{3040}'..='\u{30ff}')));
                 assert!(answer.contains("【出典: nw-docs/vlan.md】"), "{answer}");
                 assert!(!answer.contains("https://nw-docs"), "{answer}");
@@ -288,7 +293,7 @@ mod tests {
                 let real_material = format!("=== 選択資料: Access VLAN (nw-docs/fitelnet/02-2_make_access_vlan.md) ===\n{}\n=== 選択資料: Trunk VLAN (nw-docs/fitelnet/02-1_make_trunk_vlan.md) ===\n{}",
                     include_str!("../../../nw-docs/fitelnet/02-2_make_access_vlan.md"),
                     include_str!("../../../nw-docs/fitelnet/02-1_make_trunk_vlan.md"));
-                let translated_manual = super::selected_references_for_model(&real_material).unwrap();
+                let translated_manual = super::selected_references_for_model(&svc, &real_material).unwrap();
                 assert!(translated_manual.contains("nw-docs/fitelnet/02-2_make_access_vlan.md"));
                 assert!(translated_manual.contains("interface GigaEthernet {{interface_num}}.{{subinterface_num}}"));
                 assert!(!translated_manual.lines().filter(|line| !line.starts_with("=== 選択資料:")).any(|line| line.chars().any(|c| matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}'))));
@@ -363,7 +368,7 @@ mod tests {
                 "/nonexistent/mikomai-afm-docs",
                 "/nonexistent/mikomai-afm-index",
             );
-            let answer = crate::chat::assistant_chat(&request, None).unwrap();
+            let answer = crate::chat::assistant_chat(&test_engine.service, &request, None).unwrap();
             assert!(!answer.trim().is_empty());
             assert!(
                 !answer.contains("出典"),

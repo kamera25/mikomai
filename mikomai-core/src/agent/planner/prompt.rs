@@ -99,11 +99,7 @@ pub(in crate::agent) fn compact_observation_for_planner(raw: &str, max_bytes: us
         }
         let array_keys: Vec<String> = obj
             .iter()
-            .filter_map(|(k, v)| {
-                v.as_array()
-                    .filter(|arr| arr.len() > 3)
-                    .map(|_| k.clone())
-            })
+            .filter_map(|(k, v)| v.as_array().filter(|arr| arr.len() > 3).map(|_| k.clone()))
             .collect();
         if !array_keys.is_empty() {
             for key in &array_keys {

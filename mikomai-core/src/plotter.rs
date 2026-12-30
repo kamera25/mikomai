@@ -323,12 +323,18 @@ fn nwdiag_from_mac_entry(task: &TaskSnapshot) -> Option<String> {
             (true, Some(v)) => format!("VLAN {v}"),
             (true, None) => format!("{source_device} LAN"),
         };
-        lines.push(format!("  network {} {{", quote_nwdiag_string(&network_name)));
-        lines.push(format!("    {}", node_decl_with_address(&source_device, None)));
+        lines.push(format!(
+            "  network {} {{",
+            quote_nwdiag_string(&network_name)
+        ));
+        lines.push(format!(
+            "    {}",
+            node_decl_with_address(&source_device, None)
+        ));
         for mac in macs {
-            let resolved = arp_ips.get(&normalize_mac_key(&mac)).map(|ips| {
-                ips.iter().cloned().collect::<Vec<_>>().join(", ")
-            });
+            let resolved = arp_ips
+                .get(&normalize_mac_key(&mac))
+                .map(|ips| ips.iter().cloned().collect::<Vec<_>>().join(", "));
             lines.push(format!(
                 "    {}",
                 node_decl_with_address(&mac, resolved.as_deref())
@@ -345,7 +351,8 @@ fn nwdiag_from_mac_entry(task: &TaskSnapshot) -> Option<String> {
 fn nwdiag_from_arp_table(task: &TaskSnapshot) -> Option<String> {
     use std::collections::{BTreeMap, BTreeSet};
 
-    let mut groups: BTreeMap<(String, String), BTreeMap<String, BTreeSet<String>>> = BTreeMap::new();
+    let mut groups: BTreeMap<(String, String), BTreeMap<String, BTreeSet<String>>> =
+        BTreeMap::new();
     for item in &task.evidence {
         if item.source.success == Some(false) {
             continue;
@@ -407,11 +414,17 @@ fn nwdiag_from_arp_table(task: &TaskSnapshot) -> Option<String> {
         } else {
             interface
         };
-        lines.push(format!("  network {} {{", quote_nwdiag_string(&network_name)));
-        lines.push(format!("    {}", node_decl_with_address(&source_device, None)));
+        lines.push(format!(
+            "  network {} {{",
+            quote_nwdiag_string(&network_name)
+        ));
+        lines.push(format!(
+            "    {}",
+            node_decl_with_address(&source_device, None)
+        ));
         for (node_name, ips) in nodes {
-            let joined = (!ips.is_empty())
-                .then(|| ips.iter().cloned().collect::<Vec<_>>().join(", "));
+            let joined =
+                (!ips.is_empty()).then(|| ips.iter().cloned().collect::<Vec<_>>().join(", "));
             lines.push(format!(
                 "    {}",
                 node_decl_with_address(&node_name, joined.as_deref())
@@ -426,9 +439,13 @@ fn nwdiag_from_arp_table(task: &TaskSnapshot) -> Option<String> {
 fn parse_yamaha_mac_table(
     text: &str,
     source_device: &str,
-    groups: &mut std::collections::BTreeMap<(String, String, Option<u64>), std::collections::BTreeSet<String>>,
+    groups: &mut std::collections::BTreeMap<
+        (String, String, Option<u64>),
+        std::collections::BTreeSet<String>,
+    >,
 ) {
-    let Ok(header_re) = regex::Regex::new(r"(?i)^([A-Za-z0-9_.-]+)\s+switching-hub\b.*\bmac address cache\b")
+    let Ok(header_re) =
+        regex::Regex::new(r"(?i)^([A-Za-z0-9_.-]+)\s+switching-hub\b.*\bmac address cache\b")
     else {
         return;
     };
@@ -726,7 +743,10 @@ port 4:0";
             Some("get_state".into()),
         ));
         let schema = nwdiag_from_mac_entry(&task).expect("schema should be generated");
-        assert!(schema.contains("\"00:00:5e:00:53:10\" [address = \"192.0.2.20\"];"), "{schema}");
+        assert!(
+            schema.contains("\"00:00:5e:00:53:10\" [address = \"192.0.2.20\"];"),
+            "{schema}"
+        );
         assert!(schema.contains("\"00:00:5e:00:53:11\";"), "{schema}");
         crate::nwdiag::validate_nwdiag_schema(&schema).expect("generated schema must validate");
     }

@@ -169,7 +169,8 @@ impl mikomai_core::port::VisionPort for LocalInference {
             if self.state.cancelled.load(Ordering::Relaxed) {
                 return Err(CoreError::internal("画像解析を停止しました"));
             }
-            let answer = self.infer_inner(&request.prompt, Some(request), None, false, |_, _| {})?;
+            let answer =
+                self.infer_inner(&request.prompt, Some(request), None, false, |_, _| {})?;
             if self.state.cancelled.load(Ordering::Relaxed) {
                 return Err(CoreError::internal("画像解析を停止しました"));
             }

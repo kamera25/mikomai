@@ -750,7 +750,10 @@ pub(super) fn missing_compound_readonly_target(
         }
     }
 
-    if goal_asks_config(&goal_lower) && has_tool("fetch_config") && !has_observed_tool("fetch_config") {
+    if goal_asks_config(&goal_lower)
+        && has_tool("fetch_config")
+        && !has_observed_tool("fetch_config")
+    {
         return Some(PlanDecision::Observe {
             tool: "fetch_config".into(),
             target: Some(target_device),
@@ -771,10 +774,9 @@ pub(super) fn missing_tunnel_endpoint_config_target(
 ) -> Option<String> {
     if !planning_tools.iter().any(|tool| tool == "fetch_config")
         || crate::intent::is_configuration_change_request(&task.task.goal)
-        || task
-            .evidence
-            .iter()
-            .any(|item| item.source.tool.as_deref() == Some("fetch_config") || !observation_succeeded(item))
+        || task.evidence.iter().any(|item| {
+            item.source.tool.as_deref() == Some("fetch_config") || !observation_succeeded(item)
+        })
     {
         return None;
     }
@@ -808,11 +810,9 @@ pub(super) fn missing_tunnel_endpoint_config_target(
         .ok()
         .and_then(|val| val["tunnel"].as_array().cloned())
         .is_some_and(|entries| {
-            entries.iter().any(|entry| {
-                entry["dst"]
-                    .as_str()
-                    .is_some_and(|s| !s.trim().is_empty())
-            })
+            entries
+                .iter()
+                .any(|entry| entry["dst"].as_str().is_some_and(|s| !s.trim().is_empty()))
         });
     (!has_dst).then_some(target_device)
 }

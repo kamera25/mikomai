@@ -543,8 +543,9 @@ mod tests {
         let planner = ScriptedPlanner(Mutex::new(0));
         let reporter = Events::default();
         let response = crate::block_on(
-            ChatService::new(&planner, &InvalidInputExecutor, &reporter)
-                .answer(TaskSnapshot::new("NakaokuGW でUpになっているインターフェースを教えて")),
+            ChatService::new(&planner, &InvalidInputExecutor, &reporter).answer(TaskSnapshot::new(
+                "NakaokuGW でUpになっているインターフェースを教えて",
+            )),
         )
         .unwrap();
         assert_eq!(ChatOutcome::classify(&response), ChatOutcome::AwaitingUser);

@@ -302,11 +302,7 @@ fn parse_percent_buckets(segment: &str) -> Vec<(String, i64)> {
 
 /// Parses Yamaha `show environment` output into a canonical `system` record,
 /// using the managed `device` name as required `name` identity when absent.
-fn parse_system(
-    device: &str,
-    os_type: &str,
-    raw: &str,
-) -> AdapterResult<Option<VendorParsed>> {
+fn parse_system(device: &str, os_type: &str, raw: &str) -> AdapterResult<Option<VendorParsed>> {
     let mut lines = raw
         .lines()
         .map(str::trim)
@@ -314,8 +310,7 @@ fn parse_system(
         .peekable();
     if let Some(first) = lines.peek() {
         let lower = first.to_ascii_lowercase();
-        if (first.starts_with('>') || first.starts_with('#'))
-            && lower.contains("show environment")
+        if (first.starts_with('>') || first.starts_with('#')) && lower.contains("show environment")
         {
             lines.next();
         }
@@ -362,11 +357,7 @@ fn parse_system(
         if line.starts_with("main:") {
             let tokens: Vec<&str> = line.split_whitespace().collect();
             if model.is_none() {
-                if let Some(m) = tokens
-                    .get(1)
-                    .copied()
-                    .filter(|t| !t.contains('='))
-                {
+                if let Some(m) = tokens.get(1).copied().filter(|t| !t.contains('=')) {
                     model = Some(m.to_owned());
                 }
             }
@@ -402,7 +393,10 @@ fn parse_system(
             let (cpu_part, mem_part) = if let Some(idx) = after_cpu.find("メモリ:") {
                 (&after_cpu[..idx], Some(&after_cpu[idx + "メモリ:".len()..]))
             } else if let Some(idx) = after_cpu.find("メモリ：") {
-                (&after_cpu[..idx], Some(&after_cpu[idx + "メモリ：".len()..]))
+                (
+                    &after_cpu[..idx],
+                    Some(&after_cpu[idx + "メモリ：".len()..]),
+                )
             } else if let Some(idx) = after_cpu.to_ascii_lowercase().find("memory:") {
                 (&after_cpu[..idx], Some(&after_cpu[idx + "memory:".len()..]))
             } else {
@@ -495,9 +489,12 @@ fn parse_system(
 
     Ok(Some(VendorParsed {
         normalized: Value::Object(
-            [(String::from("system"), Value::Array(vec![Value::Object(record)]))]
-                .into_iter()
-                .collect(),
+            [(
+                String::from("system"),
+                Value::Array(vec![Value::Object(record)]),
+            )]
+            .into_iter()
+            .collect(),
         ),
         mode: "yamaha_system_parser",
     }))
@@ -511,7 +508,10 @@ fn canonical_yamaha_tunnel_name(line: &str) -> Option<(String, Option<&'static s
     let lower = trimmed.to_ascii_lowercase();
     if let Some(rest) = lower.strip_prefix("tunnel[") {
         if let Some((num, trailing)) = rest.split_once(']') {
-            if !num.is_empty() && num.chars().all(|c| c.is_ascii_digit()) && trailing.trim().is_empty() {
+            if !num.is_empty()
+                && num.chars().all(|c| c.is_ascii_digit())
+                && trailing.trim().is_empty()
+            {
                 return Some((format!("TUNNEL[{num}]"), None));
             }
         }
@@ -615,7 +615,9 @@ fn parse_tunnel(os_type: &str, raw: &str) -> AdapterResult<Option<VendorParsed>>
         || joined.contains("トンネルインタフェースは")
         || joined.contains("トンネルは設定されていません")
         || joined.contains("IPIPトンネル")
-        || joined.to_ascii_lowercase().contains("number of ipip tunnels");
+        || joined
+            .to_ascii_lowercase()
+            .contains("number of ipip tunnels");
 
     for line in &lines {
         let lower = line.to_ascii_lowercase();
@@ -711,7 +713,8 @@ fn parse_tunnel(os_type: &str, raw: &str) -> AdapterResult<Option<VendorParsed>>
             }
             continue;
         }
-        if let Some(status_raw) = strip_label_prefix(line, &["Status", "Current status", "状態"]) {
+        if let Some(status_raw) = strip_label_prefix(line, &["Status", "Current status", "状態"])
+        {
             if let Some(status) = normalize_yamaha_tunnel_status(status_raw) {
                 entry.insert("status".into(), json!(status));
             }

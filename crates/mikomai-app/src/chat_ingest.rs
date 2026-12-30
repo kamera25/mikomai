@@ -6,8 +6,8 @@ use crate::chat_input::{ChatAttachment, ChatRequest};
 use crate::debug_trace;
 use crate::error::{AppError, AppResult};
 use crate::runtime_support::{
-    expand_tilde, portable_app_data_dir, portable_embedder, portable_graph, portable_runtime,
-    rag_ingested_paths,
+    expand_tilde, portable_app_data_dir, portable_embedder_for, portable_graph_for,
+    portable_runtime_for, rag_ingested_paths_for,
 };
 use std::path::{Path, PathBuf};
 
@@ -62,6 +62,7 @@ fn resolve_ingest_root(request: &ChatRequest) -> AppResult<PathBuf> {
 /// OpenConfig-indexed IR Markdown files to `knowledge_dir/ingested`, and
 /// immediately index them in SQLite `rag_chunks` / FTS5.
 pub(crate) fn ingest_attached_documents(
+    service: &crate::MikomaiService,
     request: &ChatRequest,
 ) -> AppResult<Option<ChatIngestOutcome>> {
     let files: Vec<(&str, &str, &[u8])> = request
@@ -88,7 +89,7 @@ pub(crate) fn ingest_attached_documents(
     let mut mib_summaries = Vec::new();
     for (name, mime, bytes) in files {
         if crate::snmp_service::is_mib_filename(name) {
-            let module = crate::snmp_service::install_mib_bytes(name, bytes, "custom")?;
+            let module = crate::snmp_service::install_mib_bytes(service, name, bytes, "custom")?;
             mib_summaries.push(format!(
                 "- **{}**（{} 件の OID 定義を SQLite MIB-DB にインストール）",
                 module.name, module.object_count
@@ -114,14 +115,14 @@ pub(crate) fn ingest_attached_documents(
     let mut db_chunks = 0usize;
     let mut db_warning = None;
     let index_attempt = (|| -> AppResult<usize> {
-        let graph = portable_graph()?;
-        let rag = mikomai_adapters::rag::PortableRag::new(graph, portable_embedder());
+        let graph = portable_graph_for(service)?;
+        let rag = mikomai_adapters::rag::PortableRag::new(graph, portable_embedder_for(service));
         let written: Vec<PathBuf> = summaries
             .iter()
             .flat_map(|s| s.written_files.iter().map(PathBuf::from))
             .collect();
         let mut total = 0usize;
-        portable_runtime()?
+        portable_runtime_for(service)?
             .block_on(async {
                 for path in &written {
                     if path.is_file() {
@@ -136,7 +137,7 @@ pub(crate) fn ingest_attached_documents(
     match index_attempt {
         Ok(chunks) => {
             db_chunks = chunks;
-            if let Ok(mut paths) = rag_ingested_paths().lock() {
+            if let Ok(mut paths) = rag_ingested_paths_for(service).lock() {
                 paths.insert(target_dir.clone());
             }
         }
@@ -227,7 +228,7 @@ mod tests {
         req.validate().unwrap();
         let engine = crate::api::test_engine();
         let outcome = engine
-            .with_scope(|| ingest_attached_documents(&req))
+            .with_scope(|| ingest_attached_documents(engine.service(), &req))
             .unwrap()
             .expect("expected outcome");
         assert!(outcome.ingest_only);

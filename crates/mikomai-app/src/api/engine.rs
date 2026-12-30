@@ -603,26 +603,26 @@ impl Engine {
                     text: String::new(),
                 },
             )?;
+            let lock_root = self
+                .service
+                .data_dir()
+                .map_or_else(crate::runtime_support::portable_app_data_dir, |p| {
+                    Ok(p.to_path_buf())
+                })?
+                .join("locks");
             let waiting = self
                 .service
                 .device_locks
                 .get_or_init(Default::default)
-                .acquire(
-                    key,
-                    write,
-                    serial,
-                    false,
-                    crate::runtime_support::portable_app_data_dir()?.join("locks"),
-                    cancel,
-                );
+                .acquire(key, write, serial, false, lock_root, cancel);
             match tokio::time::timeout(std::time::Duration::from_secs(timeout), waiting).await {
                 Ok(result) => {
                     let lease = result?;
-                    self.lock_audit(key, "lock_acquired", lease.waited.as_millis() as u64)?;
+                    self.lock_audit(key, write, "lock_acquired", lease.waited.as_millis() as u64)?;
                     return Ok(lease);
                 }
                 Err(_) => {
-                    self.lock_audit(key, "lock_wait_timeout", timeout * 1000)?;
+                    self.lock_audit(key, write, "lock_wait_timeout", timeout * 1000)?;
                     self.event_payload(
                         id,
                         TaskEventKind::AwaitingUser,
@@ -635,19 +635,30 @@ impl Engine {
                         },
                     )?;
                     if *cancel.borrow() {
-                        return Err(AppError::internal("cancelled"));
+                        return Err(AppError::cancelled("cancelled"));
                     }
                     tokio::select! {_=resume.changed()=>{},_=cancel.changed()=>return Err(AppError::cancelled("cancelled"))}
                 }
             }
         }
     }
-    pub(super) fn lock_audit(&self, key: &str, phase: &str, waited_ms: u64) -> AppResult<()> {
+    pub(super) fn lock_audit(
+        &self,
+        key: &str,
+        write: bool,
+        phase: &str,
+        waited_ms: u64,
+    ) -> AppResult<()> {
+        let class = if write {
+            mikomai_core::domain::OperationClass::Change
+        } else {
+            mikomai_core::domain::OperationClass::ReadOnly
+        };
         crate::audit::CanonicalAudit::for_service(self.service.clone()).append(
             &mikomai_core::audit::record(
                 "device_lock",
                 Some(key.into()),
-                mikomai_core::domain::OperationClass::ReadOnly,
+                class,
                 phase,
                 &json!({"waited_ms":waited_ms}),
             ),

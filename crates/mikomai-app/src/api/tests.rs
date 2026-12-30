@@ -184,7 +184,10 @@ async fn context_survives_async_blocking_round_trips_without_cross_task_leaks() 
                                 *crate::scheduling::current_cancellation().unwrap().borrow(),
                                 n % 2 == 0
                             );
-                            assert!(Arc::ptr_eq(&current_engine(), &engine));
+                            assert!(Arc::ptr_eq(
+                                &TaskContext::current().unwrap().engine,
+                                &engine
+                            ));
                             release_task_slot();
                             assert_eq!(engine.scheduler.0.available_permits(), 5);
                             if n % 2 != 0 {

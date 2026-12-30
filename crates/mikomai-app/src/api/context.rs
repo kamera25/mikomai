@@ -32,13 +32,12 @@ pub(crate) fn current_task_id() -> Option<String> {
         .map(|context| context.id)
         .filter(|id| !id.is_empty())
 }
-pub fn current_engine() -> Arc<Engine> {
-    TaskContext::current()
-        .expect("application calls require an owned service context")
-        .engine
-}
 pub(crate) fn lock_audit(key: &str, phase: &str, waited_ms: u64) -> AppResult<()> {
-    let service = current_engine().service.clone();
+    let service = TaskContext::current()
+        .ok_or_else(|| crate::error::AppError::invalid_state("task context missing"))?
+        .engine
+        .service
+        .clone();
     crate::audit::CanonicalAudit::for_service(service).append(&mikomai_core::audit::record(
         "device_lock",
         Some(key.into()),
@@ -59,7 +58,10 @@ pub(crate) async fn reclaim_task_slot(
     cancel: &mut watch::Receiver<bool>,
 ) -> AppResult<()> {
     if let Some(slot) = slot {
-        let permit = current_engine().scheduler.acquire(cancel).await?;
+        let engine = TaskContext::current()
+            .ok_or_else(|| crate::error::AppError::invalid_state("task context missing"))?
+            .engine;
+        let permit = engine.scheduler.acquire(cancel).await?;
         *crate::sync::lock_recover(&slot) = Some(permit);
     }
     Ok(())

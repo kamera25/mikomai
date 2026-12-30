@@ -34,8 +34,11 @@ fn age_minutes(observed_at: Option<&str>) -> Option<i64> {
     Some((Utc::now() - ts.with_timezone(&Utc)).num_minutes().max(0))
 }
 
+type DeviceMeta = (String, Option<String>, Option<String>);
+type AdjEntry = (String, String, Value, Option<String>, String);
+
 impl PortableGraph {
-    fn device_name_map(&self) -> AdapterResult<HashMap<String, (String, Option<String>, Option<String>)>> {
+    fn device_name_map(&self) -> AdapterResult<HashMap<String, DeviceMeta>> {
         let mut map = HashMap::new();
         for (id, name, obs_id, observed_at) in self.store.all_devices()? {
             map.insert(id, (name, obs_id, observed_at));
@@ -300,8 +303,7 @@ impl PortableGraph {
             .map(|s| (*s).to_owned())
             .collect();
         let edges = self.store.all_edges_of_kinds(&kinds, false)?;
-        let mut adj: HashMap<String, Vec<(String, String, Value, Option<String>, String)>> =
-            HashMap::new();
+        let mut adj: HashMap<String, Vec<AdjEntry>> = HashMap::new();
         for e in edges {
             if !device_map.contains_key(&e.from_id) || !device_map.contains_key(&e.to_id) {
                 continue;
@@ -348,7 +350,13 @@ impl PortableGraph {
                         depth.insert(next.clone(), d + 1);
                         parent.insert(
                             next.clone(),
-                            (curr.clone(), kind.clone(), data.clone(), obs.clone(), updated.clone()),
+                            (
+                                curr.clone(),
+                                kind.clone(),
+                                data.clone(),
+                                obs.clone(),
+                                updated.clone(),
+                            ),
                         );
                         if next == &dst_id {
                             found = true;
@@ -464,8 +472,16 @@ impl PortableGraph {
                 continue;
             }
             if let Some(intf_filter) = request.interface.as_deref() {
-                let from_if = e.data.as_ref().and_then(|d| d.get("from_interface")).and_then(Value::as_str);
-                let to_if = e.data.as_ref().and_then(|d| d.get("to_interface")).and_then(Value::as_str);
+                let from_if = e
+                    .data
+                    .as_ref()
+                    .and_then(|d| d.get("from_interface"))
+                    .and_then(Value::as_str);
+                let to_if = e
+                    .data
+                    .as_ref()
+                    .and_then(|d| d.get("to_interface"))
+                    .and_then(Value::as_str);
                 if (e.from_id == target_id && from_if != Some(intf_filter))
                     && (e.to_id == target_id && to_if != Some(intf_filter))
                 {
@@ -474,8 +490,12 @@ impl PortableGraph {
                     continue;
                 }
             }
-            adj.entry(e.from_id.clone()).or_default().insert(e.to_id.clone());
-            adj.entry(e.to_id.clone()).or_default().insert(e.from_id.clone());
+            adj.entry(e.from_id.clone())
+                .or_default()
+                .insert(e.to_id.clone());
+            adj.entry(e.to_id.clone())
+                .or_default()
+                .insert(e.from_id.clone());
         }
 
         let directly_adjacent: Vec<String> = adj
@@ -588,7 +608,12 @@ impl PortableGraph {
     /// by following ARP -> `mac_entry` -> LLDP (excluding trunk/uplink ports that face known peers).
     pub async fn locate_endpoint(&self, request: LocateEndpointRequest) -> AdapterResult<Value> {
         let mut target_mac = request.mac.as_deref().and_then(normalize_mac);
-        let mut target_ip = request.ip.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+        let mut target_ip = request
+            .ip
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
         if target_mac.is_none() && target_ip.is_none() {
             return Err(AdapterError::invalid_input(
                 "locate_endpoint requires an ip or mac address",
@@ -624,7 +649,9 @@ impl PortableGraph {
                         .and_then(Value::as_str)
                         .and_then(normalize_mac);
                     let match_ip = target_ip.as_deref().is_some_and(|t| ip == Some(t));
-                    let match_mac = target_mac.as_deref().is_some_and(|t| mac.as_deref() == Some(t));
+                    let match_mac = target_mac
+                        .as_deref()
+                        .is_some_and(|t| mac.as_deref() == Some(t));
                     if match_ip || match_mac {
                         if target_mac.is_none() {
                             target_mac = mac.clone();

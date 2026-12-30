@@ -72,12 +72,12 @@ impl Engine {
             } => {
                 let parsed = uuid::Uuid::parse_str(&task_id)
                     .map_err(|e| AppError::invalid_input(e.to_string()))?;
-                let service = self.service.clone();
+                let engine = self.clone();
                 let context = TaskContext::current()
                     .ok_or_else(|| AppError::internal("task context missing"))?;
                 let change = tokio::task::spawn_blocking(move || {
                     context.scope_sync(|| {
-                        crate::watch::register_task_from_history(&service, parsed, &schedule_text)
+                        crate::watch::register_task_from_history(&engine, parsed, &schedule_text)
                     })
                 })
                 .await
@@ -195,7 +195,7 @@ impl Engine {
                 commands,
                 timeout_seconds,
             } => {
-                let connection = crate::native_execution::connection(&target)?;
+                let connection = crate::native_execution::connection_for(&self.service, &target)?;
                 permit.take();
                 self.event_payload(
                     id,
@@ -211,6 +211,7 @@ impl Engine {
                         || cmd.eq_ignore_ascii_case("show environment")
                 });
                 let result = crate::native_execution::read_task(
+                    self,
                     id,
                     &connection,
                     commands,
@@ -252,6 +253,7 @@ impl Engine {
                 )
                 .map_err(AppError::storage)?;
                 let (succeeded, message) = crate::native_execution::test_connection_task(
+                    self,
                     id,
                     request,
                     &mut cancel,
@@ -332,9 +334,11 @@ impl Engine {
             } => {
                 let context = TaskContext::current()
                     .ok_or_else(|| AppError::internal("task context missing"))?;
+                let service = self.service.clone();
                 let plan = tokio::task::spawn_blocking(move || {
                     context.scope_sync(|| {
                         crate::operations::prepare_config_plan(
+                            &service,
                             &connection_id,
                             &proposal,
                             &rationale,
@@ -475,7 +479,7 @@ impl Engine {
                         if agent {
                             crate::agent_chat::invoke_agent(service, &request, Some(sink))
                         } else {
-                            crate::chat::assistant_chat(&request, Some(sink))
+                            crate::chat::assistant_chat(&service, &request, Some(sink))
                         }
                     })
                 });

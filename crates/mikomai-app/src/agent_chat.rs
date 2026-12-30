@@ -7,7 +7,7 @@ use crate::chat::{chat_with_paths, prepare_typed_attachments_for, ChatListener};
 use crate::chat_input::ChatRequest;
 use crate::error::{AppError, AppResult};
 use crate::native_transport::{execute_fast_route, NativeReadOnlyTransport};
-use crate::runtime_support::{expand_tilde, portable_runtime};
+use crate::runtime_support::{expand_tilde, portable_runtime_for};
 use crate::{attachment_upload, debug_trace, llm_runtime};
 use mikomai_adapters::device::{CredentialedReadOnlyTransport, ReadOnlyToolRegistry};
 use mikomai_adapters::headless::JsonTaskRepository;
@@ -60,14 +60,15 @@ pub(crate) fn invoke_agent(
     request: &ChatRequest,
     listener: Option<Arc<dyn ChatListener>>,
 ) -> AppResult<String> {
-    run_agent_chat_inner(
-        service,
-        request,
-        listener,
-        Arc::new(NativeReadOnlyTransport),
-        Some(Arc::new(crate::operation_proposal::NativeOperationProposal)),
-        None,
-    )
+    let transport = Arc::new(NativeReadOnlyTransport {
+        service: service.clone(),
+    });
+    let proposal = Some(
+        Arc::new(crate::operation_proposal::NativeOperationProposal {
+            service: service.clone(),
+        }) as Arc<dyn OperationProposalPort>,
+    );
+    run_agent_chat_inner(service, request, listener, transport, proposal, None)
 }
 
 /// Runs a portable multi-step agent loop resuming an explicit task ID without
@@ -81,12 +82,20 @@ pub(crate) fn invoke_agent_with_resume(
     goal: String,
     selection: Option<String>,
 ) -> AppResult<String> {
+    let transport = Arc::new(NativeReadOnlyTransport {
+        service: service.clone(),
+    });
+    let proposal = Some(
+        Arc::new(crate::operation_proposal::NativeOperationProposal {
+            service: service.clone(),
+        }) as Arc<dyn OperationProposalPort>,
+    );
     run_agent_chat_inner(
         service,
         request,
         listener,
-        Arc::new(NativeReadOnlyTransport),
-        Some(Arc::new(crate::operation_proposal::NativeOperationProposal)),
+        transport,
+        proposal,
         Some(ExplicitResume {
             resume_id,
             saved_resume_id,
@@ -100,19 +109,13 @@ pub(crate) fn invoke_agent_with_resume(
 /// optional operation proposal ports.
 #[cfg(test)]
 pub(crate) fn run_agent_chat(
+    service: Arc<crate::MikomaiService>,
     request: &ChatRequest,
     listener: Option<Arc<dyn ChatListener>>,
     transport: Arc<dyn CredentialedReadOnlyTransport>,
     proposal: Option<Arc<dyn OperationProposalPort>>,
 ) -> AppResult<String> {
-    run_agent_chat_inner(
-        crate::api::current_engine().service.clone(),
-        request,
-        listener,
-        transport,
-        proposal,
-        None,
-    )
+    run_agent_chat_inner(service, request, listener, transport, proposal, None)
 }
 
 fn run_agent_chat_inner(
@@ -288,7 +291,8 @@ fn run_agent_chat_inner(
             let history = request.history_text();
             let documents = expand_tilde(&PathBuf::from(&request.documents_dir));
             let knowledge = expand_tilde(&PathBuf::from(&request.knowledge_dir));
-            let ingest_outcome = crate::chat_ingest::ingest_attached_documents(request)?;
+            let ingest_outcome =
+                crate::chat_ingest::ingest_attached_documents(&app_service, request)?;
             if let Some(outcome) = &ingest_outcome {
                 if outcome.ingest_only {
                     if let Some(listener) = &listener {
@@ -298,7 +302,7 @@ fn run_agent_chat_inner(
                     return Ok(outcome.summary_markdown.clone());
                 }
             }
-            let attachments = prepare_typed_attachments_for(&goal, request)?;
+            let attachments = prepare_typed_attachments_for(&app_service, &goal, request)?;
             let registry = ReadOnlyToolRegistry::new(request.registered_devices())?;
             // Plotter uses supplied topology, history and attachments, rather than
             // configuration manuals. Do not require downloading an embedding model to draw it.
@@ -309,7 +313,8 @@ fn run_agent_chat_inner(
                 && mikomai_core::reference_context::needs_selected_references(&goal);
             let reference_start = std::time::Instant::now();
             let reference_material = if fetch_references && documents.is_dir() {
-                chat_with_paths(&goal, documents.clone(), knowledge.clone()).unwrap_or_default()
+                chat_with_paths(&app_service, &goal, documents.clone(), knowledge.clone())
+                    .unwrap_or_default()
             } else {
                 String::new()
             };
@@ -366,7 +371,7 @@ fn run_agent_chat_inner(
                 ])
                 .collect::<Vec<_>>();
             let reference_material =
-                llm_runtime::selected_references_for_model(&reference_material)?;
+                llm_runtime::selected_references_for_model(&app_service, &reference_material)?;
             let registered_devices = registry.devices().to_vec();
             let planner = FfiAgentPlanner {
                 service: app_service.clone(),
@@ -422,10 +427,9 @@ fn run_agent_chat_inner(
                 for device in &registered_devices {
                     let name_hit = !device.hostname.is_empty()
                         && goal_lower.contains(&device.hostname.to_lowercase());
-                    let ip_hit = device
-                        .ip
-                        .as_deref()
-                        .is_some_and(|ip| !ip.is_empty() && goal_lower.contains(&ip.to_lowercase()));
+                    let ip_hit = device.ip.as_deref().is_some_and(|ip| {
+                        !ip.is_empty() && goal_lower.contains(&ip.to_lowercase())
+                    });
                     if !name_hit && !ip_hit {
                         continue;
                     }
@@ -461,7 +465,8 @@ fn run_agent_chat_inner(
                 .map_err(|_| AppError::internal("agent task snapshot state is unavailable"))?
                 .insert(task_id, task.clone());
             let service = ChatService::new(&planner, &executor, &reporter).with_max_steps(10);
-            let mut response = match portable_runtime()?.block_on(manager.run_chat(&service, task))
+            let mut response = match portable_runtime_for(&app_service)?
+                .block_on(manager.run_chat(&service, task))
             {
                 Ok(response) => response,
                 Err(error) => {

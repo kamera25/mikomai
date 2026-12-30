@@ -61,6 +61,13 @@ impl EdgeRow {
     }
 }
 
+/// `(id, name, observation_id, observed_at)`.
+pub type DeviceRow = (String, String, Option<String>, Option<String>);
+/// `(id, entity_key, device_name, data)`.
+pub type EntityRow = (String, String, Option<String>, Value);
+/// `(id, entity_key, data, observation_id, observed_at)`.
+pub type DeviceEntityRow = (String, String, Value, Option<String>, Option<String>);
+
 impl SqliteStore {
     pub fn upsert_device(
         &self,
@@ -342,11 +349,7 @@ impl SqliteStore {
     }
 
     pub fn upsert_edge(&self, edge: &EdgeRow) -> StoreResult<()> {
-        let data_json = edge
-            .data
-            .as_ref()
-            .map(serde_json::to_string)
-            .transpose()?;
+        let data_json = edge.data.as_ref().map(serde_json::to_string).transpose()?;
         let valid = i64::from(edge.valid);
         self.with_conn(|conn| {
             conn.execute(
@@ -462,7 +465,7 @@ impl SqliteStore {
     }
 
     /// List all devices in the graph store: `(id, name, observation_id, observed_at)`.
-    pub fn all_devices(&self) -> StoreResult<Vec<(String, String, Option<String>, Option<String>)>> {
+    pub fn all_devices(&self) -> StoreResult<Vec<DeviceRow>> {
         self.with_conn(|conn| {
             let mut stmt = conn.prepare(
                 "SELECT id, name, observation_id, observed_at FROM devices ORDER BY name ASC",
@@ -484,10 +487,7 @@ impl SqliteStore {
     }
 
     /// List all entities in a table: `(id, entity_key, device_name, data)`.
-    pub fn all_entities_by_table(
-        &self,
-        entity_table: &str,
-    ) -> StoreResult<Vec<(String, String, Option<String>, Value)>> {
+    pub fn all_entities_by_table(&self, entity_table: &str) -> StoreResult<Vec<EntityRow>> {
         self.with_conn(|conn| {
             let mut stmt = conn.prepare(
                 "SELECT id, entity_key, device_name, data_json
@@ -518,7 +518,7 @@ impl SqliteStore {
         &self,
         entity_table: &str,
         device_name: &str,
-    ) -> StoreResult<Vec<(String, String, Value, Option<String>, Option<String>)>> {
+    ) -> StoreResult<Vec<DeviceEntityRow>> {
         self.with_conn(|conn| {
             let mut stmt = conn.prepare(
                 "SELECT id, entity_key, data_json, observation_id, observed_at

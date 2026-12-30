@@ -336,9 +336,10 @@ pub async fn present_completion(
         .filter(|answer| !answer.trim().is_empty())
         .unwrap_or_else(|| brief.to_string());
     if let Some(summary) = vlan_summary.as_ref() {
-        let has_non_config_evidence = task.evidence.iter().any(|item| {
-            !is_config_evidence(item, "vlan") && item.source.success != Some(false)
-        });
+        let has_non_config_evidence = task
+            .evidence
+            .iter()
+            .any(|item| !is_config_evidence(item, "vlan") && item.source.success != Some(false));
         answer = apply_vlan_config_postprocess(answer, summary, has_non_config_evidence);
     }
     if let Some(summary) = ipv6_summary.as_ref() {
@@ -1917,10 +1918,7 @@ dhcp scope 1 192.0.2.2-192.0.2.191/24";
             cleaned.contains("ipv6 lan1 dhcp service server"),
             "{cleaned}"
         );
-        assert!(
-            !cleaned.contains("192.0.2.2-192.0.2.191"),
-            "{cleaned}"
-        );
+        assert!(!cleaned.contains("192.0.2.2-192.0.2.191"), "{cleaned}");
         assert!(!cleaned.contains("dhcp scope 1"), "{cleaned}");
         assert!(mixed.prompts.lock().unwrap()[0]
             .contains("Do NOT include or cite IPv4 DHCP directives"));

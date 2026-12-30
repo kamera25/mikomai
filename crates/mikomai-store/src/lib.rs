@@ -26,8 +26,7 @@ const NORMALIZED_APP_SQL: &str = include_str!("../migrations/0002_normalized_app
 const COMPLETE_NORMALIZED_SQL: &str = include_str!("../migrations/0003_complete_normalized.sql");
 const CONNECTION_LAST_CONNECTED_SQL: &str =
     include_str!("../migrations/0004_connection_last_connected.sql");
-const GRAPH_EDGE_METADATA_SQL: &str =
-    include_str!("../migrations/0005_graph_edge_metadata.sql");
+const GRAPH_EDGE_METADATA_SQL: &str = include_str!("../migrations/0005_graph_edge_metadata.sql");
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, INITIAL_SCHEMA_SQL),
     (2, NORMALIZED_APP_SQL),
@@ -274,7 +273,9 @@ fn configure_connection(conn: &Connection, persistent: bool) -> StoreResult<()> 
             .unwrap_or_default();
         if !current_mode.eq_ignore_ascii_case("wal") {
             conn.pragma_update(None, "journal_mode", "WAL")
-                .map_err(|e| StoreError::sqlite(format!("Failed to enable SQLite WAL mode: {e}")))?;
+                .map_err(|e| {
+                    StoreError::sqlite(format!("Failed to enable SQLite WAL mode: {e}"))
+                })?;
         }
         conn.pragma_update(None, "synchronous", "NORMAL")
             .map_err(|e| {
@@ -378,7 +379,8 @@ mod tests {
 
     #[test]
     fn wal_reopen_and_transaction_tolerate_brief_concurrent_write_lock() {
-        let dir = std::env::temp_dir().join(format!("mikomai-sqlite-busy-{}", uuid::Uuid::new_v4()));
+        let dir =
+            std::env::temp_dir().join(format!("mikomai-sqlite-busy-{}", uuid::Uuid::new_v4()));
         let holder = SqliteStore::open(&dir).unwrap();
         let dir_clone = dir.clone();
 
