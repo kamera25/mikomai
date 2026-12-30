@@ -27,6 +27,7 @@ pub struct MikomaiService {
     secrets: OnceLock<std::sync::Arc<dyn mikomai_core::port::SecretPort>>,
     doc_ingest: OnceLock<std::sync::Arc<dyn mikomai_core::port::DocIngestPort>>,
     transfer: OnceLock<std::sync::Arc<dyn mikomai_core::port::TransferPort>>,
+    canonicalizer: OnceLock<std::sync::Arc<dyn mikomai_core::port::CanonicalizerPort>>,
     pub(crate) operation_plans: SharedMap<String, OperationPlan>,
     pub(crate) generic_execution_claims:
         OnceLock<AppResult<std::sync::Arc<Mutex<HashSet<String>>>>>,
@@ -59,6 +60,7 @@ impl Default for MikomaiService {
             secrets: OnceLock::new(),
             doc_ingest: OnceLock::new(),
             transfer: OnceLock::new(),
+            canonicalizer: OnceLock::new(),
             operation_plans: OnceLock::new(),
             generic_execution_claims: OnceLock::new(),
             pending_agent_tasks: OnceLock::new(),
@@ -173,6 +175,14 @@ impl MikomaiService {
         let _ = self.transfer.set(port);
         self
     }
+    /// Inject a concrete `CanonicalizerPort` implementation from a composition root.
+    pub fn with_canonicalizer(
+        self,
+        port: std::sync::Arc<dyn mikomai_core::port::CanonicalizerPort>,
+    ) -> Self {
+        let _ = self.canonicalizer.set(port);
+        self
+    }
     pub(crate) fn host_network(
         &self,
     ) -> std::sync::Arc<dyn mikomai_core::host_network::HostNetworkPort> {
@@ -193,6 +203,13 @@ impl MikomaiService {
     pub(crate) fn transfer(&self) -> std::sync::Arc<dyn mikomai_core::port::TransferPort> {
         self.transfer
             .get_or_init(|| std::sync::Arc::new(mikomai_adapters::ports::DefaultTransferPort))
+            .clone()
+    }
+    pub(crate) fn canonicalizer(
+        &self,
+    ) -> std::sync::Arc<dyn mikomai_core::port::CanonicalizerPort> {
+        self.canonicalizer
+            .get_or_init(|| std::sync::Arc::new(mikomai_adapters::ports::DefaultCanonicalizerPort))
             .clone()
     }
     pub fn new() -> Self {

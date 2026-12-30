@@ -174,9 +174,10 @@ impl ToolExecutorPort for AgentExecutor {
                 );
             }
             if tool == "get_state" {
-                if let Some(resource) = args["resource"].as_str().filter(|resource| {
-                    mikomai_adapters::router_schema::resource_schema(resource).is_ok()
-                }) {
+                if let Some(resource) = args["resource"]
+                    .as_str()
+                    .filter(|resource| self.service.canonicalizer().supports_resource(resource))
+                {
                     let requested = target
                         .or_else(|| args["device"].as_str())
                         .ok_or_else(|| AppError::invalid_input("Router observation requires a target"))?;
@@ -610,7 +611,7 @@ impl ToolExecutorPort for AgentExecutor {
                     })
                 }) {
                     if let Some((kind, mut normalized, mut canonical)) =
-                        graph_observation(tool, args, &decoded.output)
+                        graph_observation(&self.service, tool, args, &decoded.output)
                     {
                         let router_table = match kind {
                             mikomai_adapters::graph::GraphDataKind::Lldp => Some("lldp"),
@@ -625,22 +626,19 @@ impl ToolExecutorPort for AgentExecutor {
                                 let os_type = device.device_type.as_deref().unwrap_or("unknown");
                                 let infer = |prompt: &str, grammar: &str| {
                                     (self.canonical_inference)(&self.service, prompt, grammar)
-                                        .map_err(AppError::into_adapter)
+                                        .map_err(AppError::into_core)
                                 };
-                                if let Ok(result) =
-                                    mikomai_adapters::router_canonicalization::canonicalize(
-                                        &raw_observation,
-                                        table,
-                                        &device.hostname,
-                                        os_type,
-                                        chrono::Utc::now(),
-                                        infer,
-                                    )
-                                {
+                                if let Ok(result) = self.service.canonicalizer().canonicalize(
+                                    &raw_observation,
+                                    table,
+                                    &device.hostname,
+                                    os_type,
+                                    chrono::Utc::now(),
+                                    &infer,
+                                ) {
                                     normalized = Some(result.normalized);
                                     canonical = Some(result.canonical);
-                                    normalizer_version =
-                                        mikomai_adapters::router_canonicalization::VERSION.into();
+                                    normalizer_version = result.version;
                                 }
                             }
                         }
@@ -777,6 +775,7 @@ pub fn local_arp_state(service: &Arc<crate::MikomaiService>) -> AppResult<serde_
 }
 
 fn graph_observation(
+    service: &crate::MikomaiService,
     tool: &str,
     args: &serde_json::Value,
     output: &str,
@@ -838,7 +837,7 @@ fn graph_observation(
             ))
         }
         "system" => {
-            if mikomai_adapters::router_canonicalization::is_cli_error(output) {
+            if service.canonicalizer().is_cli_error(output) {
                 return None;
             }
             let parsed = crate::native_execution::parse_show_version(output, None);

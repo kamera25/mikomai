@@ -221,6 +221,48 @@ impl mikomai_core::port::TransferPort for DefaultTransferPort {
     }
 }
 
+/// Default `CanonicalizerPort` implementation backed by `router_schema` and `router_canonicalization`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct DefaultCanonicalizerPort;
+
+impl mikomai_core::port::CanonicalizerPort for DefaultCanonicalizerPort {
+    fn supports_resource(&self, resource: &str) -> bool {
+        crate::router_schema::resource_schema(resource).is_ok()
+    }
+
+    fn is_cli_error(&self, output: &str) -> bool {
+        crate::router_canonicalization::is_cli_error(output)
+    }
+
+    fn canonicalize(
+        &self,
+        raw: &str,
+        table: &str,
+        device_name: &str,
+        os_type: &str,
+        observed_at: chrono::DateTime<chrono::Utc>,
+        infer: &dyn Fn(&str, &str) -> CoreResult<String>,
+    ) -> CoreResult<mikomai_core::port::CanonicalRouterOutput> {
+        let adapter_infer = |prompt: &str, grammar: &str| {
+            infer(prompt, grammar).map_err(|e| AdapterError::internal(e.to_string()))
+        };
+        let result = crate::router_canonicalization::canonicalize(
+            raw,
+            table,
+            device_name,
+            os_type,
+            observed_at,
+            adapter_infer,
+        )
+        .map_err(adapter_to_core)?;
+        Ok(mikomai_core::port::CanonicalRouterOutput {
+            version: crate::router_canonicalization::VERSION.into(),
+            normalized: result.normalized,
+            canonical: result.canonical,
+        })
+    }
+}
+
 impl SnmpTransportPort for UdpSnmpTransport {
     fn exchange(
         &self,

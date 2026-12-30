@@ -443,3 +443,26 @@ pub trait TransferPort: Send + Sync {
     ) -> crate::error::CoreResult<String>;
     fn execute_file_transfer<'a>(&'a self, request: TransferRequest) -> PortFuture<'a, String>;
 }
+
+/// Output of constrained router observation canonicalization.
+#[derive(Debug, Clone)]
+pub struct CanonicalRouterOutput {
+    pub version: String,
+    pub normalized: serde_json::Value,
+    pub canonical: serde_json::Value,
+}
+
+/// Router resource schema and constrained canonicalization port.
+pub trait CanonicalizerPort: Send + Sync {
+    fn supports_resource(&self, resource: &str) -> bool;
+    fn is_cli_error(&self, output: &str) -> bool;
+    fn canonicalize(
+        &self,
+        raw: &str,
+        table: &str,
+        device_name: &str,
+        os_type: &str,
+        observed_at: chrono::DateTime<chrono::Utc>,
+        infer: &dyn Fn(&str, &str) -> crate::error::CoreResult<String>,
+    ) -> crate::error::CoreResult<CanonicalRouterOutput>;
+}
