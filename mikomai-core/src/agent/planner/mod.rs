@@ -18,7 +18,7 @@ use guards::{
     is_multi_section_compound_goal, matching_registered_devices, missing_arp_or_ndp_target,
     missing_compound_readonly_target, missing_config_target_before_ask_human,
     missing_ipv6_routing_target, missing_system_state_after_network_show_error,
-    missing_tunnel_endpoint_config_target,
+    missing_tunnel_endpoint_config_target, unique_evidence_target,
 };
 #[cfg(test)]
 pub(super) use prompt::compact_observation_for_planner;
@@ -445,6 +445,15 @@ impl AgentPlanner<'_> {
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
                         .map(|s| resolve_registered_hostname(s, self.inventory));
+                    if target.is_none() {
+                        let goal_matches =
+                            matching_registered_devices(&task.task.goal, self.inventory);
+                        if goal_matches.len() == 1 {
+                            target = Some(goal_matches[0].hostname.clone());
+                        } else {
+                            target = unique_evidence_target(task, self.inventory, |_| true);
+                        }
+                    }
                 }
                 Ok(PlanDecision::Observe {
                     tool,

@@ -322,6 +322,28 @@ fn goal_asks_error_counters(goal_lower: &str) -> bool {
     .any(|kw| goal_lower.contains(kw))
 }
 
+fn goal_asks_physical_port_status(goal_lower: &str) -> bool {
+    [
+        "ポート収容",
+        "収容状態",
+        "リンク速度",
+        "物理リンク",
+        "デュプレックス",
+        "duplex",
+        "未使用ポート",
+        "port1",
+        "port2",
+        "port3",
+        "port4",
+        "ポート1",
+        "ポート2",
+        "ポート3",
+        "ポート4",
+    ]
+    .iter()
+    .any(|kw| goal_lower.contains(kw))
+}
+
 pub(super) fn missing_system_state_after_network_show_error(
     task: &TaskSnapshot,
     inventory: &[RegisteredDevice],
@@ -682,7 +704,8 @@ pub(super) fn missing_compound_readonly_target(
     }
 
     let asks_error_counters = goal_asks_error_counters(&goal_lower);
-    if asks_error_counters && has_tool("network_show") {
+    let asks_physical_ports = goal_asks_physical_port_status(&goal_lower);
+    if (asks_error_counters || asks_physical_ports) && has_tool("network_show") {
         let is_yamaha = inventory
             .iter()
             .find(|d| d.hostname.eq_ignore_ascii_case(&target_device))
@@ -946,7 +969,7 @@ fn evidence_device_target(item: &Evidence, inventory: &[RegisteredDevice]) -> Op
     Some(resolve_registered_hostname(&raw, inventory))
 }
 
-fn unique_evidence_target(
+pub(super) fn unique_evidence_target(
     task: &TaskSnapshot,
     inventory: &[RegisteredDevice],
     predicate: impl Fn(&Evidence) -> bool,
