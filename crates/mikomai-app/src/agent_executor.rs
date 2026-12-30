@@ -3,7 +3,7 @@ use crate::error::{AppError, AppResult};
 use crate::operations::operation_plans_for;
 use crate::runtime_support::rag_ingested_paths_for;
 use crate::{debug_trace, llm_runtime};
-use mikomai_adapters::device::CredentialedReadOnlyTransport;
+use mikomai_core::device::CredentialedReadOnlyTransport;
 use mikomai_core::port::{PortFuture, ToolExecutorPort, ToolResult};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 pub(super) struct AgentExecutor {
     pub(super) service: Arc<crate::MikomaiService>,
-    pub(super) registry: mikomai_adapters::device::ReadOnlyToolRegistry,
+    pub(super) registry: mikomai_core::device::ReadOnlyToolRegistry,
     pub(super) transport: Arc<dyn CredentialedReadOnlyTransport>,
     pub(super) graph: mikomai_adapters::graph::PortableGraph,
     pub(super) rag: Arc<dyn mikomai_core::port::RagPort>,
@@ -562,10 +562,10 @@ impl ToolExecutorPort for AgentExecutor {
             });
             let target = match target_id {
                 Some(target) => target,
-                None if mikomai_adapters::device::is_local_tool_id(tool) => "localhost",
+                None if mikomai_core::device::is_local_tool_id(tool) => "localhost",
                 None => return Err(AppError::internal("device observation requires a registered target")),
             };
-            let credentials = mikomai_adapters::device::DeviceCredentials {
+            let credentials = mikomai_core::device::DeviceCredentials {
                 username: String::new(),
                 password: None,
                 enable_password: None,
@@ -672,7 +672,7 @@ impl AgentExecutor {
         device: &str,
         args: &serde_json::Value,
     ) -> AppResult<String> {
-        let credentials = mikomai_adapters::device::DeviceCredentials {
+        let credentials = mikomai_core::device::DeviceCredentials {
             username: String::new(),
             password: None,
             enable_password: None,
@@ -695,7 +695,7 @@ impl AgentExecutor {
     }
     fn collect_arp(&self, device: &str) -> AppResult<String> {
         let args = serde_json::json!({"device":device,"resource":"arp"});
-        let credentials = mikomai_adapters::device::DeviceCredentials {
+        let credentials = mikomai_core::device::DeviceCredentials {
             username: String::new(),
             password: None,
             enable_password: None,
@@ -703,17 +703,17 @@ impl AgentExecutor {
             passphrase: None,
         };
         let raw = if device == "localhost" {
-            let local = mikomai_adapters::device::RegisteredDevice {
+            let local = mikomai_core::device::RegisteredDevice {
                 id: None,
                 hostname: device.into(),
                 ip: None,
                 device_type: Some("local".into()),
             };
-            mikomai_adapters::device::CredentialedReadOnlyTransport::execute_read_only(
+            mikomai_core::device::CredentialedReadOnlyTransport::execute_read_only(
                 &self.transport,
                 &local,
                 &credentials,
-                mikomai_adapters::device::ReadOnlyDeviceTool::GetState,
+                mikomai_core::device::ReadOnlyDeviceTool::GetState,
                 &args,
             )?
         } else {

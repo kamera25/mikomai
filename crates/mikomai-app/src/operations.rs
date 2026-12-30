@@ -514,7 +514,7 @@ pub(super) async fn execute_approved_operation(
                 .and_then(serde_json::Value::as_str)
                 .map(|text| text.as_bytes().to_vec())
         };
-        let credentials = mikomai_adapters::device::DeviceCredentials {
+        let credentials = mikomai_core::device::DeviceCredentials {
             username: snapshot
                 .get("username")
                 .and_then(serde_json::Value::as_str)

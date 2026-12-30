@@ -2,6 +2,7 @@
 use crate::error::{AppError, AppResult};
 mod execution;
 mod mutations;
+mod portable;
 mod proposal;
 #[cfg(test)]
 mod tests;
@@ -55,7 +56,7 @@ impl WatchOwnerLease {
 }
 
 pub(super) struct WatchRuntime {
-    pub(super) service: Arc<mikomai_adapters::watch::PortableWatchService>,
+    pub(super) service: Arc<portable::PortableWatchService>,
     pub(super) active: AtomicBool,
     pub(super) jobs: Mutex<HashMap<String, String>>,
     pub(super) idle: Notify,
@@ -109,20 +110,16 @@ pub(crate) fn start(engine: &Arc<Engine>) -> AppResult<()> {
     let lease = WatchOwnerLease::try_acquire(&service.database_path()?)?;
     let watches = load_definitions(&service)?;
     let weak_owner = Arc::downgrade(&service);
-    let store = Arc::new(mikomai_adapters::watch::PortableWatchService::with_store(
+    let store = Arc::new(portable::PortableWatchService::with_store(
         watches,
         Arc::new(move |watches| {
-            let value = serde_json::to_value(watches)
-                .map_err(|e| mikomai_adapters::error::AdapterError::serialization(e.to_string()))?;
+            let value =
+                serde_json::to_value(watches).map_err(|e| AppError::internal(e.to_string()))?;
             weak_owner
                 .upgrade()
-                .ok_or_else(|| {
-                    mikomai_adapters::error::AdapterError::unavailable(
-                        "Task service has been released",
-                    )
-                })?
+                .ok_or_else(|| AppError::invalid_state("Task service has been released"))?
                 .save_internal(STORE_DOC_KEY, &value)
-                .map_err(mikomai_adapters::error::AdapterError::storage)
+                .map_err(AppError::storage)
         }),
     )?);
     let runtime = Arc::new(WatchRuntime {

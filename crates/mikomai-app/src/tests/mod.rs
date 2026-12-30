@@ -25,8 +25,8 @@ where
         _credentials: &DeviceCredentials,
         tool: ReadOnlyDeviceTool,
         args: &serde_json::Value,
-    ) -> mikomai_adapters::error::AdapterResult<String> {
-        (self.0)(target, tool, args).map_err(crate::error::AppError::into_adapter)
+    ) -> mikomai_core::error::CoreResult<String> {
+        (self.0)(target, tool, args).map_err(crate::error::AppError::into_core)
     }
 }
 

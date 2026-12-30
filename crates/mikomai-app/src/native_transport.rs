@@ -1,6 +1,6 @@
 //! Pure-Rust read-only tool transport and fast-route execution.
 use crate::error::{AppError, AppResult};
-use mikomai_adapters::device::{
+use mikomai_core::device::{
     CredentialedReadOnlyTransport, DeviceCredentials, ReadOnlyDeviceTool, ReadOnlyToolRegistry,
     RegisteredDevice,
 };
@@ -19,9 +19,9 @@ impl CredentialedReadOnlyTransport for NativeReadOnlyTransport {
         _credentials: &DeviceCredentials,
         tool: ReadOnlyDeviceTool,
         args: &Value,
-    ) -> mikomai_adapters::error::AdapterResult<String> {
+    ) -> mikomai_core::error::CoreResult<String> {
         let target_json = serde_json::to_value(target)
-            .map_err(|e| mikomai_adapters::error::AdapterError::serialization(e.to_string()))?;
+            .map_err(|e| mikomai_core::error::CoreError::internal(e.to_string()))?;
         let name = tool.as_str();
         let result = catch_unwind(AssertUnwindSafe(|| {
             crate::native_execution::execute_tool_for(&self.service, name, &target_json, args)
@@ -94,8 +94,8 @@ mod tests {
             _credentials: &DeviceCredentials,
             _tool: ReadOnlyDeviceTool,
             _args: &Value,
-        ) -> mikomai_adapters::error::AdapterResult<String> {
-            self.response.clone().map_err(AppError::into_adapter)
+        ) -> mikomai_core::error::CoreResult<String> {
+            self.response.clone().map_err(AppError::into_core)
         }
     }
 

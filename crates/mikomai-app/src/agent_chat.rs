@@ -9,7 +9,7 @@ use crate::error::{AppError, AppResult};
 use crate::native_transport::{execute_fast_route, NativeReadOnlyTransport};
 use crate::runtime_support::{expand_tilde, portable_runtime_for};
 use crate::{attachment_upload, debug_trace, llm_runtime};
-use mikomai_adapters::device::{CredentialedReadOnlyTransport, ReadOnlyToolRegistry};
+use mikomai_core::device::{CredentialedReadOnlyTransport, ReadOnlyToolRegistry};
 #[derive(Default, Clone)]
 struct InMemoryTaskRepository(Arc<Mutex<HashMap<uuid::Uuid, TaskSnapshot>>>);
 impl mikomai_core::TaskRepository for InMemoryTaskRepository {

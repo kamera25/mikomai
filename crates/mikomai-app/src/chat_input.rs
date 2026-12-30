@@ -182,13 +182,13 @@ impl ChatRequest {
             .collect::<Vec<_>>()
             .join("\n")
     }
-    pub(crate) fn registered_devices(&self) -> Vec<mikomai_adapters::device::RegisteredDevice> {
+    pub(crate) fn registered_devices(&self) -> Vec<mikomai_core::device::RegisteredDevice> {
         fn non_empty(value: &str) -> Option<String> {
             (!value.trim().is_empty()).then(|| value.to_owned())
         }
         self.devices
             .iter()
-            .map(|device| mikomai_adapters::device::RegisteredDevice {
+            .map(|device| mikomai_core::device::RegisteredDevice {
                 id: non_empty(&device.id),
                 hostname: device.hostname.clone(),
                 ip: non_empty(&device.ip),

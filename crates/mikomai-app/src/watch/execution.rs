@@ -8,19 +8,15 @@ use tokio::sync::watch;
 pub(super) struct NativeProbe {
     pub(super) decision: crate::llm_runtime::ServiceDecisionPort,
 }
-impl mikomai_adapters::watch::WatchPrimitiveExecutor for NativeProbe {
+impl super::portable::WatchPrimitiveExecutor for NativeProbe {
     fn execute<'a>(
         &'a self,
         step: &'a domain::TaskStep,
-    ) -> mikomai_adapters::watch::WatchFuture<
-        'a,
-        mikomai_adapters::error::AdapterResult<mikomai_adapters::watch::StepExecutionOutput>,
-    > {
+    ) -> super::portable::WatchFuture<'a, AppResult<super::portable::StepExecutionOutput>> {
         let step = step.clone();
         Box::pin(async move {
-            let context = TaskContext::current().ok_or_else(|| {
-                mikomai_adapters::error::AdapterError::invalid_state("task context missing")
-            })?;
+            let context = TaskContext::current()
+                .ok_or_else(|| AppError::invalid_state("task context missing"))?;
             let command_label = step.display_command();
             let target_label = step
                 .device
@@ -32,11 +28,8 @@ impl mikomai_adapters::watch::WatchPrimitiveExecutor for NativeProbe {
                 context.scope_sync(|| execute_task_step(&service, &step, true))
             })
             .await
-            .map_err(|_| {
-                mikomai_adapters::error::AdapterError::internal("task step worker failed")
-            })?
-            .map_err(AppError::into_adapter)?;
-            Ok(mikomai_adapters::watch::StepExecutionOutput {
+            .map_err(|_| AppError::internal("task step worker failed"))??;
+            Ok(super::portable::StepExecutionOutput {
                 command: command_label,
                 target: target_label,
                 output,
