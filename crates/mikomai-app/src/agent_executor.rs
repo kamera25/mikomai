@@ -636,8 +636,8 @@ impl ToolExecutorPort for AgentExecutor {
                                     chrono::Utc::now(),
                                     &infer,
                                 ) {
-                                    normalized = Some(result.normalized);
-                                    canonical = Some(result.canonical);
+                                    normalized = serde_json::from_str(&result.normalized_json).ok();
+                                    canonical = serde_json::from_str(&result.canonical_json).ok();
                                     normalizer_version = result.version;
                                 }
                             }

@@ -448,8 +448,8 @@ pub trait TransferPort: Send + Sync {
 #[derive(Debug, Clone)]
 pub struct CanonicalRouterOutput {
     pub version: String,
-    pub normalized: serde_json::Value,
-    pub canonical: serde_json::Value,
+    pub normalized_json: String,
+    pub canonical_json: String,
 }
 
 /// Router resource schema and constrained canonicalization port.

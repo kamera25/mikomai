@@ -257,8 +257,8 @@ impl mikomai_core::port::CanonicalizerPort for DefaultCanonicalizerPort {
         .map_err(adapter_to_core)?;
         Ok(mikomai_core::port::CanonicalRouterOutput {
             version: crate::router_canonicalization::VERSION.into(),
-            normalized: result.normalized,
-            canonical: result.canonical,
+            normalized_json: result.normalized.to_string(),
+            canonical_json: result.canonical.to_string(),
         })
     }
 }
