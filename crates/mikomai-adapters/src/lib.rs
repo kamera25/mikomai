@@ -4,6 +4,7 @@ pub mod device;
 pub mod doc_ingest;
 pub mod embedding_gemma2;
 pub mod error;
+pub mod fact_pipeline;
 pub mod graph;
 pub mod headless;
 pub mod inference;

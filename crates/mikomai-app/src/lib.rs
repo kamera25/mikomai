@@ -19,6 +19,7 @@ mod device;
 pub mod error;
 pub mod graph_port;
 mod history;
+pub mod intent_dispatcher;
 mod llm_runtime;
 pub mod model;
 pub mod native_execution;

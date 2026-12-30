@@ -185,6 +185,11 @@ pub trait GraphPort: Send + Sync {
         &self,
         embedder: Arc<dyn mikomai_llm::TextEmbedder>,
     ) -> Arc<dyn mikomai_core::port::RagPort>;
+
+    // Optional DB-driven fact/intent store port backed by the same SQLite store
+    fn fact_intent(&self) -> Option<Arc<dyn mikomai_core::domain::fact_intent::FactIntentPort>> {
+        None
+    }
 }
 
 pub trait GraphFactory: Send + Sync {

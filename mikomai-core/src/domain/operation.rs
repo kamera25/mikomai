@@ -160,7 +160,7 @@ impl OperationGate {
         Ok(())
     }
 }
-fn classify_tool(tool: &str) -> OperationClass {
+pub fn classify_tool(tool: &str) -> OperationClass {
     if [
         "network_config",
         "network_send_console_message",

@@ -37,6 +37,14 @@ impl PortableGraph {
         &self.store
     }
 
+    pub fn fact_intent_port(
+        &self,
+    ) -> std::sync::Arc<dyn mikomai_core::domain::fact_intent::FactIntentPort> {
+        std::sync::Arc::new(crate::fact_pipeline::SqliteFactIntentPort::new(
+            self.store.clone(),
+        ))
+    }
+
     /// Open (or create) the canonical SQLite WAL store at `path`.
     /// Performs crash recovery for any operations left in `executing` state.
     pub async fn initialize_at(path: &Path) -> AdapterResult<Self> {

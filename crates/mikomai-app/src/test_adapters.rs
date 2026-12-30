@@ -358,6 +358,9 @@ impl GraphPort for TestGraphAdapter {
             Arc::new(TextEmbedderBridge(embedder)),
         ))
     }
+    fn fact_intent(&self) -> Option<Arc<dyn mikomai_core::domain::fact_intent::FactIntentPort>> {
+        Some(self.0.fact_intent_port())
+    }
 }
 
 struct TestGraphFactory;

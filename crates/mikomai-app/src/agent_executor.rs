@@ -220,9 +220,19 @@ impl ToolExecutorPort for AgentExecutor {
                                         "router_graph_state",
                                         serde_json::json!({"device":device.hostname,"resource":resource,"canonical":table}),
                                     );
+                                    let output = table.to_string();
+                                    if matches!(resource, "mac_entry" | "mac_table" | "routing" | "routes") {
+                                        record_fact_observation_best_effort(
+                                            self.graph.as_ref(),
+                                            resource,
+                                            Some(&device.hostname),
+                                            None,
+                                            &output,
+                                        );
+                                    }
                                     ToolResult {
                                         success: true,
-                                        output: table.to_string(),
+                                        output,
                                     }
                                 }
                                 Err(error) => ToolResult {
@@ -391,30 +401,69 @@ impl ToolExecutorPort for AgentExecutor {
             }
             if tool == "graph_neighbors" {
                 let output = self.graph.graph_neighbors(args.clone()).await?;
+                let rendered = serde_json::to_string(&output)
+                    .map_err(|e| AppError::internal(e.to_string()))?;
+                record_fact_observation_best_effort(
+                    self.graph.as_ref(),
+                    tool,
+                    args.get("device").and_then(|v| v.as_str()).or(target),
+                    None,
+                    &rendered,
+                );
                 return Ok(ToolResult {
                     success: true,
-                    output: serde_json::to_string(&output).map_err(|e| AppError::internal(e.to_string()))?,
+                    output: rendered,
                 });
             }
             if tool == "graph_path" {
                 let output = self.graph.graph_path(args.clone()).await?;
+                let rendered = serde_json::to_string(&output)
+                    .map_err(|e| AppError::internal(e.to_string()))?;
+                record_fact_observation_best_effort(
+                    self.graph.as_ref(),
+                    tool,
+                    args.get("src").and_then(|v| v.as_str()).or(target),
+                    None,
+                    &rendered,
+                );
                 return Ok(ToolResult {
                     success: true,
-                    output: serde_json::to_string(&output).map_err(|e| AppError::internal(e.to_string()))?,
+                    output: rendered,
                 });
             }
             if tool == "graph_impact" {
                 let output = self.graph.graph_impact(args.clone()).await?;
+                let rendered = serde_json::to_string(&output)
+                    .map_err(|e| AppError::internal(e.to_string()))?;
+                record_fact_observation_best_effort(
+                    self.graph.as_ref(),
+                    tool,
+                    args.get("device").and_then(|v| v.as_str()).or(target),
+                    None,
+                    &rendered,
+                );
                 return Ok(ToolResult {
                     success: true,
-                    output: serde_json::to_string(&output).map_err(|e| AppError::internal(e.to_string()))?,
+                    output: rendered,
                 });
             }
             if tool == "locate_endpoint" {
                 let output = self.graph.locate_endpoint(args.clone()).await?;
+                let rendered = serde_json::to_string(&output)
+                    .map_err(|e| AppError::internal(e.to_string()))?;
+                record_fact_observation_best_effort(
+                    self.graph.as_ref(),
+                    tool,
+                    args.get("ip")
+                        .or_else(|| args.get("mac"))
+                        .and_then(|v| v.as_str())
+                        .or(target),
+                    None,
+                    &rendered,
+                );
                 return Ok(ToolResult {
                     success: true,
-                    output: serde_json::to_string(&output).map_err(|e| AppError::internal(e.to_string()))?,
+                    output: rendered,
                 });
             }
             if matches!(
@@ -620,6 +669,10 @@ impl ToolExecutorPort for AgentExecutor {
                                 }
                             }
                         }
+                        let fact_payload = canonical
+                            .as_ref()
+                            .or(normalized.as_ref())
+                            .map(|v| v.to_string());
                         self.graph
                             .ingest(crate::graph_port::GraphIngestInput {
                                 source_id: format!("swift-agent:{}", uuid::Uuid::new_v4()),
@@ -633,6 +686,22 @@ impl ToolExecutorPort for AgentExecutor {
                                 normalizer_version,
                             })
                             .await?;
+                        if matches!(
+                            kind,
+                            crate::graph_port::GraphDataKind::Routing
+                                | crate::graph_port::GraphDataKind::Routes
+                                | crate::graph_port::GraphDataKind::MacTable
+                        ) {
+                            if let Some(payload_json) = fact_payload.as_deref() {
+                                record_fact_observation_best_effort(
+                                    self.graph.as_ref(),
+                                    kind.as_str(),
+                                    Some(&device.hostname),
+                                    None,
+                                    payload_json,
+                                );
+                            }
+                        }
                     }
                 }
             }
@@ -911,4 +980,23 @@ fn parse_routes_observation(raw: &str) -> serde_json::Value {
         Some(serde_json::json!({"destination":destination,"gateway":gateway,"interface":iface,"raw":line.trim()}))
     }).collect::<Vec<_>>();
     serde_json::json!({"routes":routes})
+}
+
+fn record_fact_observation_best_effort(
+    graph: &dyn crate::graph_port::GraphPort,
+    tool_kind: &str,
+    device_id: Option<&str>,
+    raw_command: Option<&str>,
+    payload_json: &str,
+) {
+    if let Some(port) = graph.fact_intent() {
+        let observed_at = chrono::Utc::now().to_rfc3339();
+        let _ = port.record_tool_observation(
+            tool_kind,
+            device_id,
+            raw_command,
+            payload_json,
+            &observed_at,
+        );
+    }
 }
