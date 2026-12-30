@@ -11,7 +11,7 @@ const KNOWLEDGE_SCHEMA_SQL: &str = "CREATE TABLE IF NOT EXISTS knowledge_docs (
         source TEXT PRIMARY KEY,
         title TEXT NOT NULL,
         content TEXT NOT NULL
-    );";
+    ) STRICT;";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct KnowledgeDocument {

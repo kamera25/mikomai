@@ -299,7 +299,7 @@ fn migrate(conn: &Connection) -> StoreResult<()> {
         .map_err(|e| StoreError::sqlite(format!("Failed to inspect sqlite_master: {e}")))?;
     if !has_migrations_table {
         conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);",
+            "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL) STRICT;",
         )
         .map_err(|e| StoreError::sqlite(format!("Failed to initialize schema_migrations: {e}")))?;
     }

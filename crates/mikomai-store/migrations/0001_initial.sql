@@ -3,14 +3,14 @@
 CREATE TABLE IF NOT EXISTS schema_migrations (
     version     INTEGER PRIMARY KEY,
     applied_at  TEXT NOT NULL
-);
+) STRICT;
 
 CREATE TABLE IF NOT EXISTS app_documents (
     collection      TEXT PRIMARY KEY,
     schema_version  INTEGER NOT NULL DEFAULT 1,
     payload         TEXT NOT NULL,
     updated_at      TEXT NOT NULL
-);
+) STRICT;
 
 CREATE TABLE IF NOT EXISTS devices (
     id              TEXT PRIMARY KEY,
@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS devices (
     observation_id  TEXT,
     observed_at     TEXT,
     data_json       TEXT NOT NULL
-);
+) STRICT;
 CREATE INDEX IF NOT EXISTS idx_devices_name ON devices(name);
 
 CREATE TABLE IF NOT EXISTS observations (
@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS observations (
     evidence_json       TEXT,
     normalizer_version  TEXT NOT NULL,
     schema_version      INTEGER NOT NULL DEFAULT 1
-);
+) STRICT;
 CREATE INDEX IF NOT EXISTS idx_observations_lookup
     ON observations(device_name, kind, collected_at DESC, id ASC);
 CREATE INDEX IF NOT EXISTS idx_observations_kind_time
@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS graph_entities (
     observed_at     TEXT,
     schema_version  INTEGER NOT NULL DEFAULT 1,
     PRIMARY KEY (entity_table, id)
-);
+) STRICT;
 CREATE INDEX IF NOT EXISTS idx_graph_entities_table_device
     ON graph_entities(entity_table, device_name);
 CREATE INDEX IF NOT EXISTS idx_graph_entities_table_key
@@ -68,7 +68,7 @@ CREATE TABLE IF NOT EXISTS graph_edges (
     observation_id  TEXT,
     updated_at      TEXT NOT NULL,
     schema_version  INTEGER NOT NULL DEFAULT 1
-);
+) STRICT;
 CREATE INDEX IF NOT EXISTS idx_graph_edges_kind_from ON graph_edges(kind, from_id);
 CREATE INDEX IF NOT EXISTS idx_graph_edges_kind_to   ON graph_edges(kind, to_id);
 
@@ -88,7 +88,7 @@ CREATE TABLE IF NOT EXISTS rag_chunks (
     embedding_blob  BLOB,
     embedding_dim   INTEGER NOT NULL DEFAULT 0,
     schema_version  INTEGER NOT NULL DEFAULT 1
-);
+) STRICT;
 CREATE INDEX IF NOT EXISTS idx_rag_chunks_path  ON rag_chunks(path);
 CREATE INDEX IF NOT EXISTS idx_rag_chunks_brand ON rag_chunks(brand);
 
@@ -107,7 +107,7 @@ CREATE TABLE IF NOT EXISTS mib_modules (
     source          TEXT NOT NULL,
     license         TEXT NOT NULL,
     object_count    INTEGER NOT NULL DEFAULT 0
-);
+) STRICT;
 
 CREATE TABLE IF NOT EXISTS mib_objects (
     module          TEXT NOT NULL,
@@ -118,7 +118,7 @@ CREATE TABLE IF NOT EXISTS mib_objects (
     description     TEXT NOT NULL DEFAULT '',
     vendor          TEXT NOT NULL DEFAULT 'standard',
     PRIMARY KEY (module, symbol)
-);
+) STRICT;
 CREATE INDEX IF NOT EXISTS idx_mib_objects_oid    ON mib_objects(oid);
 CREATE INDEX IF NOT EXISTS idx_mib_objects_symbol ON mib_objects(symbol);
 CREATE INDEX IF NOT EXISTS idx_mib_objects_module ON mib_objects(module);

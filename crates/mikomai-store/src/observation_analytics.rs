@@ -115,7 +115,7 @@ pub fn analyze_observations(inputs: &[ObservationInput]) -> StoreResult<Observat
              state_value TEXT,
              ip_address  TEXT,
              mac_address TEXT
-         );
+         ) STRICT;
          CREATE INDEX idx_obs_table_rows_mac ON obs_table_rows(table_key, mac_address);
          CREATE INDEX idx_obs_table_rows_iface ON obs_table_rows(table_key, interface);
          CREATE TABLE obs_routes (
@@ -125,7 +125,7 @@ pub fn analyze_observations(inputs: &[ObservationInput]) -> StoreResult<Observat
              gateway     TEXT NOT NULL,
              interface   TEXT NOT NULL,
              route_type  TEXT
-         );",
+         ) STRICT;",
     )
     .map_err(|e| StoreError::sqlite(format!("Failed to initialize analytics schema: {e}")))?;
 

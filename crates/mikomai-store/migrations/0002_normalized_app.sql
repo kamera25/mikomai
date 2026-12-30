@@ -13,14 +13,14 @@ CREATE TABLE IF NOT EXISTS connections (
     has_enable      INTEGER NOT NULL DEFAULT 0,
     snmp_json       TEXT,
     updated_at      TEXT NOT NULL
-);
+) STRICT;
 
 CREATE TABLE IF NOT EXISTS sessions (
     id          TEXT PRIMARY KEY,
     title       TEXT NOT NULL,
     is_active   INTEGER NOT NULL DEFAULT 0,
     updated_at  TEXT NOT NULL
-);
+) STRICT;
 
 CREATE TABLE IF NOT EXISTS messages (
     id              TEXT PRIMARY KEY,
@@ -30,7 +30,7 @@ CREATE TABLE IF NOT EXISTS messages (
     text            TEXT NOT NULL,
     metadata_json   TEXT,
     created_at      TEXT NOT NULL
-);
+) STRICT;
 CREATE INDEX IF NOT EXISTS idx_messages_session_seq ON messages(session_id, seq ASC);
 
 CREATE TABLE IF NOT EXISTS tasks (
@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     kind        TEXT NOT NULL,
     result      TEXT NOT NULL DEFAULT '',
     updated_at  TEXT NOT NULL
-);
+) STRICT;
 
 CREATE TABLE IF NOT EXISTS task_events (
     task_id         TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS task_events (
     payload_json    TEXT NOT NULL,
     created_at      TEXT NOT NULL,
     PRIMARY KEY (task_id, seq)
-);
+) STRICT;
 
 CREATE TABLE IF NOT EXISTS operations (
     id              TEXT PRIMARY KEY,
@@ -60,14 +60,14 @@ CREATE TABLE IF NOT EXISTS operations (
     pre_snapshot_id TEXT,
     plan_json       TEXT NOT NULL,
     updated_at      TEXT NOT NULL
-);
+) STRICT;
 
 CREATE TABLE IF NOT EXISTS approvals (
     operation_id    TEXT PRIMARY KEY REFERENCES operations(id) ON DELETE CASCADE,
     plan_hash       TEXT NOT NULL,
     status          TEXT NOT NULL,
     updated_at      TEXT NOT NULL
-);
+) STRICT;
 
 CREATE TABLE IF NOT EXISTS audit_logs (
     id              TEXT PRIMARY KEY,
@@ -76,5 +76,5 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     integrity_hash  TEXT NOT NULL,
     payload_json    TEXT NOT NULL,
     created_at      TEXT NOT NULL
-);
+) STRICT;
 CREATE INDEX IF NOT EXISTS idx_audit_logs_task ON audit_logs(task_id, created_at DESC);

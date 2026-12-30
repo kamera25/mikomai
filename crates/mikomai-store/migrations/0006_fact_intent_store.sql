@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS runs (
     step_count  INTEGER NOT NULL DEFAULT 0,
     created_at  TEXT NOT NULL,
     updated_at  TEXT NOT NULL
-);
+) STRICT;
 CREATE INDEX IF NOT EXISTS idx_runs_session_created
     ON runs(session_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_runs_status
@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS canonical_snapshots (
     observed_at  TEXT NOT NULL,
     ttl_sec      INTEGER NOT NULL,
     valid        INTEGER NOT NULL DEFAULT 1 CHECK (valid IN (0, 1))
-);
+) STRICT;
 CREATE INDEX IF NOT EXISTS idx_canonical_snapshots_lookup
     ON canonical_snapshots(device_id, source_kind, valid, observed_at DESC);
 CREATE INDEX IF NOT EXISTS idx_canonical_snapshots_valid_kind
@@ -49,7 +49,7 @@ CREATE TABLE IF NOT EXISTS facts (
     last_seen_at       TEXT NOT NULL,
     valid              INTEGER NOT NULL DEFAULT 1 CHECK (valid IN (0, 1)),
     stale              INTEGER NOT NULL DEFAULT 0 CHECK (stale IN (0, 1))
-);
+) STRICT;
 CREATE INDEX IF NOT EXISTS idx_facts_dedup
     ON facts(fact_type, subject_id, dedup_key, valid);
 CREATE INDEX IF NOT EXISTS idx_facts_subject_live
@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS fact_refs (
     ref_id         TEXT NOT NULL,
     ref_hash       TEXT NOT NULL,
     PRIMARY KEY (parent_fact_id, ref_kind, ref_id)
-);
+) STRICT;
 CREATE INDEX IF NOT EXISTS idx_fact_refs_reverse
     ON fact_refs(ref_kind, ref_id);
 
@@ -79,7 +79,7 @@ CREATE TABLE IF NOT EXISTS intents (
     error_summary        TEXT,
     created_at           TEXT NOT NULL,
     finished_at          TEXT
-);
+) STRICT;
 CREATE INDEX IF NOT EXISTS idx_intents_run_status_created
     ON intents(run_id, status, created_at ASC);
 CREATE INDEX IF NOT EXISTS idx_intents_lane_status
@@ -92,7 +92,7 @@ CREATE TABLE IF NOT EXISTS episodic_cards (
     title                 TEXT NOT NULL,
     summary               TEXT NOT NULL,
     created_at            TEXT NOT NULL
-);
+) STRICT;
 CREATE INDEX IF NOT EXISTS idx_episodic_cards_run
     ON episodic_cards(run_id);
 CREATE INDEX IF NOT EXISTS idx_episodic_cards_created
