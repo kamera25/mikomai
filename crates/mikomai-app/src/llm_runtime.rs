@@ -50,7 +50,7 @@ pub fn select_for(service: &crate::MikomaiService, name: &str) -> AppResult<Stri
 }
 
 #[cfg(target_os = "macos")]
-fn apple_session_for(
+pub(crate) fn apple_session_for(
     service: &crate::MikomaiService,
     instructions: &str,
 ) -> AppResult<mikomai_adapters::apple::AppleInference> {

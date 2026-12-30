@@ -151,6 +151,11 @@ impl MikomaiService {
         let _ = service.host_network.set(port);
         service
     }
+    /// Inject a concrete `SecretPort` implementation from a composition root.
+    pub fn with_secrets(self, port: std::sync::Arc<dyn mikomai_core::port::SecretPort>) -> Self {
+        let _ = self.secrets.set(port);
+        self
+    }
     pub(crate) fn host_network(
         &self,
     ) -> std::sync::Arc<dyn mikomai_core::host_network::HostNetworkPort> {
