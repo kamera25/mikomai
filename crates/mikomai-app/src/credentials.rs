@@ -122,10 +122,10 @@ mod tests {
 #[cfg(all(test, target_os = "macos"))]
 mod os_contract_tests {
     use super::*;
-    struct Cleanup(String);
+    struct Cleanup(std::sync::Arc<dyn mikomai_core::port::SecretPort>, String);
     impl Drop for Cleanup {
         fn drop(&mut self) {
-            let _ = mikomai_adapters::secrets::update(&self.0, Some(""), Some(""));
+            let _ = self.0.update_device(&self.1, Some(""), Some(""));
         }
     }
     fn update(
@@ -163,23 +163,24 @@ mod os_contract_tests {
     fn typed_updates_preserve_omitted_fields_clear_empty_fields_and_never_journal_secrets() {
         let engine = crate::api::test_engine();
         let id = uuid::Uuid::new_v4().to_string();
-        let _cleanup = Cleanup(id.clone());
+        let secrets = engine.service.secrets();
+        let _cleanup = Cleanup(secrets.clone(), id.clone());
         update(
             &engine,
             &id,
             Some("fixture-password 日本語"),
             Some("fixture-enable"),
         );
-        let stored = mikomai_adapters::secrets::load(&id).unwrap();
+        let stored = secrets.load_device(&id).unwrap();
         assert!(
             stored.password == "fixture-password 日本語"
                 && stored.enable_password == "fixture-enable"
         );
         update(&engine, &id, None, Some(""));
-        let stored = mikomai_adapters::secrets::load(&id).unwrap();
+        let stored = secrets.load_device(&id).unwrap();
         assert!(stored.password == "fixture-password 日本語" && stored.enable_password.is_empty());
         update(&engine, &id, Some(""), None);
-        let stored = mikomai_adapters::secrets::load(&id).unwrap();
+        let stored = secrets.load_device(&id).unwrap();
         assert!(stored.password.is_empty() && stored.enable_password.is_empty());
         let all_tasks = engine
             .service

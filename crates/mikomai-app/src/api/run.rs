@@ -112,7 +112,7 @@ impl Engine {
                             .map_err(|e| AppError::internal(e.to_string()))?,
                     )
                     .map_err(AppError::storage)?;
-                settings.sync_runtime_flags();
+                settings.sync_runtime_flags(self.service.secrets().as_ref());
                 Ok((TaskEventKind::Completed, String::new()))
             }
             Command::SaveSessions { state } => {

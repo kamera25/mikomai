@@ -21,6 +21,25 @@ fn adapter_to_core(error: AdapterError) -> CoreError {
 pub struct OsSecretPort;
 
 impl SecretPort for OsSecretPort {
+    fn load_device(&self, id: &str) -> CoreResult<mikomai_core::port::DeviceSecretValues> {
+        let loaded = crate::secrets::load(id).map_err(adapter_to_core)?;
+        Ok(mikomai_core::port::DeviceSecretValues {
+            password: loaded.password.clone(),
+            enable_password: loaded.enable_password.clone(),
+            private_key: String::new(),
+            passphrase: String::new(),
+        })
+    }
+
+    fn load_snmp(&self, id: &str) -> CoreResult<mikomai_core::port::SnmpSecretValues> {
+        let loaded = crate::secrets::load_snmp(id).map_err(adapter_to_core)?;
+        Ok(mikomai_core::port::SnmpSecretValues {
+            community: loaded.community.clone(),
+            auth_passphrase: loaded.auth_passphrase.clone(),
+            priv_passphrase: loaded.priv_passphrase.clone(),
+        })
+    }
+
     fn update_device(
         &self,
         id: &str,
@@ -43,6 +62,14 @@ impl SecretPort for OsSecretPort {
 
     fn fingerprint(&self, id: &str) -> CoreResult<String> {
         crate::secrets::fingerprint(id).map_err(adapter_to_core)
+    }
+
+    fn is_keyring_disabled(&self) -> bool {
+        crate::secrets::is_keyring_disabled()
+    }
+
+    fn set_keyring_disabled(&self, disabled: bool) {
+        crate::secrets::set_keyring_disabled(disabled);
     }
 }
 

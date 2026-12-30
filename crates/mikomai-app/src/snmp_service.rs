@@ -16,17 +16,19 @@ use zeroize::Zeroizing;
 
 /// Build a `SnmpTarget` from a `ConnectionRecord` JSON value and Keychain secrets.
 pub fn target_from_connection_value(
+    service: &crate::MikomaiService,
     connection: &Value,
     timeout_secs: u64,
 ) -> AppResult<SnmpTarget> {
     let record: ConnectionRecord = serde_json::from_value(connection.clone()).map_err(|e| {
         AppError::invalid_input(format!("接続情報のデシリアライズに失敗しました: {e}"))
     })?;
-    target_from_record(&record, None, None, None, timeout_secs)
+    target_from_record(service, &record, None, None, None, timeout_secs)
 }
 
 /// Build a `SnmpTarget` from a `ConnectionRecord` with optional ephemeral secret overrides.
 pub fn target_from_record(
+    service: &crate::MikomaiService,
     record: &ConnectionRecord,
     override_community: Option<&str>,
     override_auth: Option<&str>,
@@ -42,7 +44,7 @@ pub fn target_from_record(
             "この機器の SNMP 設定は無効になっています。",
         ));
     }
-    let stored = mikomai_adapters::secrets::load_snmp(&record.id)?;
+    let stored = service.secrets().load_snmp(&record.id)?;
     let community = override_community
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
@@ -190,7 +192,7 @@ pub fn execute_snmp_tool(
     args: &Value,
 ) -> AppResult<String> {
     let timeout = args["timeout"].as_u64().unwrap_or(5);
-    let target = target_from_connection_value(connection, timeout)?;
+    let target = target_from_connection_value(service, connection, timeout)?;
     let raw_oid = args["oid"]
         .as_str()
         .or_else(|| args["symbol"].as_str())
@@ -231,6 +233,7 @@ pub fn resource_to_snmp_oid(resource: &str) -> Option<&'static str> {
 
 /// Check SNMP connectivity by querying `sysDescr.0` and `sysName.0`.
 pub fn test_snmp_connection(
+    service: &crate::MikomaiService,
     record: &ConnectionRecord,
     override_community: Option<&str>,
     override_auth: Option<&str>,
@@ -238,6 +241,7 @@ pub fn test_snmp_connection(
     timeout_secs: u64,
 ) -> (bool, String) {
     let target = match target_from_record(
+        service,
         record,
         override_community,
         override_auth,

@@ -205,12 +205,12 @@ pub fn execute_approved_with_cancel(
             ))
             .and_then(|result| result)
     } else {
-        let secrets = mikomai_adapters::secrets::load(
+        let secrets = service.secrets().load_device(
             connection["id"]
                 .as_str()
                 .ok_or_else(|| AppError::invalid_input("device ID missing"))?,
         )?;
-        let secrets_json = secrets.to_zeroized_json_string();
+        let secrets_json = zeroize::Zeroizing::new(secrets.to_zeroized_json_string());
         drop(secrets);
         service
             .run(crate::operations::execute_approved_operation(

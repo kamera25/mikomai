@@ -28,6 +28,16 @@ impl PlannerPort for FfiAgentPlanner {
         )
     }
 }
+struct FnInference<F>(F);
+impl<F> mikomai_core::port::InferencePort for FnInference<F>
+where
+    F: Fn(&str) -> mikomai_core::error::CoreResult<String> + Send + Sync,
+{
+    fn complete<'a>(&'a self, prompt: &'a str) -> mikomai_core::port::PortFuture<'a, String> {
+        Box::pin(async move { (self.0)(prompt) })
+    }
+}
+
 impl FfiAgentPlanner {
     pub(super) fn plan_with_cancellation<'a>(
         &'a self,
@@ -35,10 +45,10 @@ impl FfiAgentPlanner {
         cancelled: bool,
     ) -> PortFuture<'a, PlanDecision> {
         Box::pin(async move {
-            let inference = mikomai_adapters::inference::FnInference(|prompt: &str| {
+            let inference = FnInference(|prompt: &str| {
                 infer_for(&self.service, prompt).map_err(crate::error::AppError::into_core)
             });
-            let worker = mikomai_adapters::inference::FnInference(|question: &str| {
+            let worker = FnInference(|question: &str| {
                 let context = mikomai_core::response::ResponseContext {
                     question,
                     history: &self.history,

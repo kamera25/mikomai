@@ -208,9 +208,9 @@ pub async fn test_connection_task(
     scheduler: &crate::scheduling::TaskScheduler,
 ) -> AppResult<(bool, String)> {
     let connection = &request.connection;
-    let keyring_disabled = mikomai_adapters::secrets::is_keyring_disabled();
+    let keyring_disabled = engine.service().secrets().is_keyring_disabled();
     let fallback_loaded = if keyring_disabled {
-        mikomai_adapters::secrets::load(&connection.id).ok()
+        engine.service().secrets().load_device(&connection.id).ok()
     } else {
         None
     };
@@ -251,7 +251,7 @@ pub async fn test_connection_task(
         .await?;
     let _permit = scheduler.acquire(cancel).await?;
 
-    let mut loaded = mikomai_adapters::secrets::load(&connection.id)?;
+    let mut loaded = engine.service().secrets().load_device(&connection.id)?;
     if let Some(override_password) = request.password.as_deref() {
         loaded.password = override_password.to_owned();
     }
@@ -281,7 +281,7 @@ pub async fn test_connection_task(
         .next()
         .execute(worker_request.clone(), &secrets, cancel.clone())
         .await?;
-    mikomai_adapters::secrets::wipe(&mut worker_request);
+    mikomai_core::port::wipe_secret_json(&mut worker_request);
     if result.status == "cancelled" {
         return Err(AppError::internal("cancelled"));
     }
@@ -392,9 +392,9 @@ pub(super) async fn device_locked(
         .ok_or_else(|| AppError::invalid_input("credential reference missing"))?;
     let has_password = connection["hasPassword"].as_bool().unwrap_or(false);
     let has_enable = connection["hasEnablePassword"].as_bool().unwrap_or(false);
-    let loaded = mikomai_adapters::secrets::load(id)?;
+    let loaded = service.secrets().load_device(id)?;
     if let Some(message) = keyring_disabled_credential_error(
-        mikomai_adapters::secrets::is_keyring_disabled(),
+        service.secrets().is_keyring_disabled(),
         has_password && loaded.password.is_empty(),
         matches!(op, "config" | "console") && has_enable && loaded.enable_password.is_empty(),
     ) {
@@ -413,7 +413,7 @@ pub(super) async fn device_locked(
         _ => "ssh",
     };
     let request = json!({"op":op,"transport":transport,"device_type":crate::native_features::canonical_device_id(connection["deviceType"].as_str().unwrap_or("cisco_ios")),"host":connection["host"],"username":connection["username"],"port":connection["port"].as_str().and_then(|s|s.parse::<u16>().ok()).unwrap_or(if transport=="telnet" {23} else {22}),"commands":commands,"credentials":credentials,"timeout":timeout});
-    mikomai_adapters::secrets::wipe(&mut credentials);
+    mikomai_core::port::wipe_secret_json(&mut credentials);
     drop(loaded);
     let result: WorkerResult = pool_for(service)?
         .next()

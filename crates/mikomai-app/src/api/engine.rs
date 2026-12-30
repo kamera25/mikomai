@@ -180,9 +180,9 @@ impl Engine {
                     .transpose()
                     .map_err(|e| AppError::storage(format!("invalid settings: {e}")))?;
                 if let Some(ref s) = settings {
-                    s.sync_runtime_flags();
+                    s.sync_runtime_flags(self.service.secrets().as_ref());
                 } else {
-                    mikomai_adapters::secrets::set_keyring_disabled(false);
+                    self.service.secrets().set_keyring_disabled(false);
                 }
                 Ok(crate::queries::QueryResponse::Settings { settings })
             }

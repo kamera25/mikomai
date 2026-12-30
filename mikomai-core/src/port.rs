@@ -200,9 +200,110 @@ pub trait SnmpTransportPort: Send + Sync {
     ) -> crate::error::CoreResult<Vec<u8>>;
 }
 
+/// Device credential payload returned by `SecretPort::load_device`.
+/// Zeroes in-memory buffers on drop and must never be serialized or logged.
+pub struct DeviceSecretValues {
+    pub password: String,
+    pub enable_password: String,
+    pub private_key: String,
+    pub passphrase: String,
+}
+
+impl DeviceSecretValues {
+    pub fn secret_values(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for value in [
+            &self.password,
+            &self.enable_password,
+            &self.private_key,
+            &self.passphrase,
+        ] {
+            if !value.is_empty() {
+                out.push(value.clone());
+            }
+        }
+        out
+    }
+
+    pub fn to_worker_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "password": self.password,
+            "enable_password": self.enable_password,
+            "private_key": self.private_key,
+            "passphrase": self.passphrase,
+        })
+    }
+
+    pub fn to_zeroized_json_string(&self) -> String {
+        self.to_worker_json().to_string()
+    }
+}
+
+/// Recursively wipe secret string fields inside a JSON value.
+pub fn wipe_secret_json(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for entry in map.values_mut() {
+                wipe_secret_json(entry);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items.iter_mut() {
+                wipe_secret_json(item);
+            }
+        }
+        serde_json::Value::String(text) => {
+            unsafe { text.as_bytes_mut().fill(0) };
+            std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+            text.clear();
+        }
+        _ => {}
+    }
+}
+
+impl Drop for DeviceSecretValues {
+    fn drop(&mut self) {
+        for field in [
+            &mut self.password,
+            &mut self.enable_password,
+            &mut self.private_key,
+            &mut self.passphrase,
+        ] {
+            // SAFETY: replacing UTF-8 bytes with ASCII 0x00 preserves valid UTF-8.
+            unsafe { field.as_bytes_mut().fill(0) };
+            std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+            field.clear();
+        }
+    }
+}
+
+/// SNMP credential payload returned by `SecretPort::load_snmp`.
+/// Zeroes in-memory buffers on drop and must never be serialized or logged.
+pub struct SnmpSecretValues {
+    pub community: String,
+    pub auth_passphrase: String,
+    pub priv_passphrase: String,
+}
+
+impl Drop for SnmpSecretValues {
+    fn drop(&mut self) {
+        for field in [
+            &mut self.community,
+            &mut self.auth_passphrase,
+            &mut self.priv_passphrase,
+        ] {
+            unsafe { field.as_bytes_mut().fill(0) };
+            std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+            field.clear();
+        }
+    }
+}
+
 /// Credential reference operations backed by the OS keychain / credential manager.
 /// Implementations must never write secret values to logs or error messages.
 pub trait SecretPort: Send + Sync {
+    fn load_device(&self, id: &str) -> crate::error::CoreResult<DeviceSecretValues>;
+    fn load_snmp(&self, id: &str) -> crate::error::CoreResult<SnmpSecretValues>;
     fn update_device(
         &self,
         id: &str,
@@ -217,6 +318,10 @@ pub trait SecretPort: Send + Sync {
         priv_passphrase: Option<&str>,
     ) -> crate::error::CoreResult<()>;
     fn fingerprint(&self, id: &str) -> crate::error::CoreResult<String>;
+    fn is_keyring_disabled(&self) -> bool {
+        false
+    }
+    fn set_keyring_disabled(&self, _disabled: bool) {}
 }
 
 /// Canonical document persistence port backed by SQLite WAL.

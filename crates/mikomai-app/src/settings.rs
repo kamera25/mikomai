@@ -84,9 +84,9 @@ impl SettingsRecord {
         Ok(())
     }
 
-    /// Synchronize process-wide runtime flags derived from persisted settings.
-    pub fn sync_runtime_flags(&self) {
-        mikomai_adapters::secrets::set_keyring_disabled(self.disable_keyring);
+    /// Synchronize runtime flags derived from persisted settings through the injected `SecretPort`.
+    pub fn sync_runtime_flags(&self, secrets: &dyn mikomai_core::port::SecretPort) {
+        secrets.set_keyring_disabled(self.disable_keyring);
     }
 }
 
