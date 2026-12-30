@@ -21,6 +21,9 @@ This is the current portable Swift/FFI migration baseline. The cases are test co
 | P1 | Graph endpoint location | `locate_endpoint` resolves IP/MAC (`198.51.100.20` / `00:00:5e:00:53:20`) across ARP -> `mac_entry` -> LLDP to identify the edge access port | `mikomai_adapters::graph::tests::locate_endpoint_follows_arp_mac_and_lldp` |
 | P2 | Graph path and impact analysis | `graph_path` computes hop-by-hop routes with missing-hop reporting; `graph_impact` identifies devices/endpoints unreachable if a device or interface fails | `mikomai_adapters::graph::tests::path_and_impact_traverse_resolved_topology` |
 | P2 | Graph soft invalidation | Replacing a device observation sets removed edges to `valid = 0` so stale links disappear from default traversals while remaining auditable | `mikomai_adapters::graph::tests::soft_invalidation_hides_removed_edges` |
+| P1 | Fact/intent stale propagation & DAG | Replacing a canonical snapshot soft-invalidates prior snapshots and transitively marks L1/L2 facts `stale = 1`; strict tier DAG rejects L1->L1 and L2->L2; `observed_empty` stays distinct from `unobserved` | `cargo test -p mikomai-store fact_intent::tests` |
+| P1 | 3-lane intent dispatcher | `local_db` and cross-device `session_io` run concurrently, same-device `session_io` serializes under `DeviceLockManager`, `stateless_io` caps per-device concurrency, and `write_gate` blocks autonomous execution | `cargo test -p mikomai-app intent_dispatcher::tests` |
+| P1 | Hot/Cold card planner & episodic cards | `CardPlanner` rejects `PastContext` and `unobserved` IPv6 routing in `FinalAnswer` while allowing `observed_empty`; `RunCoordinator` bypasses planner via shortcuts, gates writes, records `user_input` facts, and writes `episodic_cards` on completion | `cargo test -p mikomai-core card_planner_tests && cargo test -p mikomai-app run_coordinator::tests` |
 
 ## Scope limits
 

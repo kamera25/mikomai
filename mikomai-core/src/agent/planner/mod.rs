@@ -562,3 +562,207 @@ fn should_finish_from_evidence_on_planner_error(
             .iter()
             .any(|item| observation_succeeded(item) && !is_cli_error_output(&item.content))
 }
+
+// ---------------------------------------------------------------------------
+// DB-driven CardPlanner (1-serial local SLM planner over IndexCard views)
+// ---------------------------------------------------------------------------
+
+pub use guards::guard_planner_action;
+pub use prompt::{
+    build_card_planner_prompt, select_hot_and_cold_cards, HotColdPromptContext,
+    IntentExecutionSummary, MAX_COLD_CARDS, PLANNER_SYSTEM_PREFIX,
+};
+pub use shortcuts::try_build_shortcut_intents;
+
+/// Extracts and parses a `PlannerAction` JSON object from raw LLM output
+/// (tolerating optional markdown code fences).
+pub fn parse_planner_action(
+    raw: &str,
+) -> Result<crate::domain::planner_action::PlannerAction, CoreError> {
+    let trimmed = raw.trim();
+    let stripped = if let Some(rest) = trimmed.strip_prefix("```json") {
+        rest.trim().strip_suffix("```").unwrap_or(rest).trim()
+    } else if let Some(rest) = trimmed.strip_prefix("```") {
+        rest.trim().strip_suffix("```").unwrap_or(rest).trim()
+    } else {
+        trimmed
+    };
+    let start = stripped
+        .find('{')
+        .ok_or_else(|| CoreError::invalid_input("planner did not return a JSON action"))?;
+    let end = stripped
+        .rfind('}')
+        .ok_or_else(|| CoreError::invalid_input("planner action JSON is incomplete"))?;
+    if end < start {
+        return Err(CoreError::invalid_input(
+            "planner action JSON boundaries are invalid",
+        ));
+    }
+    serde_json::from_str(&stripped[start..=end])
+        .map_err(|e| CoreError::validation(format!("invalid PlannerAction JSON: {e}")))
+}
+
+pub struct CardPlanner<'a> {
+    pub inference: &'a dyn InferencePort,
+}
+
+impl CardPlanner<'_> {
+    /// Runs a single serial planning turn against the Hot/Cold index card prompt,
+    /// enforcing deterministic guards with one retry on parse/guard errors.
+    pub async fn plan_step(
+        &self,
+        ctx: &HotColdPromptContext<'_>,
+        all_available_cards: &[crate::domain::index_card::IndexCard],
+        coverage: &[(String, String, crate::domain::fact_intent::ObservationState)],
+        require_evidence: bool,
+    ) -> Result<crate::domain::planner_action::PlannerAction, CoreError> {
+        let mut prompt = build_card_planner_prompt(ctx);
+        let mut last_err = None;
+        for attempt in 0..2 {
+            let raw = self.inference.complete(&prompt).await?;
+            match parse_planner_action(&raw).and_then(|action| {
+                guard_planner_action(
+                    &action,
+                    all_available_cards,
+                    coverage,
+                    require_evidence,
+                    ctx.goal,
+                )?;
+                Ok(action)
+            }) {
+                Ok(action) => return Ok(action),
+                Err(err) => {
+                    if attempt == 0 {
+                        prompt.push_str("\n\nPrevious action rejected: ");
+                        prompt.push_str(&err.message);
+                        prompt.push_str("\nReturn ONLY one corrected JSON action.");
+                    }
+                    last_err = Some(err);
+                }
+            }
+        }
+        Err(last_err.unwrap_or_else(|| CoreError::internal("CardPlanner failed without error")))
+    }
+}
+
+#[cfg(test)]
+mod card_planner_tests {
+    use super::*;
+    use crate::domain::fact_intent::{
+        CanonicalSnapshotRecord, ObservationState, SnapshotStatusKind,
+    };
+    use crate::domain::index_card::{CardKind, IndexCard};
+    use crate::domain::planner_action::{IntentLaneSpec, PlannerAction};
+
+    fn live_card(id: &str, anomalies: Vec<String>) -> IndexCard {
+        IndexCard {
+            card_id: id.into(),
+            kind: CardKind::LiveFact,
+            subject_id: "R1".into(),
+            title: format!("[{id}] R1 | routing | 1件 | 0s ago"),
+            anomaly_flags: anomalies,
+            body: Some(r#"{"count":1}"#.into()),
+            age_label: "0s ago".into(),
+        }
+    }
+
+    fn past_card(id: &str) -> IndexCard {
+        IndexCard {
+            card_id: id.into(),
+            kind: CardKind::PastContext,
+            subject_id: "198.51.100.20".into(),
+            title: format!("[{id}] PAST_CHAT | 198.51.100.20 | old | 10m ago"),
+            anomaly_flags: Vec::new(),
+            body: Some("old summary".into()),
+            age_label: "10m ago".into(),
+        }
+    }
+
+    #[test]
+    fn hot_cold_projection_expands_anomalies_and_caps_cold_titles() {
+        let live = vec![
+            live_card("F-1", vec!["ipv6_default_missing".into()]),
+            live_card("F-2", vec![]),
+            live_card("F-3", vec![]),
+        ];
+        let past = vec![past_card("H-1"), past_card("H-2")];
+        let (hot, cold) = select_hot_and_cold_cards(&live, &past, &["F-2".into()], &[], 2);
+        assert_eq!(hot.len(), 2);
+        assert!(hot.iter().any(|c| c.card_id == "F-1"));
+        assert!(hot.iter().any(|c| c.card_id == "F-2"));
+        assert_eq!(cold.len(), 2);
+        assert!(cold.iter().all(|c| c.body.is_none()));
+    }
+
+    #[test]
+    fn guard_rejects_unobserved_ipv6_and_past_context_evidence_but_allows_observed_empty() {
+        let cards = vec![live_card("F-1", vec![]), past_card("H-1")];
+        let bad_past = PlannerAction::FinalAnswer {
+            answer: "ok".into(),
+            supporting_fact_ids: vec!["H-1".into()],
+        };
+        assert!(guard_planner_action(&bad_past, &cards, &[], true, "check").is_err());
+
+        let unobs = vec![(
+            "R1".into(),
+            "routing_v6".into(),
+            ObservationState::Unobserved,
+        )];
+        let fin = PlannerAction::FinalAnswer {
+            answer: "ok".into(),
+            supporting_fact_ids: vec!["F-1".into()],
+        };
+        assert!(guard_planner_action(&fin, &cards, &unobs, true, "R1 の IPv6 経路を確認").is_err());
+
+        let empty_v6 = vec![(
+            "R1".into(),
+            "routing_v6".into(),
+            ObservationState::ObservedEmpty {
+                snapshot: CanonicalSnapshotRecord {
+                    snapshot_id: "s1".into(),
+                    device_id: Some("R1".into()),
+                    source_kind: "routing_v6".into(),
+                    status: SnapshotStatusKind::ObservedEmpty,
+                    content_hash: "h".into(),
+                    payload_json: "[]".into(),
+                    raw_command: None,
+                    observed_at: "2026-12-30T10:00:00Z".into(),
+                    ttl_sec: 300,
+                    valid: true,
+                },
+            },
+        )];
+        assert!(
+            guard_planner_action(&fin, &cards, &empty_v6, true, "R1 の IPv6 経路を確認").is_ok()
+        );
+    }
+
+    #[test]
+    fn shortcut_intents_bypass_planner_for_routing_and_mac_queries() {
+        let inv = vec![RegisteredDevice {
+            id: Some("r1".into()),
+            hostname: "R1".into(),
+            ip: Some("192.0.2.1".into()),
+            device_type: Some("cisco_ios".into()),
+        }];
+        let intents =
+            try_build_shortcut_intents("R1 のルーティングと MAC テーブルを確認して", &inv)
+                .expect("shortcut should match");
+        assert_eq!(intents.len(), 2);
+        assert_eq!(intents[0].lane, IntentLaneSpec::SessionIo);
+        assert_eq!(intents[0].tool_kind, "fetch_routing");
+        assert_eq!(intents[1].tool_kind, "mac_table");
+    }
+
+    #[test]
+    fn parse_planner_action_handles_code_fences() {
+        let raw = "```json\n{\"action\":\"search_cards\",\"query\":\"198.51.100.20\"}\n```";
+        let action = parse_planner_action(raw).unwrap();
+        assert_eq!(
+            action,
+            PlannerAction::SearchCards {
+                query: "198.51.100.20".into()
+            }
+        );
+    }
+}

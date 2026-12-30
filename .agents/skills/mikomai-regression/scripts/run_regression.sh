@@ -45,6 +45,17 @@ run_case "Current F220 RAG-backed CLI answer" bash -c '
   printf "%s\n" "$output" | rg -q "02-2_make_access_vlan.md"
 '
 
+run_case "Fact/intent stale propagation, DAG, and observed_empty" \
+  cargo test -p mikomai-store fact_intent::tests
+
+run_case "3-lane intent dispatcher concurrency and write gate" \
+  cargo test -p mikomai-app intent_dispatcher::tests
+
+run_case "Hot/Cold card planner guards and episodic card generation" bash -c '
+  cargo test -p mikomai-core card_planner_tests &&
+  cargo test -p mikomai-app run_coordinator::tests
+'
+
 printf '\nRegression summary: %d passed, %d failed\n' "$passed" "$failed"
 if [ "$failed" -ne 0 ]; then
   exit 1

@@ -144,3 +144,152 @@ pub(super) fn compact_reference_for_planner(reference_material: &str) -> String 
         &reference_material[..end]
     )
 }
+
+// ---------------------------------------------------------------------------
+// DB-driven Hot / Cold index card projection (KV-cache friendly for local SLMs)
+// ---------------------------------------------------------------------------
+
+pub const MAX_COLD_CARDS: usize = 20;
+
+/// Static fixed prefix placed at the top of every CardPlanner prompt so
+/// llama.cpp can reuse the KV cache across turns.
+pub const PLANNER_SYSTEM_PREFIX: &str = "\
+You are MIKOMAI CardPlanner running on a local SLM. Respond with ONLY one valid JSON action object.
+Allowed actions:
+- {\"action\":\"open_cards\",\"card_ids\":[\"F-...\"]}
+- {\"action\":\"search_cards\",\"query\":\"...\"}
+- {\"action\":\"dispatch_intents\",\"intents\":[{\"lane\":\"local_db|stateless_io|session_io\",\"tool_kind\":\"...\",\"device_id\":\"...|null\",\"params_json\":\"{...}\"}]}
+- {\"action\":\"ask_operator\",\"choice\":{\"prompt\":\"...\",\"options\":[],\"reason\":\"...\"}}
+- {\"action\":\"propose_write\",\"plan\":{\"tool_id\":\"network_config\",\"target\":\"...\",\"args_json\":\"{...}\",\"rationale\":\"...\",\"rollback_hint\":[]}}
+- {\"action\":\"final_answer\",\"answer\":\"...\",\"supporting_fact_ids\":[\"F-...\"]}
+Rules:
+1. Dispatch 1..=4 read-only intents per batch. Never put write operations in dispatch_intents; use propose_write.
+2. Only LiveFact IDs (F-*) may appear in supporting_fact_ids. PastContext IDs (H-*) are hints only.
+3. Never repeat a failed intent blindly; inspect error_summary and change strategy or ask the operator.
+4. Keep answers grounded strictly in Hot card bodies and concise.";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IntentExecutionSummary {
+    pub intent_id: String,
+    pub tool_kind: String,
+    pub device_id: Option<String>,
+    pub status: String,
+    pub error_summary: Option<String>,
+}
+
+pub struct HotColdPromptContext<'a> {
+    pub goal: &'a str,
+    pub hot_cards: &'a [crate::domain::index_card::IndexCard],
+    pub cold_cards: &'a [crate::domain::index_card::IndexCard],
+    pub intent_summaries: &'a [IntentExecutionSummary],
+    pub available_tools: &'a [String],
+    pub devices: &'a [String],
+}
+
+/// Splits candidate cards into Hot (expanded bodies) and Cold (title-only, capped).
+pub fn select_hot_and_cold_cards(
+    live_cards: &[crate::domain::index_card::IndexCard],
+    past_cards: &[crate::domain::index_card::IndexCard],
+    current_run_fact_ids: &[String],
+    opened_card_ids: &[String],
+    max_cold: usize,
+) -> (
+    Vec<crate::domain::index_card::IndexCard>,
+    Vec<crate::domain::index_card::IndexCard>,
+) {
+    use std::collections::HashSet;
+    let run_set: HashSet<&str> = current_run_fact_ids.iter().map(String::as_str).collect();
+    let opened_set: HashSet<&str> = opened_card_ids.iter().map(String::as_str).collect();
+
+    let mut hot = Vec::new();
+    let mut cold = Vec::new();
+
+    for card in live_cards {
+        let is_hot = run_set.contains(card.card_id.as_str())
+            || opened_set.contains(card.card_id.as_str())
+            || card.has_anomalies();
+        if is_hot {
+            hot.push(card.clone());
+        } else if cold.len() < max_cold {
+            let mut title_only = card.clone();
+            title_only.body = None;
+            cold.push(title_only);
+        }
+    }
+
+    for card in past_cards {
+        if opened_set.contains(card.card_id.as_str()) {
+            hot.push(card.clone());
+        } else if cold.len() < max_cold {
+            let mut title_only = card.clone();
+            title_only.body = None;
+            cold.push(title_only);
+        }
+    }
+
+    (hot, cold)
+}
+
+/// Builds the 2-tier Hot/Cold prompt with static KV-cache prefix and concise
+/// intent failure summaries (no raw failed JSON).
+pub fn build_card_planner_prompt(ctx: &HotColdPromptContext<'_>) -> String {
+    let mut out = String::with_capacity(2048);
+    out.push_str(PLANNER_SYSTEM_PREFIX);
+    out.push_str("\n\n## Mission Goal\n");
+    out.push_str(ctx.goal.trim());
+
+    out.push_str("\n\n## Context\nTools: ");
+    out.push_str(&ctx.available_tools.join(", "));
+    out.push_str("\nDevices: ");
+    out.push_str(&ctx.devices.join(", "));
+
+    out.push_str("\n\n## Hot Cards (Expanded)\n");
+    if ctx.hot_cards.is_empty() {
+        out.push_str("(none)\n");
+    } else {
+        for card in ctx.hot_cards {
+            out.push_str("- ");
+            out.push_str(&card.title);
+            if let Some(body) = &card.body {
+                out.push_str("\n  body: ");
+                out.push_str(body.trim());
+            }
+            out.push('\n');
+        }
+    }
+
+    out.push_str("\n## Cold Cards (Titles Only)\n");
+    if ctx.cold_cards.is_empty() {
+        out.push_str("(none)\n");
+    } else {
+        for card in ctx.cold_cards {
+            out.push_str("- ");
+            out.push_str(&card.title);
+            out.push('\n');
+        }
+    }
+
+    out.push_str("\n## Executed / Failed Intents\n");
+    if ctx.intent_summaries.is_empty() {
+        out.push_str("(none)\n");
+    } else {
+        for summary in ctx.intent_summaries {
+            let dev = summary.device_id.as_deref().unwrap_or("local");
+            out.push_str("- ");
+            out.push_str(&summary.tool_kind);
+            out.push('(');
+            out.push_str(dev);
+            out.push_str("): ");
+            out.push_str(&summary.status);
+            if let Some(err) = &summary.error_summary {
+                let first_line = err.lines().next().unwrap_or(err).trim();
+                if !first_line.is_empty() {
+                    out.push_str(" — ");
+                    out.push_str(first_line);
+                }
+            }
+            out.push('\n');
+        }
+    }
+    out
+}

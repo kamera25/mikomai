@@ -425,3 +425,74 @@ pub(super) async fn try_handle_deterministic_routes(
     }
     Ok(None)
 }
+
+/// Bypasses the LLM planner for deterministic read-only queries by directly
+/// building a batch of `IntentSpec` records to enqueue and run on the 3-lane worker.
+pub fn try_build_shortcut_intents(
+    goal: &str,
+    inventory: &[super::super::inventory::RegisteredDevice],
+) -> Option<Vec<crate::domain::planner_action::IntentSpec>> {
+    use crate::domain::planner_action::{IntentLaneSpec, IntentSpec};
+
+    if crate::intent::is_configuration_change_request(goal) {
+        return None;
+    }
+    let lower = goal.to_lowercase();
+    let matched = matching_registered_devices(goal, inventory);
+    let device = (matched.len() == 1).then(|| matched[0].hostname.clone());
+
+    if let Some(host) = ping_statistics_target(goal) {
+        return Some(vec![IntentSpec {
+            lane: IntentLaneSpec::StatelessIo,
+            tool_kind: "self_network_ping".into(),
+            device_id: Some(host.clone()),
+            params_json: format!(r#"{{"host":"{host}"}}"#),
+        }]);
+    }
+
+    let asks_route = lower.contains("ルーティング")
+        || lower.contains("経路")
+        || lower.contains("routing")
+        || lower.contains("default route");
+    let asks_mac = lower.contains("mac") && (lower.contains("テーブル") || lower.contains("table"));
+    let asks_neighbors =
+        lower.contains("隣接") || lower.contains("neighbor") || lower.contains("lldp");
+
+    let mut intents = Vec::new();
+    if asks_route {
+        if let Some(ref dev) = device {
+            intents.push(IntentSpec {
+                lane: IntentLaneSpec::SessionIo,
+                tool_kind: "fetch_routing".into(),
+                device_id: Some(dev.clone()),
+                params_json: r#"{"family":"both"}"#.into(),
+            });
+        }
+    }
+    if asks_mac {
+        if let Some(ref dev) = device {
+            intents.push(IntentSpec {
+                lane: IntentLaneSpec::SessionIo,
+                tool_kind: "mac_table".into(),
+                device_id: Some(dev.clone()),
+                params_json: "{}".into(),
+            });
+        }
+    }
+    if asks_neighbors {
+        if let Some(ref dev) = device {
+            intents.push(IntentSpec {
+                lane: IntentLaneSpec::LocalDb,
+                tool_kind: "graph_neighbors".into(),
+                device_id: Some(dev.clone()),
+                params_json: format!(r#"{{"device":"{dev}","include_stale":true}}"#),
+            });
+        }
+    }
+    if intents.is_empty() {
+        None
+    } else {
+        intents.truncate(crate::domain::planner_action::MAX_DISPATCH_INTENTS);
+        Some(intents)
+    }
+}

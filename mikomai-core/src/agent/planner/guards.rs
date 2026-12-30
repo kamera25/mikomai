@@ -964,3 +964,112 @@ fn unique_evidence_target(
         .then(|| unique.into_iter().next().map(str::to_owned))
         .flatten()
 }
+
+// ---------------------------------------------------------------------------
+// Deterministic guards for DB-driven `PlannerAction`
+// ---------------------------------------------------------------------------
+
+/// Validates a `PlannerAction` against live index cards and `canonical_snapshots`
+/// observation coverage (`observed_empty` vs `unobserved`).
+pub fn guard_planner_action(
+    action: &crate::domain::planner_action::PlannerAction,
+    available_cards: &[crate::domain::index_card::IndexCard],
+    coverage: &[(String, String, crate::domain::fact_intent::ObservationState)],
+    require_evidence: bool,
+    goal: &str,
+) -> crate::error::CoreResult<()> {
+    use crate::domain::fact_intent::ObservationState;
+    use crate::domain::planner_action::{validate_supporting_facts, PlannerAction};
+    use crate::error::CoreError;
+
+    action.validate()?;
+
+    match action {
+        PlannerAction::FinalAnswer {
+            supporting_fact_ids,
+            ..
+        } => {
+            validate_supporting_facts(supporting_fact_ids, available_cards, require_evidence)?;
+
+            // Enforce observe-omission rejection when evidence is required.
+            if require_evidence
+                && !coverage.is_empty()
+                && !coverage.iter().any(|(_, _, state)| state.is_observed())
+            {
+                return Err(CoreError::validation(
+                    "FinalAnswer rejected: no observed canonical snapshot (all unobserved)",
+                ));
+            }
+
+            // IPv4/IPv6 dual-check based on ObservationState: ObservedEmpty satisfies
+            // coverage, whereas Unobserved blocks FinalAnswer when IPv6 routing is requested.
+            let goal_lower = goal.to_lowercase();
+            let wants_ipv6_route = (goal_lower.contains("ipv6")
+                || goal_lower.contains("v6")
+                || goal_lower.contains("デュアルスタック"))
+                && (goal_lower.contains("route")
+                    || goal_lower.contains("routing")
+                    || goal_lower.contains("経路")
+                    || goal_lower.contains("ルート"));
+            if wants_ipv6_route {
+                let has_unobserved_v6 = coverage.iter().any(|(_, source_kind, state)| {
+                    source_kind == "routing_v6" && matches!(state, ObservationState::Unobserved)
+                });
+                let has_observed_v6 = coverage.iter().any(|(_, source_kind, state)| {
+                    source_kind == "routing_v6" && state.is_observed()
+                });
+                if has_unobserved_v6 && !has_observed_v6 {
+                    return Err(CoreError::validation(
+                        "FinalAnswer rejected: routing_v6 is unobserved (observe IPv6 routing first)",
+                    ));
+                }
+            }
+            Ok(())
+        }
+        PlannerAction::DispatchIntents { intents } => {
+            // Duplicate read-only guard: block re-dispatching a source already observed
+            // unless params_json explicitly asks for refresh=true.
+            for intent in intents {
+                let asks_refresh = intent.params_json.contains("\"refresh\":true")
+                    || intent.params_json.contains("\"refresh\": true");
+                if asks_refresh {
+                    continue;
+                }
+                let expected_source = match intent.tool_kind.as_str() {
+                    "fetch_routing" => {
+                        if intent.params_json.contains("ipv6") {
+                            Some("routing_v6")
+                        } else if intent.params_json.contains("ipv4") {
+                            Some("routing_v4")
+                        } else {
+                            None
+                        }
+                    }
+                    "mac_table" | "mac_entry" => Some("mac_table"),
+                    "graph_neighbors" => Some("graph_neighbors"),
+                    "locate_endpoint" => Some("locate_endpoint"),
+                    "graph_path" => Some("graph_path"),
+                    "graph_impact" => Some("graph_impact"),
+                    _ => None,
+                };
+                if let Some(src) = expected_source {
+                    let already_observed = coverage.iter().any(|(dev, kind, state)| {
+                        kind == src
+                            && state.is_observed()
+                            && intent
+                                .device_id
+                                .as_deref()
+                                .is_none_or(|d| d.eq_ignore_ascii_case(dev))
+                    });
+                    if already_observed {
+                        return Err(CoreError::validation(format!(
+                            "duplicate read-only intent rejected: {src} is already observed"
+                        )));
+                    }
+                }
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}

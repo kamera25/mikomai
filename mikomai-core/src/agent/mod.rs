@@ -1,7 +1,7 @@
 //! Application policy for agent planning and grounded answer generation.
 //! Model execution and native approval transport are supplied through ports.
-mod inventory;
-mod planner;
+pub mod inventory;
+pub mod planner;
 #[cfg(test)]
 mod tests;
 

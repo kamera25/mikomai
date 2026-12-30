@@ -59,6 +59,7 @@ pub mod event_kind;
 pub mod event_payload;
 
 pub mod queries;
+pub mod run_coordinator;
 
 pub mod connections;
 pub mod sessions;
