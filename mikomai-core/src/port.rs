@@ -376,3 +376,70 @@ pub trait DocIngestPort: Send + Sync {
         dirs: &[&std::path::Path],
     ) -> Option<IrValidationOutcome>;
 }
+
+/// Supported file transfer protocols for approved operations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransferProtocol {
+    Ftp,
+    Tftp,
+}
+
+/// Direction of an approved file transfer operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransferDirection {
+    Upload,
+    Download,
+}
+
+/// Serial console transmission request for approved operations.
+#[derive(Debug, Clone)]
+pub struct SerialConsoleRequest {
+    pub port_path: String,
+    pub message: String,
+    pub baud_rate: Option<u32>,
+    pub timeout_ms: Option<u64>,
+}
+
+/// Approved file transfer request. Zeroes credential and payload buffers on drop.
+pub struct TransferRequest {
+    pub host: String,
+    pub port: u16,
+    pub protocol: TransferProtocol,
+    pub direction: TransferDirection,
+    pub username: Option<String>,
+    pub password: Option<String>,
+    pub remote_path: String,
+    pub local_path: String,
+    pub content: Option<Vec<u8>>,
+    pub mode: Option<String>,
+    pub timeout_secs: u64,
+}
+
+impl Drop for TransferRequest {
+    fn drop(&mut self) {
+        if let Some(username) = &mut self.username {
+            unsafe { username.as_bytes_mut().fill(0) };
+            std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+            username.clear();
+        }
+        if let Some(password) = &mut self.password {
+            unsafe { password.as_bytes_mut().fill(0) };
+            std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+            password.clear();
+        }
+        if let Some(content) = &mut self.content {
+            content.fill(0);
+            std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+            content.clear();
+        }
+    }
+}
+
+/// Serial-console and FTP/TFTP file transfer port returning JSON-encoded results.
+pub trait TransferPort: Send + Sync {
+    fn send_serial_console(
+        &self,
+        request: SerialConsoleRequest,
+    ) -> crate::error::CoreResult<String>;
+    fn execute_file_transfer<'a>(&'a self, request: TransferRequest) -> PortFuture<'a, String>;
+}

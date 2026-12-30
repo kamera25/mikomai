@@ -164,6 +164,63 @@ impl mikomai_core::port::DocIngestPort for DefaultDocIngestPort {
     }
 }
 
+/// Default `TransferPort` implementation backed by serial/FTP/TFTP adapters.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct DefaultTransferPort;
+
+impl mikomai_core::port::TransferPort for DefaultTransferPort {
+    fn send_serial_console(
+        &self,
+        request: mikomai_core::port::SerialConsoleRequest,
+    ) -> CoreResult<String> {
+        let result = crate::transfer::send_serial_console(crate::transfer::SerialConsoleRequest {
+            port_path: request.port_path,
+            message: request.message,
+            baud_rate: request.baud_rate,
+            timeout_ms: request.timeout_ms,
+        })
+        .map_err(adapter_to_core)?;
+        serde_json::to_string(&result).map_err(|e| CoreError::internal(e.to_string()))
+    }
+
+    fn execute_file_transfer<'a>(
+        &'a self,
+        mut request: mikomai_core::port::TransferRequest,
+    ) -> mikomai_core::port::PortFuture<'a, String> {
+        let protocol = match request.protocol {
+            mikomai_core::port::TransferProtocol::Ftp => crate::transfer::TransferProtocol::Ftp,
+            mikomai_core::port::TransferProtocol::Tftp => crate::transfer::TransferProtocol::Tftp,
+        };
+        let direction = match request.direction {
+            mikomai_core::port::TransferDirection::Upload => {
+                crate::transfer::TransferDirection::Upload
+            }
+            mikomai_core::port::TransferDirection::Download => {
+                crate::transfer::TransferDirection::Download
+            }
+        };
+        let mapped = crate::transfer::TransferRequest {
+            host: std::mem::take(&mut request.host),
+            port: request.port,
+            protocol,
+            direction,
+            username: request.username.take(),
+            password: request.password.take(),
+            remote_path: std::mem::take(&mut request.remote_path),
+            local_path: std::mem::take(&mut request.local_path),
+            content: request.content.take(),
+            mode: request.mode.take(),
+            timeout_secs: request.timeout_secs,
+        };
+        Box::pin(async move {
+            let result = crate::transfer::execute_file_transfer(mapped)
+                .await
+                .map_err(adapter_to_core)?;
+            serde_json::to_string(&result).map_err(|e| CoreError::internal(e.to_string()))
+        })
+    }
+}
+
 impl SnmpTransportPort for UdpSnmpTransport {
     fn exchange(
         &self,

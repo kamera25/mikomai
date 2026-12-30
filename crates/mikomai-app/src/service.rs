@@ -26,6 +26,7 @@ pub struct MikomaiService {
     host_network: OnceLock<std::sync::Arc<dyn mikomai_core::host_network::HostNetworkPort>>,
     secrets: OnceLock<std::sync::Arc<dyn mikomai_core::port::SecretPort>>,
     doc_ingest: OnceLock<std::sync::Arc<dyn mikomai_core::port::DocIngestPort>>,
+    transfer: OnceLock<std::sync::Arc<dyn mikomai_core::port::TransferPort>>,
     pub(crate) operation_plans: SharedMap<String, OperationPlan>,
     pub(crate) generic_execution_claims:
         OnceLock<AppResult<std::sync::Arc<Mutex<HashSet<String>>>>>,
@@ -57,6 +58,7 @@ impl Default for MikomaiService {
             host_network: OnceLock::new(),
             secrets: OnceLock::new(),
             doc_ingest: OnceLock::new(),
+            transfer: OnceLock::new(),
             operation_plans: OnceLock::new(),
             generic_execution_claims: OnceLock::new(),
             pending_agent_tasks: OnceLock::new(),
@@ -166,6 +168,11 @@ impl MikomaiService {
         let _ = self.doc_ingest.set(port);
         self
     }
+    /// Inject a concrete `TransferPort` implementation from a composition root.
+    pub fn with_transfer(self, port: std::sync::Arc<dyn mikomai_core::port::TransferPort>) -> Self {
+        let _ = self.transfer.set(port);
+        self
+    }
     pub(crate) fn host_network(
         &self,
     ) -> std::sync::Arc<dyn mikomai_core::host_network::HostNetworkPort> {
@@ -181,6 +188,11 @@ impl MikomaiService {
     pub(crate) fn doc_ingest(&self) -> std::sync::Arc<dyn mikomai_core::port::DocIngestPort> {
         self.doc_ingest
             .get_or_init(|| std::sync::Arc::new(mikomai_adapters::ports::DefaultDocIngestPort))
+            .clone()
+    }
+    pub(crate) fn transfer(&self) -> std::sync::Arc<dyn mikomai_core::port::TransferPort> {
+        self.transfer
+            .get_or_init(|| std::sync::Arc::new(mikomai_adapters::ports::DefaultTransferPort))
             .clone()
     }
     pub fn new() -> Self {

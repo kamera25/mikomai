@@ -426,7 +426,7 @@ pub(super) async fn execute_approved_operation(
             .get("message")
             .and_then(serde_json::Value::as_str)
             .ok_or_else(|| AppError::invalid_input("approved plan has no console message"))?;
-        let request = mikomai_adapters::transfer::SerialConsoleRequest {
+        let request = mikomai_core::port::SerialConsoleRequest {
             port_path: port_path.to_string(),
             message: message.to_string(),
             baud_rate: args
@@ -439,14 +439,12 @@ pub(super) async fn execute_approved_operation(
                 .or_else(|| args.get("timeoutMs"))
                 .and_then(serde_json::Value::as_u64),
         };
-        let result = tokio::task::spawn_blocking(move || {
-            mikomai_adapters::transfer::send_serial_console(request)
-        })
-        .await
-        .map_err(|_| AppError::internal("serial worker failed unexpectedly"))??;
-        serde_json::to_string(&result).map_err(|e| AppError::internal(e.to_string()))?
+        let transfer = service.transfer();
+        tokio::task::spawn_blocking(move || transfer.send_serial_console(request))
+            .await
+            .map_err(|_| AppError::internal("serial worker failed unexpectedly"))??
     } else {
-        use mikomai_adapters::transfer::{TransferDirection, TransferProtocol, TransferRequest};
+        use mikomai_core::port::{TransferDirection, TransferProtocol, TransferRequest};
         let protocol = if plan.tool_id.starts_with("network_ftp_") {
             TransferProtocol::Ftp
         } else {
@@ -565,8 +563,7 @@ pub(super) async fn execute_approved_operation(
                     3
                 }),
         };
-        let result = mikomai_adapters::transfer::execute_file_transfer(request).await?;
-        serde_json::to_string(&result).map_err(|e| AppError::internal(e.to_string()))?
+        service.transfer().execute_file_transfer(request).await?
     };
     Ok(output)
 }
