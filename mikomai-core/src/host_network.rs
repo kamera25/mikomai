@@ -45,4 +45,7 @@ pub trait HostNetworkPort: Send + Sync {
         &self,
         request: &HostNetworkRequest,
     ) -> Result<HostNetworkObservation, HostNetworkError>;
+    fn list_serial_ports(&self) -> Vec<String> {
+        Vec::new()
+    }
 }

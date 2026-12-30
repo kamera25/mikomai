@@ -124,7 +124,9 @@ pub(super) fn host_tool_for(
                 ("/sbin/ifconfig", vec!["-a".into()])
             }
         }
-        "network_list_serial_ports" => return Ok(serialport_names()),
+        "network_list_serial_ports" => {
+            return Ok(service.host_network().list_serial_ports().join("\n"))
+        }
         "self_network_test_connection" | "self_network_test_net_connection" => {
             return crate::test_tcp_connection_core(
                 host,
@@ -146,7 +148,4 @@ pub(super) fn host_tool_for(
         return Err(AppError::internal(String::from_utf8_lossy(&output.stderr)));
     }
     Ok(String::from_utf8_lossy(&output.stdout).into())
-}
-fn serialport_names() -> String {
-    mikomai_adapters::host_network::list_serial_ports().join("\n")
 }

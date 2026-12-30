@@ -119,6 +119,10 @@ impl HostNetworkPort for SystemHostNetwork {
             Err(HostNetworkError::Unsupported)
         }
     }
+
+    fn list_serial_ports(&self) -> Vec<String> {
+        list_serial_ports()
+    }
 }
 
 #[cfg(target_os = "windows")]

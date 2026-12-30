@@ -10,7 +10,25 @@ use crate::native_transport::{execute_fast_route, NativeReadOnlyTransport};
 use crate::runtime_support::{expand_tilde, portable_runtime_for};
 use crate::{attachment_upload, debug_trace, llm_runtime};
 use mikomai_adapters::device::{CredentialedReadOnlyTransport, ReadOnlyToolRegistry};
-use mikomai_adapters::headless::JsonTaskRepository;
+#[derive(Default, Clone)]
+struct InMemoryTaskRepository(Arc<Mutex<HashMap<uuid::Uuid, TaskSnapshot>>>);
+impl mikomai_core::TaskRepository for InMemoryTaskRepository {
+    fn save(&self, snapshot: &TaskSnapshot) -> Result<(), mikomai_core::ApplicationError> {
+        self.0
+            .lock()
+            .map_err(|e| mikomai_core::ApplicationError::storage(e.to_string()))?
+            .insert(snapshot.task.id, snapshot.clone());
+        Ok(())
+    }
+    fn load(&self, id: uuid::Uuid) -> Result<Option<TaskSnapshot>, mikomai_core::ApplicationError> {
+        Ok(self
+            .0
+            .lock()
+            .map_err(|e| mikomai_core::ApplicationError::storage(e.to_string()))?
+            .get(&id)
+            .cloned())
+    }
+}
 use mikomai_core::application::{ChatService, TaskManager};
 use mikomai_core::port::{OperationProposalPort, ToolResult};
 use mikomai_core::{DispatchMode, TaskSnapshot};
@@ -406,7 +424,7 @@ fn run_agent_chat_inner(
                 listener: listener.clone(),
                 snapshots: task_snapshots.clone(),
             };
-            let repository = JsonTaskRepository::default();
+            let repository = InMemoryTaskRepository::default();
             let manager = TaskManager::new(repository.clone());
             let mut task = if let Some(id) = resume_id {
                 resume_pending_agent_task_for(&app_service, id, selection.unwrap_or_default())?
