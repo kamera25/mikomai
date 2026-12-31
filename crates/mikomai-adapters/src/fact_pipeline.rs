@@ -430,6 +430,9 @@ fn ingest_tool_observation(
                 observed_at,
             )
         }
+        "self_network_ping" | "ping" => {
+            ingest_ping_observation(store, device_id, raw_command, payload_json, observed_at)
+        }
         _ => Ok(Vec::new()),
     }
 }
@@ -949,6 +952,271 @@ fn ingest_graph_observation(
     }])
 }
 
+#[derive(Debug, Default)]
+struct ParsedPingSummary {
+    host: Option<String>,
+    transmitted: Option<u64>,
+    received: Option<u64>,
+    packet_loss_pct: Option<f64>,
+    rtt_min_ms: Option<f64>,
+    rtt_avg_ms: Option<f64>,
+    rtt_max_ms: Option<f64>,
+    explicit_success: Option<bool>,
+}
+
+fn parse_number_before<'a>(text: &'a str, marker: &str) -> Option<f64> {
+    let idx = text.find(marker)?;
+    let prefix = text[..idx].trim_end();
+    let token = prefix
+        .rsplit(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .next()
+        .filter(|s| !s.is_empty())?;
+    token.parse::<f64>().ok()
+}
+
+fn parse_number_after<'a>(text: &'a str, marker: &str) -> Option<f64> {
+    let idx = text.find(marker)?;
+    let rest = text[idx + marker.len()..].trim_start();
+    let token = rest
+        .split(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .next()
+        .filter(|s| !s.is_empty())?;
+    token.parse::<f64>().ok()
+}
+
+fn parse_ping_text_into(text: &str, out: &mut ParsedPingSummary) {
+    for line in text.lines() {
+        let trimmed = line.trim();
+        let lower = trimmed.to_ascii_lowercase();
+
+        // Header: "PING 192.0.2.1 (192.0.2.1): 56 data bytes" or "Pinging 192.0.2.1 with 32 bytes..."
+        if out.host.is_none() {
+            if let Some(rest) = trimmed
+                .strip_prefix("PING ")
+                .or_else(|| trimmed.strip_prefix("Pinging "))
+            {
+                if let Some(host) = rest.split_whitespace().next() {
+                    let clean = host.trim_matches(|c: char| matches!(c, '(' | ')' | ':' | ','));
+                    if !clean.is_empty() {
+                        out.host = Some(clean.to_owned());
+                    }
+                }
+            }
+        }
+
+        // POSIX / macOS / Linux: "4 packets transmitted, 4 packets received, 0.0% packet loss"
+        if lower.contains("packets transmitted") {
+            if out.transmitted.is_none() {
+                out.transmitted =
+                    parse_number_before(&lower, "packets transmitted").map(|v| v as u64);
+            }
+            if out.received.is_none() {
+                out.received = parse_number_before(&lower, "packets received")
+                    .or_else(|| parse_number_before(&lower, "received"))
+                    .map(|v| v as u64);
+            }
+            if out.packet_loss_pct.is_none() {
+                out.packet_loss_pct = parse_number_before(&lower, "% packet loss");
+            }
+        }
+
+        // Windows: "Packets: Sent = 4, Received = 4, Lost = 0 (0% loss)"
+        if lower.contains("sent =") && lower.contains("received =") {
+            if out.transmitted.is_none() {
+                out.transmitted = parse_number_after(&lower, "sent =").map(|v| v as u64);
+            }
+            if out.received.is_none() {
+                out.received = parse_number_after(&lower, "received =").map(|v| v as u64);
+            }
+            if out.packet_loss_pct.is_none() {
+                out.packet_loss_pct = parse_number_before(&lower, "% loss");
+            }
+        }
+
+        // macOS/BSD: "round-trip min/avg/max/stddev = 1.234/2.345/3.456/0.500 ms"
+        // Linux:     "rtt min/avg/max/mdev = 1.234/2.345/3.456/0.500 ms"
+        if (lower.starts_with("round-trip ") || lower.starts_with("rtt "))
+            && lower.contains("min/avg/max")
+        {
+            if let Some((_, rhs)) = trimmed.split_once('=') {
+                let stats = rhs.split_whitespace().next().unwrap_or("");
+                let mut parts = stats.split('/').filter_map(|p| p.parse::<f64>().ok());
+                out.rtt_min_ms = out.rtt_min_ms.or_else(|| parts.next());
+                out.rtt_avg_ms = out.rtt_avg_ms.or_else(|| parts.next());
+                out.rtt_max_ms = out.rtt_max_ms.or_else(|| parts.next());
+            }
+        }
+
+        // Windows: "Minimum = 1ms, Maximum = 3ms, Average = 2ms"
+        if lower.contains("minimum =") && lower.contains("average =") {
+            out.rtt_min_ms = out.rtt_min_ms.or_else(|| parse_number_after(&lower, "minimum ="));
+            out.rtt_max_ms = out.rtt_max_ms.or_else(|| parse_number_after(&lower, "maximum ="));
+            out.rtt_avg_ms = out.rtt_avg_ms.or_else(|| parse_number_after(&lower, "average ="));
+        }
+    }
+}
+
+fn parse_ping_summary(payload_json: &str) -> ParsedPingSummary {
+    let mut summary = ParsedPingSummary::default();
+    if let Ok(serde_json::Value::Object(obj)) =
+        serde_json::from_str::<serde_json::Value>(payload_json)
+    {
+        summary.host = obj
+            .get("host")
+            .or_else(|| obj.get("target"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        summary.explicit_success = obj.get("success").and_then(serde_json::Value::as_bool);
+        summary.transmitted = obj.get("transmitted").and_then(serde_json::Value::as_u64);
+        summary.received = obj.get("received").and_then(serde_json::Value::as_u64);
+        summary.packet_loss_pct = obj
+            .get("packet_loss_pct")
+            .or_else(|| obj.get("loss_pct"))
+            .and_then(serde_json::Value::as_f64);
+        summary.rtt_min_ms = obj.get("rtt_min_ms").and_then(serde_json::Value::as_f64);
+        summary.rtt_avg_ms = obj.get("rtt_avg_ms").and_then(serde_json::Value::as_f64);
+        summary.rtt_max_ms = obj.get("rtt_max_ms").and_then(serde_json::Value::as_f64);
+        if let Some(output) = obj.get("output").and_then(serde_json::Value::as_str) {
+            parse_ping_text_into(output, &mut summary);
+        }
+    } else {
+        parse_ping_text_into(payload_json, &mut summary);
+    }
+    summary
+}
+
+fn ingest_ping_observation(
+    store: &SqliteStore,
+    device_id: Option<&str>,
+    raw_command: Option<&str>,
+    payload_json: &str,
+    observed_at: &str,
+) -> CoreResult<Vec<IndexCard>> {
+    let parsed = parse_ping_summary(payload_json);
+    let subject = device_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or(parsed.host.as_deref())
+        .unwrap_or("unknown");
+
+    let success = match (parsed.explicit_success, parsed.received, parsed.packet_loss_pct) {
+        (Some(false), _, _) => false,
+        (_, Some(0), _) => false,
+        (_, _, Some(loss)) if loss >= 100.0 => false,
+        (Some(true), _, _) => true,
+        (_, Some(recv), _) if recv > 0 => true,
+        _ => false,
+    };
+
+    let status = if success {
+        SnapshotStatus::ObservedData
+    } else {
+        SnapshotStatus::Error
+    };
+
+    let hash = sha256_hex(payload_json);
+    let snap_id = format!("snap-ping-{}", short_id());
+    store
+        .append_canonical_snapshot(&CanonicalSnapshotRow {
+            snapshot_id: snap_id.clone(),
+            device_id: Some(subject.to_owned()),
+            source_kind: "ping".into(),
+            status,
+            content_hash: hash.clone(),
+            payload_json: payload_json.into(),
+            raw_command: raw_command.map(str::to_owned),
+            observed_at: observed_at.into(),
+            ttl_sec: DEFAULT_SNAPSHOT_TTL_SEC,
+            valid: true,
+        })
+        .map_err(store_err)?;
+
+    let mut anomaly_flags = Vec::new();
+    if !success {
+        anomaly_flags.push("ping_failed".into());
+    } else if let Some(loss) = parsed.packet_loss_pct {
+        if loss > 0.0 {
+            anomaly_flags.push("partial_packet_loss".into());
+        }
+    }
+
+    let mut parts = vec![if success { "OK".to_owned() } else { "FAIL".to_owned() }];
+    if let (Some(recv), Some(tx)) = (parsed.received, parsed.transmitted) {
+        parts.push(format!("{recv}/{tx}"));
+    }
+    if let Some(loss) = parsed.packet_loss_pct {
+        if (loss - loss.round()).abs() < 0.05 {
+            parts.push(format!("loss {:.0}%", loss));
+        } else {
+            parts.push(format!("loss {:.1}%", loss));
+        }
+    }
+    if let Some(avg) = parsed.rtt_avg_ms {
+        parts.push(format!("avg {:.2}ms", avg));
+    }
+    let metric = parts.join(" ");
+
+    let fact_id = format!("F-{}", short_id());
+    let title = format_live_fact_title(
+        &fact_id,
+        subject,
+        "ping",
+        &metric,
+        &anomaly_flags,
+        "0s ago",
+    );
+    let body = serde_json::json!({
+        "host": subject,
+        "success": success,
+        "transmitted": parsed.transmitted,
+        "received": parsed.received,
+        "packet_loss_pct": parsed.packet_loss_pct,
+        "rtt_min_ms": parsed.rtt_min_ms,
+        "rtt_avg_ms": parsed.rtt_avg_ms,
+        "rtt_max_ms": parsed.rtt_max_ms,
+    })
+    .to_string();
+
+    let outcome = store
+        .upsert_fact(
+            &NewFactInput {
+                fact_id: fact_id.clone(),
+                tier: FactTier::L1,
+                provenance: FactProvenance::Deterministic,
+                fact_type: "ping_reachability".into(),
+                subject_id: subject.into(),
+                dedup_key: "ping".into(),
+                title: title.clone(),
+                body_json: body.clone(),
+                anomaly_flags: anomaly_flags.clone(),
+                observed_at: observed_at.into(),
+                fts_keywords: format!(
+                    "{subject} ping reachability {} {}",
+                    if success { "ok success" } else { "fail error" },
+                    anomaly_flags.join(" ")
+                ),
+            },
+            &[FactRefRow {
+                parent_fact_id: fact_id,
+                ref_kind: FactRefKind::Canonical,
+                ref_id: snap_id,
+                ref_hash: hash,
+            }],
+        )
+        .map_err(store_err)?;
+    Ok(vec![IndexCard {
+        card_id: outcome_fact_id(outcome),
+        kind: CardKind::LiveFact,
+        subject_id: subject.into(),
+        title,
+        anomaly_flags,
+        body: Some(body),
+        age_label: "0s ago".into(),
+    }])
+}
+
 fn outcome_fact_id(outcome: FactUpsertOutcome) -> String {
     match outcome {
         FactUpsertOutcome::Inserted { fact_id }
@@ -1407,6 +1675,118 @@ mod tests {
                 .unwrap(),
             ObservationState::ObservedEmpty { .. }
         ));
+    }
+
+    #[test]
+    fn ping_observations_ingest_into_fact_graph_across_formats() {
+        let store = SqliteStore::in_memory().unwrap();
+        let port = SqliteFactIntentPort::new(store);
+
+        // macOS/BSD format wrapped in JSON payload
+        let mac_payload = serde_json::json!({
+            "host": "192.0.2.1",
+            "success": true,
+            "output": "PING 192.0.2.1 (192.0.2.1): 56 data bytes\n\
+                       64 bytes from 192.0.2.1: icmp_seq=0 ttl=64 time=1.234 ms\n\
+                       --- 192.0.2.1 ping statistics ---\n\
+                       4 packets transmitted, 4 packets received, 0.0% packet loss\n\
+                       round-trip min/avg/max/stddev = 1.234/2.345/3.456/0.500 ms\n"
+        })
+        .to_string();
+        let cards = port
+            .record_tool_observation(
+                "self_network_ping",
+                Some("192.0.2.1"),
+                Some("ping"),
+                &mac_payload,
+                "2026-12-31T02:00:00Z",
+            )
+            .unwrap();
+        assert_eq!(cards.len(), 1);
+        assert!(cards[0].anomaly_flags.is_empty(), "{:?}", cards[0]);
+        assert!(
+            cards[0].title.contains("OK 4/4 loss 0% avg 2.35ms"),
+            "{:?}",
+            cards[0].title
+        );
+        assert!(matches!(
+            port.check_observation_coverage(Some("192.0.2.1"), "ping")
+                .unwrap(),
+            ObservationState::ObservedData { .. }
+        ));
+
+        // Linux format with partial packet loss (raw text)
+        let linux_output = "\
+PING 198.51.100.1 (198.51.100.1) 56(84) bytes of data.
+--- 198.51.100.1 ping statistics ---
+4 packets transmitted, 3 received, 25% packet loss, time 3003ms
+rtt min/avg/max/mdev = 10.000/12.500/15.000/2.000 ms
+";
+        let linux_cards = port
+            .record_tool_observation(
+                "ping",
+                None,
+                Some("ping"),
+                linux_output,
+                "2026-12-31T02:01:00Z",
+            )
+            .unwrap();
+        assert_eq!(linux_cards.len(), 1);
+        assert_eq!(linux_cards[0].subject_id, "198.51.100.1");
+        assert!(linux_cards[0]
+            .anomaly_flags
+            .iter()
+            .any(|f| f == "partial_packet_loss"));
+        assert!(
+            linux_cards[0].title.contains("OK 3/4 loss 25% avg 12.50ms"),
+            "{:?}",
+            linux_cards[0].title
+        );
+
+        // Windows format with 100% loss
+        let win_output = "\
+Pinging 203.0.113.1 with 32 bytes of data:
+Ping statistics for 203.0.113.1:
+    Packets: Sent = 4, Received = 0, Lost = 4 (100% loss),
+";
+        let win_cards = port
+            .record_tool_observation(
+                "self_network_ping",
+                Some("203.0.113.1"),
+                Some("ping"),
+                win_output,
+                "2026-12-31T02:02:00Z",
+            )
+            .unwrap();
+        assert_eq!(win_cards.len(), 1);
+        assert!(win_cards[0]
+            .anomaly_flags
+            .iter()
+            .any(|f| f == "ping_failed"));
+        assert!(
+            win_cards[0].title.contains("FAIL 0/4 loss 100%"),
+            "{:?}",
+            win_cards[0].title
+        );
+
+        // Verify facts appear in the Fact graph snapshot
+        let graph = port.load_fact_intent_graph(false, 20).unwrap();
+        assert_eq!(
+            graph
+                .facts
+                .iter()
+                .filter(|f| f.fact_type == "ping_reachability")
+                .count(),
+            3
+        );
+        assert_eq!(
+            graph
+                .snapshots
+                .iter()
+                .filter(|s| s.source_kind == "ping")
+                .count(),
+            3
+        );
     }
 
     #[test]

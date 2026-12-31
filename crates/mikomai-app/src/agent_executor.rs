@@ -629,6 +629,22 @@ impl ToolExecutorPort for AgentExecutor {
                 output: mikomai_core::redaction::redact_network_secrets(&decoded.output),
             };
             let raw_observation = decoded.output.clone();
+            if decoded.success && tool == "self_network_ping" {
+                let ping_host = args
+                    .get("host")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .or(target_id);
+                let payload = ping_fact_payload(ping_host, true, &decoded.output);
+                record_fact_observation_best_effort(
+                    self.graph.as_ref(),
+                    tool,
+                    ping_host,
+                    Some("ping"),
+                    &payload,
+                );
+            }
             if decoded.success {
                 if let Some(device) = target_id.and_then(|target| {
                     self.registry.devices().iter().find(|device| {
@@ -982,7 +998,16 @@ fn parse_routes_observation(raw: &str) -> serde_json::Value {
     serde_json::json!({"routes":routes})
 }
 
-fn record_fact_observation_best_effort(
+pub(super) fn ping_fact_payload(host: Option<&str>, success: bool, output: &str) -> String {
+    serde_json::json!({
+        "host": host,
+        "success": success,
+        "output": output,
+    })
+    .to_string()
+}
+
+pub(super) fn record_fact_observation_best_effort(
     graph: &dyn crate::graph_port::GraphPort,
     tool_kind: &str,
     device_id: Option<&str>,

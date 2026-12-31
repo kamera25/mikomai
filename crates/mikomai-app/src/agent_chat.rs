@@ -248,6 +248,29 @@ fn run_agent_chat_inner(
                     )));
                 }
                 if outcome.success {
+                    if shortcut.tool.as_deref() == Some("self_network_ping") {
+                        if let Ok(graph) = crate::runtime_support::portable_graph_for(&app_service) {
+                            let ping_host = shortcut
+                                .args
+                                .get("host")
+                                .and_then(serde_json::Value::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .or(shortcut.target.as_deref());
+                            let payload = crate::agent_executor::ping_fact_payload(
+                                ping_host,
+                                true,
+                                &outcome.output,
+                            );
+                            crate::agent_executor::record_fact_observation_best_effort(
+                                graph.as_ref(),
+                                "self_network_ping",
+                                ping_host,
+                                Some("ping"),
+                                &payload,
+                            );
+                        }
+                    }
                     let answer = if shortcut.tool.as_deref() == Some("get_state")
                         && shortcut.args["resource"] == "ndp"
                     {
