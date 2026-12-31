@@ -116,17 +116,27 @@ extension AccessibleToggle where Label == Text {
 
 struct AccessibleDisclosureGroup<Content: View>: View {
     let title: String
+    let collapsedSymbol: String
+    let expandedSymbol: String
     let content: Content
     @State private var isExpanded = false
-    init(_ title: String, @ViewBuilder content: () -> Content) {
+    init(
+        _ title: String,
+        collapsedSymbol: String = "chevron.right",
+        expandedSymbol: String = "chevron.down",
+        @ViewBuilder content: () -> Content
+    ) {
         self.title = title
+        self.collapsedSymbol = collapsedSymbol
+        self.expandedSymbol = expandedSymbol
         self.content = content()
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             AccessibleButton(title, value: isExpanded ? "展開中" : "折りたたみ中", fillsWidth: true, action: { isExpanded.toggle() }) {
                 HStack {
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                    Image(systemName: isExpanded ? expandedSymbol : collapsedSymbol)
+                        .font(.system(size: 11))
                     Text(title)
                     Spacer(minLength: 0)
                 }.frame(minHeight: 28).contentShape(Rectangle())

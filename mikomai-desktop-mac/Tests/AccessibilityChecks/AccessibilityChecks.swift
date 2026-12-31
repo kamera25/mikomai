@@ -114,6 +114,25 @@ import MikomaiDesktopCore
     precondition((detail.accessibilityValue() as? String)?.contains("経路を取得") == true)
     print("PASS: real chat Tab/Shift+Tab reaches full user/AI content and agent fields; expanded execution is readable")
 
+    var organizingMessage = ChatMessage(role: .assistant, text: "調査中です")
+    organizingMessage.agentGoal = "状態を確認する"
+    organizingMessage.agentProgress = [AgentProgressEntry(phase: "結果整理", nextAction: "追加調査または回答を判断", detail: "折りたたまれる結果詳細")]
+    let organizingConversation = ChatSession(title: "結果整理折りたたみ検証", messages: [organizingMessage])
+    model.sessions = [organizingConversation]
+    model.activeSessionID = organizingConversation.id
+    pump()
+    let resultDisclosure = buttons(host).first { ($0.accessibilityLabel() ?? "") == "結果を表示" }!
+    precondition((resultDisclosure.accessibilityValue() as? String) == "折りたたみ中", "結果整理 must start collapsed")
+    precondition(!readableViews(host).contains { ($0.accessibilityLabel() ?? "").hasPrefix("エージェントの詳細:") }, "結果整理 detail must be hidden while collapsed")
+    window.makeFirstResponder(resultDisclosure)
+    resultDisclosure.keyDown(with: key(36))
+    pump()
+    let expandedResultDisclosure = buttons(host).first { ($0.accessibilityLabel() ?? "") == "結果を表示" }!
+    precondition((expandedResultDisclosure.accessibilityValue() as? String) == "展開中", "結果整理 must expand on activation")
+    let resultDetail = readableViews(host).first { ($0.accessibilityLabel() ?? "").hasPrefix("エージェントの詳細:") }!
+    precondition((resultDetail.accessibilityValue() as? String)?.contains("折りたたまれる結果詳細") == true)
+    print("PASS: 結果整理 defaults to collapsed '結果を表示' and expands on activation")
+
     // Every mounted action has a name and one focus stop. Audit each workspace.
     for workspace in Workspace.allCases {
         model.workspace = workspace

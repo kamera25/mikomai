@@ -19,15 +19,46 @@ struct AgentProgressView: View {
                 }
                 field("目的", text: goal)
                 field("次のアクション", text: current.nextAction)
-                Text(current.detail).font(.system(size: 15)).foregroundStyle(.secondary).lineLimit(3)
-                    .keyboardReadable("エージェントの詳細", text: current.detail)
+                if current.phase == "結果整理" {
+                    AccessibleDisclosureGroup(
+                        "結果を表示",
+                        collapsedSymbol: "arrowtriangle.right.fill",
+                        expandedSymbol: "arrowtriangle.down.fill"
+                    ) {
+                        Text(current.detail)
+                            .font(.system(size: 15))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .keyboardReadable("エージェントの詳細", text: current.detail)
+                    }
+                    .font(.system(size: 15))
+                } else {
+                    Text(current.detail).font(.system(size: 15)).foregroundStyle(.secondary).lineLimit(3)
+                        .keyboardReadable("エージェントの詳細", text: current.detail)
+                }
                 AccessibleDisclosureGroup("実行内容 · \(entries.count)件") {
                     VStack(alignment: .leading, spacing: 12) {
                         ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                             VStack(alignment: .leading, spacing: 4) {
                                 Label("\(index + 1). \(entry.phase)", systemImage: icon(for: entry.phase))
                                     .font(.system(size: 13, weight: .semibold))
-                                Text(entry.detail).font(.system(size: 15)).textSelection(.enabled)
+                                if entry.phase == "結果整理" {
+                                    AccessibleDisclosureGroup(
+                                        "結果を表示",
+                                        collapsedSymbol: "arrowtriangle.right.fill",
+                                        expandedSymbol: "arrowtriangle.down.fill"
+                                    ) {
+                                        Text(entry.detail)
+                                            .font(.system(size: 15))
+                                            .textSelection(.enabled)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                    .font(.system(size: 15))
+                                } else {
+                                    Text(entry.detail).font(.system(size: 15)).textSelection(.enabled)
+                                }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .keyboardReadable("エージェントの実行内容 \(index + 1)", text: "状態: \(entry.phase)\n次のアクション: \(entry.nextAction)\n\(entry.detail)")
