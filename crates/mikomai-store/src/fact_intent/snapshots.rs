@@ -119,6 +119,30 @@ impl SqliteStore {
         }
     }
 
+    pub fn list_canonical_snapshots(
+        &self,
+        include_invalid: bool,
+        limit: usize,
+    ) -> StoreResult<Vec<CanonicalSnapshotRow>> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT snapshot_id, device_id, source_kind, status, content_hash,
+                        payload_json, raw_command, observed_at, ttl_sec, valid
+                 FROM canonical_snapshots
+                 WHERE (?1 = 1 OR valid = 1)
+                 ORDER BY observed_at DESC, snapshot_id DESC
+                 LIMIT ?2",
+            )?;
+            let flag = if include_invalid { 1i64 } else { 0i64 };
+            let mut rows = stmt.query(params![flag, limit as i64])?;
+            let mut out = Vec::new();
+            while let Some(row) = rows.next()? {
+                out.push(decode_snapshot_row(row)?);
+            }
+            Ok(out)
+        })
+    }
+
     /// Soft-invalidates a canonical snapshot (`valid = 0`) and propagates `stale = 1`
     /// transitively to dependent facts.
     pub fn invalidate_canonical_snapshot(&self, snapshot_id: &str) -> StoreResult<Vec<String>> {

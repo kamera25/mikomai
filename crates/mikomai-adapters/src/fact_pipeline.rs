@@ -4,10 +4,10 @@
 
 use chrono::{DateTime, Utc};
 use mikomai_core::domain::fact_intent::{
-    CanonicalSnapshotRecord, CardSearchHit, EpisodicCardRecord, FactIntentPort, FactProvenanceKind,
-    FactRecord, FactRefKindSpec, FactRefRecord, FactTierKind, FactUpsertResult, IntentRecord,
-    IntentStatusKind, NewFactRecord, ObservationState, RunRecord, RunStatusKind,
-    SnapshotStatusKind,
+    CanonicalSnapshotRecord, CardSearchHit, EpisodicCardRecord, FactIntentGraphSnapshot,
+    FactIntentPort, FactProvenanceKind, FactRecord, FactRefKindSpec, FactRefRecord, FactTierKind,
+    FactUpsertResult, IntentRecord, IntentStatusKind, NewFactRecord, ObservationState, RunRecord,
+    RunStatusKind, SnapshotStatusKind,
 };
 use mikomai_core::domain::index_card::{
     format_age_label, format_live_fact_title, format_past_context_title, CardKind, IndexCard,
@@ -221,6 +221,66 @@ impl FactIntentPort for SqliteFactIntentPort {
             payload_json,
             observed_at,
         )
+    }
+
+    fn load_fact_intent_graph(
+        &self,
+        include_invalid: bool,
+        limit: usize,
+    ) -> CoreResult<FactIntentGraphSnapshot> {
+        let runs = self
+            .store
+            .list_recent_runs(limit)
+            .map_err(store_err)?
+            .into_iter()
+            .map(from_store_run)
+            .collect();
+        let intents = self
+            .store
+            .list_recent_intents(limit)
+            .map_err(store_err)?
+            .into_iter()
+            .map(from_store_intent)
+            .collect();
+        let snapshots = self
+            .store
+            .list_canonical_snapshots(include_invalid, limit)
+            .map_err(store_err)?
+            .into_iter()
+            .map(from_store_snapshot)
+            .collect();
+        let facts: Vec<FactRecord> = self
+            .store
+            .list_facts(include_invalid, limit)
+            .map_err(store_err)?
+            .into_iter()
+            .map(from_store_fact)
+            .collect();
+        let loaded_fact_ids: std::collections::HashSet<&str> =
+            facts.iter().map(|f| f.fact_id.as_str()).collect();
+        let fact_refs = self
+            .store
+            .list_all_fact_refs()
+            .map_err(store_err)?
+            .into_iter()
+            .filter(|r| loaded_fact_ids.contains(r.parent_fact_id.as_str()))
+            .map(from_store_fact_ref)
+            .collect();
+        let episodic_cards = self
+            .store
+            .list_recent_episodic_cards(limit)
+            .map_err(store_err)?
+            .into_iter()
+            .map(from_store_episodic_card)
+            .collect();
+        Ok(FactIntentGraphSnapshot {
+            runs,
+            intents,
+            snapshots,
+            facts,
+            fact_refs,
+            episodic_cards,
+        })
     }
 }
 
@@ -1093,6 +1153,18 @@ fn to_store_fact_ref(r: &FactRefRecord) -> FactRefRow {
         },
         ref_id: r.ref_id.clone(),
         ref_hash: r.ref_hash.clone(),
+    }
+}
+
+fn from_store_fact_ref(r: FactRefRow) -> FactRefRecord {
+    FactRefRecord {
+        parent_fact_id: r.parent_fact_id,
+        ref_kind: match r.ref_kind {
+            FactRefKind::Canonical => FactRefKindSpec::Canonical,
+            FactRefKind::Fact => FactRefKindSpec::Fact,
+        },
+        ref_id: r.ref_id,
+        ref_hash: r.ref_hash,
     }
 }
 

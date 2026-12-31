@@ -1,0 +1,661 @@
+import Foundation
+import MikomaiBindings
+
+public enum FactGraphLayer: String, CaseIterable, Identifiable, Sendable, Hashable {
+    case run
+    case intent
+    case l0
+    case l1
+    case l2
+    case l3
+
+    public var id: String { rawValue }
+
+    public var shortLabel: String {
+        switch self {
+        case .run: "Run"
+        case .intent: "Intent"
+        case .l0: "L0"
+        case .l1: "L1"
+        case .l2: "L2"
+        case .l3: "L3"
+        }
+    }
+
+    public var displayName: String {
+        switch self {
+        case .run: "Run"
+        case .intent: "Intent"
+        case .l0: "L0 Snapshot"
+        case .l1: "L1 Fact"
+        case .l2: "L2 Fact"
+        case .l3: "L3 Episodic"
+        }
+    }
+
+    public var detailLabel: String {
+        switch self {
+        case .run: "実行Run"
+        case .intent: "実行Intent"
+        case .l0: "正規化観測"
+        case .l1: "抽出Fact"
+        case .l2: "複合/診断Fact"
+        case .l3: "記憶カード"
+        }
+    }
+}
+
+public enum FactGraphEdgeKind: String, CaseIterable, Sendable, Hashable {
+    case runToIntent
+    case intentToFact
+    case factToCanonical
+    case factToFact
+    case cardToRun
+    case cardToFact
+
+    public var label: String {
+        switch self {
+        case .runToIntent: "実行"
+        case .intentToFact: "生成Fact"
+        case .factToCanonical: "L0参照"
+        case .factToFact: "L1参照"
+        case .cardToRun: "元Run"
+        case .cardToFact: "関連Fact"
+        }
+    }
+
+    public var isDashed: Bool {
+        switch self {
+        case .factToCanonical, .cardToFact: true
+        case .runToIntent, .intentToFact, .factToFact, .cardToRun: false
+        }
+    }
+}
+
+public struct FactGraphField: Identifiable, Equatable, Sendable {
+    public let key: String
+    public let value: String
+
+    public var id: String { key }
+
+    public init(key: String, value: String) {
+        self.key = key
+        self.value = value
+    }
+}
+
+public struct FactGraphNode: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let rawID: String
+    public let layer: FactGraphLayer
+    public let title: String
+    public let subtitle: String
+    public let status: String
+    public let valid: Bool
+    public let stale: Bool
+    public let timestamp: String
+    public let subjectOrDevice: String
+    public let badges: [String]
+    public let metadata: [FactGraphField]
+    public let payloadText: String
+    public var x: Double
+    public var y: Double
+    public let width: Double
+    public let height: Double
+
+    public init(
+        id: String,
+        rawID: String,
+        layer: FactGraphLayer,
+        title: String,
+        subtitle: String,
+        status: String,
+        valid: Bool,
+        stale: Bool,
+        timestamp: String,
+        subjectOrDevice: String,
+        badges: [String],
+        metadata: [FactGraphField],
+        payloadText: String,
+        x: Double = 0,
+        y: Double = 0,
+        width: Double = FactIntentGraphBuilder.nodeWidth,
+        height: Double = FactIntentGraphBuilder.nodeHeight
+    ) {
+        self.id = id
+        self.rawID = rawID
+        self.layer = layer
+        self.title = title
+        self.subtitle = subtitle
+        self.status = status
+        self.valid = valid
+        self.stale = stale
+        self.timestamp = timestamp
+        self.subjectOrDevice = subjectOrDevice
+        self.badges = badges
+        self.metadata = metadata
+        self.payloadText = payloadText
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+}
+
+public struct FactGraphEdge: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let fromID: String
+    public let toID: String
+    public let kind: FactGraphEdgeKind
+    public let label: String
+    public let refHash: String?
+
+    public init(
+        id: String,
+        fromID: String,
+        toID: String,
+        kind: FactGraphEdgeKind,
+        label: String? = nil,
+        refHash: String? = nil
+    ) {
+        self.id = id
+        self.fromID = fromID
+        self.toID = toID
+        self.kind = kind
+        self.label = label ?? kind.label
+        self.refHash = refHash
+    }
+}
+
+public struct FactGraphColumn: Identifiable, Equatable, Sendable {
+    public let layer: FactGraphLayer
+    public let x: Double
+    public let width: Double
+    public let nodeCount: Int
+
+    public var id: String { layer.id }
+
+    public init(layer: FactGraphLayer, x: Double, width: Double, nodeCount: Int) {
+        self.layer = layer
+        self.x = x
+        self.width = width
+        self.nodeCount = nodeCount
+    }
+}
+
+public struct FactIntentGraphModel: Equatable, Sendable {
+    public let nodes: [FactGraphNode]
+    public let edges: [FactGraphEdge]
+    public let columns: [FactGraphColumn]
+    public let canvasWidth: Double
+    public let canvasHeight: Double
+
+    public init(
+        nodes: [FactGraphNode],
+        edges: [FactGraphEdge],
+        columns: [FactGraphColumn],
+        canvasWidth: Double,
+        canvasHeight: Double
+    ) {
+        self.nodes = nodes
+        self.edges = edges
+        self.columns = columns
+        self.canvasWidth = canvasWidth
+        self.canvasHeight = canvasHeight
+    }
+
+    public func node(id: String) -> FactGraphNode? {
+        nodes.first { $0.id == id }
+    }
+
+    public func incomingEdges(for nodeID: String) -> [FactGraphEdge] {
+        edges.filter { $0.toID == nodeID }
+    }
+
+    public func outgoingEdges(for nodeID: String) -> [FactGraphEdge] {
+        edges.filter { $0.fromID == nodeID }
+    }
+
+    public func connectedNodeIDs(for nodeID: String) -> Set<String> {
+        var result: Set<String> = [nodeID]
+        for edge in edges {
+            if edge.fromID == nodeID { result.insert(edge.toID) }
+            if edge.toID == nodeID { result.insert(edge.fromID) }
+        }
+        return result
+    }
+
+    public func connectedEdgeIDs(for nodeID: String) -> Set<String> {
+        Set(edges.filter { $0.fromID == nodeID || $0.toID == nodeID }.map(\.id))
+    }
+}
+
+public enum FactIntentGraphBuilder {
+    public static let nodeWidth: Double = 244
+    public static let nodeHeight: Double = 104
+    public static let columnSpacing: Double = 96
+    public static let rowSpacing: Double = 22
+    public static let canvasPadding: Double = 32
+    public static let columnHeaderHeight: Double = 46
+
+    public static func runNodeID(_ id: String) -> String { "run:\(id)" }
+    public static func intentNodeID(_ id: String) -> String { "intent:\(id)" }
+    public static func snapshotNodeID(_ id: String) -> String { "snap:\(id)" }
+    public static func factNodeID(_ id: String) -> String { "fact:\(id)" }
+    public static func cardNodeID(_ id: String) -> String { "card:\(id)" }
+
+    public static func build(
+        snapshot: FactIntentGraphSnapshot,
+        visibleLayers: Set<FactGraphLayer> = Set(FactGraphLayer.allCases),
+        searchQuery: String = "",
+        includeInvalid: Bool = true,
+        runFilterID: String? = nil
+    ) -> FactIntentGraphModel {
+        let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+        // Index intents by run for derived L3 -> Fact lineage edges.
+        var factIDsByRun: [String: Set<String>] = [:]
+        var intentsByRun: [String: Set<String>] = [:]
+        for intent in snapshot.intents {
+            intentsByRun[intent.runId, default: []].insert(intent.intentId)
+            for fid in intent.resultFactIds {
+                factIDsByRun[intent.runId, default: []].insert(fid)
+            }
+        }
+
+        // Pre-compute run scope if a specific runFilterID is requested.
+        let allowedRuns: Set<String>?
+        let allowedIntents: Set<String>?
+        let allowedFacts: Set<String>?
+        let allowedSnapshots: Set<String>?
+        let allowedCards: Set<String>?
+        if let runFilterID, !runFilterID.isEmpty {
+            let runIntents = intentsByRun[runFilterID] ?? []
+            var runFacts = factIDsByRun[runFilterID] ?? []
+            // Include L1 facts referenced by L2 facts in this run.
+            var factRefExpand = true
+            while factRefExpand {
+                factRefExpand = false
+                for ref in snapshot.factRefs where runFacts.contains(ref.parentFactId) && ref.refKind == "fact" {
+                    if runFacts.insert(ref.refId).inserted {
+                        factRefExpand = true
+                    }
+                }
+            }
+            var runSnaps: Set<String> = []
+            for ref in snapshot.factRefs where runFacts.contains(ref.parentFactId) && ref.refKind == "canonical" {
+                runSnaps.insert(ref.refId)
+            }
+            let runCards = Set(snapshot.episodicCards.filter { $0.runId == runFilterID }.map(\.cardId))
+            allowedRuns = [runFilterID]
+            allowedIntents = runIntents
+            allowedFacts = runFacts
+            allowedSnapshots = runSnaps
+            allowedCards = runCards
+        } else {
+            allowedRuns = nil
+            allowedIntents = nil
+            allowedFacts = nil
+            allowedSnapshots = nil
+            allowedCards = nil
+        }
+
+        var nodesByLayer: [FactGraphLayer: [FactGraphNode]] = [:]
+        for layer in FactGraphLayer.allCases {
+            nodesByLayer[layer] = []
+        }
+
+        if visibleLayers.contains(.run) {
+            for run in snapshot.runs {
+                if let allowedRuns, !allowedRuns.contains(run.runId) { continue }
+                let node = makeRunNode(run)
+                if matchesSearch(node, query: trimmedQuery) {
+                    nodesByLayer[.run, default: []].append(node)
+                }
+            }
+        }
+
+        if visibleLayers.contains(.intent) {
+            for intent in snapshot.intents {
+                if let allowedIntents, !allowedIntents.contains(intent.intentId) { continue }
+                let node = makeIntentNode(intent)
+                if matchesSearch(node, query: trimmedQuery) {
+                    nodesByLayer[.intent, default: []].append(node)
+                }
+            }
+        }
+
+        if visibleLayers.contains(.l0) {
+            for snap in snapshot.snapshots {
+                if !includeInvalid && !snap.valid { continue }
+                if let allowedSnapshots, !allowedSnapshots.contains(snap.snapshotId) { continue }
+                let node = makeSnapshotNode(snap)
+                if matchesSearch(node, query: trimmedQuery) {
+                    nodesByLayer[.l0, default: []].append(node)
+                }
+            }
+        }
+
+        for fact in snapshot.facts {
+            if !includeInvalid && (!fact.valid || fact.stale) { continue }
+            if let allowedFacts, !allowedFacts.contains(fact.factId) { continue }
+            let layer: FactGraphLayer = fact.tier == 2 ? .l2 : .l1
+            guard visibleLayers.contains(layer) else { continue }
+            let node = makeFactNode(fact, layer: layer)
+            if matchesSearch(node, query: trimmedQuery) {
+                nodesByLayer[layer, default: []].append(node)
+            }
+        }
+
+        if visibleLayers.contains(.l3) {
+            for card in snapshot.episodicCards {
+                if let allowedCards, !allowedCards.contains(card.cardId) { continue }
+                let node = makeCardNode(card)
+                if matchesSearch(node, query: trimmedQuery) {
+                    nodesByLayer[.l3, default: []].append(node)
+                }
+            }
+        }
+
+        // Lay out columns left-to-right for all visible layers.
+        let orderedActiveLayers = FactGraphLayer.allCases.filter { visibleLayers.contains($0) }
+        var laidOutNodes: [FactGraphNode] = []
+        var columns: [FactGraphColumn] = []
+        var maxColumnHeight: Double = 0
+
+        for (colIndex, layer) in orderedActiveLayers.enumerated() {
+            let colX = canvasPadding + Double(colIndex) * (nodeWidth + columnSpacing)
+            let rawNodes = nodesByLayer[layer] ?? []
+            columns.append(FactGraphColumn(layer: layer, x: colX, width: nodeWidth, nodeCount: rawNodes.count))
+            for (rowIndex, var node) in rawNodes.enumerated() {
+                node.x = colX
+                node.y = canvasPadding + columnHeaderHeight + Double(rowIndex) * (nodeHeight + rowSpacing)
+                laidOutNodes.append(node)
+                maxColumnHeight = max(maxColumnHeight, node.y + node.height)
+            }
+        }
+
+        let visibleNodeIDs = Set(laidOutNodes.map(\.id))
+        var edges: [FactGraphEdge] = []
+        var seenEdgeIDs: Set<String> = []
+
+        func appendEdge(_ edge: FactGraphEdge) {
+            guard visibleNodeIDs.contains(edge.fromID),
+                  visibleNodeIDs.contains(edge.toID),
+                  edge.fromID != edge.toID,
+                  seenEdgeIDs.insert(edge.id).inserted else {
+                return
+            }
+            edges.append(edge)
+        }
+
+        // 1. Run -> Intent
+        for intent in snapshot.intents {
+            let fromID = runNodeID(intent.runId)
+            let toID = intentNodeID(intent.intentId)
+            appendEdge(FactGraphEdge(
+                id: "run-intent:\(intent.runId)->\(intent.intentId)",
+                fromID: fromID,
+                toID: toID,
+                kind: .runToIntent
+            ))
+
+            // 2. Intent -> Fact
+            for factID in intent.resultFactIds {
+                appendEdge(FactGraphEdge(
+                    id: "intent-fact:\(intent.intentId)->\(factID)",
+                    fromID: toID,
+                    toID: factNodeID(factID),
+                    kind: .intentToFact
+                ))
+            }
+        }
+
+        // 3. Fact -> Canonical (L0) & 4. Fact -> Fact (L1)
+        for ref in snapshot.factRefs {
+            let fromID = factNodeID(ref.parentFactId)
+            if ref.refKind == "canonical" {
+                appendEdge(FactGraphEdge(
+                    id: "fact-canon:\(ref.parentFactId)->\(ref.refId)",
+                    fromID: fromID,
+                    toID: snapshotNodeID(ref.refId),
+                    kind: .factToCanonical,
+                    refHash: ref.refHash
+                ))
+            } else {
+                appendEdge(FactGraphEdge(
+                    id: "fact-fact:\(ref.parentFactId)->\(ref.refId)",
+                    fromID: fromID,
+                    toID: factNodeID(ref.refId),
+                    kind: .factToFact,
+                    refHash: ref.refHash
+                ))
+            }
+        }
+
+        // 5. L3 Card -> Run & 6. L3 Card -> Fact (derived via shared run_id)
+        for card in snapshot.episodicCards {
+            let fromID = cardNodeID(card.cardId)
+            appendEdge(FactGraphEdge(
+                id: "card-run:\(card.cardId)->\(card.runId)",
+                fromID: fromID,
+                toID: runNodeID(card.runId),
+                kind: .cardToRun
+            ))
+            for factID in (factIDsByRun[card.runId] ?? []).sorted() {
+                appendEdge(FactGraphEdge(
+                    id: "card-fact:\(card.cardId)->\(factID)",
+                    fromID: fromID,
+                    toID: factNodeID(factID),
+                    kind: .cardToFact
+                ))
+            }
+        }
+
+        let colCount = max(1, orderedActiveLayers.count)
+        let canvasWidth = canvasPadding * 2 + Double(colCount) * nodeWidth + Double(max(0, colCount - 1)) * columnSpacing
+        let canvasHeight = max(360, maxColumnHeight + canvasPadding)
+
+        return FactIntentGraphModel(
+            nodes: laidOutNodes,
+            edges: edges,
+            columns: columns,
+            canvasWidth: canvasWidth,
+            canvasHeight: canvasHeight
+        )
+    }
+
+    private static func matchesSearch(_ node: FactGraphNode, query: String) -> Bool {
+        guard !query.isEmpty else { return true }
+        if node.rawID.lowercased().contains(query) { return true }
+        if node.title.lowercased().contains(query) { return true }
+        if node.subtitle.lowercased().contains(query) { return true }
+        if node.subjectOrDevice.lowercased().contains(query) { return true }
+        if node.status.lowercased().contains(query) { return true }
+        if node.payloadText.lowercased().contains(query) { return true }
+        return false
+    }
+
+    private static func makeRunNode(_ run: FactGraphRunRecord) -> FactGraphNode {
+        let badges = ["steps:\(run.stepCount)"]
+        let metadata = [
+            FactGraphField(key: "run_id", value: run.runId),
+            FactGraphField(key: "session_id", value: run.sessionId),
+            FactGraphField(key: "status", value: run.status),
+            FactGraphField(key: "step_count", value: String(run.stepCount)),
+            FactGraphField(key: "created_at", value: run.createdAt),
+            FactGraphField(key: "updated_at", value: run.updatedAt),
+        ]
+        return FactGraphNode(
+            id: runNodeID(run.runId),
+            rawID: run.runId,
+            layer: .run,
+            title: run.userPrompt.isEmpty ? run.runId : run.userPrompt,
+            subtitle: "session: \(run.sessionId)",
+            status: run.status,
+            valid: true,
+            stale: false,
+            timestamp: run.updatedAt,
+            subjectOrDevice: run.sessionId,
+            badges: badges,
+            metadata: metadata,
+            payloadText: run.userPrompt
+        )
+    }
+
+    private static func makeIntentNode(_ intent: FactGraphIntentRecord) -> FactGraphNode {
+        var badges = [intent.lane]
+        if !intent.resultFactIds.isEmpty {
+            badges.append("facts:\(intent.resultFactIds.count)")
+        }
+        var metadata = [
+            FactGraphField(key: "intent_id", value: intent.intentId),
+            FactGraphField(key: "run_id", value: intent.runId),
+            FactGraphField(key: "lane", value: intent.lane),
+            FactGraphField(key: "tool_kind", value: intent.toolKind),
+            FactGraphField(key: "device_id", value: intent.deviceId ?? "-"),
+            FactGraphField(key: "status", value: intent.status),
+            FactGraphField(key: "created_at", value: intent.createdAt),
+            FactGraphField(key: "finished_at", value: intent.finishedAt ?? "-"),
+        ]
+        if let err = intent.errorSummary, !err.isEmpty {
+            metadata.append(FactGraphField(key: "error_summary", value: err))
+        }
+        if !intent.resultFactIds.isEmpty {
+            metadata.append(FactGraphField(key: "result_fact_ids", value: intent.resultFactIds.joined(separator: ", ")))
+        }
+        let payload = prettyJSON(intent.paramsJson)
+        return FactGraphNode(
+            id: intentNodeID(intent.intentId),
+            rawID: intent.intentId,
+            layer: .intent,
+            title: intent.toolKind,
+            subtitle: intent.deviceId.map { "device: \($0)" } ?? "lane: \(intent.lane)",
+            status: intent.status,
+            valid: true,
+            stale: false,
+            timestamp: intent.finishedAt ?? intent.createdAt,
+            subjectOrDevice: intent.deviceId ?? intent.lane,
+            badges: badges,
+            metadata: metadata,
+            payloadText: payload
+        )
+    }
+
+    private static func makeSnapshotNode(_ snap: FactGraphSnapshotRecord) -> FactGraphNode {
+        var badges = ["ttl:\(snap.ttlSec)s"]
+        if !snap.valid { badges.append("invalid") }
+        let metadata = [
+            FactGraphField(key: "snapshot_id", value: snap.snapshotId),
+            FactGraphField(key: "device_id", value: snap.deviceId ?? "-"),
+            FactGraphField(key: "source_kind", value: snap.sourceKind),
+            FactGraphField(key: "status", value: snap.status),
+            FactGraphField(key: "content_hash", value: snap.contentHash),
+            FactGraphField(key: "raw_command", value: snap.rawCommand ?? "-"),
+            FactGraphField(key: "observed_at", value: snap.observedAt),
+            FactGraphField(key: "ttl_sec", value: String(snap.ttlSec)),
+            FactGraphField(key: "valid", value: snap.valid ? "true" : "false"),
+        ]
+        return FactGraphNode(
+            id: snapshotNodeID(snap.snapshotId),
+            rawID: snap.snapshotId,
+            layer: .l0,
+            title: snap.sourceKind,
+            subtitle: snap.deviceId.map { "device: \($0)" } ?? "global",
+            status: snap.status,
+            valid: snap.valid,
+            stale: false,
+            timestamp: snap.observedAt,
+            subjectOrDevice: snap.deviceId ?? "global",
+            badges: badges,
+            metadata: metadata,
+            payloadText: prettyJSON(snap.payloadJson)
+        )
+    }
+
+    private static func makeFactNode(_ fact: FactGraphFactRecord, layer: FactGraphLayer) -> FactGraphNode {
+        var badges = [fact.provenance, "seen:\(fact.seenCount)"]
+        if !fact.valid { badges.append("invalid") }
+        if fact.stale { badges.append("stale") }
+        if !fact.anomalyFlags.isEmpty {
+            badges.append("anomaly:\(fact.anomalyFlags.count)")
+        }
+        var metadata = [
+            FactGraphField(key: "fact_id", value: fact.factId),
+            FactGraphField(key: "tier", value: "L\(fact.tier)"),
+            FactGraphField(key: "provenance", value: fact.provenance),
+            FactGraphField(key: "fact_type", value: fact.factType),
+            FactGraphField(key: "subject_id", value: fact.subjectId),
+            FactGraphField(key: "dedup_key", value: fact.dedupKey),
+            FactGraphField(key: "seen_count", value: String(fact.seenCount)),
+            FactGraphField(key: "first_seen_at", value: fact.firstSeenAt),
+            FactGraphField(key: "last_seen_at", value: fact.lastSeenAt),
+            FactGraphField(key: "valid", value: fact.valid ? "true" : "false"),
+            FactGraphField(key: "stale", value: fact.stale ? "true" : "false"),
+        ]
+        if !fact.anomalyFlags.isEmpty {
+            metadata.append(FactGraphField(key: "anomaly_flags", value: fact.anomalyFlags.joined(separator: ", ")))
+        }
+        let status: String
+        if !fact.valid {
+            status = "invalid"
+        } else if fact.stale {
+            status = "stale"
+        } else {
+            status = "live"
+        }
+        return FactGraphNode(
+            id: factNodeID(fact.factId),
+            rawID: fact.factId,
+            layer: layer,
+            title: fact.title,
+            subtitle: "\(fact.factType) · \(fact.subjectId)",
+            status: status,
+            valid: fact.valid,
+            stale: fact.stale,
+            timestamp: fact.lastSeenAt,
+            subjectOrDevice: fact.subjectId,
+            badges: badges,
+            metadata: metadata,
+            payloadText: prettyJSON(fact.bodyJson)
+        )
+    }
+
+    private static func makeCardNode(_ card: FactGraphEpisodicCardRecord) -> FactGraphNode {
+        let subjects = card.subjectEntities.joined(separator: ", ")
+        let metadata = [
+            FactGraphField(key: "card_id", value: card.cardId),
+            FactGraphField(key: "run_id", value: card.runId),
+            FactGraphField(key: "subject_entities", value: subjects.isEmpty ? "-" : subjects),
+            FactGraphField(key: "created_at", value: card.createdAt),
+        ]
+        return FactGraphNode(
+            id: cardNodeID(card.cardId),
+            rawID: card.cardId,
+            layer: .l3,
+            title: card.title,
+            subtitle: subjects.isEmpty ? "run: \(card.runId)" : subjects,
+            status: "episodic",
+            valid: true,
+            stale: false,
+            timestamp: card.createdAt,
+            subjectOrDevice: subjects.isEmpty ? card.runId : subjects,
+            badges: ["hint_only"],
+            metadata: metadata,
+            payloadText: card.summary
+        )
+    }
+
+    private static func prettyJSON(_ raw: String) -> String {
+        guard let data = raw.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data),
+              let formatted = try? JSONSerialization.data(
+                  withJSONObject: object,
+                  options: [.prettyPrinted, .sortedKeys]
+              ),
+              let text = String(data: formatted, encoding: .utf8) else {
+            return raw
+        }
+        return text
+    }
+}

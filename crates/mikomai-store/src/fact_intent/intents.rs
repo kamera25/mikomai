@@ -58,6 +58,24 @@ impl SqliteStore {
         })
     }
 
+    pub fn list_recent_intents(&self, limit: usize) -> StoreResult<Vec<IntentRow>> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT intent_id, run_id, lane, tool_kind, device_id, params_json,
+                        status, result_fact_ids_json, error_summary, created_at, finished_at
+                 FROM intents
+                 ORDER BY created_at DESC, intent_id DESC
+                 LIMIT ?1",
+            )?;
+            let mut rows = stmt.query(params![limit as i64])?;
+            let mut out = Vec::new();
+            while let Some(row) = rows.next()? {
+                out.push(decode_intent_row(row)?);
+            }
+            Ok(out)
+        })
+    }
+
     pub fn update_intent_status(
         &self,
         intent_id: &str,

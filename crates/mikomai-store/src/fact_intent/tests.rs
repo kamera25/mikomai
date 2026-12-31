@@ -655,3 +655,112 @@ fn intents_and_episodic_cards_with_fts5_search_exclude_stale_facts() {
     assert_eq!(after[0].card_id, "H-012");
     assert_eq!(after[0].card_kind, "past_context");
 }
+
+#[test]
+fn graph_listing_queries_respect_include_invalid_and_return_refs() {
+    let store = SqliteStore::in_memory().unwrap();
+    store.create_run(&sample_run("run-g1")).unwrap();
+    store
+        .enqueue_intent(&IntentRow {
+            intent_id: "int-g1".into(),
+            run_id: "run-g1".into(),
+            lane: IntentLane::SessionIo,
+            tool_kind: "fetch_arp".into(),
+            device_id: Some("R1".into()),
+            params_json: "{}".into(),
+            status: IntentStatus::Succeeded,
+            result_fact_ids: vec!["L1-g1".into()],
+            error_summary: None,
+            created_at: "2026-12-30T10:00:00Z".into(),
+            finished_at: Some("2026-12-30T10:00:02Z".into()),
+        })
+        .unwrap();
+
+    store
+        .append_canonical_snapshot(&sample_snapshot(
+            "snap-g1",
+            Some("R1"),
+            "arp",
+            SnapshotStatus::ObservedData,
+            "h1",
+            "[]",
+            "2026-12-30T10:00:00Z",
+        ))
+        .unwrap();
+    store
+        .append_canonical_snapshot(&sample_snapshot(
+            "snap-g2",
+            Some("R1"),
+            "arp",
+            SnapshotStatus::ObservedData,
+            "h2",
+            "[{}]",
+            "2026-12-30T10:05:00Z",
+        ))
+        .unwrap();
+
+    store
+        .upsert_fact(
+            &sample_fact(
+                "L1-g1",
+                FactTier::L1,
+                "arp",
+                "R1",
+                "entry",
+                "L1 entry",
+                "{}",
+                "2026-12-30T10:05:00Z",
+            ),
+            &[FactRefRow {
+                parent_fact_id: "L1-g1".into(),
+                ref_kind: FactRefKind::Canonical,
+                ref_id: "snap-g2".into(),
+                ref_hash: "h2".into(),
+            }],
+        )
+        .unwrap();
+    store
+        .upsert_fact(
+            &sample_fact(
+                "L2-g1",
+                FactTier::L2,
+                "diagnosis",
+                "R1",
+                "check",
+                "L2 diagnosis",
+                "{}",
+                "2026-12-30T10:06:00Z",
+            ),
+            &[FactRefRow {
+                parent_fact_id: "L2-g1".into(),
+                ref_kind: FactRefKind::Fact,
+                ref_id: "L1-g1".into(),
+                ref_hash: "h2".into(),
+            }],
+        )
+        .unwrap();
+    store.invalidate_fact("L1-g1").unwrap();
+
+    assert_eq!(store.list_recent_runs(10).unwrap().len(), 1);
+    assert_eq!(store.list_recent_intents(10).unwrap().len(), 1);
+
+    assert_eq!(store.list_canonical_snapshots(false, 10).unwrap().len(), 1);
+    assert_eq!(store.list_canonical_snapshots(true, 10).unwrap().len(), 2);
+
+    let valid_only_facts = store.list_facts(false, 10).unwrap();
+    assert_eq!(valid_only_facts.len(), 1);
+    assert_eq!(valid_only_facts[0].fact_id, "L2-g1");
+    assert!(valid_only_facts[0].stale);
+
+    let all_facts = store.list_facts(true, 10).unwrap();
+    assert_eq!(all_facts.len(), 2);
+
+    let refs = store.list_all_fact_refs().unwrap();
+    assert_eq!(refs.len(), 2);
+    assert!(refs
+        .iter()
+        .any(|r| r.parent_fact_id == "L1-g1" && r.ref_id == "snap-g2"));
+    assert!(refs
+        .iter()
+        .any(|r| r.parent_fact_id == "L2-g1" && r.ref_id == "L1-g1"));
+}

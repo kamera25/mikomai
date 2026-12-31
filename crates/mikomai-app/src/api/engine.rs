@@ -210,6 +210,23 @@ impl Engine {
             crate::queries::Query::Task { task_id } => Ok(crate::queries::QueryResponse::Task {
                 snapshot: self.query(&task_id)?,
             }),
+            crate::queries::Query::FactIntentGraph {
+                include_invalid,
+                limit,
+            } => {
+                let effective_limit = if limit == 0 {
+                    200
+                } else {
+                    (limit as usize).min(500)
+                };
+                let graph = match self.service.graph()?.fact_intent() {
+                    Some(port) => port
+                        .load_fact_intent_graph(include_invalid, effective_limit)
+                        .map_err(|e| AppError::storage(e.message))?,
+                    None => mikomai_core::domain::fact_intent::FactIntentGraphSnapshot::default(),
+                };
+                Ok(crate::queries::QueryResponse::FactIntentGraph { graph })
+            }
             query => crate::queries::evaluate(query),
         }
     }

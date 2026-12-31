@@ -189,6 +189,16 @@ pub struct CardSearchHit {
     pub rank: f64,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FactIntentGraphSnapshot {
+    pub runs: Vec<RunRecord>,
+    pub intents: Vec<IntentRecord>,
+    pub snapshots: Vec<CanonicalSnapshotRecord>,
+    pub facts: Vec<FactRecord>,
+    pub fact_refs: Vec<FactRefRecord>,
+    pub episodic_cards: Vec<EpisodicCardRecord>,
+}
+
 /// Persistence boundary allowing `mikomai-app` to drive the SQLite `fact`/`intent`
 /// store without depending directly on `mikomai-store` or `mikomai-adapters`.
 pub trait FactIntentPort: Send + Sync {
@@ -250,4 +260,12 @@ pub trait FactIntentPort: Send + Sync {
         payload_json: &str,
         observed_at: &str,
     ) -> CoreResult<Vec<IndexCard>>;
+
+    /// Loads a bounded snapshot of runs, intents, canonical snapshots (L0),
+    /// facts (L1/L2), fact_refs, and episodic cards (L3) for graph inspection.
+    fn load_fact_intent_graph(
+        &self,
+        include_invalid: bool,
+        limit: usize,
+    ) -> CoreResult<FactIntentGraphSnapshot>;
 }

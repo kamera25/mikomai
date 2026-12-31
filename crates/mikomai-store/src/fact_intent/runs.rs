@@ -81,6 +81,23 @@ impl SqliteStore {
             Ok(out)
         })
     }
+
+    pub fn list_recent_runs(&self, limit: usize) -> StoreResult<Vec<RunRow>> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT run_id, session_id, user_prompt, status, step_count, created_at, updated_at
+                 FROM runs
+                 ORDER BY created_at DESC, run_id DESC
+                 LIMIT ?1",
+            )?;
+            let mut rows = stmt.query(params![limit as i64])?;
+            let mut out = Vec::new();
+            while let Some(row) = rows.next()? {
+                out.push(decode_run_row(row)?);
+            }
+            Ok(out)
+        })
+    }
 }
 
 fn decode_run_row(row: &rusqlite::Row<'_>) -> StoreResult<RunRow> {

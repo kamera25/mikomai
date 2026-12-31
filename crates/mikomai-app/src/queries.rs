@@ -198,6 +198,10 @@ pub enum Query {
     ExtractRecentHosts {
         text: String,
     },
+    FactIntentGraph {
+        include_invalid: bool,
+        limit: u32,
+    },
 }
 pub enum QueryResponse {
     Watches {
@@ -295,6 +299,9 @@ pub enum QueryResponse {
     },
     ExtractedHosts {
         hosts: Vec<String>,
+    },
+    FactIntentGraph {
+        graph: mikomai_core::domain::fact_intent::FactIntentGraphSnapshot,
     },
 }
 pub(crate) fn evaluate(query: Query) -> Result<QueryResponse, AppError> {
@@ -480,6 +487,11 @@ pub(crate) fn evaluate(query: Query) -> Result<QueryResponse, AppError> {
         Q::ExtractRecentHosts { text } => R::ExtractedHosts {
             hosts: mikomai_core::ui_policy::extract_recent_host_candidates(&text),
         },
+        Q::FactIntentGraph { .. } => {
+            return Err(AppError::internal(
+                "fact/intent graph query requires its Engine",
+            ))
+        }
     })
 }
 pub(crate) fn resolve_host(host: &str, connections: &[DeviceAddressRecord]) -> HostResolution {

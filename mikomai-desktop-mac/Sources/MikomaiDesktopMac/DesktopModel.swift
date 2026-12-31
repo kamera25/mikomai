@@ -14,6 +14,7 @@ final class DesktopModel: ObservableObject {
     let settingsStore: SettingsStore
     let agentTaskStore: AgentTaskStore
     let watchStore: WatchStore
+    let factIntentGraphStore: FactIntentGraphStore
 
     private var storeCancellables: Set<AnyCancellable> = []
 
@@ -74,12 +75,14 @@ final class DesktopModel: ObservableObject {
         self.settingsStore = SettingsStore(service: service, defaults: defaults)
         self.agentTaskStore = AgentTaskStore(service: service)
         self.watchStore = WatchStore(service: service)
+        self.factIntentGraphStore = FactIntentGraphStore(service: service)
 
         forwardChanges(from: sessionStore)
         forwardChanges(from: connectionStore)
         forwardChanges(from: settingsStore)
         forwardChanges(from: agentTaskStore)
         forwardChanges(from: watchStore)
+        forwardChanges(from: factIntentGraphStore)
 
         let reportPersistenceError: @MainActor (String) -> Void = { [weak self] message in
             self?.persistenceError = message

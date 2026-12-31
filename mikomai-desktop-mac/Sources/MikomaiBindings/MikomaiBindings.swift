@@ -2012,6 +2012,560 @@ public func FfiConverterTypeExtractedValue_lower(_ value: ExtractedValue) -> Rus
 }
 
 
+public struct FactGraphEpisodicCardRecord: Equatable, Hashable {
+    public var cardId: String
+    public var runId: String
+    public var subjectEntities: [String]
+    public var title: String
+    public var summary: String
+    public var createdAt: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(cardId: String, runId: String, subjectEntities: [String], title: String, summary: String, createdAt: String) {
+        self.cardId = cardId
+        self.runId = runId
+        self.subjectEntities = subjectEntities
+        self.title = title
+        self.summary = summary
+        self.createdAt = createdAt
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension FactGraphEpisodicCardRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFactGraphEpisodicCardRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FactGraphEpisodicCardRecord {
+        return
+            try FactGraphEpisodicCardRecord(
+                cardId: FfiConverterString.read(from: &buf),
+                runId: FfiConverterString.read(from: &buf),
+                subjectEntities: FfiConverterSequenceString.read(from: &buf),
+                title: FfiConverterString.read(from: &buf),
+                summary: FfiConverterString.read(from: &buf),
+                createdAt: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FactGraphEpisodicCardRecord, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.cardId, into: &buf)
+        FfiConverterString.write(value.runId, into: &buf)
+        FfiConverterSequenceString.write(value.subjectEntities, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.summary, into: &buf)
+        FfiConverterString.write(value.createdAt, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFactGraphEpisodicCardRecord_lift(_ buf: RustBuffer) throws -> FactGraphEpisodicCardRecord {
+    return try FfiConverterTypeFactGraphEpisodicCardRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFactGraphEpisodicCardRecord_lower(_ value: FactGraphEpisodicCardRecord) -> RustBuffer {
+    return FfiConverterTypeFactGraphEpisodicCardRecord.lower(value)
+}
+
+
+public struct FactGraphFactRecord: Equatable, Hashable {
+    public var factId: String
+    public var tier: UInt8
+    public var provenance: String
+    public var factType: String
+    public var subjectId: String
+    public var dedupKey: String
+    public var title: String
+    public var bodyJson: String
+    public var anomalyFlags: [String]
+    public var seenCount: Int64
+    public var firstSeenAt: String
+    public var lastSeenAt: String
+    public var valid: Bool
+    public var stale: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(factId: String, tier: UInt8, provenance: String, factType: String, subjectId: String, dedupKey: String, title: String, bodyJson: String, anomalyFlags: [String], seenCount: Int64, firstSeenAt: String, lastSeenAt: String, valid: Bool, stale: Bool) {
+        self.factId = factId
+        self.tier = tier
+        self.provenance = provenance
+        self.factType = factType
+        self.subjectId = subjectId
+        self.dedupKey = dedupKey
+        self.title = title
+        self.bodyJson = bodyJson
+        self.anomalyFlags = anomalyFlags
+        self.seenCount = seenCount
+        self.firstSeenAt = firstSeenAt
+        self.lastSeenAt = lastSeenAt
+        self.valid = valid
+        self.stale = stale
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension FactGraphFactRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFactGraphFactRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FactGraphFactRecord {
+        return
+            try FactGraphFactRecord(
+                factId: FfiConverterString.read(from: &buf),
+                tier: FfiConverterUInt8.read(from: &buf),
+                provenance: FfiConverterString.read(from: &buf),
+                factType: FfiConverterString.read(from: &buf),
+                subjectId: FfiConverterString.read(from: &buf),
+                dedupKey: FfiConverterString.read(from: &buf),
+                title: FfiConverterString.read(from: &buf),
+                bodyJson: FfiConverterString.read(from: &buf),
+                anomalyFlags: FfiConverterSequenceString.read(from: &buf),
+                seenCount: FfiConverterInt64.read(from: &buf),
+                firstSeenAt: FfiConverterString.read(from: &buf),
+                lastSeenAt: FfiConverterString.read(from: &buf),
+                valid: FfiConverterBool.read(from: &buf),
+                stale: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FactGraphFactRecord, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.factId, into: &buf)
+        FfiConverterUInt8.write(value.tier, into: &buf)
+        FfiConverterString.write(value.provenance, into: &buf)
+        FfiConverterString.write(value.factType, into: &buf)
+        FfiConverterString.write(value.subjectId, into: &buf)
+        FfiConverterString.write(value.dedupKey, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.bodyJson, into: &buf)
+        FfiConverterSequenceString.write(value.anomalyFlags, into: &buf)
+        FfiConverterInt64.write(value.seenCount, into: &buf)
+        FfiConverterString.write(value.firstSeenAt, into: &buf)
+        FfiConverterString.write(value.lastSeenAt, into: &buf)
+        FfiConverterBool.write(value.valid, into: &buf)
+        FfiConverterBool.write(value.stale, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFactGraphFactRecord_lift(_ buf: RustBuffer) throws -> FactGraphFactRecord {
+    return try FfiConverterTypeFactGraphFactRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFactGraphFactRecord_lower(_ value: FactGraphFactRecord) -> RustBuffer {
+    return FfiConverterTypeFactGraphFactRecord.lower(value)
+}
+
+
+public struct FactGraphFactRefRecord: Equatable, Hashable {
+    public var parentFactId: String
+    public var refKind: String
+    public var refId: String
+    public var refHash: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(parentFactId: String, refKind: String, refId: String, refHash: String) {
+        self.parentFactId = parentFactId
+        self.refKind = refKind
+        self.refId = refId
+        self.refHash = refHash
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension FactGraphFactRefRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFactGraphFactRefRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FactGraphFactRefRecord {
+        return
+            try FactGraphFactRefRecord(
+                parentFactId: FfiConverterString.read(from: &buf),
+                refKind: FfiConverterString.read(from: &buf),
+                refId: FfiConverterString.read(from: &buf),
+                refHash: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FactGraphFactRefRecord, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.parentFactId, into: &buf)
+        FfiConverterString.write(value.refKind, into: &buf)
+        FfiConverterString.write(value.refId, into: &buf)
+        FfiConverterString.write(value.refHash, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFactGraphFactRefRecord_lift(_ buf: RustBuffer) throws -> FactGraphFactRefRecord {
+    return try FfiConverterTypeFactGraphFactRefRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFactGraphFactRefRecord_lower(_ value: FactGraphFactRefRecord) -> RustBuffer {
+    return FfiConverterTypeFactGraphFactRefRecord.lower(value)
+}
+
+
+public struct FactGraphIntentRecord: Equatable, Hashable {
+    public var intentId: String
+    public var runId: String
+    public var lane: String
+    public var toolKind: String
+    public var deviceId: String?
+    public var paramsJson: String
+    public var status: String
+    public var resultFactIds: [String]
+    public var errorSummary: String?
+    public var createdAt: String
+    public var finishedAt: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(intentId: String, runId: String, lane: String, toolKind: String, deviceId: String?, paramsJson: String, status: String, resultFactIds: [String], errorSummary: String?, createdAt: String, finishedAt: String?) {
+        self.intentId = intentId
+        self.runId = runId
+        self.lane = lane
+        self.toolKind = toolKind
+        self.deviceId = deviceId
+        self.paramsJson = paramsJson
+        self.status = status
+        self.resultFactIds = resultFactIds
+        self.errorSummary = errorSummary
+        self.createdAt = createdAt
+        self.finishedAt = finishedAt
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension FactGraphIntentRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFactGraphIntentRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FactGraphIntentRecord {
+        return
+            try FactGraphIntentRecord(
+                intentId: FfiConverterString.read(from: &buf),
+                runId: FfiConverterString.read(from: &buf),
+                lane: FfiConverterString.read(from: &buf),
+                toolKind: FfiConverterString.read(from: &buf),
+                deviceId: FfiConverterOptionString.read(from: &buf),
+                paramsJson: FfiConverterString.read(from: &buf),
+                status: FfiConverterString.read(from: &buf),
+                resultFactIds: FfiConverterSequenceString.read(from: &buf),
+                errorSummary: FfiConverterOptionString.read(from: &buf),
+                createdAt: FfiConverterString.read(from: &buf),
+                finishedAt: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FactGraphIntentRecord, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.intentId, into: &buf)
+        FfiConverterString.write(value.runId, into: &buf)
+        FfiConverterString.write(value.lane, into: &buf)
+        FfiConverterString.write(value.toolKind, into: &buf)
+        FfiConverterOptionString.write(value.deviceId, into: &buf)
+        FfiConverterString.write(value.paramsJson, into: &buf)
+        FfiConverterString.write(value.status, into: &buf)
+        FfiConverterSequenceString.write(value.resultFactIds, into: &buf)
+        FfiConverterOptionString.write(value.errorSummary, into: &buf)
+        FfiConverterString.write(value.createdAt, into: &buf)
+        FfiConverterOptionString.write(value.finishedAt, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFactGraphIntentRecord_lift(_ buf: RustBuffer) throws -> FactGraphIntentRecord {
+    return try FfiConverterTypeFactGraphIntentRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFactGraphIntentRecord_lower(_ value: FactGraphIntentRecord) -> RustBuffer {
+    return FfiConverterTypeFactGraphIntentRecord.lower(value)
+}
+
+
+public struct FactGraphRunRecord: Equatable, Hashable {
+    public var runId: String
+    public var sessionId: String
+    public var userPrompt: String
+    public var status: String
+    public var stepCount: Int64
+    public var createdAt: String
+    public var updatedAt: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(runId: String, sessionId: String, userPrompt: String, status: String, stepCount: Int64, createdAt: String, updatedAt: String) {
+        self.runId = runId
+        self.sessionId = sessionId
+        self.userPrompt = userPrompt
+        self.status = status
+        self.stepCount = stepCount
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension FactGraphRunRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFactGraphRunRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FactGraphRunRecord {
+        return
+            try FactGraphRunRecord(
+                runId: FfiConverterString.read(from: &buf),
+                sessionId: FfiConverterString.read(from: &buf),
+                userPrompt: FfiConverterString.read(from: &buf),
+                status: FfiConverterString.read(from: &buf),
+                stepCount: FfiConverterInt64.read(from: &buf),
+                createdAt: FfiConverterString.read(from: &buf),
+                updatedAt: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FactGraphRunRecord, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.runId, into: &buf)
+        FfiConverterString.write(value.sessionId, into: &buf)
+        FfiConverterString.write(value.userPrompt, into: &buf)
+        FfiConverterString.write(value.status, into: &buf)
+        FfiConverterInt64.write(value.stepCount, into: &buf)
+        FfiConverterString.write(value.createdAt, into: &buf)
+        FfiConverterString.write(value.updatedAt, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFactGraphRunRecord_lift(_ buf: RustBuffer) throws -> FactGraphRunRecord {
+    return try FfiConverterTypeFactGraphRunRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFactGraphRunRecord_lower(_ value: FactGraphRunRecord) -> RustBuffer {
+    return FfiConverterTypeFactGraphRunRecord.lower(value)
+}
+
+
+public struct FactGraphSnapshotRecord: Equatable, Hashable {
+    public var snapshotId: String
+    public var deviceId: String?
+    public var sourceKind: String
+    public var status: String
+    public var contentHash: String
+    public var payloadJson: String
+    public var rawCommand: String?
+    public var observedAt: String
+    public var ttlSec: Int64
+    public var valid: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(snapshotId: String, deviceId: String?, sourceKind: String, status: String, contentHash: String, payloadJson: String, rawCommand: String?, observedAt: String, ttlSec: Int64, valid: Bool) {
+        self.snapshotId = snapshotId
+        self.deviceId = deviceId
+        self.sourceKind = sourceKind
+        self.status = status
+        self.contentHash = contentHash
+        self.payloadJson = payloadJson
+        self.rawCommand = rawCommand
+        self.observedAt = observedAt
+        self.ttlSec = ttlSec
+        self.valid = valid
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension FactGraphSnapshotRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFactGraphSnapshotRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FactGraphSnapshotRecord {
+        return
+            try FactGraphSnapshotRecord(
+                snapshotId: FfiConverterString.read(from: &buf),
+                deviceId: FfiConverterOptionString.read(from: &buf),
+                sourceKind: FfiConverterString.read(from: &buf),
+                status: FfiConverterString.read(from: &buf),
+                contentHash: FfiConverterString.read(from: &buf),
+                payloadJson: FfiConverterString.read(from: &buf),
+                rawCommand: FfiConverterOptionString.read(from: &buf),
+                observedAt: FfiConverterString.read(from: &buf),
+                ttlSec: FfiConverterInt64.read(from: &buf),
+                valid: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FactGraphSnapshotRecord, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.snapshotId, into: &buf)
+        FfiConverterOptionString.write(value.deviceId, into: &buf)
+        FfiConverterString.write(value.sourceKind, into: &buf)
+        FfiConverterString.write(value.status, into: &buf)
+        FfiConverterString.write(value.contentHash, into: &buf)
+        FfiConverterString.write(value.payloadJson, into: &buf)
+        FfiConverterOptionString.write(value.rawCommand, into: &buf)
+        FfiConverterString.write(value.observedAt, into: &buf)
+        FfiConverterInt64.write(value.ttlSec, into: &buf)
+        FfiConverterBool.write(value.valid, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFactGraphSnapshotRecord_lift(_ buf: RustBuffer) throws -> FactGraphSnapshotRecord {
+    return try FfiConverterTypeFactGraphSnapshotRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFactGraphSnapshotRecord_lower(_ value: FactGraphSnapshotRecord) -> RustBuffer {
+    return FfiConverterTypeFactGraphSnapshotRecord.lower(value)
+}
+
+
+public struct FactIntentGraphSnapshot: Equatable, Hashable {
+    public var runs: [FactGraphRunRecord]
+    public var intents: [FactGraphIntentRecord]
+    public var snapshots: [FactGraphSnapshotRecord]
+    public var facts: [FactGraphFactRecord]
+    public var factRefs: [FactGraphFactRefRecord]
+    public var episodicCards: [FactGraphEpisodicCardRecord]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(runs: [FactGraphRunRecord], intents: [FactGraphIntentRecord], snapshots: [FactGraphSnapshotRecord], facts: [FactGraphFactRecord], factRefs: [FactGraphFactRefRecord], episodicCards: [FactGraphEpisodicCardRecord]) {
+        self.runs = runs
+        self.intents = intents
+        self.snapshots = snapshots
+        self.facts = facts
+        self.factRefs = factRefs
+        self.episodicCards = episodicCards
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension FactIntentGraphSnapshot: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFactIntentGraphSnapshot: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FactIntentGraphSnapshot {
+        return
+            try FactIntentGraphSnapshot(
+                runs: FfiConverterSequenceTypeFactGraphRunRecord.read(from: &buf),
+                intents: FfiConverterSequenceTypeFactGraphIntentRecord.read(from: &buf),
+                snapshots: FfiConverterSequenceTypeFactGraphSnapshotRecord.read(from: &buf),
+                facts: FfiConverterSequenceTypeFactGraphFactRecord.read(from: &buf),
+                factRefs: FfiConverterSequenceTypeFactGraphFactRefRecord.read(from: &buf),
+                episodicCards: FfiConverterSequenceTypeFactGraphEpisodicCardRecord.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FactIntentGraphSnapshot, into buf: inout [UInt8]) {
+        FfiConverterSequenceTypeFactGraphRunRecord.write(value.runs, into: &buf)
+        FfiConverterSequenceTypeFactGraphIntentRecord.write(value.intents, into: &buf)
+        FfiConverterSequenceTypeFactGraphSnapshotRecord.write(value.snapshots, into: &buf)
+        FfiConverterSequenceTypeFactGraphFactRecord.write(value.facts, into: &buf)
+        FfiConverterSequenceTypeFactGraphFactRefRecord.write(value.factRefs, into: &buf)
+        FfiConverterSequenceTypeFactGraphEpisodicCardRecord.write(value.episodicCards, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFactIntentGraphSnapshot_lift(_ buf: RustBuffer) throws -> FactIntentGraphSnapshot {
+    return try FfiConverterTypeFactIntentGraphSnapshot.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFactIntentGraphSnapshot_lower(_ value: FactIntentGraphSnapshot) -> RustBuffer {
+    return FfiConverterTypeFactIntentGraphSnapshot.lower(value)
+}
+
+
 public struct HistoryEntry: Equatable, Hashable {
     public var role: ChatRole
     public var text: String
@@ -6520,6 +7074,8 @@ public enum Query: Equatable, Hashable {
     )
     case extractRecentHosts(text: String
     )
+    case factIntentGraph(includeInvalid: Bool, limit: UInt32
+    )
 
 
 
@@ -6638,6 +7194,9 @@ public struct FfiConverterTypeQuery: FfiConverterRustBuffer {
         )
 
         case 36: return .extractRecentHosts(text: try FfiConverterString.read(from: &buf)
+        )
+
+        case 37: return .factIntentGraph(includeInvalid: try FfiConverterBool.read(from: &buf), limit: try FfiConverterUInt32.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -6837,6 +7396,12 @@ public struct FfiConverterTypeQuery: FfiConverterRustBuffer {
             writeInt(&buf, Int32(36))
             FfiConverterString.write(text, into: &buf)
 
+
+        case let .factIntentGraph(includeInvalid,limit):
+            writeInt(&buf, Int32(37))
+            FfiConverterBool.write(includeInvalid, into: &buf)
+            FfiConverterUInt32.write(limit, into: &buf)
+
         }
     }
 }
@@ -6924,6 +7489,8 @@ public enum QueryResponse: Equatable, Hashable {
     case historyIndices(indices: [UInt32]
     )
     case extractedHosts(hosts: [String]
+    )
+    case factIntentGraph(graph: FactIntentGraphSnapshot
     )
 
 
@@ -7040,6 +7607,9 @@ public struct FfiConverterTypeQueryResponse: FfiConverterRustBuffer {
         )
 
         case 32: return .extractedHosts(hosts: try FfiConverterSequenceString.read(from: &buf)
+        )
+
+        case 33: return .factIntentGraph(graph: try FfiConverterTypeFactIntentGraphSnapshot.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -7208,6 +7778,11 @@ public struct FfiConverterTypeQueryResponse: FfiConverterRustBuffer {
         case let .extractedHosts(hosts):
             writeInt(&buf, Int32(32))
             FfiConverterSequenceString.write(hosts, into: &buf)
+
+
+        case let .factIntentGraph(graph):
+            writeInt(&buf, Int32(33))
+            FfiConverterTypeFactIntentGraphSnapshot.write(graph, into: &buf)
 
         }
     }
@@ -10004,6 +10579,156 @@ fileprivate struct FfiConverterSequenceTypeExtractedValue: FfiConverterRustBuffe
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeExtractedValue.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeFactGraphEpisodicCardRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [FactGraphEpisodicCardRecord]
+
+    public static func write(_ value: [FactGraphEpisodicCardRecord], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeFactGraphEpisodicCardRecord.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [FactGraphEpisodicCardRecord] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [FactGraphEpisodicCardRecord]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeFactGraphEpisodicCardRecord.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeFactGraphFactRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [FactGraphFactRecord]
+
+    public static func write(_ value: [FactGraphFactRecord], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeFactGraphFactRecord.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [FactGraphFactRecord] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [FactGraphFactRecord]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeFactGraphFactRecord.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeFactGraphFactRefRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [FactGraphFactRefRecord]
+
+    public static func write(_ value: [FactGraphFactRefRecord], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeFactGraphFactRefRecord.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [FactGraphFactRefRecord] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [FactGraphFactRefRecord]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeFactGraphFactRefRecord.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeFactGraphIntentRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [FactGraphIntentRecord]
+
+    public static func write(_ value: [FactGraphIntentRecord], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeFactGraphIntentRecord.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [FactGraphIntentRecord] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [FactGraphIntentRecord]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeFactGraphIntentRecord.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeFactGraphRunRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [FactGraphRunRecord]
+
+    public static func write(_ value: [FactGraphRunRecord], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeFactGraphRunRecord.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [FactGraphRunRecord] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [FactGraphRunRecord]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeFactGraphRunRecord.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeFactGraphSnapshotRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [FactGraphSnapshotRecord]
+
+    public static func write(_ value: [FactGraphSnapshotRecord], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeFactGraphSnapshotRecord.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [FactGraphSnapshotRecord] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [FactGraphSnapshotRecord]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeFactGraphSnapshotRecord.read(from: &buf))
         }
         return seq
     }

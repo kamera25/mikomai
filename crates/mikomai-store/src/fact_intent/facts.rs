@@ -219,6 +219,48 @@ impl SqliteStore {
         })
     }
 
+    pub fn list_facts(&self, include_invalid: bool, limit: usize) -> StoreResult<Vec<FactRow>> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT fact_id, tier, provenance, fact_type, subject_id, dedup_key, title,
+                        body_json, anomaly_flags_json, seen_count, first_seen_at, last_seen_at,
+                        valid, stale
+                 FROM facts
+                 WHERE (?1 = 1 OR valid = 1)
+                 ORDER BY last_seen_at DESC, fact_id DESC
+                 LIMIT ?2",
+            )?;
+            let flag = if include_invalid { 1i64 } else { 0i64 };
+            let mut rows = stmt.query(params![flag, limit as i64])?;
+            let mut out = Vec::new();
+            while let Some(row) = rows.next()? {
+                out.push(decode_fact_row(row)?);
+            }
+            Ok(out)
+        })
+    }
+
+    pub fn list_all_fact_refs(&self) -> StoreResult<Vec<FactRefRow>> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT parent_fact_id, ref_kind, ref_id, ref_hash
+                 FROM fact_refs
+                 ORDER BY parent_fact_id ASC, ref_kind ASC, ref_id ASC",
+            )?;
+            let mut rows = stmt.query([])?;
+            let mut out = Vec::new();
+            while let Some(row) = rows.next()? {
+                out.push(FactRefRow {
+                    parent_fact_id: row.get(0)?,
+                    ref_kind: FactRefKind::from_db(&row.get::<_, String>(1)?)?,
+                    ref_id: row.get(2)?,
+                    ref_hash: row.get(3)?,
+                });
+            }
+            Ok(out)
+        })
+    }
+
     /// Soft-invalidates a fact (`valid = 0`), removes it from `cards_fts`, and
     /// propagates `stale = 1` transitively to dependent facts.
     pub fn invalidate_fact(&self, fact_id: &str) -> StoreResult<Vec<String>> {

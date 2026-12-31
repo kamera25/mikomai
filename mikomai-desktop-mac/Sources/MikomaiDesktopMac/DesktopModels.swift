@@ -13,6 +13,7 @@ enum Workspace: String, CaseIterable, Identifiable {
     case connections = "機器情報一覧"
     case agentHistory = "エージェント履歴"
     case monitoring = "タスク"
+    case factGraph = "DBノード"
     case settings = "設定"
 
     var id: String { rawValue }
@@ -22,6 +23,7 @@ enum Workspace: String, CaseIterable, Identifiable {
         case .connections: "point.3.connected.trianglepath.dotted"
         case .agentHistory: "clock.arrow.circlepath"
         case .monitoring: "checklist"
+        case .factGraph: "circle.hexagongrid"
         case .settings: "gearshape"
         }
     }

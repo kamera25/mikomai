@@ -654,6 +654,10 @@ pub enum Query {
     ExtractRecentHosts {
         text: String,
     },
+    FactIntentGraph {
+        include_invalid: bool,
+        limit: u32,
+    },
 }
 impl From<Query> for mikomai_app::queries::Query {
     fn from(v: Query) -> Self {
@@ -779,6 +783,13 @@ impl From<Query> for mikomai_app::queries::Query {
                 turn_limit,
             },
             V::ExtractRecentHosts { text } => Self::ExtractRecentHosts { text },
+            V::FactIntentGraph {
+                include_invalid,
+                limit,
+            } => Self::FactIntentGraph {
+                include_invalid,
+                limit,
+            },
         }
     }
 }
@@ -816,6 +827,230 @@ impl From<HostSuggestionEntry> for mikomai_app::queries::HostSuggestionEntry {
         }
     }
 }
+#[derive(uniffi::Record)]
+pub struct FactGraphRunRecord {
+    pub run_id: String,
+    pub session_id: String,
+    pub user_prompt: String,
+    pub status: String,
+    pub step_count: i64,
+    pub created_at: String,
+    pub updated_at: String,
+}
+impl From<mikomai_core::domain::fact_intent::RunRecord> for FactGraphRunRecord {
+    fn from(v: mikomai_core::domain::fact_intent::RunRecord) -> Self {
+        use mikomai_core::domain::fact_intent::RunStatusKind as S;
+        let status = match v.status {
+            S::Running => "running",
+            S::WaitingChoice => "waiting_choice",
+            S::WaitingApproval => "waiting_approval",
+            S::Completed => "completed",
+            S::Failed => "failed",
+            S::Cancelled => "cancelled",
+        };
+        Self {
+            run_id: v.run_id,
+            session_id: v.session_id,
+            user_prompt: v.user_prompt,
+            status: status.into(),
+            step_count: v.step_count,
+            created_at: v.created_at,
+            updated_at: v.updated_at,
+        }
+    }
+}
+#[derive(uniffi::Record)]
+pub struct FactGraphIntentRecord {
+    pub intent_id: String,
+    pub run_id: String,
+    pub lane: String,
+    pub tool_kind: String,
+    pub device_id: Option<String>,
+    pub params_json: String,
+    pub status: String,
+    pub result_fact_ids: Vec<String>,
+    pub error_summary: Option<String>,
+    pub created_at: String,
+    pub finished_at: Option<String>,
+}
+impl From<mikomai_core::domain::fact_intent::IntentRecord> for FactGraphIntentRecord {
+    fn from(v: mikomai_core::domain::fact_intent::IntentRecord) -> Self {
+        use mikomai_core::domain::fact_intent::IntentStatusKind as S;
+        use mikomai_core::domain::planner_action::IntentLaneSpec as L;
+        let lane = match v.lane {
+            L::LocalDb => "local_db",
+            L::StatelessIo => "stateless_io",
+            L::SessionIo => "session_io",
+            L::WriteGate => "write_gate",
+        };
+        let status = match v.status {
+            S::Queued => "queued",
+            S::Running => "running",
+            S::Succeeded => "succeeded",
+            S::Failed => "failed",
+            S::BlockedApproval => "blocked_approval",
+            S::Cancelled => "cancelled",
+        };
+        Self {
+            intent_id: v.intent_id,
+            run_id: v.run_id,
+            lane: lane.into(),
+            tool_kind: v.tool_kind,
+            device_id: v.device_id,
+            params_json: v.params_json,
+            status: status.into(),
+            result_fact_ids: v.result_fact_ids,
+            error_summary: v.error_summary,
+            created_at: v.created_at,
+            finished_at: v.finished_at,
+        }
+    }
+}
+#[derive(uniffi::Record)]
+pub struct FactGraphSnapshotRecord {
+    pub snapshot_id: String,
+    pub device_id: Option<String>,
+    pub source_kind: String,
+    pub status: String,
+    pub content_hash: String,
+    pub payload_json: String,
+    pub raw_command: Option<String>,
+    pub observed_at: String,
+    pub ttl_sec: i64,
+    pub valid: bool,
+}
+impl From<mikomai_core::domain::fact_intent::CanonicalSnapshotRecord> for FactGraphSnapshotRecord {
+    fn from(v: mikomai_core::domain::fact_intent::CanonicalSnapshotRecord) -> Self {
+        use mikomai_core::domain::fact_intent::SnapshotStatusKind as S;
+        let status = match v.status {
+            S::ObservedData => "observed_data",
+            S::ObservedEmpty => "observed_empty",
+            S::Error => "error",
+        };
+        Self {
+            snapshot_id: v.snapshot_id,
+            device_id: v.device_id,
+            source_kind: v.source_kind,
+            status: status.into(),
+            content_hash: v.content_hash,
+            payload_json: v.payload_json,
+            raw_command: v.raw_command,
+            observed_at: v.observed_at,
+            ttl_sec: v.ttl_sec,
+            valid: v.valid,
+        }
+    }
+}
+#[derive(uniffi::Record)]
+pub struct FactGraphFactRecord {
+    pub fact_id: String,
+    pub tier: u8,
+    pub provenance: String,
+    pub fact_type: String,
+    pub subject_id: String,
+    pub dedup_key: String,
+    pub title: String,
+    pub body_json: String,
+    pub anomaly_flags: Vec<String>,
+    pub seen_count: i64,
+    pub first_seen_at: String,
+    pub last_seen_at: String,
+    pub valid: bool,
+    pub stale: bool,
+}
+impl From<mikomai_core::domain::fact_intent::FactRecord> for FactGraphFactRecord {
+    fn from(v: mikomai_core::domain::fact_intent::FactRecord) -> Self {
+        use mikomai_core::domain::fact_intent::{FactProvenanceKind as P, FactTierKind as T};
+        let tier = match v.tier {
+            T::L1 => 1u8,
+            T::L2 => 2u8,
+        };
+        let provenance = match v.provenance {
+            P::Deterministic => "deterministic",
+            P::UserInput => "user_input",
+        };
+        Self {
+            fact_id: v.fact_id,
+            tier,
+            provenance: provenance.into(),
+            fact_type: v.fact_type,
+            subject_id: v.subject_id,
+            dedup_key: v.dedup_key,
+            title: v.title,
+            body_json: v.body_json,
+            anomaly_flags: v.anomaly_flags,
+            seen_count: v.seen_count,
+            first_seen_at: v.first_seen_at,
+            last_seen_at: v.last_seen_at,
+            valid: v.valid,
+            stale: v.stale,
+        }
+    }
+}
+#[derive(uniffi::Record)]
+pub struct FactGraphFactRefRecord {
+    pub parent_fact_id: String,
+    pub ref_kind: String,
+    pub ref_id: String,
+    pub ref_hash: String,
+}
+impl From<mikomai_core::domain::fact_intent::FactRefRecord> for FactGraphFactRefRecord {
+    fn from(v: mikomai_core::domain::fact_intent::FactRefRecord) -> Self {
+        use mikomai_core::domain::fact_intent::FactRefKindSpec as K;
+        let ref_kind = match v.ref_kind {
+            K::Canonical => "canonical",
+            K::Fact => "fact",
+        };
+        Self {
+            parent_fact_id: v.parent_fact_id,
+            ref_kind: ref_kind.into(),
+            ref_id: v.ref_id,
+            ref_hash: v.ref_hash,
+        }
+    }
+}
+#[derive(uniffi::Record)]
+pub struct FactGraphEpisodicCardRecord {
+    pub card_id: String,
+    pub run_id: String,
+    pub subject_entities: Vec<String>,
+    pub title: String,
+    pub summary: String,
+    pub created_at: String,
+}
+impl From<mikomai_core::domain::fact_intent::EpisodicCardRecord> for FactGraphEpisodicCardRecord {
+    fn from(v: mikomai_core::domain::fact_intent::EpisodicCardRecord) -> Self {
+        Self {
+            card_id: v.card_id,
+            run_id: v.run_id,
+            subject_entities: v.subject_entities,
+            title: v.title,
+            summary: v.summary,
+            created_at: v.created_at,
+        }
+    }
+}
+#[derive(uniffi::Record)]
+pub struct FactIntentGraphSnapshot {
+    pub runs: Vec<FactGraphRunRecord>,
+    pub intents: Vec<FactGraphIntentRecord>,
+    pub snapshots: Vec<FactGraphSnapshotRecord>,
+    pub facts: Vec<FactGraphFactRecord>,
+    pub fact_refs: Vec<FactGraphFactRefRecord>,
+    pub episodic_cards: Vec<FactGraphEpisodicCardRecord>,
+}
+impl From<mikomai_core::domain::fact_intent::FactIntentGraphSnapshot> for FactIntentGraphSnapshot {
+    fn from(v: mikomai_core::domain::fact_intent::FactIntentGraphSnapshot) -> Self {
+        Self {
+            runs: v.runs.into_iter().map(Into::into).collect(),
+            intents: v.intents.into_iter().map(Into::into).collect(),
+            snapshots: v.snapshots.into_iter().map(Into::into).collect(),
+            facts: v.facts.into_iter().map(Into::into).collect(),
+            fact_refs: v.fact_refs.into_iter().map(Into::into).collect(),
+            episodic_cards: v.episodic_cards.into_iter().map(Into::into).collect(),
+        }
+    }
+}
 #[derive(uniffi::Enum)]
 pub enum QueryResponse {
     Watches { definitions: Vec<WatchDefinition> },
@@ -850,6 +1085,7 @@ pub enum QueryResponse {
     RecentHosts { hosts: Vec<String> },
     HistoryIndices { indices: Vec<u32> },
     ExtractedHosts { hosts: Vec<String> },
+    FactIntentGraph { graph: FactIntentGraphSnapshot },
 }
 impl From<mikomai_app::queries::QueryResponse> for QueryResponse {
     fn from(v: mikomai_app::queries::QueryResponse) -> Self {
@@ -935,6 +1171,9 @@ impl From<mikomai_app::queries::QueryResponse> for QueryResponse {
             V::RecentHosts { hosts } => Self::RecentHosts { hosts },
             V::HistoryIndices { indices } => Self::HistoryIndices { indices },
             V::ExtractedHosts { hosts } => Self::ExtractedHosts { hosts },
+            V::FactIntentGraph { graph } => Self::FactIntentGraph {
+                graph: graph.into(),
+            },
         }
     }
 }

@@ -183,6 +183,7 @@ struct DesktopWindow: View {
                         case .connections: ConnectionsWorkspace(model: model)
                         case .agentHistory: agentHistoryWorkspace
                         case .monitoring: MonitoringWorkspace(model: model)
+                        case .factGraph: FactIntentGraphWorkspace(model: model)
                         case .settings: SettingsWorkspace(model: model)
                         }
                     }

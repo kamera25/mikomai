@@ -40,7 +40,7 @@ struct DesktopActivityBar: View {
         }
         .accessibleButtonStyle(.plain)
         .accessibleButtonHoverHighlight(cornerRadius: 6)
-        .help(item.rawValue)
+        .help(item == .factGraph ? "DBノード（開発支援・高度技術者用）" : item.rawValue)
     }
 }
 
