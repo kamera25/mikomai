@@ -3313,3 +3313,180 @@ fn l4_port_numbers_like_port22_and_port443_still_stop_on_duplicate() {
     };
     assert!(message.contains("同じ確認の繰り返しを停止"));
 }
+
+#[test]
+fn recovered_yamaha_cli_error_plus_valid_show_status_lan1_finishes_on_duplicate() {
+    let inventory = vec![RegisteredDevice {
+        id: Some("dev-1".into()),
+        hostname: "NakaokuGW".into(),
+        ip: Some("192.0.2.1".into()),
+        device_type: Some("yamaha".into()),
+    }];
+    let devices = vec!["NakaokuGW".into()];
+    let tools = vec!["get_state".into(), "network_show".into()];
+    let mut task = TaskSnapshot::new(
+        "NakaokuGW のLAN1ポート1〜4の現在の物理リンク状態と、リンクアップしているポートの速度・デュプレックスを読み取り専用で確認してください。",
+    );
+
+    let mut failed_show = crate::Evidence::from_tool(
+        "エラー: コマンド名を確認してください",
+        Some("NakaokuGW".into()),
+        Some("network_show".into()),
+    );
+    failed_show.source.request = Some(r#"{"command":"show status lan1,lan2,lan3,lan4"}"#.into());
+    failed_show.source.success = Some(true);
+    task.evidence.push(failed_show);
+
+    let mut iface_ev = crate::Evidence::from_tool(
+        r#"{"interfaces":[{"ipv4_addresses":["192.0.2.1"],"name":"LAN1","prefix_len":24,"status":"up"}],"version":"1.0"}"#,
+        Some("NakaokuGW".into()),
+        Some("get_state".into()),
+    );
+    iface_ev.source.request = Some(r#"{"device":"NakaokuGW","resource":"interfaces"}"#.into());
+    iface_ev.source.success = Some(true);
+    task.evidence.push(iface_ev);
+
+    let mut show_ev = crate::Evidence::from_tool(
+        "LAN1\nIPアドレス: 192.0.2.1/24\nイーサネットアドレス: 00:00:5e:00:53:01\n動作モード設定: Type (Link status)\nPORT1: Auto Negotiation (1000BASE-T Full Duplex)\nPORT2: Auto Negotiation (Link Down)\nPORT3: Auto Negotiation (Link Down)\nPORT4: Auto Negotiation (Link Down)",
+        Some("NakaokuGW".into()),
+        Some("network_show".into()),
+    );
+    show_ev.source.request = Some(r#"{"command":"show status lan1"}"#.into());
+    show_ev.source.success = Some(true);
+    task.evidence.push(show_ev);
+
+    let inference = Model {
+        replies: Mutex::new(
+            vec![
+                Ok(r#"{"action_type":"OBSERVE","objective":"LAN1ポート確認","tool":"network_show","parameters":{"command":"show status lan1,lan2,lan3,lan4"}}"#.into()),
+                Ok(r#"{"action_type":"OBSERVE","objective":"LAN1ポート確認","tool":"network_show","target":"NakaokuGW","parameters":{"command":"show status lan1,lan2,lan3,lan4"}}"#.into()),
+                Ok("LAN1のPORT1はリンクアップ（1000BASE-T Full Duplex）、PORT2〜PORT4はLink Downです。".into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let approval = Approval(Mutex::new(0));
+    let planner = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        fact_cards: "",
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &inference,
+        worker: &inference,
+        approval: &approval,
+    };
+
+    let PlanDecision::Complete { brief } =
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected recovered Yamaha CLI error to finish from valid show status lan1 evidence")
+    };
+    assert!(brief.contains("1000BASE-T Full Duplex"));
+    assert!(brief.contains("PORT2"));
+}
+
+#[test]
+fn invalid_yamaha_show_status_syntax_is_intercepted_before_execution_and_unrecovered_cli_error_still_stops(
+) {
+    let inventory = vec![RegisteredDevice {
+        id: Some("dev-1".into()),
+        hostname: "NakaokuGW".into(),
+        ip: Some("192.0.2.1".into()),
+        device_type: Some("yamaha".into()),
+    }];
+    let devices = vec!["NakaokuGW".into()];
+    let tools = vec!["get_state".into(), "network_show".into()];
+
+    // Case 1: Model proposes `show status lan1 1-4` then `show status lan1,lan2,lan3,lan4` on empty evidence ->
+    // intercepted deterministically without sending invalid Yamaha syntax to the device.
+    let task_empty =
+        TaskSnapshot::new("NakaokuGW のLAN1ポート1〜4の現在の物理リンク状態を確認してください。");
+    let model_invalid = Model {
+        replies: Mutex::new(
+            vec![
+                Ok(r#"{"action_type":"OBSERVE","objective":"LAN1確認","tool":"network_show","target":"NakaokuGW","parameters":{"command":"show status lan1 1-4"}}"#.into()),
+                Ok(r#"{"action_type":"OBSERVE","objective":"LAN1確認","tool":"network_show","target":"NakaokuGW","parameters":{"command":"show status lan1,lan2,lan3,lan4"}}"#.into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let approval = Approval(Mutex::new(0));
+    let planner1 = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        fact_cards: "",
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &model_invalid,
+        worker: &model_invalid,
+        approval: &approval,
+    };
+    let PlanDecision::Observe { tool, target, args } =
+        crate::block_on(planner1.plan_with_cancellation(&task_empty, false)).unwrap()
+    else {
+        panic!("expected invalid Yamaha show status to fall back deterministically")
+    };
+    assert_eq!(target.as_deref(), Some("NakaokuGW"));
+    assert!(
+        tool == "get_state" || (tool == "network_show" && args["command"] == "show status lan1"),
+        "unexpected fallback: tool={tool} args={args}"
+    );
+    assert!(model_invalid.prompts.lock().unwrap()[1].contains("Invalid Yamaha CLI command"));
+
+    // Case 2: Unrecovered network_show CLI error (only get_state(interfaces), no valid network_show) still stops.
+    let mut task_unrecovered =
+        TaskSnapshot::new("NakaokuGW のLAN1ポート1〜4の現在の物理リンク状態を確認してください。");
+    let mut iface_ev = crate::Evidence::from_tool(
+        r#"{"interfaces":[{"ipv4_addresses":["192.0.2.1"],"name":"LAN1","prefix_len":24,"status":"up"}],"version":"1.0"}"#,
+        Some("NakaokuGW".into()),
+        Some("get_state".into()),
+    );
+    iface_ev.source.request = Some(r#"{"device":"NakaokuGW","resource":"interfaces"}"#.into());
+    iface_ev.source.success = Some(true);
+    task_unrecovered.evidence.push(iface_ev);
+
+    let mut only_err = crate::Evidence::from_tool(
+        "エラー: コマンド名を確認してください",
+        Some("NakaokuGW".into()),
+        Some("network_show".into()),
+    );
+    only_err.source.request = Some(r#"{"command":"show status lan1"}"#.into());
+    only_err.source.success = Some(true);
+    task_unrecovered.evidence.push(only_err);
+
+    let model_repeat_err = Model {
+        replies: Mutex::new(
+            vec![
+                Ok(r#"{"action_type":"OBSERVE","objective":"LAN1確認","tool":"network_show","target":"NakaokuGW","parameters":{"command":"show status lan1"}}"#.into()),
+                Ok(r#"{"action_type":"OBSERVE","objective":"LAN1確認","tool":"network_show","target":"NakaokuGW","parameters":{"command":"show status lan1"}}"#.into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let planner2 = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        fact_cards: "",
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &model_repeat_err,
+        worker: &model_repeat_err,
+        approval: &approval,
+    };
+    let PlanDecision::AskUser { message } =
+        crate::block_on(planner2.plan_with_cancellation(&task_unrecovered, false)).unwrap()
+    else {
+        panic!("expected unrecovered network_show CLI error to stop with AskUser")
+    };
+    assert!(message.contains("同じ確認の繰り返しを停止"));
+}

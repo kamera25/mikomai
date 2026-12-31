@@ -15,12 +15,12 @@ use crate::port::{InferencePort, OperationProposalPort, PlanDecision, PortFuture
 use crate::TaskSnapshot;
 
 use guards::{
-    contains_ascii_word, deterministic_missing_observation_fallback, goal_asks_physical_port_status,
-    is_cli_error_output, is_multi_section_compound_goal, matching_registered_devices,
-    missing_arp_or_ndp_target, missing_compound_readonly_target,
-    missing_config_target_before_ask_human, missing_ipv6_routing_target,
-    missing_system_state_after_network_show_error, missing_tunnel_endpoint_config_target,
-    unique_evidence_target,
+    contains_ascii_word, deterministic_missing_observation_fallback,
+    goal_asks_physical_port_status, invalid_yamaha_network_show_reason, is_cli_error_output,
+    is_multi_section_compound_goal, matching_registered_devices, missing_arp_or_ndp_target,
+    missing_compound_readonly_target, missing_config_target_before_ask_human,
+    missing_ipv6_routing_target, missing_system_state_after_network_show_error,
+    missing_tunnel_endpoint_config_target, unique_evidence_target,
 };
 #[cfg(test)]
 pub(super) use prompt::compact_observation_for_planner;
@@ -343,28 +343,13 @@ impl AgentPlanner<'_> {
                     .filter(|item| observation_succeeded(item))
                 {
                     if attempt == 1 {
-                        if let Some(fallback) = deterministic_missing_observation_fallback(
+                        if let Some(outcome) = try_fallback_or_finish_from_evidence(
                             task,
                             self.inventory,
                             planning_tools,
-                        ) {
-                            return Ok(ReplanOutcome::EarlyReturn(fallback));
-                        }
-                        if can_finish_from_evidence_on_duplicate(
-                            task,
-                            self.inventory,
                             statistics_host.is_some(),
                         ) {
-                            return Ok(ReplanOutcome::Decision(PlannerDecision {
-                                action: crate::ActionType::Finish,
-                                objective: task.task.goal.clone(),
-                                tool: None,
-                                target: None,
-                                parameters: serde_json::json!({}),
-                                reason: vec![],
-                                expected_observation: vec![],
-                                final_answer: None,
-                            }));
+                            return Ok(outcome);
                         }
                         return Ok(ReplanOutcome::EarlyReturn(PlanDecision::AskUser {
                             message: format!(
@@ -389,6 +374,28 @@ impl AgentPlanner<'_> {
                         ));
                     }
                     continue;
+                }
+                if proposed.tool.as_deref() == Some("network_show") {
+                    if let Some(reason) = invalid_yamaha_network_show_reason(
+                        proposed.target.as_deref(),
+                        &proposed.parameters,
+                        self.inventory,
+                    ) {
+                        if attempt == 0 {
+                            prompt.push_str(&format!(
+                                "\nInvalid Yamaha CLI command: {reason} Use a valid command like `show status lan1` or return FINISH if the required facts are already observed."
+                            ));
+                            continue;
+                        }
+                        if let Some(outcome) = try_fallback_or_finish_from_evidence(
+                            task,
+                            self.inventory,
+                            planning_tools,
+                            statistics_host.is_some(),
+                        ) {
+                            return Ok(outcome);
+                        }
+                    }
                 }
             }
             decision = Some(proposed);
@@ -654,19 +661,90 @@ fn is_retryable_planner_error(message: &str, has_statistics_host: bool) -> bool 
         || has_statistics_host
 }
 
+fn try_fallback_or_finish_from_evidence(
+    task: &TaskSnapshot,
+    inventory: &[RegisteredDevice],
+    planning_tools: &[String],
+    has_statistics_host: bool,
+) -> Option<ReplanOutcome> {
+    if let Some(fallback) =
+        deterministic_missing_observation_fallback(task, inventory, planning_tools)
+    {
+        return Some(ReplanOutcome::EarlyReturn(fallback));
+    }
+    if can_finish_from_evidence_on_duplicate(task, inventory, planning_tools, has_statistics_host) {
+        return Some(ReplanOutcome::Decision(PlannerDecision {
+            action: crate::ActionType::Finish,
+            objective: task.task.goal.clone(),
+            tool: None,
+            target: None,
+            parameters: serde_json::json!({}),
+            reason: vec![],
+            expected_observation: vec![],
+            final_answer: None,
+        }));
+    }
+    None
+}
+
 fn can_finish_from_evidence_on_duplicate(
     task: &TaskSnapshot,
     inventory: &[RegisteredDevice],
+    planning_tools: &[String],
     has_statistics_host: bool,
 ) -> bool {
     if has_statistics_host || crate::intent::is_configuration_change_request(&task.task.goal) {
         return false;
     }
-    if task.evidence.is_empty()
+    let has_valid_evidence = task
+        .evidence
+        .iter()
+        .any(|item| observation_succeeded(item) && !is_cli_error_output(&item.content));
+    if !has_valid_evidence
         || task
             .evidence
             .iter()
-            .any(|item| !observation_succeeded(item) || is_cli_error_output(&item.content))
+            .any(|item| !observation_succeeded(item))
+    {
+        return false;
+    }
+    let has_unrecovered_cli_error = task.evidence.iter().any(|item| {
+        if !is_cli_error_output(&item.content) {
+            return false;
+        }
+        if item.source.tool.as_deref() != Some("network_show") {
+            return true;
+        }
+        let recovered_by_network_show = task.evidence.iter().any(|other| {
+            observation_succeeded(other)
+                && !is_cli_error_output(&other.content)
+                && other.source.tool.as_deref() == Some("network_show")
+        });
+        let recovered_by_system_or_config = task.evidence.iter().any(|other| {
+            observation_succeeded(other)
+                && !is_cli_error_output(&other.content)
+                && (other.source.tool.as_deref() == Some("fetch_config")
+                    || (other.source.tool.as_deref() == Some("get_state")
+                        && other.source.request.as_deref().is_some_and(|raw| {
+                            serde_json::from_str::<serde_json::Value>(raw)
+                                .ok()
+                                .is_some_and(|v| v["resource"] == "system")
+                        })
+                        && missing_system_state_after_network_show_error(
+                            task,
+                            inventory,
+                            planning_tools,
+                        )
+                        .is_none()))
+        });
+        !(recovered_by_network_show || recovered_by_system_or_config)
+    });
+    if has_unrecovered_cli_error
+        || missing_compound_readonly_target(task, inventory, planning_tools).is_some()
+        || missing_ipv6_routing_target(task, inventory, planning_tools).is_some()
+        || missing_system_state_after_network_show_error(task, inventory, planning_tools).is_some()
+        || missing_arp_or_ndp_target(task, inventory, planning_tools).is_some()
+        || missing_tunnel_endpoint_config_target(task, inventory, planning_tools).is_some()
     {
         return false;
     }
@@ -685,9 +763,16 @@ fn can_finish_from_evidence_on_duplicate(
     let asks_l4_or_icmp_probe = ["tcp", "udp", "ping", "traceroute"]
         .iter()
         .any(|kw| contains_ascii_word(&goal_lower, kw))
-        || ["ピング", "トレース", "疎通", "開放", "ポートスキャン", "待ち受け"]
-            .iter()
-            .any(|kw| goal_lower.contains(kw));
+        || [
+            "ピング",
+            "トレース",
+            "疎通",
+            "開放",
+            "ポートスキャン",
+            "待ち受け",
+        ]
+        .iter()
+        .any(|kw| goal_lower.contains(kw));
     let mentions_port = contains_ascii_word(&goal_lower, "port") || goal_lower.contains("ポート");
     let is_physical_port_query = goal_asks_physical_port_status(&goal_lower)
         || [

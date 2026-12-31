@@ -736,14 +736,7 @@ pub(super) fn missing_compound_readonly_target(
     let asks_error_counters = goal_asks_error_counters(&goal_lower);
     let asks_physical_ports = goal_asks_physical_port_status(&goal_lower);
     if (asks_error_counters || asks_physical_ports) && has_tool("network_show") {
-        let is_yamaha = inventory
-            .iter()
-            .find(|d| d.hostname.eq_ignore_ascii_case(&target_device))
-            .and_then(|d| d.device_type.as_deref())
-            .is_some_and(|dt| {
-                let lower = dt.to_ascii_lowercase();
-                lower.contains("yamaha") || lower.contains("rtx") || lower.contains("nvr")
-            });
+        let is_yamaha = is_yamaha_target(&target_device, inventory);
         if is_yamaha {
             let mut required_cmds: Vec<String> = ["lan1", "lan2", "lan3", "wan1"]
                 .into_iter()
@@ -941,6 +934,79 @@ pub(super) fn missing_diagram_mac_or_arp_observation(
         unique_evidence_target(task, inventory, |_| true)
     }?;
     Some((target, missing_resource))
+}
+
+pub(super) fn is_yamaha_target(target: &str, inventory: &[RegisteredDevice]) -> bool {
+    let resolved = resolve_registered_hostname(target, inventory);
+    inventory
+        .iter()
+        .find(|d| d.hostname.eq_ignore_ascii_case(&resolved))
+        .and_then(|d| d.device_type.as_deref())
+        .is_some_and(|dt| {
+            let lower = dt.to_ascii_lowercase();
+            lower.contains("yamaha") || lower.contains("rtx") || lower.contains("nvr")
+        })
+}
+
+pub(super) fn invalid_yamaha_network_show_reason(
+    target: Option<&str>,
+    args: &serde_json::Value,
+    inventory: &[RegisteredDevice],
+) -> Option<&'static str> {
+    let target_name = target
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            args.get("device")
+                .or_else(|| args.get("target"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })?;
+    if !is_yamaha_target(target_name, inventory) {
+        return None;
+    }
+    let command = args
+        .get("command")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    let lower = command.to_ascii_lowercase();
+    let tokens: Vec<&str> = lower.split_whitespace().collect();
+    if tokens.len() >= 2 && tokens[0] == "show" && matches!(tokens[1], "interface" | "interfaces") {
+        return Some(
+            "Yamaha routers do not support `show interfaces`. Use `get_state(resource=\"interfaces\")` or `network_show` with `show status lan1` / `show status lan2`.",
+        );
+    }
+    if tokens.len() >= 2 && tokens[0] == "show" && tokens[1] == "status" {
+        if tokens.len() == 2 {
+            return Some(
+                "Yamaha `show status` requires an interface name such as `show status lan1` or `show status lan2`.",
+            );
+        }
+        if tokens[2..].iter().any(|token| token.contains(',')) {
+            return Some(
+                "Yamaha `show status` accepts only one interface per command (e.g. `show status lan1`); never use comma-separated interfaces like `lan1,lan2`.",
+            );
+        }
+        if tokens.len() == 3 && matches!(tokens[2], "lan" | "wan") {
+            return Some(
+                "Specify a concrete Yamaha interface such as `show status lan1` or `show status wan1`, never bare `lan` or `wan`.",
+            );
+        }
+        if tokens.len() > 3
+            && (tokens[2].starts_with("lan") || tokens[2].starts_with("wan"))
+            && tokens[2]
+                .chars()
+                .last()
+                .is_some_and(|ch| ch.is_ascii_digit())
+        {
+            return Some(
+                "Yamaha `show status lan1` already includes all switch ports (PORT1-PORT4); do not append port ranges like `1-4` or extra interface arguments.",
+            );
+        }
+    }
+    None
 }
 
 pub(super) fn matching_registered_devices<'a>(
