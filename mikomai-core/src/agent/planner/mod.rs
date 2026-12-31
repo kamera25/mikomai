@@ -174,10 +174,72 @@ impl AgentPlanner<'_> {
                             statistics_host,
                         );
                     }
-                    prompt.push_str(&format!("\nInvalid decision: {error}. Never set tool=null for OBSERVE or VERIFY; choose a concrete read-only tool at the top level (such as get_state, fetch_routing, fetch_config, or network_show). For network_show, use a single unchained \"show ...\" command without pipes (|) or semicolons (;), or use get_state with resource=\"system\" (version/uptime/CPU/memory) or resource=\"interfaces\" (link state). objective/tool/target/final_answer must be strings (or permitted null), and reason/expected_observation must be arrays of strings, never objects. If the observations satisfy the entire request, return action_type FINISH and put a concise 1-2 sentence final_answer so the JSON completes within the token limit. Do not repeat completed operations."));
+                    if error
+                        .message
+                        .starts_with("network_get_ip_info only inspects localhost")
+                    {
+                        let fact_hint = if !self.fact_cards.trim().is_empty()
+                            && planning_tools.iter().any(|t| t == "read_fact")
+                        {
+                            " First call tool=\"read_fact\" with parameters={\"fact_id\":\"F-...\"} from Known Fact index cards."
+                        } else {
+                            ""
+                        };
+                        prompt.push_str(&format!(
+                            "\nInvalid decision: {error}. Never use network_get_ip_info for remote devices.{fact_hint} Or use get_state (e.g. resource=\"tunnel\" or \"interfaces\") / fetch_config on the remote device."
+                        ));
+                    } else {
+                        prompt.push_str(&format!("\nInvalid decision: {error}. Never set tool=null for OBSERVE or VERIFY; choose a concrete read-only tool at the top level (such as get_state, fetch_routing, fetch_config, or network_show). For network_show, use a single unchained \"show ...\" command without pipes (|) or semicolons (;), or use get_state with resource=\"system\" (version/uptime/CPU/memory) or resource=\"interfaces\" (link state). objective/tool/target/final_answer must be strings (or permitted null), and reason/expected_observation must be arrays of strings, never objects. If the observations satisfy the entire request, return action_type FINISH and put a concise 1-2 sentence final_answer so the JSON completes within the token limit. Do not repeat completed operations."));
+                    }
                     continue;
                 }
                 Err(error) => {
+                    if error
+                        .message
+                        .starts_with("network_get_ip_info only inspects localhost")
+                    {
+                        if task.evidence.is_empty()
+                            && planning_tools.iter().any(|tool| tool == "read_fact")
+                        {
+                            if let Some(fact_id) = first_fact_card_id(self.fact_cards) {
+                                return Ok(ReplanOutcome::EarlyReturn(PlanDecision::Observe {
+                                    tool: "read_fact".into(),
+                                    target: None,
+                                    args: serde_json::json!({"fact_id": fact_id}),
+                                }));
+                            }
+                        }
+                        if planning_tools.iter().any(|tool| tool == "fetch_config") {
+                            let target_device = {
+                                let goal_matches =
+                                    matching_registered_devices(&task.task.goal, self.inventory);
+                                if goal_matches.len() == 1 {
+                                    Some(goal_matches[0].hostname.clone())
+                                } else {
+                                    unique_evidence_target(task, self.inventory, |_| true).or_else(
+                                        || {
+                                            if self.history.trim().is_empty() {
+                                                return None;
+                                            }
+                                            let hist_matches = matching_registered_devices(
+                                                self.history,
+                                                self.inventory,
+                                            );
+                                            (hist_matches.len() == 1)
+                                                .then(|| hist_matches[0].hostname.clone())
+                                        },
+                                    )
+                                }
+                            };
+                            if let Some(target_device) = target_device {
+                                return Ok(ReplanOutcome::EarlyReturn(PlanDecision::Observe {
+                                    tool: "fetch_config".into(),
+                                    target: Some(target_device),
+                                    args: serde_json::json!({}),
+                                }));
+                            }
+                        }
+                    }
                     if let Some(fallback) = deterministic_missing_observation_fallback(
                         task,
                         self.inventory,

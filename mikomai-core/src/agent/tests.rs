@@ -3134,3 +3134,61 @@ fn elliptical_followup_falls_back_to_read_fact_if_planner_refuses_twice() {
     assert_eq!(tool, "read_fact");
     assert_eq!(args["fact_id"], "F-00526676");
 }
+
+#[test]
+fn network_get_ip_info_on_remote_device_falls_back_to_read_fact() {
+    let inventory = vec![RegisteredDevice {
+        id: Some("dev-1".into()),
+        hostname: "NakaokuGW".into(),
+        ip: Some("192.0.2.1".into()),
+        device_type: Some("yamaha".into()),
+    }];
+    let devices = vec!["NakaokuGW".into()];
+    let tools = vec![
+        "network_get_ip_info".into(),
+        "read_fact".into(),
+        "get_state".into(),
+        "fetch_config".into(),
+    ];
+    let task = TaskSnapshot::new("ソースIPは？");
+
+    let inference = Model {
+        replies: Mutex::new(
+            vec![
+                Ok(r#"{"action_type":"OBSERVE","objective":"IP確認","tool":"network_get_ip_info","target":"NakaokuGW","parameters":{}}"#.into()),
+                Ok(r#"{"action_type":"OBSERVE","objective":"IP確認","tool":"network_get_ip_info","target":"NakaokuGW","parameters":{}}"#.into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let worker = Model {
+        replies: Mutex::new(vec![].into()),
+        prompts: Mutex::new(vec![]),
+    };
+    let approval = Approval(Mutex::new(0));
+    let planner = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        fact_cards: "- [F-1453af20] NakaokuGW | tunnel | 1/4 up | 0s ago",
+        history: "直前のユーザー発話: NakaokuGW のIPIPトンネル1の現在の稼働状態と対向エンドポイントを読み取り専用で確認してください。",
+        attachments: "",
+        reference_material: "",
+        inference: &inference,
+        worker: &worker,
+        approval: &approval,
+    };
+
+    let PlanDecision::Observe { tool, args, .. } =
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected fallback to read_fact when network_get_ip_info targets a remote device")
+    };
+    assert_eq!(tool, "read_fact");
+    assert_eq!(args["fact_id"], "F-1453af20");
+    assert!(
+        inference.prompts.lock().unwrap()[1].contains("read_fact"),
+        "retry prompt should guide the planner to read_fact"
+    );
+}
