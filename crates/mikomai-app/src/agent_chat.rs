@@ -146,6 +146,11 @@ fn run_agent_chat_inner(
 ) -> AppResult<String> {
     request.validate()?;
     debug_trace::with_listener(listener.clone(), || {
+        let incoming_for_run = request.message.clone();
+        let run_id = crate::api::current_task_id().unwrap_or_else(|| {
+            format!("run-{}", &uuid::Uuid::new_v4().simple().to_string()[..8])
+        });
+        app_service.record_run_start(&run_id, "", &incoming_for_run);
         let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let incoming = request.message.clone();
             if let Some(outcome) = attachment_upload::prepare(
@@ -606,9 +611,23 @@ fn run_agent_chat_inner(
             }
             Ok(response)
         }));
-        match caught {
+        let result = match caught {
             Ok(result) => result,
             Err(_) => Err(AppError::internal("agent chat failed unexpectedly")),
-        }
+        };
+        let final_status = match &result {
+            Ok(text) if text.starts_with("### ❓") => {
+                mikomai_core::domain::fact_intent::RunStatusKind::WaitingChoice
+            }
+            Ok(_) => mikomai_core::domain::fact_intent::RunStatusKind::Completed,
+            Err(err)
+                if err.to_string().contains("停止") || err.to_string().contains("cancel") =>
+            {
+                mikomai_core::domain::fact_intent::RunStatusKind::Cancelled
+            }
+            Err(_) => mikomai_core::domain::fact_intent::RunStatusKind::Failed,
+        };
+        app_service.record_run_finish(&run_id, final_status);
+        result
     })
 }

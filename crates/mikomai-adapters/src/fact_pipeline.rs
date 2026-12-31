@@ -433,6 +433,15 @@ fn ingest_tool_observation(
         "self_network_ping" | "ping" => {
             ingest_ping_observation(store, device_id, raw_command, payload_json, observed_at)
         }
+        "self_network_test_connection" | "self_network_test_net_connection" | "tcp_probe" => {
+            ingest_tcp_connection_observation(
+                store,
+                device_id,
+                raw_command,
+                payload_json,
+                observed_at,
+            )
+        }
         _ => Ok(Vec::new()),
     }
 }
@@ -1217,6 +1226,160 @@ fn ingest_ping_observation(
     }])
 }
 
+fn ingest_tcp_connection_observation(
+    store: &SqliteStore,
+    device_id: Option<&str>,
+    raw_command: Option<&str>,
+    payload_json: &str,
+    observed_at: &str,
+) -> CoreResult<Vec<IndexCard>> {
+    let mut host = device_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let mut port: Option<u64> = None;
+    let mut protocol = "tcp".to_owned();
+    let mut explicit_success: Option<bool> = None;
+    let mut rtt_ms: Option<f64> = None;
+    let mut text_source = payload_json.to_owned();
+
+    if let Ok(serde_json::Value::Object(obj)) =
+        serde_json::from_str::<serde_json::Value>(payload_json)
+    {
+        if let Some(h) = obj
+            .get("host")
+            .or_else(|| obj.get("target"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            host = host.or_else(|| Some(h.to_owned()));
+        }
+        port = obj.get("port").and_then(serde_json::Value::as_u64);
+        if let Some(p) = obj
+            .get("protocol")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            protocol = p.to_ascii_lowercase();
+        }
+        explicit_success = obj.get("success").and_then(serde_json::Value::as_bool);
+        rtt_ms = obj.get("rtt_ms").and_then(serde_json::Value::as_f64);
+        if let Some(out) = obj.get("output").and_then(serde_json::Value::as_str) {
+            text_source = out.to_owned();
+        }
+    }
+
+    let lower = text_source.to_ascii_lowercase();
+    if rtt_ms.is_none() {
+        rtt_ms = parse_number_before(&lower, "ms");
+    }
+    if port.is_none() {
+        port = parse_number_after(&text_source, "ポート ").map(|v| v as u64);
+    }
+    let success = explicit_success.unwrap_or_else(|| {
+        text_source.contains("接続成功")
+            || lower.contains("connected")
+            || lower.contains("tcp test succeeded")
+    });
+
+    let subject = host.as_deref().unwrap_or("unknown");
+    let status = if success {
+        SnapshotStatus::ObservedData
+    } else {
+        SnapshotStatus::Error
+    };
+    let hash = sha256_hex(payload_json);
+    let snap_id = format!("snap-tcp-{}", short_id());
+    store
+        .append_canonical_snapshot(&CanonicalSnapshotRow {
+            snapshot_id: snap_id.clone(),
+            device_id: Some(subject.to_owned()),
+            source_kind: "tcp_probe".into(),
+            status,
+            content_hash: hash.clone(),
+            payload_json: payload_json.into(),
+            raw_command: raw_command.map(str::to_owned),
+            observed_at: observed_at.into(),
+            ttl_sec: DEFAULT_SNAPSHOT_TTL_SEC,
+            valid: true,
+        })
+        .map_err(store_err)?;
+
+    let mut anomaly_flags = Vec::new();
+    if !success {
+        anomaly_flags.push("tcp_probe_failed".into());
+    }
+
+    let port_label = port.map(|p| format!("{protocol}/{p}")).unwrap_or_else(|| protocol.clone());
+    let mut parts = vec![
+        if success { "OK".to_owned() } else { "FAIL".to_owned() },
+        port_label.clone(),
+    ];
+    if let Some(ms) = rtt_ms {
+        parts.push(format!("{ms:.0}ms"));
+    }
+    let metric = parts.join(" ");
+    let fact_id = format!("F-{}", short_id());
+    let title = format_live_fact_title(
+        &fact_id,
+        subject,
+        "tcp_probe",
+        &metric,
+        &anomaly_flags,
+        "0s ago",
+    );
+    let dedup_key = port
+        .map(|p| format!("{protocol}:{p}"))
+        .unwrap_or_else(|| protocol.clone());
+    let body = serde_json::json!({
+        "host": subject,
+        "protocol": protocol,
+        "port": port,
+        "success": success,
+        "rtt_ms": rtt_ms,
+    })
+    .to_string();
+
+    let outcome = store
+        .upsert_fact(
+            &NewFactInput {
+                fact_id: fact_id.clone(),
+                tier: FactTier::L1,
+                provenance: FactProvenance::Deterministic,
+                fact_type: "tcp_reachability".into(),
+                subject_id: subject.into(),
+                dedup_key,
+                title: title.clone(),
+                body_json: body.clone(),
+                anomaly_flags: anomaly_flags.clone(),
+                observed_at: observed_at.into(),
+                fts_keywords: format!(
+                    "{subject} tcp_probe {port_label} reachability {} {}",
+                    if success { "ok success" } else { "fail error" },
+                    anomaly_flags.join(" ")
+                ),
+            },
+            &[FactRefRow {
+                parent_fact_id: fact_id,
+                ref_kind: FactRefKind::Canonical,
+                ref_id: snap_id,
+                ref_hash: hash,
+            }],
+        )
+        .map_err(store_err)?;
+    Ok(vec![IndexCard {
+        card_id: outcome_fact_id(outcome),
+        kind: CardKind::LiveFact,
+        subject_id: subject.into(),
+        title,
+        anomaly_flags,
+        body: Some(body),
+        age_label: "0s ago".into(),
+    }])
+}
+
 fn outcome_fact_id(outcome: FactUpsertOutcome) -> String {
     match outcome {
         FactUpsertOutcome::Inserted { fact_id }
@@ -1786,6 +1949,83 @@ Ping statistics for 203.0.113.1:
                 .filter(|s| s.source_kind == "ping")
                 .count(),
             3
+        );
+    }
+
+    #[test]
+    fn tcp_connection_observations_ingest_into_fact_graph() {
+        let store = SqliteStore::in_memory().unwrap();
+        let port = SqliteFactIntentPort::new(store);
+
+        let ok_payload = serde_json::json!({
+            "host": "192.0.2.1",
+            "port": 22,
+            "protocol": "tcp",
+            "success": true,
+            "output": "接続成功: 192.0.2.1:22 (ポート 22, 7 ms)"
+        })
+        .to_string();
+        let ok_cards = port
+            .record_tool_observation(
+                "self_network_test_connection",
+                Some("192.0.2.1"),
+                Some("tcp_probe"),
+                &ok_payload,
+                "2026-12-31T02:46:48Z",
+            )
+            .unwrap();
+        assert_eq!(ok_cards.len(), 1);
+        assert!(ok_cards[0].anomaly_flags.is_empty(), "{:?}", ok_cards[0]);
+        assert!(
+            ok_cards[0].title.contains("OK tcp/22 7ms"),
+            "{:?}",
+            ok_cards[0].title
+        );
+
+        let fail_payload = serde_json::json!({
+            "host": "198.51.100.1",
+            "port": 443,
+            "protocol": "tcp",
+            "success": false,
+            "output": "接続失敗: 198.51.100.1:443"
+        })
+        .to_string();
+        let fail_cards = port
+            .record_tool_observation(
+                "self_network_test_net_connection",
+                Some("198.51.100.1"),
+                Some("tcp_probe"),
+                &fail_payload,
+                "2026-12-31T02:47:00Z",
+            )
+            .unwrap();
+        assert_eq!(fail_cards.len(), 1);
+        assert!(fail_cards[0]
+            .anomaly_flags
+            .iter()
+            .any(|f| f == "tcp_probe_failed"));
+        assert!(
+            fail_cards[0].title.contains("FAIL tcp/443"),
+            "{:?}",
+            fail_cards[0].title
+        );
+
+        let graph = port.load_fact_intent_graph(false, 20).unwrap();
+        assert_eq!(
+            graph
+                .facts
+                .iter()
+                .filter(|f| f.fact_type == "tcp_reachability")
+                .count(),
+            2
+        );
+        assert_eq!(
+            graph
+                .snapshots
+                .iter()
+                .filter(|s| s.source_kind == "tcp_probe")
+                .count(),
+            2
         );
     }
 

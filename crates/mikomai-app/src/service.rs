@@ -46,6 +46,7 @@ pub struct MikomaiService {
     pub(crate) device_locks: OnceLock<std::sync::Arc<crate::scheduling::DeviceLockManager>>,
     pub(crate) inference_queue: std::sync::Arc<crate::scheduling::InferenceQueue>,
     pub(crate) watch_runtime: OnceLock<std::sync::Arc<Mutex<Option<WatchController>>>>,
+    pub(crate) recent_runs: Mutex<Vec<mikomai_core::domain::fact_intent::RunRecord>>,
     pub(crate) apple_selected: AtomicBool,
     pub(crate) llama: std::sync::Arc<dyn mikomai_llm::LocalModelBackend>,
     #[cfg(target_os = "macos")]
@@ -80,6 +81,7 @@ impl Default for MikomaiService {
             device_locks: OnceLock::new(),
             inference_queue: std::sync::Arc::new(crate::scheduling::InferenceQueue::default()),
             watch_runtime: OnceLock::new(),
+            recent_runs: Mutex::new(Vec::new()),
             apple_selected: AtomicBool::new(false),
             llama: default_local_backend(),
             #[cfg(target_os = "macos")]
@@ -434,6 +436,76 @@ impl MikomaiService {
             .as_ref()
             .map_err(Clone::clone)
     }
+    /// Records the start of a run in the non-persistent in-memory cache for Fact graph visibility.
+    pub(crate) fn record_run_start(&self, run_id: &str, session_id: &str, user_prompt: &str) {
+        const MAX_CACHED_RUNS: usize = 50;
+        let now = chrono::Utc::now().to_rfc3339();
+        let mut runs = crate::sync::lock_recover(&self.recent_runs);
+        if let Some(existing) = runs.iter_mut().find(|r| r.run_id == run_id) {
+            existing.status = mikomai_core::domain::fact_intent::RunStatusKind::Running;
+            existing.updated_at = now;
+            if !user_prompt.is_empty() {
+                existing.user_prompt = user_prompt.to_owned();
+            }
+            return;
+        }
+        runs.push(mikomai_core::domain::fact_intent::RunRecord {
+            run_id: run_id.to_owned(),
+            session_id: session_id.to_owned(),
+            user_prompt: user_prompt.to_owned(),
+            status: mikomai_core::domain::fact_intent::RunStatusKind::Running,
+            step_count: 0,
+            created_at: now.clone(),
+            updated_at: now,
+        });
+        if runs.len() > MAX_CACHED_RUNS {
+            // Preserve active runs; drop oldest finished entries first.
+            if let Some(idx) = runs.iter().position(|r| {
+                !matches!(
+                    r.status,
+                    mikomai_core::domain::fact_intent::RunStatusKind::Running
+                        | mikomai_core::domain::fact_intent::RunStatusKind::WaitingChoice
+                        | mikomai_core::domain::fact_intent::RunStatusKind::WaitingApproval
+                )
+            }) {
+                runs.remove(idx);
+            } else {
+                runs.remove(0);
+            }
+        }
+    }
+    /// Increments the step counter for an active cached run.
+    pub(crate) fn record_run_step(&self, run_id: &str) {
+        let now = chrono::Utc::now().to_rfc3339();
+        let mut runs = crate::sync::lock_recover(&self.recent_runs);
+        if let Some(existing) = runs.iter_mut().find(|r| r.run_id == run_id) {
+            existing.step_count = existing.step_count.saturating_add(1);
+            existing.updated_at = now;
+        }
+    }
+    /// Updates the final status of a cached run.
+    pub(crate) fn record_run_finish(
+        &self,
+        run_id: &str,
+        status: mikomai_core::domain::fact_intent::RunStatusKind,
+    ) {
+        let now = chrono::Utc::now().to_rfc3339();
+        let mut runs = crate::sync::lock_recover(&self.recent_runs);
+        if let Some(existing) = runs.iter_mut().find(|r| r.run_id == run_id) {
+            existing.status = status;
+            existing.updated_at = now;
+        }
+    }
+    /// Returns cached active and recent runs sorted newest-first.
+    pub(crate) fn cached_recent_runs(
+        &self,
+        limit: usize,
+    ) -> Vec<mikomai_core::domain::fact_intent::RunRecord> {
+        let mut runs = crate::sync::lock_recover(&self.recent_runs).clone();
+        runs.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        runs.truncate(limit);
+        runs
+    }
 }
 
 impl Drop for MikomaiService {
@@ -666,5 +738,37 @@ mod tests {
                 );
             });
         })
+    }
+
+    #[test]
+    fn recent_runs_cache_tracks_active_and_recent_runs() {
+        use mikomai_core::domain::fact_intent::RunStatusKind;
+        let service = MikomaiService::default();
+
+        service.record_run_start("run-1", "", "first check");
+        service.record_run_step("run-1");
+        service.record_run_finish("run-1", RunStatusKind::Completed);
+
+        service.record_run_start("run-2", "", "active check");
+        service.record_run_step("run-2");
+
+        let runs = service.cached_recent_runs(10);
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[0].run_id, "run-2");
+        assert_eq!(runs[0].status, RunStatusKind::Running);
+        assert_eq!(runs[0].step_count, 1);
+        assert_eq!(runs[1].run_id, "run-1");
+        assert_eq!(runs[1].status, RunStatusKind::Completed);
+        assert_eq!(runs[1].step_count, 1);
+
+        // Exceed cache capacity with finished runs; active run-2 must be preserved.
+        for i in 0..55 {
+            let id = format!("run-old-{i}");
+            service.record_run_start(&id, "", "history");
+            service.record_run_finish(&id, RunStatusKind::Completed);
+        }
+        let retained = service.cached_recent_runs(100);
+        assert_eq!(retained.len(), 50);
+        assert!(retained.iter().any(|r| r.run_id == "run-2"));
     }
 }

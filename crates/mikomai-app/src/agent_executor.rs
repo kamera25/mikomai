@@ -38,6 +38,9 @@ impl ToolExecutorPort for AgentExecutor {
             {
                 return Err(AppError::internal("生成を停止しました。"));
             }
+            if let Some(run_id) = crate::api::current_task_id() {
+                self.service.record_run_step(&run_id);
+            }
             if matches!(tool, "query_state" | "diff_state") {
                 let mut args = args.clone();
                 if args.get("device").is_none() {
@@ -642,6 +645,37 @@ impl ToolExecutorPort for AgentExecutor {
                     tool,
                     ping_host,
                     Some("ping"),
+                    &payload,
+                );
+            }
+            if decoded.success
+                && matches!(
+                    tool,
+                    "self_network_test_connection" | "self_network_test_net_connection"
+                )
+            {
+                let host = args
+                    .get("host")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .or(target_id);
+                let payload = serde_json::json!({
+                    "host": host,
+                    "port": args.get("port").and_then(serde_json::Value::as_u64),
+                    "protocol": args
+                        .get("protocol")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("tcp"),
+                    "success": true,
+                    "output": decoded.output,
+                })
+                .to_string();
+                record_fact_observation_best_effort(
+                    self.graph.as_ref(),
+                    tool,
+                    host,
+                    Some("tcp_probe"),
                     &payload,
                 );
             }

@@ -219,12 +219,32 @@ impl Engine {
                 } else {
                     (limit as usize).min(500)
                 };
-                let graph = match self.service.graph()?.fact_intent() {
+                let mut graph = match self.service.graph()?.fact_intent() {
                     Some(port) => port
                         .load_fact_intent_graph(include_invalid, effective_limit)
                         .map_err(|e| AppError::storage(e.message))?,
                     None => mikomai_core::domain::fact_intent::FactIntentGraphSnapshot::default(),
                 };
+                // Merge non-persistent in-memory active & recent runs so the DB graph
+                // shows both currently executing and recently finished runs.
+                let cached = self.service.cached_recent_runs(effective_limit);
+                if !cached.is_empty() {
+                    let mut by_id: std::collections::HashMap<
+                        String,
+                        mikomai_core::domain::fact_intent::RunRecord,
+                    > = graph
+                        .runs
+                        .into_iter()
+                        .map(|r| (r.run_id.clone(), r))
+                        .collect();
+                    for run in cached {
+                        by_id.insert(run.run_id.clone(), run);
+                    }
+                    let mut merged: Vec<_> = by_id.into_values().collect();
+                    merged.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+                    merged.truncate(effective_limit);
+                    graph.runs = merged;
+                }
                 Ok(crate::queries::QueryResponse::FactIntentGraph { graph })
             }
             query => crate::queries::evaluate(query),
