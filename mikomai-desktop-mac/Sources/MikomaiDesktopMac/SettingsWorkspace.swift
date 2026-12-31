@@ -10,46 +10,54 @@ struct SettingsWorkspace: View {
     @State private var presetModelExists: [String: Bool] = [:]
     @State private var currentModelExists = false
 
-    private let categories: [(title: String, icon: String, color: Color)] = [
-        ("チャット・通信", "bubble.left.and.bubble.right.fill", .blue),
-        ("LLM モデル", "cpu", .purple),
-        ("Vision (画像)", "photo.fill", .pink),
-        ("ナレッジ RAG", "books.vertical.fill", .orange),
-        ("設定", "arrow.triangle.2.circlepath", .green)
+    private let categories: [(title: String, icon: String)] = [
+        ("チャット・通信", "bubble.left.and.bubble.right"),
+        ("LLM モデル", "cpu"),
+        ("Vision (画像)", "photo"),
+        ("ナレッジ RAG", "books.vertical"),
+        ("設定", "arrow.triangle.2.circlepath")
     ]
 
     var body: some View {
         HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("設定")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 12).padding(.bottom, 8)
-                ForEach(categories.indices, id: \.self) { index in
-                    HistorySelectionRow(categories[index].title, isSelected: selectedCategory == index, action: { selectedCategory = index }) {
-                        HStack(spacing: 10) {
-                            Image(systemName: categories[index].icon)
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(.white)
-                                .frame(width: 26, height: 26)
-                                .background(categories[index].color.gradient, in: RoundedRectangle(cornerRadius: 6))
-                            Text(categories[index].title)
-                                .font(.system(size: 15, weight: selectedCategory == index ? .semibold : .regular))
-                            Spacer(minLength: 0)
-                        }
-                        .foregroundStyle(selectedCategory == index ? Color.white : Color.primary)
-                        .padding(.horizontal, 10).padding(.vertical, 8)
-                        .background(selectedCategory == index ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 8))
-                        .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel(categories[index].title)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Text("設定")
+                        .font(.system(size: 14, weight: .semibold))
+                    Spacer()
                 }
-                Spacer()
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .frame(minHeight: 52)
+                Divider()
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(categories.indices, id: \.self) { index in
+                            let isSelected = selectedCategory == index
+                            HistorySelectionRow(categories[index].title, isSelected: isSelected, action: { selectedCategory = index }) {
+                                HStack(spacing: 8) {
+                                    Image(systemName: categories[index].icon)
+                                        .font(.system(size: 14, weight: .medium))
+                                        .foregroundStyle(isSelected ? .primary : .secondary)
+                                        .frame(width: 20, alignment: .center)
+                                    Text(categories[index].title)
+                                        .font(.system(size: 14, weight: isSelected ? .semibold : .medium))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 0)
+                                }
+                            }
+                            .accessibilityLabel(categories[index].title)
+                        }
+                    }
+                    .padding(8)
+                }
+                Spacer(minLength: 0)
             }
-            .padding(12)
-            .frame(width: 210)
+            .frame(width: 248)
             .frame(maxHeight: .infinity)
-            .background(.regularMaterial)
+            .background(Color(nsColor: .controlBackgroundColor).opacity(0.7))
+            .accessibleButtonHoverHighlight(cornerRadius: 6)
 
             Divider()
 
