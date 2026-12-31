@@ -322,15 +322,25 @@ fn goal_asks_error_counters(goal_lower: &str) -> bool {
     .any(|kw| goal_lower.contains(kw))
 }
 
-fn goal_asks_physical_port_status(goal_lower: &str) -> bool {
-    [
+pub(super) fn goal_asks_physical_port_status(goal_lower: &str) -> bool {
+    let basic_kw = [
         "ポート収容",
         "収容状態",
         "リンク速度",
         "物理リンク",
+        "物理ポート",
         "デュプレックス",
         "duplex",
         "未使用ポート",
+        "空きポート",
+        "スイッチポート",
+    ]
+    .iter()
+    .any(|kw| goal_lower.contains(kw));
+    if basic_kw {
+        return true;
+    }
+    [
         "port1",
         "port2",
         "port3",
@@ -341,7 +351,27 @@ fn goal_asks_physical_port_status(goal_lower: &str) -> bool {
         "ポート4",
     ]
     .iter()
-    .any(|kw| goal_lower.contains(kw))
+    .any(|kw| {
+        let mut start = 0;
+        while let Some(offset) = goal_lower[start..].find(kw) {
+            let idx = start + offset;
+            let end = idx + kw.len();
+            let before_ok = !kw.is_ascii()
+                || goal_lower[..idx]
+                    .chars()
+                    .next_back()
+                    .is_none_or(|c| !c.is_ascii_alphanumeric());
+            let after_ok = goal_lower[end..]
+                .chars()
+                .next()
+                .is_none_or(|c| !c.is_ascii_digit());
+            if before_ok && after_ok {
+                return true;
+            }
+            start = end;
+        }
+        false
+    })
 }
 
 pub(super) fn missing_system_state_after_network_show_error(

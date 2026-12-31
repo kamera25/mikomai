@@ -15,11 +15,12 @@ use crate::port::{InferencePort, OperationProposalPort, PlanDecision, PortFuture
 use crate::TaskSnapshot;
 
 use guards::{
-    contains_ascii_word, deterministic_missing_observation_fallback, is_cli_error_output,
-    is_multi_section_compound_goal, matching_registered_devices, missing_arp_or_ndp_target,
-    missing_compound_readonly_target, missing_config_target_before_ask_human,
-    missing_ipv6_routing_target, missing_system_state_after_network_show_error,
-    missing_tunnel_endpoint_config_target, unique_evidence_target,
+    contains_ascii_word, deterministic_missing_observation_fallback, goal_asks_physical_port_status,
+    is_cli_error_output, is_multi_section_compound_goal, matching_registered_devices,
+    missing_arp_or_ndp_target, missing_compound_readonly_target,
+    missing_config_target_before_ask_human, missing_ipv6_routing_target,
+    missing_system_state_after_network_show_error, missing_tunnel_endpoint_config_target,
+    unique_evidence_target,
 };
 #[cfg(test)]
 pub(super) use prompt::compact_observation_for_planner;
@@ -681,12 +682,24 @@ fn can_finish_from_evidence_on_duplicate(
         )
     });
     let goal_lower = task.task.goal.to_lowercase();
-    let asks_probe = ["tcp", "udp", "ping", "traceroute", "port"]
+    let asks_l4_or_icmp_probe = ["tcp", "udp", "ping", "traceroute"]
         .iter()
         .any(|kw| contains_ascii_word(&goal_lower, kw))
-        || ["ピング", "トレース", "ポート"]
+        || ["ピング", "トレース", "疎通", "開放", "ポートスキャン", "待ち受け"]
             .iter()
             .any(|kw| goal_lower.contains(kw));
+    let mentions_port = contains_ascii_word(&goal_lower, "port") || goal_lower.contains("ポート");
+    let is_physical_port_query = goal_asks_physical_port_status(&goal_lower)
+        || [
+            "コンソールポート",
+            "シリアルポート",
+            "リンク状態",
+            "リンクアップ",
+            "リンクダウン",
+        ]
+        .iter()
+        .any(|kw| goal_lower.contains(kw));
+    let asks_probe = asks_l4_or_icmp_probe || (mentions_port && !is_physical_port_query);
     if has_probe_evidence || asks_probe {
         return false;
     }

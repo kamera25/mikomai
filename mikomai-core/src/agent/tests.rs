@@ -3192,3 +3192,124 @@ fn network_get_ip_info_on_remote_device_falls_back_to_read_fact() {
         "retry prompt should guide the planner to read_fact"
     );
 }
+
+#[test]
+fn physical_port_link_status_finishes_on_duplicate_network_show_instead_of_asking_user() {
+    let inventory = vec![RegisteredDevice {
+        id: Some("dev-1".into()),
+        hostname: "NakaokuGW".into(),
+        ip: Some("192.0.2.1".into()),
+        device_type: Some("yamaha".into()),
+    }];
+    let devices = vec!["NakaokuGW".into()];
+    let tools = vec!["get_state".into(), "network_show".into()];
+    let mut task = TaskSnapshot::new(
+        "NakaokuGW のLAN1ポート1〜4の現在の物理リンク状態と、リンクアップしているポートの速度・デュプレックスを読み取り専用で確認してください。",
+    );
+
+    let mut iface_ev = crate::Evidence::from_tool(
+        r#"{"interfaces":[{"ipv4_addresses":["192.0.2.1"],"name":"LAN1","prefix_len":24,"status":"up"}],"version":"1.0"}"#,
+        Some("NakaokuGW".into()),
+        Some("get_state".into()),
+    );
+    iface_ev.source.request = Some(r#"{"resource":"interfaces","refresh":true}"#.into());
+    iface_ev.source.success = Some(true);
+    task.evidence.push(iface_ev);
+
+    let mut show_ev = crate::Evidence::from_tool(
+        "LAN1\nIPアドレス: 192.0.2.1/24\nイーサネットアドレス: 00:00:5e:00:53:01\n動作モード設定: Type (Link status)\nPORT1: Auto Negotiation (1000BASE-T Full Duplex)\nPORT2: Auto Negotiation (Link Down)\nPORT3: Auto Negotiation (Link Down)\nPORT4: Auto Negotiation (Link Down)",
+        Some("NakaokuGW".into()),
+        Some("network_show".into()),
+    );
+    show_ev.source.request = Some(r#"{"command":"show status lan1"}"#.into());
+    show_ev.source.success = Some(true);
+    task.evidence.push(show_ev);
+
+    let inference = Model {
+        replies: Mutex::new(
+            vec![
+                Ok(r#"{"action_type":"OBSERVE","objective":"LAN1ポート確認","tool":"network_show","parameters":{"command":"show status lan1"}}"#.into()),
+                Ok(r#"{"action_type":"OBSERVE","objective":"LAN1ポート確認","tool":"network_show","target":"NakaokuGW","parameters":{"command":"show status lan1"}}"#.into()),
+                Ok("LAN1のPORT1はリンクアップ（Auto Negotiation / 1000BASE-T Full Duplex）、PORT2〜PORT4はLink Downです。".into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let approval = Approval(Mutex::new(0));
+    let planner = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        fact_cards: "",
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &inference,
+        worker: &inference,
+        approval: &approval,
+    };
+
+    let PlanDecision::Complete { brief } =
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected physical port query to complete from collected observations on duplicate")
+    };
+    assert!(brief.contains("1000BASE-T Full Duplex"));
+    assert!(brief.contains("PORT2"));
+    assert_eq!(inference.prompts.lock().unwrap().len(), 3);
+}
+
+#[test]
+fn l4_port_numbers_like_port22_and_port443_still_stop_on_duplicate() {
+    let inventory = vec![RegisteredDevice {
+        id: Some("dev-1".into()),
+        hostname: "NakaokuGW".into(),
+        ip: Some("192.0.2.1".into()),
+        device_type: Some("yamaha".into()),
+    }];
+    let devices = vec!["NakaokuGW".into()];
+    let tools = vec!["self_network_test_connection".into()];
+    let mut task = TaskSnapshot::new("NakaokuGW のポート22とポート443を確認して");
+
+    let mut ev = crate::Evidence::from_tool(
+        "22/tcp 接続成功",
+        Some("localhost".into()),
+        Some("self_network_test_connection".into()),
+    );
+    ev.source.request = Some(r#"{"host":"NakaokuGW","port":22,"protocol":"tcp"}"#.into());
+    ev.source.success = Some(true);
+    task.evidence.push(ev);
+
+    let repeat_port22 = r#"{"action_type":"VERIFY","objective":"SSH確認","tool":"self_network_test_connection","target":"localhost","parameters":{"host":"192.0.2.1","port":22,"protocol":"tcp"}}"#;
+    let inference = Model {
+        replies: Mutex::new(
+            vec![
+                Ok(repeat_port22.into()),
+                Ok(repeat_port22.into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let approval = Approval(Mutex::new(0));
+    let planner = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        fact_cards: "",
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &inference,
+        worker: &inference,
+        approval: &approval,
+    };
+
+    let PlanDecision::AskUser { message } =
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected incomplete L4 port check to stop with AskUser on duplicate")
+    };
+    assert!(message.contains("同じ確認の繰り返しを停止"));
+}
