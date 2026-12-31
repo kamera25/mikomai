@@ -181,7 +181,7 @@ extension DesktopModel {
 
         let history = ChatHistoryPolicy.entries(
             messages: sessionStore.sessions[index].messages,
-            turnLimit: settingsStore.settings.historyLimit
+            turnLimit: 1
         ).map { HistoryEntry(role: $0.role == .user ? .user : .assistant, text: $0.text) }
 
         let chatAttachments = NativeAttachmentRecords.prepare(attachments)

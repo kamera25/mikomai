@@ -299,7 +299,7 @@ struct SettingsNativeSection: View {
                     .font(.system(size: 13)).foregroundStyle(.secondary)
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("• 会話履歴数 (`historyLimit`), サンプリング温度 (`temperature`), 繰り返しペナルティ (`repetitionPenalty`)")
+                    Text("• サンプリング温度 (`temperature`), 繰り返しペナルティ (`repetitionPenalty`)")
                     Text("• モデルパス (`modelPath`), リポジトリ名, GGUFファイル名")
                     Text("• コンテキスト長 (`nCtx`), 最大生成数 (`maxGen`), プロンプト保持数 (`promptKeepTokens`)")
                     Text("• MCP タイムアウト (`mcpTimeout`), キャッシュ保持時間 (`cacheExpiryMinutes`), IP設定 (`ipVersion`)")

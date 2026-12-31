@@ -42,7 +42,7 @@ struct SettingsModelSection: View {
                         .foregroundStyle(model.modelStatus.hasPrefix("エラー") ? .red : .secondary)
                     Text("Apple Intelligence のオンデバイスモデルを使用します。GGUF のダウンロードは不要です。")
                         .font(.system(size: 13)).foregroundStyle(.secondary)
-                    Text("長い会話履歴や参考資料は入力上限に合わせて短縮します。大きな添付資料や画像入力には、Gemma のモデルを選択してください。")
+                    Text("長い参考資料や Fact 情報は入力上限に合わせて短縮します。大きな添付資料や画像入力には、Gemma のモデルを選択してください。")
                         .font(.system(size: 12)).foregroundStyle(.secondary)
                     AccessibleButton(model.isLoadingModel ? "確認中…" : "利用可否を再確認") { model.loadModel() }
                         .disabled(model.isWorking || model.isLoadingModel || model.isDownloadingModel)

@@ -11,22 +11,6 @@ struct SettingsChatNetworkSection: View {
         VStack(alignment: .leading, spacing: 18) {
             Text("チャット・通信設定").font(.system(size: 17, weight: .semibold))
 
-            // History Limit
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("会話履歴の上限 (ターン数)")
-                    Spacer()
-                    Text("\(model.settings.historyLimit)").font(.system(size: 14, design: .monospaced)).bold()
-                }
-                AccessibleSlider("会話履歴の最大往復数", value: Binding(
-                    get: { Double(model.settings.historyLimit) },
-                    set: { model.settings.historyLimit = Int($0); model.saveSettings() }
-                ), in: 0...20, step: 1)
-                Text("モデルに送信する直近の会話履歴の最大往復数です (0〜20)。").font(.system(size: 13)).foregroundStyle(.secondary)
-            }
-
-            Divider()
-
             // Temperature
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
