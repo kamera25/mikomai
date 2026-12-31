@@ -138,10 +138,14 @@ impl ToolExecutorPort for AgentExecutor {
                         .get_arp_state(device, os_type, &collector, &infer, decision)
                         .await
                     {
-                        Ok(table) => ToolResult {
-                            success: true,
-                            output: table.to_string(),
-                        },
+                        Ok(table) => {
+                            let output = table.to_string();
+                            record_fact("arp", Some(device), None, &output);
+                            ToolResult {
+                                success: true,
+                                output,
+                            }
+                        }
                         Err(error) => ToolResult {
                             success: false,
                             output: error.to_string(),
@@ -196,9 +200,11 @@ impl ToolExecutorPort for AgentExecutor {
                                 "interface_graph_state",
                                 serde_json::json!({"device":device.hostname,"scope":args["interface"],"canonical":table}),
                             );
+                            let output = table.to_string();
+                            record_fact("interfaces", Some(&device.hostname), None, &output);
                             ToolResult {
                                 success: true,
-                                output: table.to_string(),
+                                output,
                             }
                         }
                         Err(error) => ToolResult {
@@ -259,14 +265,7 @@ impl ToolExecutorPort for AgentExecutor {
                                         serde_json::json!({"device":device.hostname,"resource":resource,"canonical":table}),
                                     );
                                     let output = table.to_string();
-                                    if matches!(resource, "mac_entry" | "mac_table" | "routing" | "routes") {
-                                        record_fact(
-                                            resource,
-                                            Some(&device.hostname),
-                                            None,
-                                            &output,
-                                        );
-                                    }
+                                    record_fact(resource, Some(&device.hostname), None, &output);
                                     ToolResult {
                                         success: true,
                                         output,
@@ -871,20 +870,13 @@ impl ToolExecutorPort for AgentExecutor {
                                 normalizer_version,
                             })
                             .await?;
-                        if matches!(
-                            kind,
-                            crate::graph_port::GraphDataKind::Routing
-                                | crate::graph_port::GraphDataKind::Routes
-                                | crate::graph_port::GraphDataKind::MacTable
-                        ) {
-                            if let Some(payload_json) = fact_payload.as_deref() {
-                                record_fact(
-                                    kind.as_str(),
-                                    Some(&device.hostname),
-                                    None,
-                                    payload_json,
-                                );
-                            }
+                        if let Some(payload_json) = fact_payload.as_deref() {
+                            record_fact(
+                                kind.as_str(),
+                                Some(&device.hostname),
+                                None,
+                                payload_json,
+                            );
                         }
                     }
                 }

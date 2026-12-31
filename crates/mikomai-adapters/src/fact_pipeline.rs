@@ -200,6 +200,10 @@ impl FactIntentPort for SqliteFactIntentPort {
             "graph_neighbors" | "graph_path" | "graph_impact" | "locate_endpoint" => {
                 Some(fact_row.fact_type.clone())
             }
+            ft if ft.ends_with("_state") => {
+                let res = ft.trim_end_matches("_state");
+                Some(format!("get_state(resource={res})"))
+            }
             _ => None,
         };
         Ok(Some(FactDetailRecord {
@@ -507,6 +511,44 @@ fn ingest_tool_observation(
         "query_rag" | "query_nw_db" | "network_query_nw_db" | "prefetch_rag" => {
             ingest_rag_observation(store, device_id, raw_command, payload_json, observed_at)
         }
+        "tunnel"
+        | "interfaces"
+        | "system"
+        | "lldp"
+        | "bgp"
+        | "ospf"
+        | "ospf_neighbor"
+        | "isis"
+        | "bfd"
+        | "vrrp"
+        | "lacp"
+        | "routing_policy"
+        | "prefix_set"
+        | "policy_forwarding"
+        | "acl_entry"
+        | "acl_binding"
+        | "nat"
+        | "dhcp_relay"
+        | "qos"
+        | "qos_interface"
+        | "pim"
+        | "igmp"
+        | "mpls"
+        | "dns_server"
+        | "syslog_server"
+        | "aaa_server"
+        | "snmp"
+        | "telemetry_subscription"
+        | "platform_component"
+        | "ipsec_connection"
+        | "ike_sa" => ingest_generic_state_observation(
+            store,
+            tool_kind,
+            device_id,
+            raw_command,
+            payload_json,
+            observed_at,
+        ),
         _ => Ok(Vec::new()),
     }
 }
@@ -1593,6 +1635,165 @@ fn ingest_rag_observation(
     }])
 }
 
+fn ingest_generic_state_observation(
+    store: &SqliteStore,
+    resource: &str,
+    device_id: Option<&str>,
+    raw_command: Option<&str>,
+    payload_json: &str,
+    observed_at: &str,
+) -> CoreResult<Vec<IndexCard>> {
+    let subject = device_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("unknown");
+
+    let mut count = 0usize;
+    let mut up_count = 0usize;
+    let mut has_status_field = false;
+    let mut parsed_value = None;
+
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(payload_json) {
+        if let Some(obj) = val.as_object() {
+            if let Some(arr) = obj.get(resource).and_then(serde_json::Value::as_array) {
+                count = arr.len();
+                for item in arr {
+                    if let Some(st) = item
+                        .get("status")
+                        .or_else(|| item.get("oper_status"))
+                        .or_else(|| item.get("state"))
+                        .and_then(serde_json::Value::as_str)
+                    {
+                        has_status_field = true;
+                        if st.eq_ignore_ascii_case("up")
+                            || st.eq_ignore_ascii_case("connected")
+                            || st.eq_ignore_ascii_case("established")
+                        {
+                            up_count += 1;
+                        }
+                    }
+                }
+            } else {
+                for (k, v) in obj {
+                    if k == "metadata" {
+                        continue;
+                    }
+                    if let Some(arr) = v.as_array() {
+                        count += arr.len();
+                        for item in arr {
+                            if let Some(st) = item
+                                .get("status")
+                                .or_else(|| item.get("oper_status"))
+                                .or_else(|| item.get("state"))
+                                .and_then(serde_json::Value::as_str)
+                            {
+                                has_status_field = true;
+                                if st.eq_ignore_ascii_case("up")
+                                    || st.eq_ignore_ascii_case("connected")
+                                    || st.eq_ignore_ascii_case("established")
+                                {
+                                    up_count += 1;
+                                }
+                            }
+                        }
+                    } else if !v.is_null() {
+                        count += 1;
+                    }
+                }
+            }
+        } else if let Some(arr) = val.as_array() {
+            count = arr.len();
+        }
+        parsed_value = Some(val);
+    }
+
+    let status = if count == 0 {
+        SnapshotStatus::ObservedEmpty
+    } else {
+        SnapshotStatus::ObservedData
+    };
+    let hash = sha256_hex(payload_json);
+    let snap_id = format!("snap-st-{}", short_id());
+    store
+        .append_canonical_snapshot(&CanonicalSnapshotRow {
+            snapshot_id: snap_id.clone(),
+            device_id: Some(subject.to_owned()),
+            source_kind: resource.into(),
+            status,
+            content_hash: hash.clone(),
+            payload_json: payload_json.into(),
+            raw_command: raw_command.map(str::to_owned),
+            observed_at: observed_at.into(),
+            ttl_sec: DEFAULT_SNAPSHOT_TTL_SEC,
+            valid: true,
+        })
+        .map_err(store_err)?;
+
+    let metric = if has_status_field && count > 0 {
+        format!("{up_count}/{count} up")
+    } else if count == 0 {
+        "0件".to_owned()
+    } else {
+        format!("{count}件")
+    };
+    let fact_id = format!("F-{}", short_id());
+    let title = format_live_fact_title(&fact_id, subject, resource, &metric, &[], "0s ago");
+    let body = if payload_json.chars().count() <= 4000 {
+        if parsed_value.is_some() {
+            payload_json.to_owned()
+        } else {
+            serde_json::json!({
+                "resource": resource,
+                "count": count,
+                "raw": payload_json,
+            })
+            .to_string()
+        }
+    } else {
+        let truncated: String = payload_json.chars().take(4000).collect();
+        serde_json::json!({
+            "resource": resource,
+            "count": count,
+            "truncated": true,
+            "preview": truncated,
+        })
+        .to_string()
+    };
+
+    let outcome = store
+        .upsert_fact(
+            &NewFactInput {
+                fact_id: fact_id.clone(),
+                tier: FactTier::L1,
+                provenance: FactProvenance::Deterministic,
+                fact_type: format!("{resource}_state"),
+                subject_id: subject.into(),
+                dedup_key: resource.into(),
+                title: title.clone(),
+                body_json: body.clone(),
+                anomaly_flags: Vec::new(),
+                observed_at: observed_at.into(),
+                fts_keywords: format!("{subject} {resource} state get_state"),
+            },
+            &[FactRefRow {
+                parent_fact_id: fact_id,
+                ref_kind: FactRefKind::Canonical,
+                ref_id: snap_id,
+                ref_hash: hash,
+            }],
+        )
+        .map_err(store_err)?;
+    Ok(vec![IndexCard {
+        card_id: outcome_fact_id(outcome),
+        kind: CardKind::LiveFact,
+        subject_id: subject.into(),
+        title,
+        anomaly_flags: Vec::new(),
+        body: Some(body),
+        age_label: "0s ago".into(),
+    }])
+}
+
 fn outcome_fact_id(outcome: FactUpsertOutcome) -> String {
     match outcome {
         FactUpsertOutcome::Inserted { fact_id }
@@ -2384,6 +2585,91 @@ Ping statistics for 203.0.113.1:
         assert!(!detail.expired);
         assert_eq!(detail.recommended_tool.as_deref(), Some("query_rag"));
         assert_eq!(detail.snapshots[0].source_kind, "rag_document");
+    }
+
+    #[test]
+    fn generic_get_state_resources_ingest_into_fact_graph() {
+        let store = SqliteStore::in_memory().unwrap();
+        let port = SqliteFactIntentPort::new(store);
+
+        let tunnel_payload = serde_json::json!({
+            "metadata": {"source_device": "NakaokuGW", "resource": "tunnel"},
+            "tunnel": [
+                {"name": "TUNNEL[1]", "status": "up", "dst": "2001:db8::64"},
+                {"name": "TUNNEL[2]", "status": "down", "dst": "2001:db8::65"}
+            ]
+        })
+        .to_string();
+        let tunnel_cards = port
+            .record_tool_observation(
+                "tunnel",
+                Some("NakaokuGW"),
+                None,
+                &tunnel_payload,
+                "2026-12-31T04:43:46Z",
+            )
+            .unwrap();
+        assert_eq!(tunnel_cards.len(), 1);
+        assert!(
+            tunnel_cards[0].title.contains("tunnel | 1/2 up"),
+            "{:?}",
+            tunnel_cards[0].title
+        );
+        let detail = port
+            .get_fact_detail(&tunnel_cards[0].card_id, "2026-12-31T04:44:00Z")
+            .unwrap()
+            .unwrap();
+        assert_eq!(detail.fact.fact_type, "tunnel_state");
+        assert!(!detail.expired);
+        assert_eq!(
+            detail.recommended_tool.as_deref(),
+            Some("get_state(resource=tunnel)")
+        );
+
+        let iface_payload = serde_json::json!({
+            "interfaces": [
+                {"name": "LAN1", "status": "up"},
+                {"name": "LAN2", "status": "up"},
+                {"name": "LAN3", "status": "down"}
+            ]
+        })
+        .to_string();
+        let iface_cards = port
+            .record_tool_observation(
+                "interfaces",
+                Some("NakaokuGW"),
+                None,
+                &iface_payload,
+                "2026-12-31T04:44:00Z",
+            )
+            .unwrap();
+        assert_eq!(iface_cards.len(), 1);
+        assert!(
+            iface_cards[0].title.contains("interfaces | 2/3 up"),
+            "{:?}",
+            iface_cards[0].title
+        );
+
+        let sys_payload = serde_json::json!({
+            "model": "RTX1220",
+            "version": "Rev.15.04.01"
+        })
+        .to_string();
+        let sys_cards = port
+            .record_tool_observation(
+                "system",
+                Some("NakaokuGW"),
+                None,
+                &sys_payload,
+                "2026-12-31T04:44:00Z",
+            )
+            .unwrap();
+        assert_eq!(sys_cards.len(), 1);
+        assert!(
+            sys_cards[0].title.contains("system | 2件"),
+            "{:?}",
+            sys_cards[0].title
+        );
     }
 
     #[test]
