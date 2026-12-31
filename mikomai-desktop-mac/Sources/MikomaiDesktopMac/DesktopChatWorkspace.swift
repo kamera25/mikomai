@@ -10,6 +10,7 @@ struct DesktopChatWorkspace: View {
     @ObservedObject var model: DesktopModel
     let onSelectConfig: (String) -> Void
     let onShowTraceResults: (UUID) -> Void
+    let onSelectFact: (String) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var mentionPresentation = ChatMentionPresentation()
@@ -70,15 +71,21 @@ struct DesktopChatWorkspace: View {
                   entry.text == message.conversationText else { return nil }
             return entry.blocks
         }()
+        let taskID = model.messageTaskIDs[message.id]
+        let citedFacts = message.role == .assistant ? model.citedFacts(for: taskID) : []
         return MessageRow(
             message: message,
             isRunning: model.isWorkingInActiveSession && session.messages.last?.id == message.id,
-            taskID: model.messageTaskIDs[message.id],
+            taskID: taskID,
             feedbackRating: model.messageFeedbackRatings[message.id],
             preparsedBlocks: cachedBlocks,
+            citedFacts: citedFacts,
             onSelectConfig: onSelectConfig,
             onShowTraceResults: {
                 onShowTraceResults(message.id)
+            },
+            onSelectFact: { fact in
+                onSelectFact(fact.factId)
             },
             onFeedback: { rating, comment in
                 model.recordMessageFeedback(rating: rating, message: message, in: session, comment: comment)

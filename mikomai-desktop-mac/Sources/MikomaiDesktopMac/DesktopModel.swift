@@ -28,6 +28,7 @@ final class DesktopModel: ObservableObject {
     @Published var chatResponse = ChatResponseLifecycle()
     @Published var chatQueue = ChatSubmissionQueue()
     @Published var selectedExecutionMessageID: UUID?
+    @Published var selectedFactID: String?
     @Published var recentToolResults: [AgentToolResult] = []
     @Published var chatWaitingDeviceDecision = false
 
@@ -99,6 +100,46 @@ final class DesktopModel: ObservableObject {
         messageFeedbackRatings = ChatMessageFeedbackLogger.loadLatestRatings(from: feedbackURL)
         let taskIDsURL = MessageTaskIDStore.defaultURL(appDataDirectory: AppDataPaths.appDataDirectory())
         messageTaskIDs = MessageTaskIDStore.load(from: taskIDsURL)
+        factIntentGraphStore.refresh()
+    }
+
+    func citedFacts(for taskID: String?) -> [FactGraphFactRecord] {
+        guard let taskID = taskID?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !taskID.isEmpty,
+              let snapshot = factIntentGraphStore.snapshot else {
+            return []
+        }
+        var seen = Set<String>()
+        var orderedIDs: [String] = []
+        for intent in snapshot.intents where intent.runId == taskID {
+            for factID in intent.resultFactIds where seen.insert(factID).inserted {
+                orderedIDs.append(factID)
+            }
+        }
+        if orderedIDs.isEmpty {
+            return []
+        }
+        let byID = Dictionary(snapshot.facts.map { ($0.factId, $0) }, uniquingKeysWith: { first, _ in first })
+        return orderedIDs.compactMap { byID[$0] }
+    }
+
+    func selectedFactInspection() -> (fact: FactGraphFactRecord, snapshots: [FactGraphSnapshotRecord])? {
+        guard let factID = selectedFactID,
+              let snapshot = factIntentGraphStore.snapshot,
+              let fact = snapshot.facts.first(where: { $0.factId == factID }) else {
+            return nil
+        }
+        let snapshotByID = Dictionary(snapshot.snapshots.map { ($0.snapshotId, $0) }, uniquingKeysWith: { first, _ in first })
+        var seen = Set<String>()
+        let linked = snapshot.factRefs.compactMap { ref -> FactGraphSnapshotRecord? in
+            guard ref.parentFactId == factID,
+                  ref.refKind == "canonical",
+                  seen.insert(ref.refId).inserted else {
+                return nil
+            }
+            return snapshotByID[ref.refId]
+        }
+        return (fact, linked)
     }
 
     func recordMessageTaskID(_ taskID: String, for messageID: UUID) {

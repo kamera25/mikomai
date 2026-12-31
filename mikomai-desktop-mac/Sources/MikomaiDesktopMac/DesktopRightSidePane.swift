@@ -23,12 +23,163 @@ struct DesktopRightSidePane: View {
                 CoreDebugView(model: model)
             } else if rightPaneTab == "execution" {
                 ExecutionTerminalView(results: model.displayedExecutionResults)
+            } else if rightPaneTab == "fact" {
+                factDetailPane
             } else {
                 operationLogsPane
             }
         }
         .background(Color(nsColor: .controlBackgroundColor).opacity(0.72))
         .accessibleButtonHoverHighlight(cornerRadius: 6)
+    }
+
+    private var factDetailPane: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("Fact 論拠", systemImage: "checkmark.shield")
+                    .font(.system(size: 14, weight: .semibold))
+                Spacer()
+                AccessibleButton("Fact を再読み込み") {
+                    model.factIntentGraphStore.refresh()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .accessibleButtonStyle(.plain)
+                .help("Fact グラフを再読み込み")
+            }
+
+            if let inspection = model.selectedFactInspection() {
+                let fact = inspection.fact
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(fact.title)
+                                .font(.system(size: 13, weight: .semibold))
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+
+                            HStack(spacing: 6) {
+                                factBadge(fact.factId, color: .secondary)
+                                factBadge(fact.subjectId, color: .blue)
+                                factBadge("L\(fact.tier)", color: .secondary)
+                                factBadge(
+                                    !fact.valid ? "無効" : (fact.stale ? "失効" : "有効"),
+                                    color: (!fact.valid || fact.stale) ? .orange : .green
+                                )
+                            }
+
+                            Text("種別: \(fact.factType) · 観測回数: \(fact.seenCount)")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                            Text("最終観測: \(fact.lastSeenAt)")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+
+                            if !fact.anomalyFlags.isEmpty {
+                                HStack(spacing: 4) {
+                                    ForEach(fact.anomalyFlags, id: \.self) { flag in
+                                        factBadge("!\(flag)", color: .orange)
+                                    }
+                                }
+                            }
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(nsColor: .textBackgroundColor).opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("詳細 (body)")
+                                    .font(.system(size: 12, weight: .semibold))
+                                Spacer()
+                                AccessibleButton("Fact本文をコピー") {
+                                    _ = ChatMessageClipboard.copy(text: prettyJSON(fact.bodyJson))
+                                } label: {
+                                    Image(systemName: "doc.on.doc")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 22, height: 22)
+                                        .contentShape(Rectangle())
+                                }
+                                .accessibleButtonStyle(.plain)
+                                .help("JSON をコピー")
+                            }
+                            Text(prettyJSON(fact.bodyJson))
+                                .font(.system(size: 11, design: .monospaced))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(8)
+                                .background(Color(nsColor: .textBackgroundColor).opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
+                        }
+
+                        if !inspection.snapshots.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("参照スナップショット (\(inspection.snapshots.count))")
+                                    .font(.system(size: 12, weight: .semibold))
+                                ForEach(inspection.snapshots, id: \.snapshotId) { snap in
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        HStack(spacing: 6) {
+                                            Text(snap.sourceKind)
+                                                .font(.system(size: 11, weight: .semibold))
+                                            factBadge(snap.status, color: snap.status == "error" ? .red : .secondary)
+                                            Spacer()
+                                            Text("TTL \(snap.ttlSec)s")
+                                                .font(.system(size: 10))
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Text(snap.observedAt)
+                                            .font(.system(size: 10, design: .monospaced))
+                                            .foregroundStyle(.secondary)
+                                        AccessibleDisclosureGroup("生データ (\(snap.snapshotId))") {
+                                            Text(prettyJSON(snap.payloadJson))
+                                                .font(.system(size: 11, design: .monospaced))
+                                                .textSelection(.enabled)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                                .padding(.top, 4)
+                                        }
+                                    }
+                                    .padding(8)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(Color(nsColor: .textBackgroundColor).opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Text("回答下の Fact 引用ボタンをクリックすると、根拠となった Fact とスナップショットがここに表示されます。")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func factBadge(_ text: String, color: Color) -> some View {
+        Text(text)
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(color)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(color.opacity(0.14), in: RoundedRectangle(cornerRadius: 4))
+    }
+
+    private func prettyJSON(_ raw: String) -> String {
+        guard let data = raw.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data),
+              let formatted = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]),
+              let text = String(data: formatted, encoding: .utf8) else {
+            return raw
+        }
+        return text
     }
 
     private var operationLogsPane: some View {

@@ -21,6 +21,9 @@ struct RightPaneTabHeader: View {
             WorkspaceTabButton(title: "実行", icon: "terminal", isSelected: selectedTab == "execution", showsTitle: showsTitles) {
                 onSelect("execution")
             }
+            WorkspaceTabButton(title: "Fact", icon: "checkmark.shield", isSelected: selectedTab == "fact", showsTitle: showsTitles) {
+                onSelect("fact")
+            }
             WorkspaceTabButton(title: "ログ", icon: "text.alignleft", isSelected: selectedTab == "logs", showsTitle: showsTitles) {
                 onSelect("logs")
             }

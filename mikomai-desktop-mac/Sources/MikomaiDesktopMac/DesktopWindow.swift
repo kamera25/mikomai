@@ -178,6 +178,12 @@ struct DesktopWindow: View {
                                     model.workspace = .chat
                                     rightPaneTab = "execution"
                                     isRightPaneOpen = true
+                                },
+                                onSelectFact: { factID in
+                                    model.selectedFactID = factID
+                                    model.workspace = .chat
+                                    rightPaneTab = "fact"
+                                    isRightPaneOpen = true
                                 }
                             )
                         case .connections: ConnectionsWorkspace(model: model)

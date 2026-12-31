@@ -433,6 +433,7 @@ extension DesktopModel {
         )
         sessionStore.sessions[sIdx].updatedAt = Date()
         sessionStore.persist()
+        factIntentGraphStore.refresh()
     }
 
     static func recentHostCandidates(in text: String) -> [String] {

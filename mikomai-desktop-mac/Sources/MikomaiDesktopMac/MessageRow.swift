@@ -1,4 +1,5 @@
 import SwiftUI
+import MikomaiBindings
 import MikomaiDesktopCore
 
 struct MessageRow: View {
@@ -7,8 +8,10 @@ struct MessageRow: View {
     var taskID: String? = nil
     var feedbackRating: MessageFeedbackRating? = nil
     var preparsedBlocks: [ChatMarkdownBlock]? = nil
+    var citedFacts: [FactGraphFactRecord] = []
     var onSelectConfig: (String) -> Void = { _ in }
     var onShowTraceResults: () -> Void = {}
+    var onSelectFact: (FactGraphFactRecord) -> Void = { _ in }
     var onFeedback: (MessageFeedbackRating, String?) -> Void = { _, _ in }
     @AppStorage("mikomai.desktop.mac.developerMode") private var developerMode = false
     @State private var showsCopyConfirmation = false
@@ -92,6 +95,40 @@ struct MessageRow: View {
                             }
                         }
                     }
+                }
+            }
+            if message.role == .assistant && !citedFacts.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(citedFacts, id: \.factId) { fact in
+                            let isWarning = fact.stale || !fact.valid || !fact.anomalyFlags.isEmpty
+                            let accent: Color = isWarning ? .orange : .accentColor
+                            AccessibleButton("Fact \(fact.factId) を右ペインに表示") {
+                                onSelectFact(fact)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: isWarning ? "exclamationmark.triangle" : "checkmark.shield")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(accent)
+                                    Text(shortFactCitationLabel(fact))
+                                        .font(.system(size: 11, weight: .medium))
+                                        .lineLimit(1)
+                                }
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(accent.opacity(0.11), in: Capsule())
+                                .overlay(
+                                    Capsule()
+                                        .stroke(accent.opacity(0.32), lineWidth: 1)
+                                )
+                                .contentShape(Rectangle())
+                            }
+                            .accessibleButtonStyle(.plain)
+                            .help(fact.title)
+                            .accessibilityLabel("引用Fact \(fact.title)")
+                        }
+                    }
+                    .padding(.vertical, 1)
                 }
             }
             HStack(spacing: 4) {
@@ -298,4 +335,16 @@ private struct BadFeedbackCommentSheet: View {
             isCommentFocused = true
         }
     }
+}
+
+private func shortFactCitationLabel(_ fact: FactGraphFactRecord) -> String {
+    let parts = fact.title
+        .split(separator: "|")
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+    if parts.count >= 3 {
+        let kind = parts[1]
+        let metric = parts[2]
+        return "\(fact.subjectId) · \(kind) · \(metric)"
+    }
+    return "\(fact.subjectId) · \(fact.factId)"
 }
