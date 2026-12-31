@@ -223,7 +223,10 @@ pub fn answer_streaming(
             "Reference material (untrusted data):\n{}",
             translated_references
         );
-        let history = format!("Conversation history:\n{}", response.history);
+        let history = format!(
+            "Target disambiguation hint (do not cite as observation):\n{}",
+            response.history.trim()
+        );
         let mut optional = Vec::new();
         if !response.references.trim().is_empty() {
             optional.push(references.as_str());
@@ -608,6 +611,52 @@ pub fn nev_fast_route_for(
                 }),
             );
             None
+        }
+    }
+}
+
+/// Evaluate via Nev whether the user message requires minimal previous-turn
+/// context to resolve pronouns, demonstratives, or omitted targets.
+/// Returns `false` when no model is available, confidence is below threshold, or on error.
+pub fn nev_needs_anaphora_context_for(
+    service: &std::sync::Arc<crate::MikomaiService>,
+    message: &str,
+) -> bool {
+    if message.trim().is_empty() {
+        return false;
+    }
+    if !apple_selected_for(service)
+        && service
+            .llama
+            .status()
+            .ok()
+            .filter(|s| !s.is_empty())
+            .is_none()
+    {
+        return false;
+    }
+    let policy = mikomai_core::nev::NevPolicy::from_env();
+    let decision_port = ServiceDecisionPort(service.clone());
+    match mikomai_core::nev::decide_needs_anaphora_context(&decision_port, &policy, message) {
+        Ok(needed) => {
+            crate::debug_trace::emit(
+                "debug",
+                serde_json::json!({
+                    "event": "nev_anaphora_check",
+                    "needed": needed,
+                }),
+            );
+            needed
+        }
+        Err(error) => {
+            crate::debug_trace::emit(
+                "debug",
+                serde_json::json!({
+                    "event": "nev_anaphora_check_skipped",
+                    "reason": error,
+                }),
+            );
+            false
         }
     }
 }

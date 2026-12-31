@@ -166,6 +166,7 @@ impl ChatRequest {
             .collect::<Vec<_>>()
             .join("\n\n")
     }
+    #[cfg(test)]
     pub(crate) fn history_text(&self) -> String {
         self.history
             .iter()
@@ -181,6 +182,24 @@ impl ChatRequest {
             })
             .collect::<Vec<_>>()
             .join("\n")
+    }
+    /// Formats only the last user turn and a bounded summary of the immediately
+    /// following assistant reply for Nev-gated anaphora/target disambiguation.
+    pub(crate) fn last_turn_anaphora_hint(&self) -> Option<String> {
+        let user_idx = self
+            .history
+            .iter()
+            .rposition(|entry| entry.role == ChatRole::User)?;
+        let last_user = &self.history[user_idx].text;
+        let last_assistant = self
+            .history
+            .get(user_idx + 1)
+            .filter(|entry| entry.role == ChatRole::Assistant)
+            .map(|entry| entry.text.as_str());
+        Some(mikomai_core::nev::format_minimal_anaphora_context(
+            last_user,
+            last_assistant,
+        ))
     }
     pub(crate) fn registered_devices(&self) -> Vec<mikomai_core::device::RegisteredDevice> {
         fn non_empty(value: &str) -> Option<String> {
@@ -256,6 +275,10 @@ mod tests {
             input.history_text(),
             "ユーザー: 前の質問\n続き\nMIKOMAI: 前の回答"
         );
+        let hint = input.last_turn_anaphora_hint().unwrap();
+        assert!(hint.contains("前の質問\n続き"));
+        assert!(hint.contains("前の回答"));
+        assert!(hint.contains("観測事実の根拠には使用禁止"));
         assert_eq!(
             input.attachment_text(),
             "[添付ファイル 1: note.md]\n日本語メモ"

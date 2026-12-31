@@ -32,6 +32,7 @@ pub struct AgentPlanner<'a> {
     pub inventory: &'a [RegisteredDevice],
     pub devices: &'a [String],
     pub tools: &'a [String],
+    pub fact_cards: &'a str,
     pub history: &'a str,
     pub attachments: &'a str,
     pub reference_material: &'a str,
@@ -90,6 +91,7 @@ impl AgentPlanner<'_> {
             let compact_reference = compact_reference_for_planner(self.reference_material);
             let mut prompt = build_planner_prompt(
                 &task.task.goal,
+                self.fact_cards,
                 self.history,
                 &evidence,
                 &compact_reference,
@@ -161,6 +163,7 @@ impl AgentPlanner<'_> {
                     {
                         *prompt = build_planner_prompt(
                             &task.task.goal,
+                            self.fact_cards,
                             self.history,
                             evidence,
                             "(omitted on retry to preserve planner context)",

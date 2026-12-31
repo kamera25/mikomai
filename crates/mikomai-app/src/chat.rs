@@ -34,7 +34,13 @@ pub(crate) fn assistant_chat(
     request.validate()?;
     debug_trace::with_listener(listener.clone(), || {
         let question = &request.message;
-        let history = request.history_text();
+        let history = if !request.history.is_empty()
+            && llm_runtime::nev_needs_anaphora_context_for(service, question)
+        {
+            request.last_turn_anaphora_hint().unwrap_or_default()
+        } else {
+            String::new()
+        };
         let docs = expand_tilde(&PathBuf::from(&request.documents_dir));
         let index = expand_tilde(&PathBuf::from(&request.knowledge_dir));
         let ingest_outcome = crate::chat_ingest::ingest_attached_documents(service, request)?;

@@ -486,6 +486,7 @@ fn local_arp_mac_planner_reads_native_observation_without_llm() {
         inventory: vec![],
         devices: vec![],
         tools: vec!["get_state".into()],
+        fact_cards: String::new(),
         history: String::new(),
         attachments: String::new(),
         reference_material: String::new(),

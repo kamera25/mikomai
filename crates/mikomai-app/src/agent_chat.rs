@@ -334,7 +334,13 @@ fn run_agent_chat_inner(
             {
                 return Err(AppError::internal("chat message is required"));
             }
-            let history = request.history_text();
+            let history = if !request.history.is_empty()
+                && llm_runtime::nev_needs_anaphora_context_for(&app_service, &goal)
+            {
+                request.last_turn_anaphora_hint().unwrap_or_default()
+            } else {
+                String::new()
+            };
             let documents = expand_tilde(&PathBuf::from(&request.documents_dir));
             let knowledge = expand_tilde(&PathBuf::from(&request.knowledge_dir));
             let ingest_outcome =
@@ -400,6 +406,8 @@ fn run_agent_chat_inner(
                     "graph_path".to_string(),
                     "graph_impact".to_string(),
                     "locate_endpoint".to_string(),
+                    "read_fact".to_string(),
+                    "search_facts".to_string(),
                     "find_ip_by_mac".to_string(),
                     "find_mac_by_ip".to_string(),
                     "find_interface_by_mac".to_string(),
@@ -419,17 +427,20 @@ fn run_agent_chat_inner(
             let reference_material =
                 llm_runtime::selected_references_for_model(&app_service, &reference_material)?;
             let registered_devices = registry.devices().to_vec();
+            let graph = crate::runtime_support::portable_graph_for(&app_service)?;
+            let fact_cards =
+                build_matched_fact_cards_context(&goal, &registered_devices, graph.as_ref());
             let planner = FfiAgentPlanner {
                 service: app_service.clone(),
                 inventory: registered_devices.clone(),
                 devices,
                 tools,
+                fact_cards,
                 history,
                 attachments: attachments.to_string(),
                 reference_material,
                 proposal,
             };
-            let graph = crate::runtime_support::portable_graph_for(&app_service)?;
             let rag = app_service.rag()?;
             let executor = AgentExecutor {
                 service: app_service.clone(),
@@ -630,4 +641,85 @@ fn run_agent_chat_inner(
         app_service.record_run_finish(&run_id, final_status);
         result
     })
+}
+
+fn build_matched_fact_cards_context(
+    goal: &str,
+    devices: &[mikomai_core::device::RegisteredDevice],
+    graph: &dyn crate::graph_port::GraphPort,
+) -> String {
+    let Some(port) = graph.fact_intent() else {
+        return String::new();
+    };
+    let lower_goal = goal.to_ascii_lowercase();
+    let mut matched_subjects = std::collections::BTreeSet::<String>::new();
+    for dev in devices {
+        if !dev.hostname.trim().is_empty()
+            && lower_goal.contains(&dev.hostname.to_ascii_lowercase())
+        {
+            matched_subjects.insert(dev.hostname.to_ascii_lowercase());
+        }
+        if let Some(ip) = dev.ip.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if lower_goal.contains(&ip.to_ascii_lowercase()) {
+                matched_subjects.insert(ip.to_ascii_lowercase());
+                if !dev.hostname.trim().is_empty() {
+                    matched_subjects.insert(dev.hostname.to_ascii_lowercase());
+                }
+            }
+        }
+    }
+    for candidate in mikomai_core::nev::extract_host_candidates(goal) {
+        let lower = candidate.to_ascii_lowercase();
+        matched_subjects.insert(lower.clone());
+        for dev in devices {
+            if dev.ip.as_deref().is_some_and(|ip| ip.eq_ignore_ascii_case(&candidate))
+                && !dev.hostname.trim().is_empty()
+            {
+                matched_subjects.insert(dev.hostname.to_ascii_lowercase());
+            }
+        }
+    }
+
+    let mut candidate_fact_ids = std::collections::BTreeSet::<String>::new();
+    let mut ordered_ids = Vec::<String>::new();
+
+    if let Ok(hits) = port.search_cards_fts(goal, 10) {
+        for hit in hits {
+            if candidate_fact_ids.insert(hit.card_id.clone()) {
+                ordered_ids.push(hit.card_id);
+            }
+        }
+    }
+
+    if !matched_subjects.is_empty() {
+        if let Ok(snapshot) = port.load_fact_intent_graph(false, 100) {
+            for fact in snapshot.facts {
+                let subj = fact.subject_id.to_ascii_lowercase();
+                if matched_subjects.contains(&subj) && candidate_fact_ids.insert(fact.fact_id.clone())
+                {
+                    ordered_ids.push(fact.fact_id);
+                }
+            }
+        }
+    }
+
+    if ordered_ids.is_empty() {
+        return String::new();
+    }
+
+    let now = chrono::Utc::now().to_rfc3339();
+    let mut lines = Vec::new();
+    for fact_id in ordered_ids.into_iter().take(15) {
+        if let Ok(Some(detail)) = port.get_fact_detail(&fact_id, &now) {
+            if detail.expired {
+                lines.push(format!(
+                    "- {} [EXPIRED ({}s / TTL {}s)]",
+                    detail.fact.title, detail.age_sec, detail.ttl_sec
+                ));
+            } else {
+                lines.push(format!("- {}", detail.fact.title));
+            }
+        }
+    }
+    lines.join("\n")
 }

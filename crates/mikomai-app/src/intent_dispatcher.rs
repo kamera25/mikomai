@@ -41,6 +41,8 @@ pub fn classify_tool_lane(tool_kind: &str) -> IntentLaneSpec {
         lower.as_str(),
         "graph_neighbors"
             | "locate_endpoint"
+            | "read_fact"
+            | "search_facts"
             | "graph_path"
             | "graph_impact"
             | "query_network_graph"

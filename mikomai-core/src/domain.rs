@@ -11,9 +11,9 @@ pub mod planner_action;
 pub mod task;
 pub use evidence::{Evidence, ObservationSource, Provenance, ProvenanceOrigin};
 pub use fact_intent::{
-    CanonicalSnapshotRecord, CardSearchHit, EpisodicCardRecord, FactIntentPort, FactProvenanceKind,
-    FactRecord, FactRefKindSpec, FactRefRecord, FactTierKind, FactUpsertResult, IntentRecord,
-    IntentStatusKind, NewFactRecord, ObservationState, RunRecord, RunStatusKind,
+    CanonicalSnapshotRecord, CardSearchHit, EpisodicCardRecord, FactDetailRecord, FactIntentPort,
+    FactProvenanceKind, FactRecord, FactRefKindSpec, FactRefRecord, FactTierKind, FactUpsertResult,
+    IntentRecord, IntentStatusKind, NewFactRecord, ObservationState, RunRecord, RunStatusKind,
     SnapshotStatusKind,
 };
 pub use harness::{HarnessState, HarnessStateMachine};

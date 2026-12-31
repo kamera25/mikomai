@@ -17,6 +17,8 @@ pub enum ToolKind {
     GraphPath,
     GraphImpact,
     LocateEndpoint,
+    ReadFact,
+    SearchFacts,
     FindIpByMac,
     FindMacByIp,
     FindInterfaceByMac,
@@ -65,6 +67,8 @@ impl ToolKind {
             Self::GraphPath => "graph_path",
             Self::GraphImpact => "graph_impact",
             Self::LocateEndpoint => "locate_endpoint",
+            Self::ReadFact => "read_fact",
+            Self::SearchFacts => "search_facts",
             Self::FindIpByMac => "find_ip_by_mac",
             Self::FindMacByIp => "find_mac_by_ip",
             Self::FindInterfaceByMac => "find_interface_by_mac",
@@ -112,6 +116,8 @@ impl ToolKind {
             Self::GraphPath => "経路探索",
             Self::GraphImpact => "影響範囲分析",
             Self::LocateEndpoint => "端末位置特定",
+            Self::ReadFact => "Fact詳細参照",
+            Self::SearchFacts => "Factカード検索",
             Self::FindIpByMac => "MACからIP検索",
             Self::FindMacByIp => "IPからMAC検索",
             Self::FindInterfaceByMac => "MACからポート検索",
@@ -172,6 +178,8 @@ impl ToolKind {
                 | Self::GraphPath
                 | Self::GraphImpact
                 | Self::LocateEndpoint
+                | Self::ReadFact
+                | Self::SearchFacts
                 | Self::FindIpByMac
                 | Self::FindMacByIp
                 | Self::FindInterfaceByMac
@@ -215,6 +223,8 @@ impl std::str::FromStr for ToolKind {
             "graph_path" => Ok(Self::GraphPath),
             "graph_impact" => Ok(Self::GraphImpact),
             "locate_endpoint" => Ok(Self::LocateEndpoint),
+            "read_fact" => Ok(Self::ReadFact),
+            "search_facts" => Ok(Self::SearchFacts),
             "find_ip_by_mac" => Ok(Self::FindIpByMac),
             "find_mac_by_ip" => Ok(Self::FindMacByIp),
             "find_interface_by_mac" => Ok(Self::FindInterfaceByMac),

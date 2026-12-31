@@ -4,10 +4,10 @@
 
 use chrono::{DateTime, Utc};
 use mikomai_core::domain::fact_intent::{
-    CanonicalSnapshotRecord, CardSearchHit, EpisodicCardRecord, FactIntentGraphSnapshot,
-    FactIntentPort, FactProvenanceKind, FactRecord, FactRefKindSpec, FactRefRecord, FactTierKind,
-    FactUpsertResult, IntentRecord, IntentStatusKind, NewFactRecord, ObservationState, RunRecord,
-    RunStatusKind, SnapshotStatusKind,
+    CanonicalSnapshotRecord, CardSearchHit, EpisodicCardRecord, FactDetailRecord,
+    FactIntentGraphSnapshot, FactIntentPort, FactProvenanceKind, FactRecord, FactRefKindSpec,
+    FactRefRecord, FactTierKind, FactUpsertResult, IntentRecord, IntentStatusKind, NewFactRecord,
+    ObservationState, RunRecord, RunStatusKind, SnapshotStatusKind,
 };
 use mikomai_core::domain::index_card::{
     format_age_label, format_live_fact_title, format_past_context_title, CardKind, IndexCard,
@@ -32,6 +32,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 const DEFAULT_SNAPSHOT_TTL_SEC: i64 = 300;
+const PROBE_SNAPSHOT_TTL_SEC: i64 = 60;
 
 #[derive(Clone)]
 pub struct SqliteFactIntentPort {
@@ -148,6 +149,60 @@ impl FactIntentPort for SqliteFactIntentPort {
             .get_fact(fact_id)
             .map(|opt| opt.map(from_store_fact))
             .map_err(store_err)
+    }
+
+    fn get_fact_detail(
+        &self,
+        fact_id: &str,
+        now_rfc3339: &str,
+    ) -> CoreResult<Option<FactDetailRecord>> {
+        let Some(fact_row) = self.store.get_fact(fact_id).map_err(store_err)? else {
+            return Ok(None);
+        };
+        let refs = self.store.list_fact_refs(fact_id).map_err(store_err)?;
+        let mut snapshots = Vec::new();
+        for r in refs {
+            if r.ref_kind == FactRefKind::Canonical {
+                if let Some(snap) = self
+                    .store
+                    .get_canonical_snapshot(&r.ref_id)
+                    .map_err(store_err)?
+                {
+                    snapshots.push(from_store_snapshot(snap));
+                }
+            }
+        }
+        let default_ttl = match fact_row.fact_type.as_str() {
+            "ping_reachability" | "tcp_reachability" => PROBE_SNAPSHOT_TTL_SEC,
+            _ => DEFAULT_SNAPSHOT_TTL_SEC,
+        };
+        let ttl_sec = snapshots
+            .iter()
+            .map(|s| s.ttl_sec)
+            .min()
+            .unwrap_or(default_ttl);
+        let age_sec = compute_elapsed_secs(&fact_row.last_seen_at, now_rfc3339);
+        let expired = !fact_row.valid || fact_row.stale || age_sec > ttl_sec;
+        let recommended_tool = match fact_row.fact_type.as_str() {
+            "ping_reachability" => Some("self_network_ping".into()),
+            "tcp_reachability" => Some("self_network_test_connection".into()),
+            "routing_summary" => Some("fetch_routing".into()),
+            "arp_table_summary" => Some("get_state(resource=arp)".into()),
+            "ndp_table_summary" => Some("get_state(resource=ndp)".into()),
+            "mac_table_summary" => Some("get_state(resource=mac_entry)".into()),
+            "graph_neighbors" | "graph_path" | "graph_impact" | "locate_endpoint" => {
+                Some(fact_row.fact_type.clone())
+            }
+            _ => None,
+        };
+        Ok(Some(FactDetailRecord {
+            fact: from_store_fact(fact_row),
+            snapshots,
+            expired,
+            age_sec,
+            ttl_sec,
+            recommended_tool,
+        }))
     }
 
     fn enqueue_intents(&self, rows: &[IntentRecord]) -> CoreResult<()> {
@@ -1137,7 +1192,7 @@ fn ingest_ping_observation(
             payload_json: payload_json.into(),
             raw_command: raw_command.map(str::to_owned),
             observed_at: observed_at.into(),
-            ttl_sec: DEFAULT_SNAPSHOT_TTL_SEC,
+            ttl_sec: PROBE_SNAPSHOT_TTL_SEC,
             valid: true,
         })
         .map_err(store_err)?;
@@ -1302,7 +1357,7 @@ fn ingest_tcp_connection_observation(
             payload_json: payload_json.into(),
             raw_command: raw_command.map(str::to_owned),
             observed_at: observed_at.into(),
-            ttl_sec: DEFAULT_SNAPSHOT_TTL_SEC,
+            ttl_sec: PROBE_SNAPSHOT_TTL_SEC,
             valid: true,
         })
         .map_err(store_err)?;
@@ -1385,6 +1440,15 @@ fn outcome_fact_id(outcome: FactUpsertOutcome) -> String {
         FactUpsertOutcome::Inserted { fact_id }
         | FactUpsertOutcome::Deduplicated { fact_id, .. }
         | FactUpsertOutcome::Replaced { fact_id, .. } => fact_id,
+    }
+}
+
+fn compute_elapsed_secs(ts_rfc3339: &str, now_rfc3339: &str) -> i64 {
+    let parsed_ts = DateTime::parse_from_rfc3339(ts_rfc3339).map(|d| d.with_timezone(&Utc));
+    let parsed_now = DateTime::parse_from_rfc3339(now_rfc3339).map(|d| d.with_timezone(&Utc));
+    match (parsed_ts, parsed_now) {
+        (Ok(ts), Ok(now)) => (now - ts).num_seconds().max(0),
+        _ => 0,
     }
 }
 
@@ -2026,6 +2090,103 @@ Ping statistics for 203.0.113.1:
                 .filter(|s| s.source_kind == "tcp_probe")
                 .count(),
             2
+        );
+    }
+
+    #[test]
+    fn get_fact_detail_differentiates_ttl_and_expiration() {
+        let store = SqliteStore::in_memory().unwrap();
+        let port = SqliteFactIntentPort::new(store);
+
+        let ping_payload = serde_json::json!({
+            "host": "192.0.2.1",
+            "success": true,
+            "output": "PING 192.0.2.1 (192.0.2.1): 56 data bytes\n\
+                       4 packets transmitted, 4 packets received, 0.0% packet loss\n\
+                       round-trip min/avg/max/stddev = 1.0/2.0/3.0/0.5 ms\n"
+        })
+        .to_string();
+        let ping_cards = port
+            .record_tool_observation(
+                "self_network_ping",
+                Some("192.0.2.1"),
+                Some("ping"),
+                &ping_payload,
+                "2026-12-31T03:00:00Z",
+            )
+            .unwrap();
+        let ping_id = &ping_cards[0].card_id;
+
+        let tcp_payload = serde_json::json!({
+            "host": "192.0.2.1",
+            "port": 22,
+            "protocol": "tcp",
+            "success": true,
+            "output": "接続成功: 192.0.2.1:22 (ポート 22, 5 ms)"
+        })
+        .to_string();
+        let tcp_cards = port
+            .record_tool_observation(
+                "self_network_test_connection",
+                Some("192.0.2.1"),
+                Some("tcp_probe"),
+                &tcp_payload,
+                "2026-12-31T03:00:00Z",
+            )
+            .unwrap();
+        let tcp_id = &tcp_cards[0].card_id;
+
+        let arp_cards = port
+            .record_tool_observation(
+                "arp",
+                Some("R1"),
+                Some("show arp"),
+                r#"{"arp_table":[{"ip_address":"192.0.2.10","mac_address":"00:00:5e:00:53:01","interface":"LAN1"}]}"#,
+                "2026-12-31T03:00:00Z",
+            )
+            .unwrap();
+        let arp_id = &arp_cards[0].card_id;
+
+        // 30s later: ping (60s TTL), tcp (60s TTL), and arp (300s TTL) are all fresh.
+        let ping_fresh = port
+            .get_fact_detail(ping_id, "2026-12-31T03:00:30Z")
+            .unwrap()
+            .unwrap();
+        assert_eq!(ping_fresh.ttl_sec, 60);
+        assert_eq!(ping_fresh.age_sec, 30);
+        assert!(!ping_fresh.expired);
+        assert_eq!(
+            ping_fresh.recommended_tool.as_deref(),
+            Some("self_network_ping")
+        );
+
+        let tcp_fresh = port
+            .get_fact_detail(tcp_id, "2026-12-31T03:00:30Z")
+            .unwrap()
+            .unwrap();
+        assert_eq!(tcp_fresh.ttl_sec, 60);
+        assert!(!tcp_fresh.expired);
+        assert_eq!(
+            tcp_fresh.recommended_tool.as_deref(),
+            Some("self_network_test_connection")
+        );
+
+        // 120s later: ping is expired (120 > 60), arp is still fresh (120 <= 300).
+        let ping_expired = port
+            .get_fact_detail(ping_id, "2026-12-31T03:02:00Z")
+            .unwrap()
+            .unwrap();
+        assert!(ping_expired.expired);
+
+        let arp_fresh = port
+            .get_fact_detail(arp_id, "2026-12-31T03:02:00Z")
+            .unwrap()
+            .unwrap();
+        assert_eq!(arp_fresh.ttl_sec, 300);
+        assert!(!arp_fresh.expired);
+        assert_eq!(
+            arp_fresh.recommended_tool.as_deref(),
+            Some("get_state(resource=arp)")
         );
     }
 

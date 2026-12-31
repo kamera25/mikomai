@@ -11,6 +11,7 @@ pub(super) struct FfiAgentPlanner {
     pub(super) inventory: Vec<mikomai_core::device::RegisteredDevice>,
     pub(super) devices: Vec<String>,
     pub(super) tools: Vec<String>,
+    pub(super) fact_cards: String,
     pub(super) history: String,
     pub(super) attachments: String,
     pub(super) reference_material: String,
@@ -62,6 +63,7 @@ impl FfiAgentPlanner {
                 inventory: &self.inventory,
                 devices: &self.devices,
                 tools: &self.tools,
+                fact_cards: &self.fact_cards,
                 history: &self.history,
                 attachments: &self.attachments,
                 reference_material: &self.reference_material,
@@ -71,7 +73,7 @@ impl FfiAgentPlanner {
             };
             debug_trace::emit(
                 "agent_query",
-                serde_json::json!({"task":task, "history":self.history, "attachments":self.attachments, "references":self.reference_material}),
+                serde_json::json!({"task":task, "fact_cards":self.fact_cards, "history":self.history, "attachments":self.attachments, "references":self.reference_material}),
             );
             let analytics = crate::runtime_support::portable_graph_for(&self.service)
                 .ok()

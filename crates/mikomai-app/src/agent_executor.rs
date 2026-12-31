@@ -469,6 +469,106 @@ impl ToolExecutorPort for AgentExecutor {
                     output: rendered,
                 });
             }
+            if tool == "read_fact" {
+                let fact_id = args
+                    .get("fact_id")
+                    .or_else(|| args.get("id"))
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| AppError::invalid_input("fact_id is required"))?;
+                let Some(port) = self.graph.fact_intent() else {
+                    return Ok(ToolResult {
+                        success: false,
+                        output: "Fact store is unavailable".into(),
+                    });
+                };
+                let now = chrono::Utc::now().to_rfc3339();
+                let Some(mut detail) = port
+                    .get_fact_detail(fact_id, &now)
+                    .map_err(|e| AppError::storage(e.message))?
+                else {
+                    return Ok(ToolResult {
+                        success: false,
+                        output: format!("Fact `{fact_id}` was not found"),
+                    });
+                };
+                for snap in &mut detail.snapshots {
+                    if snap.payload_json.chars().count() > 4000 {
+                        let truncated: String = snap.payload_json.chars().take(4000).collect();
+                        snap.payload_json = format!("{truncated}\n...[truncated]");
+                    }
+                }
+                let output = serde_json::to_string(&detail)
+                    .map_err(|e| AppError::internal(e.to_string()))?;
+                return Ok(ToolResult {
+                    success: true,
+                    output,
+                });
+            }
+            if tool == "search_facts" {
+                let query = args
+                    .get("query")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("")
+                    .trim();
+                let limit = args
+                    .get("limit")
+                    .and_then(serde_json::Value::as_u64)
+                    .map(|v| (v as usize).clamp(1, 30))
+                    .unwrap_or(10);
+                let Some(port) = self.graph.fact_intent() else {
+                    return Ok(ToolResult {
+                        success: true,
+                        output: "[]".into(),
+                    });
+                };
+                let mut seen = std::collections::BTreeSet::<String>::new();
+                let mut ordered_ids = Vec::<String>::new();
+                if !query.is_empty() {
+                    if let Ok(hits) = port.search_cards_fts(query, limit) {
+                        for hit in hits {
+                            if seen.insert(hit.card_id.clone()) {
+                                ordered_ids.push(hit.card_id);
+                            }
+                        }
+                    }
+                }
+                let lower_query = query.to_ascii_lowercase();
+                if let Ok(snapshot) = port.load_fact_intent_graph(false, 100) {
+                    for fact in snapshot.facts {
+                        let matches = lower_query.is_empty()
+                            || fact.subject_id.to_ascii_lowercase().contains(&lower_query)
+                            || fact.fact_type.to_ascii_lowercase().contains(&lower_query)
+                            || fact.title.to_ascii_lowercase().contains(&lower_query);
+                        if matches && seen.insert(fact.fact_id.clone()) {
+                            ordered_ids.push(fact.fact_id);
+                        }
+                    }
+                }
+                let now = chrono::Utc::now().to_rfc3339();
+                let mut items = Vec::new();
+                for fact_id in ordered_ids.into_iter().take(limit) {
+                    if let Ok(Some(detail)) = port.get_fact_detail(&fact_id, &now) {
+                        items.push(serde_json::json!({
+                            "fact_id": detail.fact.fact_id,
+                            "subject_id": detail.fact.subject_id,
+                            "fact_type": detail.fact.fact_type,
+                            "title": detail.fact.title,
+                            "expired": detail.expired,
+                            "age_sec": detail.age_sec,
+                            "ttl_sec": detail.ttl_sec,
+                            "recommended_tool": detail.recommended_tool,
+                        }));
+                    }
+                }
+                let output = serde_json::to_string(&items)
+                    .map_err(|e| AppError::internal(e.to_string()))?;
+                return Ok(ToolResult {
+                    success: true,
+                    output,
+                });
+            }
             if matches!(
                 tool,
                 "find_ip_by_mac" | "find_mac_by_ip" | "find_interface_by_mac"

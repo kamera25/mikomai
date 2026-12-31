@@ -189,6 +189,16 @@ pub struct CardSearchHit {
     pub rank: f64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FactDetailRecord {
+    pub fact: FactRecord,
+    pub snapshots: Vec<CanonicalSnapshotRecord>,
+    pub expired: bool,
+    pub age_sec: i64,
+    pub ttl_sec: i64,
+    pub recommended_tool: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FactIntentGraphSnapshot {
     pub runs: Vec<RunRecord>,
@@ -230,6 +240,11 @@ pub trait FactIntentPort: Send + Sync {
         limit: usize,
     ) -> CoreResult<Vec<FactRecord>>;
     fn get_fact(&self, fact_id: &str) -> CoreResult<Option<FactRecord>>;
+    fn get_fact_detail(
+        &self,
+        fact_id: &str,
+        now_rfc3339: &str,
+    ) -> CoreResult<Option<FactDetailRecord>>;
 
     fn enqueue_intents(&self, rows: &[IntentRecord]) -> CoreResult<()>;
     fn list_intents_for_run(

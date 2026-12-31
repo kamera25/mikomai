@@ -545,6 +545,66 @@ pub fn decide_probe_shortcut(
     }
 }
 
+/// Builds the Nev classifier question determining whether a user message relies
+/// on pronouns, demonstratives, or implicit references to the previous turn.
+pub fn anaphora_resolution_question(message: &str) -> ChoiceQuestion {
+    ChoiceQuestion {
+        task: "context.anaphora_check",
+        instructions: "Decide whether the user message relies on pronouns, demonstratives, or omitted targets referring back to the immediately preceding conversation turn (e.g. 'それ', 'そこ', 'さっきのホスト', 'その機器', '同じホスト', 'もう一回', 'it', 'that host', 'again'). Choose 'no' if the message is self-contained with explicit hostnames/IPs or standalone wording.",
+        context: message.trim().to_string(),
+        options: vec![
+            ChoiceOption {
+                key: "A",
+                label: "yes",
+                description: "Depends on the immediately preceding turn to resolve a pronoun, demonstrative, or omitted target.",
+            },
+            ChoiceOption {
+                key: "B",
+                label: "no",
+                description: "Self-contained message; does not rely on the previous conversation turn.",
+            },
+        ],
+    }
+}
+
+/// Classifies via Nev whether minimal previous-turn disambiguation context is needed.
+/// Fail-safe: empty input, low confidence, or errors yield `false`.
+pub fn decide_needs_anaphora_context(
+    decision_port: &dyn DecisionPort,
+    policy: &NevPolicy,
+    message: &str,
+) -> Result<bool, String> {
+    if message.trim().is_empty() {
+        return Ok(false);
+    }
+    let question = anaphora_resolution_question(message);
+    let decision = decision_port
+        .score_choice(&question, policy.probe_action_min)
+        .map_err(|e| e.to_string())?;
+    Ok(decision.selected_label == "yes" && decision.confidence >= policy.probe_action_min)
+}
+
+/// Formats a bounded 1-turn disambiguation snippet explicitly marked as
+/// target-identification-only (never to be used as observational evidence).
+pub fn format_minimal_anaphora_context(last_user: &str, last_assistant: Option<&str>) -> String {
+    let mut lines = vec![format!("直前のユーザー発話: {}", last_user.trim())];
+    if let Some(assistant) = last_assistant {
+        let compact = assistant
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if !compact.is_empty() {
+            let mut summary: String = compact.chars().take(200).collect();
+            if compact.chars().count() > 200 {
+                summary.push('…');
+            }
+            lines.push(format!("直前の応答要約: {summary}"));
+        }
+    }
+    lines.push("（※対象の特定専用。観測事実の根拠には使用禁止）".into());
+    lines.join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -696,5 +756,38 @@ mod tests {
         assert_eq!(s.tool.as_deref(), Some("self_network_ping"));
         assert_eq!(s.args["host"], "8.8.8.8");
         assert_eq!(s.args["count"], 3);
+    }
+
+    #[test]
+    fn decide_needs_anaphora_context_respects_label_and_confidence() {
+        let policy = NevPolicy::default();
+        let make = |label: &str, confidence: f32| MockPort {
+            choice: ChoiceDecision {
+                task: "context.anaphora_check".into(),
+                selected_key: if label == "yes" { "A" } else { "B" }.into(),
+                selected_label: label.into(),
+                confidence,
+                scores: vec![],
+                backend: "mock".into(),
+                elapsed_ms: 1,
+            },
+            extracted: String::new(),
+        };
+
+        assert!(decide_needs_anaphora_context(&make("yes", 0.90), &policy, "それにもう一回pingして").unwrap());
+        assert!(!decide_needs_anaphora_context(&make("yes", 0.50), &policy, "それにもう一回pingして").unwrap());
+        assert!(!decide_needs_anaphora_context(&make("no", 0.95), &policy, "192.0.2.1にpingして").unwrap());
+        assert!(!decide_needs_anaphora_context(&make("yes", 0.99), &policy, "   ").unwrap());
+    }
+
+    #[test]
+    fn format_minimal_anaphora_context_truncates_assistant_and_marks_non_evidence() {
+        let long_reply = "あ".repeat(250);
+        let hint = format_minimal_anaphora_context("NakaokuGWを確認して", Some(&long_reply));
+        assert!(hint.contains("直前のユーザー発話: NakaokuGWを確認して"));
+        assert!(hint.contains("直前の応答要約:"));
+        assert!(hint.contains('…'));
+        assert!(hint.contains("観測事実の根拠には使用禁止"));
+        assert!(hint.chars().count() < 300);
     }
 }
