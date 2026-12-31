@@ -675,6 +675,17 @@ pub(super) fn missing_compound_readonly_target(
         });
     }
 
+    let asks_error_counters = goal_asks_error_counters(&goal_lower);
+    let asks_physical_ports = goal_asks_physical_port_status(&goal_lower);
+    let is_yamaha = is_yamaha_target(&target_device, inventory);
+    let yamaha_physical_port_only = asks_physical_ports
+        && is_yamaha
+        && has_tool("network_show")
+        && !is_multi_section_compound_goal(&task.task.goal)
+        && !["全インターフェース", "all interface", "ipアドレス", "ip address"]
+            .iter()
+            .any(|kw| goal_lower.contains(kw));
+
     let asks_interfaces = [
         "インターフェース",
         "リンク状態",
@@ -685,7 +696,11 @@ pub(super) fn missing_compound_readonly_target(
     ]
     .iter()
     .any(|kw| goal_lower.contains(kw));
-    if asks_interfaces && has_tool("get_state") && !has_get_state_resource("interfaces") {
+    if asks_interfaces
+        && !yamaha_physical_port_only
+        && has_tool("get_state")
+        && !has_get_state_resource("interfaces")
+    {
         return Some(PlanDecision::Observe {
             tool: "get_state".into(),
             target: Some(target_device.clone()),
@@ -733,10 +748,7 @@ pub(super) fn missing_compound_readonly_target(
         });
     }
 
-    let asks_error_counters = goal_asks_error_counters(&goal_lower);
-    let asks_physical_ports = goal_asks_physical_port_status(&goal_lower);
     if (asks_error_counters || asks_physical_ports) && has_tool("network_show") {
-        let is_yamaha = is_yamaha_target(&target_device, inventory);
         if is_yamaha {
             let mut required_cmds: Vec<String> = ["lan1", "lan2", "lan3", "wan1"]
                 .into_iter()
