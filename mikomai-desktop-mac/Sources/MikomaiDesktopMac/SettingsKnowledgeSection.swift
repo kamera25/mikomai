@@ -250,7 +250,7 @@ struct SettingsNativeSection: View {
                     }
                     .accessibleButtonStyle(.standard)
 
-                    Spacer()
+                    Spacer(minLength: 8)
 
                     AccessibleButton("設定を初期値に戻す", role: .destructive, action: model.resetSettingsToDefault) {
                         Text("デフォルトにリセット")
@@ -304,7 +304,7 @@ struct SettingsNativeSection: View {
                     Text("• コンテキスト長 (`nCtx`), 最大生成数 (`maxGen`), プロンプト保持数 (`promptKeepTokens`)")
                     Text("• MCP タイムアウト (`mcpTimeout`), キャッシュ保持時間 (`cacheExpiryMinutes`), IP設定 (`ipVersion`)")
                     Text("• 自動 Dry-Run (`autoDryRun`), シリアルポート (`consolePort`), ボーレート (`consoleBaudRate`)")
-                    Text("• 6種のワーカー別 KV プリロード (`preloadKnowledge`, `preloadAnalysis` など)")
+                    Text("• KV キャッシュ再利用 (`kvCacheEnabled` / 環境変数 `MIKOMAI_DISABLE_KV_CACHE`)")
                     Text("• Vision 有効化 (`visionEnabled`) およびプロジェクターパス (`mmprojPath`)")
                     Text("• キーリング無効化 (`disableKeyring`) / 環境変数 `MIKOMAI_DISABLE_KEYRING`")
                 }

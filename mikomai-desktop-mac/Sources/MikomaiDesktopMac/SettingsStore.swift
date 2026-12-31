@@ -25,6 +25,10 @@ final class SettingsStore: ObservableObject {
     @Published var modelFilename = "gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf"
     @Published var isDownloadingModel = false
     @Published var downloadProgressText = ""
+    @Published var kvCacheEnabled: Bool
+
+    static let kvCacheDefaultsKey = "mikomai.desktop.mac.kvCacheEnabled"
+    static let kvCacheDisabledByLaunchEnv: Bool = ProcessInfo.processInfo.environment["MIKOMAI_DISABLE_KV_CACHE"] != nil
 
     var settingsPersistenceAvailable = true
     var onPersistenceError: (@MainActor (String) -> Void)?
@@ -57,6 +61,31 @@ final class SettingsStore: ObservableObject {
             ?? defaultKnowledge
         documentsDirectory = (rawDocs as NSString).expandingTildeInPath
         knowledgeDirectory = (rawKnowledge as NSString).expandingTildeInPath
+        let store = defaults ?? .standard
+        if Self.kvCacheDisabledByLaunchEnv {
+            kvCacheEnabled = false
+        } else if store.object(forKey: Self.kvCacheDefaultsKey) != nil {
+            kvCacheEnabled = store.bool(forKey: Self.kvCacheDefaultsKey)
+        } else {
+            kvCacheEnabled = true
+        }
+        applyKvCacheEnvironment()
+    }
+
+    func setKvCacheEnabled(_ enabled: Bool, defaults: UserDefaults = .standard) {
+        guard !Self.kvCacheDisabledByLaunchEnv else { return }
+        kvCacheEnabled = enabled
+        defaults.set(enabled, forKey: Self.kvCacheDefaultsKey)
+        applyKvCacheEnvironment()
+    }
+
+    private func applyKvCacheEnvironment() {
+        guard !Self.kvCacheDisabledByLaunchEnv else { return }
+        if kvCacheEnabled {
+            unsetenv("MIKOMAI_DISABLE_KV_CACHE")
+        } else {
+            setenv("MIKOMAI_DISABLE_KV_CACHE", "1", 1)
+        }
     }
 
     func loadSettings() {

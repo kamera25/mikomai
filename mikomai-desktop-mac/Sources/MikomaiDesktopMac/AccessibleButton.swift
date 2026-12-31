@@ -21,6 +21,7 @@ struct AccessibleButton<Label: View>: NSViewRepresentable {
     var fillsWidth = false
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.font) private var font
+    @Environment(\.controlSize) private var controlSize
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibleButtonAppearance) private var appearance
     @Environment(\.accessibleButtonKeyEquivalent) private var keyEquivalent
@@ -56,6 +57,17 @@ struct AccessibleButton<Label: View>: NSViewRepresentable {
         let wasEnabled = button.isEnabled
         if button.isEnabled != isEnabled { button.isEnabled = isEnabled }
         if button.appearanceKind != appearance { button.appearanceKind = appearance }
+        let nsControlSize: NSControl.ControlSize = switch controlSize {
+        case .mini: .mini
+        case .small: .small
+        case .large: .large
+        case .extraLarge: .large
+        default: .regular
+        }
+        if button.controlSize != nsControlSize {
+            button.controlSize = nsControlSize
+            button.invalidateLabelSize()
+        }
         if button.showsHoverHighlight != hoverHighlight { button.showsHoverHighlight = hoverHighlight }
         if button.hoverCornerRadius != hoverCornerRadius { button.hoverCornerRadius = hoverCornerRadius }
         button.onRename = onRename
@@ -73,12 +85,16 @@ struct AccessibleButton<Label: View>: NSViewRepresentable {
         if button.accessibilityRole() != accessibilityRole { button.setAccessibilityRole(accessibilityRole) }
         if let toggleValue { button.setAccessibilityValue(NSNumber(value: toggleValue)) }
         else { button.setAccessibilityValue(value) }
-        let content = AnyView(label
+        let baseLabel = label
             .font(font)
+            .controlSize(controlSize)
             .environment(\.colorScheme, colorScheme)
             .foregroundStyle(role == .destructive ? Color.red : appearance == .prominent ? Color.white : Color.primary)
             .opacity(isEnabled ? 1 : 0.45)
-            .disabled(!isEnabled).allowsHitTesting(false))
+            .disabled(!isEnabled).allowsHitTesting(false)
+        let content = AnyView(
+            appearance == .plain ? AnyView(baseLabel) : AnyView(baseLabel.fixedSize())
+        )
         if let hosting = button.labelView { hosting.rootView = content }
         else {
             let hosting = ButtonLabelHostingView(rootView: content)
@@ -96,8 +112,13 @@ struct AccessibleButton<Label: View>: NSViewRepresentable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: KeyboardActionButton, context: Context) -> CGSize? {
         let natural = nsView.intrinsicContentSize
-        let width = fillsWidth ? (proposal.width ?? natural.width) : min(natural.width, proposal.width ?? natural.width)
-        return CGSize(width: width, height: min(natural.height, proposal.height ?? natural.height))
+        if fillsWidth {
+            return CGSize(width: proposal.width ?? natural.width, height: min(natural.height, proposal.height ?? natural.height))
+        }
+        if nsView.appearanceKind != .plain {
+            return natural
+        }
+        return CGSize(width: min(natural.width, proposal.width ?? natural.width), height: min(natural.height, proposal.height ?? natural.height))
     }
 
     @MainActor
@@ -300,6 +321,28 @@ final class KeyboardActionButton: NSButton {
     override var acceptsFirstResponder: Bool { isEnabled }
     override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
     override func accessibilityChildren() -> [Any]? { [] }
+    private var labelHorizontalPadding: CGFloat {
+        guard appearanceKind != .plain else { return 0 }
+        switch controlSize {
+        case .mini, .small: return 10
+        default: return 12
+        }
+    }
+    private var labelVerticalPadding: CGFloat {
+        guard appearanceKind != .plain else { return 0 }
+        switch controlSize {
+        case .mini, .small: return 4
+        default: return 5
+        }
+    }
+    private var minimumBorderedHeight: CGFloat {
+        guard appearanceKind != .plain else { return 24 }
+        switch controlSize {
+        case .mini: return 18
+        case .small: return 22
+        default: return 26
+        }
+    }
     override var intrinsicContentSize: NSSize {
         let size: NSSize
         if let cached = cachedLabelSize {
@@ -308,13 +351,16 @@ final class KeyboardActionButton: NSButton {
             size = labelView?.fittingSize ?? NSSize(width: 24, height: 24)
             cachedLabelSize = size
         }
-        let inset: CGFloat = appearanceKind == .plain ? 0 : 16
-        return NSSize(width: max(24, size.width + inset), height: max(24, size.height + (inset == 0 ? 0 : 8)))
+        let hPad = labelHorizontalPadding
+        let vPad = labelVerticalPadding
+        return NSSize(
+            width: max(24, ceil(size.width) + hPad * 2),
+            height: max(minimumBorderedHeight, ceil(size.height) + vPad * 2)
+        )
     }
     override func layout() {
         super.layout()
-        let inset: CGFloat = appearanceKind == .plain ? 0 : 8
-        labelView?.frame = bounds.insetBy(dx: inset, dy: appearanceKind == .plain ? 0 : 4)
+        labelView?.frame = bounds.insetBy(dx: labelHorizontalPadding, dy: labelVerticalPadding)
     }
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)

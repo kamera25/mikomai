@@ -76,7 +76,8 @@ struct SettingsModelSection: View {
                         Text(exists ? "HuggingFace キャッシュに配置済みです" : "HuggingFace キャッシュに未ダウンロードです")
                             .font(.system(size: 13))
                             .foregroundStyle(exists ? Color.green : Color.secondary)
-                        Spacer()
+                            .lineLimit(2)
+                        Spacer(minLength: 8)
                         if exists {
                             AccessibleButton("このモデルを適用") {
                                 model.applyCachedModel()
@@ -196,56 +197,23 @@ struct SettingsModelSection: View {
 
                 Divider()
 
-                // KV Cache Preload options
+                // KV Cache prefix reuse
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        Text("ワーカー別 KV キャッシュ・プリロード").font(.system(size: 15, weight: .medium))
-                        Text("準備中")
-                            .font(.system(size: 11, weight: .medium))
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(Color.secondary.opacity(0.2), in: Capsule())
-                            .foregroundStyle(.secondary)
+                    Text("KV キャッシュ再利用").font(.system(size: 15, weight: .medium))
+                    AccessibleToggle("KV キャッシュ再利用を有効化", isOn: Binding(
+                        get: { model.settingsStore.kvCacheEnabled },
+                        set: { model.settingsStore.setKvCacheEnabled($0) }
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("KV キャッシュ再利用を有効化").font(.system(size: 14, weight: .medium))
+                            Text(SettingsStore.kvCacheDisabledByLaunchEnv
+                                 ? "起動時の環境変数 MIKOMAI_DISABLE_KV_CACHE により無効化されています。比較計測のため毎回コンテキストを作成して全入力を再評価します。"
+                                 : "通常テキスト生成と grammar 制約付き生成で各1個の F16 KV コンテキストをメモリに保持し、リクエスト間で共通先頭部分を再利用して高速化します（ディスクには保存せず、Vision では再利用しません）。")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        }
                     }
-                    Text("モデルロード時に各専門ワーカーのシステムプロンプトを KV キャッシュに事前展開する機能です（今後の推論エンジン更新で有効化予定）。").font(.system(size: 13)).foregroundStyle(.secondary)
-
-                    VStack(alignment: .leading, spacing: 12) {
-                        AccessibleToggle("ナレッジワーカー", isOn: Binding(
-                            get: { model.settings.preloadKnowledge },
-                            set: { model.settings.preloadKnowledge = $0; model.saveSettings() }
-                        ))
-                        Divider()
-                        AccessibleToggle("アナリストワーカー", isOn: Binding(
-                            get: { model.settings.preloadAnalysis },
-                            set: { model.settings.preloadAnalysis = $0; model.saveSettings() }
-                        ))
-                        Divider()
-                        AccessibleToggle("RAG ワーカー", isOn: Binding(
-                            get: { model.settings.preloadRag },
-                            set: { model.settings.preloadRag = $0; model.saveSettings() }
-                        ))
-                        Divider()
-                        AccessibleToggle("ビルダーワーカー", isOn: Binding(
-                            get: { model.settings.preloadBuilder },
-                            set: { model.settings.preloadBuilder = $0; model.saveSettings() }
-                        ))
-                        Divider()
-                        AccessibleToggle("プロッターワーカー", isOn: Binding(
-                            get: { model.settings.preloadPlotter },
-                            set: { model.settings.preloadPlotter = $0; model.saveSettings() }
-                        ))
-                        Divider()
-                        AccessibleToggle("要約ワーカー", isOn: Binding(
-                            get: { model.settings.preloadSummarization },
-                            set: { model.settings.preloadSummarization = $0; model.saveSettings() }
-                        ))
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(16)
-                    .background(Color(nsColor: .windowBackgroundColor).opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 10)
-                            .strokeBorder(Color(nsColor: .separatorColor).opacity(0.45), lineWidth: 1)
-                    }
+                    .disabled(SettingsStore.kvCacheDisabledByLaunchEnv)
                 }
             }
         }

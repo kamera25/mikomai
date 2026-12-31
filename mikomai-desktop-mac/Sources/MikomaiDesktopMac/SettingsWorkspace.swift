@@ -140,10 +140,12 @@ struct FolderPickerRow: View {
             Text(title).font(.system(size: 14, weight: .medium))
             HStack(spacing: 8) {
                 TextField("フォルダのパス", text: $path).textFieldStyle(.roundedBorder).accessibilityLabel(title)
-                AccessibleButton("\(title)を選択") {
+                AccessibleButton("\(title)を選択", action: {
                     FilePanelPresenter.openDirectory { url in
                         path = url.path
                     }
+                }) {
+                    Text("選択…")
                 }
             }
         }
