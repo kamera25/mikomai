@@ -6,8 +6,22 @@ import MikomaiBindings
 @Suite
 struct AgentTaskPresentationTests {
     private func history(_ payloads: [AgentHistoryPayload]) -> AgentHistory {
-        AgentHistory(summary: AgentTaskSummary(taskId: "task", startedAt: "", goal: "fallback", lastEventAt: "", eventCount: UInt64(payloads.count), status: .completed),
+        AgentHistory(summary: AgentTaskSummary(taskId: "task", startedAt: "", goal: "fallback", lastEventAt: "", eventCount: UInt64(payloads.count), status: .completed, registeredWatchId: nil, registeredWatchName: nil),
             initialPrompt: "最初の依頼", events: payloads.map { AgentHistoryEvent(timestamp: nil, payload: $0) }, deterministicSteps: [], canRegisterTask: false)
+    }
+    @Test func nativeAgentTaskPreservesRegisteredWatchMetadata() {
+        let unregistered = NativeAgentTask(record: AgentTaskSummary(
+            taskId: "task-1", startedAt: "", goal: "CPU確認", lastEventAt: "", eventCount: 2, status: .completed,
+            registeredWatchId: nil, registeredWatchName: nil
+        ))
+        #expect(!unregistered.isTaskRegistered)
+        let registered = NativeAgentTask(record: AgentTaskSummary(
+            taskId: "task-2", startedAt: "", goal: "CPU確認", lastEventAt: "", eventCount: 2, status: .completed,
+            registeredWatchId: "watch-123", registeredWatchName: "定期CPU確認"
+        ))
+        #expect(registered.isTaskRegistered)
+        #expect(registered.registeredWatchId == "watch-123")
+        #expect(registered.registeredWatchName == "定期CPU確認")
     }
     @Test func typedPayloadsKeepLabelsIconsAndMeasuredOutput() {
         let record = history([

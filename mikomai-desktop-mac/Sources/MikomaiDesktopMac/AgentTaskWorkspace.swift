@@ -58,7 +58,7 @@ struct AgentTaskHistoryList: View {
                         VStack(alignment: .leading, spacing: 2) {
                             historyDayDivider(group.date.map { AgentTaskHistoryPresentation.dateLabel($0) } ?? "日時不明")
                             ForEach(group.tasks) { task in
-                                let isRegistered = registeredTaskIDs.contains(task.id)
+                                let isRegistered = task.isTaskRegistered || registeredTaskIDs.contains(task.id)
                                 HStack(spacing: 0) {
                                     HistorySelectionRow("\(task.goal)、\(AgentTaskHistoryIcon(status: task.status).accessibilityLabel)、\(task.eventCount)件\(isRegistered ? "、タスク登録済み" : "")", isSelected: selectedIDs.contains(task.id), action: {
                                         handleSelect(task, modifiers: [])

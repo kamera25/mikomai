@@ -70,6 +70,12 @@ final class AgentTaskStore: ObservableObject {
                 guard let self, self.agentTaskRevision == revision else { return }
                 self.agentTasks = tasks
                 self.agentTaskError = ""
+                let persistedByID = Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0.registeredWatchId) })
+                for (taskID, state) in self.taskRegistrationStates {
+                    if case .registered = state, persistedByID[taskID] ?? nil == nil {
+                        self.taskRegistrationStates.removeValue(forKey: taskID)
+                    }
+                }
                 guard let currentSelectedID = self.selectedAgentTaskID else {
                     self.selectedAgentHistoryCanRegisterTask = false
                     self.selectedAgentHistoryDeterministicSteps = []

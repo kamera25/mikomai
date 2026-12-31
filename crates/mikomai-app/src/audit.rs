@@ -58,6 +58,10 @@ pub(super) struct PersistedAgentAudit {
     pub(super) events: Vec<serde_json::Value>,
     pub(super) started_at: chrono::DateTime<chrono::Utc>,
     pub(super) last_event_at: chrono::DateTime<chrono::Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) registered_watch_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) registered_watch_name: Option<String>,
 }
 
 fn agent_records(
@@ -148,6 +152,8 @@ pub(crate) fn persist_agent_audit_for(
                 events: Vec::new(),
                 started_at: chrono::Utc::now(),
                 last_event_at: chrono::Utc::now(),
+                registered_watch_id: None,
+                registered_watch_name: None,
             });
         audit.snapshot = snapshot.clone();
         audit.last_event_at = chrono::Utc::now();
@@ -156,6 +162,70 @@ pub(crate) fn persist_agent_audit_for(
             key,
             serde_json::to_value(audit).map_err(|e| AppError::internal(e.to_string()))?,
         );
+        Ok(())
+    })
+}
+
+pub(crate) fn record_registered_watch_for(
+    service: &crate::MikomaiService,
+    task_id: uuid::Uuid,
+    watch_id: String,
+    watch_name: String,
+) -> AppResult<()> {
+    service.update_internal("tasks", |value| {
+        let Some(records) = value
+            .as_object_mut()
+            .ok_or_else(|| AppError::invalid_input("invalid tasks schema"))?
+            .get_mut("agent")
+            .and_then(serde_json::Value::as_object_mut)
+        else {
+            return Ok(());
+        };
+        let key = task_id.to_string();
+        let Some(entry) = records.get(&key).cloned() else {
+            return Ok(());
+        };
+        let mut audit: PersistedAgentAudit =
+            serde_json::from_value(entry).map_err(|e| AppError::internal(e.to_string()))?;
+        audit.registered_watch_id = Some(watch_id);
+        audit.registered_watch_name = Some(watch_name);
+        records.insert(
+            key,
+            serde_json::to_value(audit).map_err(|e| AppError::internal(e.to_string()))?,
+        );
+        Ok(())
+    })
+}
+
+pub(crate) fn clear_registered_watch_for(
+    service: &crate::MikomaiService,
+    watch_id: &str,
+) -> AppResult<()> {
+    service.update_internal("tasks", |value| {
+        let Some(records) = value
+            .as_object_mut()
+            .ok_or_else(|| AppError::invalid_input("invalid tasks schema"))?
+            .get_mut("agent")
+            .and_then(serde_json::Value::as_object_mut)
+        else {
+            return Ok(());
+        };
+        let mut updates = Vec::new();
+        for (key, entry) in records.iter() {
+            let mut audit: PersistedAgentAudit = serde_json::from_value(entry.clone())
+                .map_err(|e| AppError::internal(e.to_string()))?;
+            if audit.registered_watch_id.as_deref() == Some(watch_id) {
+                audit.registered_watch_id = None;
+                audit.registered_watch_name = None;
+                updates.push((
+                    key.clone(),
+                    serde_json::to_value(audit).map_err(|e| AppError::internal(e.to_string()))?,
+                ));
+            }
+        }
+        for (key, updated) in updates {
+            records.insert(key, updated);
+        }
         Ok(())
     })
 }
@@ -180,6 +250,10 @@ pub struct AgentTaskSummary {
     pub last_event_at: String,
     pub event_count: u64,
     pub status: AgentTaskStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registered_watch_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registered_watch_name: Option<String>,
 }
 fn summarize_agent_audit(audit: &PersistedAgentAudit) -> AgentTaskSummary {
     use mikomai_core::TaskStatus as S;
@@ -199,6 +273,8 @@ fn summarize_agent_audit(audit: &PersistedAgentAudit) -> AgentTaskSummary {
         last_event_at: audit.last_event_at.to_rfc3339(),
         event_count: audit.events.len() as u64,
         status,
+        registered_watch_id: audit.registered_watch_id.clone(),
+        registered_watch_name: audit.registered_watch_name.clone(),
     }
 }
 pub(crate) fn agent_task_summaries(
@@ -312,6 +388,8 @@ mod typed_history_tests {
                 .unwrap(),
                 started_at: timestamp,
                 last_event_at: timestamp,
+                registered_watch_id: None,
+                registered_watch_name: None,
             };
             records.insert(
                 audit.snapshot.task.id.to_string(),
@@ -398,5 +476,48 @@ mod typed_history_tests {
             reader.query(&id).unwrap().state,
             crate::api::TaskState::Failed
         );
+    }
+
+    #[test]
+    fn registered_watch_metadata_persists_and_clears_on_delete() {
+        let engine = crate::api::test_engine();
+        let snapshot = TaskSnapshot::new("CPU確認");
+        let task_id = snapshot.task.id;
+        persist_agent_audit_for(&engine.service, &snapshot, serde_json::json!({"event": "started"}))
+            .unwrap();
+
+        let initial = agent_task_summaries(&engine.service).unwrap();
+        assert_eq!(initial.len(), 1);
+        assert_eq!(initial[0].registered_watch_id, None);
+        assert_eq!(initial[0].registered_watch_name, None);
+
+        record_registered_watch_for(
+            &engine.service,
+            task_id,
+            "watch-123".into(),
+            "定期CPU確認".into(),
+        )
+        .unwrap();
+
+        let registered = agent_task_summaries(&engine.service).unwrap();
+        assert_eq!(registered[0].registered_watch_id.as_deref(), Some("watch-123"));
+        assert_eq!(registered[0].registered_watch_name.as_deref(), Some("定期CPU確認"));
+
+        // Clearing an unrelated watch keeps the registration.
+        clear_registered_watch_for(&engine.service, "watch-other").unwrap();
+        let still_registered = agent_task_summaries(&engine.service).unwrap();
+        assert_eq!(still_registered[0].registered_watch_id.as_deref(), Some("watch-123"));
+
+        // Subsequent audit events preserve registration metadata.
+        persist_agent_audit_for(&engine.service, &snapshot, serde_json::json!({"event": "done"}))
+            .unwrap();
+        let after_event = agent_task_summaries(&engine.service).unwrap();
+        assert_eq!(after_event[0].registered_watch_id.as_deref(), Some("watch-123"));
+        assert_eq!(after_event[0].registered_watch_name.as_deref(), Some("定期CPU確認"));
+
+        clear_registered_watch_for(&engine.service, "watch-123").unwrap();
+        let cleared = agent_task_summaries(&engine.service).unwrap();
+        assert_eq!(cleared[0].registered_watch_id, None);
+        assert_eq!(cleared[0].registered_watch_name, None);
     }
 }

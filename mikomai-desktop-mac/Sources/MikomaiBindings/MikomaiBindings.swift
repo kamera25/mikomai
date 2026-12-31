@@ -1041,16 +1041,20 @@ public struct AgentTaskSummary: Equatable, Hashable {
     public var lastEventAt: String
     public var eventCount: UInt64
     public var status: AgentTaskStatus
+    public var registeredWatchId: String?
+    public var registeredWatchName: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(taskId: String, startedAt: String, goal: String, lastEventAt: String, eventCount: UInt64, status: AgentTaskStatus) {
+    public init(taskId: String, startedAt: String, goal: String, lastEventAt: String, eventCount: UInt64, status: AgentTaskStatus, registeredWatchId: String?, registeredWatchName: String?) {
         self.taskId = taskId
         self.startedAt = startedAt
         self.goal = goal
         self.lastEventAt = lastEventAt
         self.eventCount = eventCount
         self.status = status
+        self.registeredWatchId = registeredWatchId
+        self.registeredWatchName = registeredWatchName
     }
 
 
@@ -1074,7 +1078,9 @@ public struct FfiConverterTypeAgentTaskSummary: FfiConverterRustBuffer {
                 goal: FfiConverterString.read(from: &buf),
                 lastEventAt: FfiConverterString.read(from: &buf),
                 eventCount: FfiConverterUInt64.read(from: &buf),
-                status: FfiConverterTypeAgentTaskStatus.read(from: &buf)
+                status: FfiConverterTypeAgentTaskStatus.read(from: &buf),
+                registeredWatchId: FfiConverterOptionString.read(from: &buf),
+                registeredWatchName: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -1085,6 +1091,8 @@ public struct FfiConverterTypeAgentTaskSummary: FfiConverterRustBuffer {
         FfiConverterString.write(value.lastEventAt, into: &buf)
         FfiConverterUInt64.write(value.eventCount, into: &buf)
         FfiConverterTypeAgentTaskStatus.write(value.status, into: &buf)
+        FfiConverterOptionString.write(value.registeredWatchId, into: &buf)
+        FfiConverterOptionString.write(value.registeredWatchName, into: &buf)
     }
 }
 

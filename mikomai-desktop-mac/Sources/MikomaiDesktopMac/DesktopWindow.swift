@@ -282,7 +282,16 @@ struct DesktopWindow: View {
             onRegisterTask: { task, scheduleText in
                 model.enqueueTaskRegistration(from: task, scheduleText: scheduleText)
             },
-            registrationState: model.selectedAgentTaskID.flatMap { model.taskRegistrationStates[$0] },
+            registrationState: model.selectedAgentTaskID.flatMap { id in
+                if let state = model.taskRegistrationStates[id] {
+                    return state
+                }
+                guard let task = model.agentTasks.first(where: { $0.id == id }),
+                      let watchID = task.registeredWatchId else {
+                    return nil
+                }
+                return .registered(watchID: watchID, name: task.registeredWatchName ?? task.goal)
+            },
             onOpenRegisteredTask: { watchID in
                 model.openRegisteredWatch(watchID: watchID)
             },

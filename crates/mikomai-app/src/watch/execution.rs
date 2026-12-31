@@ -344,10 +344,25 @@ pub(crate) fn register_task_from_history(
     };
     ir.validate()?;
     let _ = start(engine);
-    WatchMutation::Create {
-        request: domain::CreateWatchRequest { name, ir },
+    let record = WatchMutation::Create {
+        request: domain::CreateWatchRequest {
+            name: name.clone(),
+            ir,
+        },
     }
-    .apply_for(&engine.service)
+    .apply_for(&engine.service)?;
+    let registered_name = record
+        .definition
+        .as_ref()
+        .map(|d| d.name.clone())
+        .unwrap_or(name);
+    crate::audit::record_registered_watch_for(
+        &engine.service,
+        task_id,
+        record.id.clone(),
+        registered_name,
+    )?;
+    Ok(record)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]

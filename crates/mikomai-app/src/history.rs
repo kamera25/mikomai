@@ -447,6 +447,8 @@ mod tests {
             last_event_at: String::new(),
             event_count: 0,
             status: AgentTaskStatus::Completed,
+            registered_watch_id: None,
+            registered_watch_name: None,
         }
     }
     #[test]

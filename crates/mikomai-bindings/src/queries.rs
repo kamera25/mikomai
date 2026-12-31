@@ -510,6 +510,8 @@ pub struct AgentTaskSummary {
     pub last_event_at: String,
     pub event_count: u64,
     pub status: AgentTaskStatus,
+    pub registered_watch_id: Option<String>,
+    pub registered_watch_name: Option<String>,
 }
 impl From<mikomai_app::queries::AgentTaskSummary> for AgentTaskSummary {
     fn from(v: mikomai_app::queries::AgentTaskSummary) -> Self {
@@ -529,6 +531,8 @@ impl From<mikomai_app::queries::AgentTaskSummary> for AgentTaskSummary {
                 S::Failed => AgentTaskStatus::Failed,
                 S::Unknown => AgentTaskStatus::Unknown,
             },
+            registered_watch_id: v.registered_watch_id,
+            registered_watch_name: v.registered_watch_name,
         }
     }
 }

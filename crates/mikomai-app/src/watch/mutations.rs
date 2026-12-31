@@ -80,6 +80,7 @@ impl WatchMutation {
                 let parsed =
                     uuid::Uuid::parse_str(&id).map_err(|e| AppError::internal(e.to_string()))?;
                 service.delete(parsed)?;
+                crate::audit::clear_registered_watch_for(app_service, &parsed.to_string())?;
                 return Ok(WatchChangeRecord {
                     id: parsed.to_string(),
                     definition: None,
