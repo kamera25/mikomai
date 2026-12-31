@@ -101,13 +101,15 @@ struct MessageRow: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(citedFacts, id: \.factId) { fact in
-                            let isWarning = fact.stale || !fact.valid || !fact.anomalyFlags.isEmpty
-                            let accent: Color = isWarning ? .orange : .accentColor
-                            AccessibleButton("Fact \(fact.factId) を右ペインに表示") {
+                            let isRag = fact.factType == "rag_reference"
+                            let isWarning = !isRag && (fact.stale || !fact.valid || !fact.anomalyFlags.isEmpty)
+                            let accent: Color = isRag ? .purple : (isWarning ? .orange : .accentColor)
+                            let iconName = isRag ? "book.closed" : (isWarning ? "exclamationmark.triangle" : "checkmark.shield")
+                            AccessibleButton("\(isRag ? "RAG参照" : "Fact") \(fact.factId) を右ペインに表示") {
                                 onSelectFact(fact)
                             } label: {
                                 HStack(spacing: 4) {
-                                    Image(systemName: isWarning ? "exclamationmark.triangle" : "checkmark.shield")
+                                    Image(systemName: iconName)
                                         .font(.system(size: 11, weight: .semibold))
                                         .foregroundStyle(accent)
                                     Text(shortFactCitationLabel(fact))
@@ -125,7 +127,7 @@ struct MessageRow: View {
                             }
                             .accessibleButtonStyle(.plain)
                             .help(fact.title)
-                            .accessibilityLabel("引用Fact \(fact.title)")
+                            .accessibilityLabel("\(isRag ? "引用RAG資料" : "引用Fact") \(fact.title)")
                         }
                     }
                     .padding(.vertical, 1)

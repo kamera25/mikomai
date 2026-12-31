@@ -405,6 +405,41 @@ fn run_agent_chat_inner(
             } else {
                 String::new()
             };
+            if fetch_references && !reference_material.trim().is_empty() {
+                if let Ok(graph) = crate::runtime_support::portable_graph_for(&app_service) {
+                    let citations = extract_reference_citations(&reference_material);
+                    let excerpt: String = reference_material.chars().take(1500).collect();
+                    let payload = serde_json::json!({
+                        "query": goal,
+                        "brand": "nw-docs",
+                        "citations": citations,
+                        "output": excerpt,
+                    })
+                    .to_string();
+                    let intent_id = format!("int-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+                    app_service.record_intent_start(
+                        &intent_id,
+                        &run_id,
+                        mikomai_core::domain::planner_action::IntentLaneSpec::LocalDb,
+                        "prefetch_rag",
+                        Some("nw-docs"),
+                        &serde_json::json!({"query": goal}).to_string(),
+                    );
+                    let fact_ids = crate::agent_executor::record_fact_observation_best_effort(
+                        graph.as_ref(),
+                        "prefetch_rag",
+                        Some("nw-docs"),
+                        Some(&goal),
+                        &payload,
+                    );
+                    app_service.record_intent_finish(
+                        &intent_id,
+                        mikomai_core::domain::fact_intent::IntentStatusKind::Succeeded,
+                        &fact_ids,
+                        None,
+                    );
+                }
+            }
             debug_trace::emit(
                 "reference_context",
                 serde_json::json!({
@@ -729,6 +764,10 @@ fn build_matched_fact_cards_context(
     if !matched_subjects.is_empty() {
         if let Ok(snapshot) = port.load_fact_intent_graph(false, 100) {
             for fact in snapshot.facts {
+                // Keep RAG knowledge references out of the Planner's live-device Fact cards.
+                if fact.fact_type == "rag_reference" {
+                    continue;
+                }
                 let subj = fact.subject_id.to_ascii_lowercase();
                 if matched_subjects.contains(&subj) && candidate_fact_ids.insert(fact.fact_id.clone())
                 {
@@ -746,6 +785,9 @@ fn build_matched_fact_cards_context(
     let mut lines = Vec::new();
     for fact_id in ordered_ids.into_iter().take(15) {
         if let Ok(Some(detail)) = port.get_fact_detail(&fact_id, &now) {
+            if detail.fact.fact_type == "rag_reference" {
+                continue;
+            }
             if detail.expired {
                 lines.push(format!(
                     "- {} [EXPIRED ({}s / TTL {}s)]",
@@ -757,4 +799,30 @@ fn build_matched_fact_cards_context(
         }
     }
     lines.join("\n")
+}
+
+fn extract_reference_citations(reference_material: &str) -> Vec<String> {
+    let mut paths = Vec::new();
+    for line in reference_material.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("=== 選択資料:") {
+            if let (Some(start), Some(end)) = (rest.rfind('('), rest.rfind(')')) {
+                if start < end {
+                    let path = rest[start + 1..end].trim();
+                    if !path.is_empty() && !paths.iter().any(|p| p == path) {
+                        paths.push(path.to_owned());
+                    }
+                }
+            }
+        } else if let Some(start) = trimmed.find("【出典:") {
+            let rest = &trimmed[start + "【出典:".len()..];
+            if let Some(end) = rest.find('】') {
+                let path = rest[..end].trim();
+                if !path.is_empty() && !paths.iter().any(|p| p == path) {
+                    paths.push(path.to_owned());
+                }
+            }
+        }
+    }
+    paths
 }

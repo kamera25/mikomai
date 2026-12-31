@@ -33,6 +33,7 @@ use sha2::{Digest, Sha256};
 
 const DEFAULT_SNAPSHOT_TTL_SEC: i64 = 300;
 const PROBE_SNAPSHOT_TTL_SEC: i64 = 60;
+const KNOWLEDGE_SNAPSHOT_TTL_SEC: i64 = 10 * 365 * 24 * 60 * 60;
 
 #[derive(Clone)]
 pub struct SqliteFactIntentPort {
@@ -174,6 +175,7 @@ impl FactIntentPort for SqliteFactIntentPort {
         }
         let default_ttl = match fact_row.fact_type.as_str() {
             "ping_reachability" | "tcp_reachability" => PROBE_SNAPSHOT_TTL_SEC,
+            "rag_reference" => KNOWLEDGE_SNAPSHOT_TTL_SEC,
             _ => DEFAULT_SNAPSHOT_TTL_SEC,
         };
         let ttl_sec = snapshots
@@ -182,7 +184,11 @@ impl FactIntentPort for SqliteFactIntentPort {
             .min()
             .unwrap_or(default_ttl);
         let age_sec = compute_elapsed_secs(&fact_row.last_seen_at, now_rfc3339);
-        let expired = !fact_row.valid || fact_row.stale || age_sec > ttl_sec;
+        let expired = if fact_row.fact_type == "rag_reference" {
+            !fact_row.valid || fact_row.stale
+        } else {
+            !fact_row.valid || fact_row.stale || age_sec > ttl_sec
+        };
         let recommended_tool = match fact_row.fact_type.as_str() {
             "ping_reachability" => Some("self_network_ping".into()),
             "tcp_reachability" => Some("self_network_test_connection".into()),
@@ -190,6 +196,7 @@ impl FactIntentPort for SqliteFactIntentPort {
             "arp_table_summary" => Some("get_state(resource=arp)".into()),
             "ndp_table_summary" => Some("get_state(resource=ndp)".into()),
             "mac_table_summary" => Some("get_state(resource=mac_entry)".into()),
+            "rag_reference" => Some("query_rag".into()),
             "graph_neighbors" | "graph_path" | "graph_impact" | "locate_endpoint" => {
                 Some(fact_row.fact_type.clone())
             }
@@ -496,6 +503,9 @@ fn ingest_tool_observation(
                 payload_json,
                 observed_at,
             )
+        }
+        "query_rag" | "query_nw_db" | "network_query_nw_db" | "prefetch_rag" => {
+            ingest_rag_observation(store, device_id, raw_command, payload_json, observed_at)
         }
         _ => Ok(Vec::new()),
     }
@@ -1435,6 +1445,154 @@ fn ingest_tcp_connection_observation(
     }])
 }
 
+fn ingest_rag_observation(
+    store: &SqliteStore,
+    device_id: Option<&str>,
+    raw_command: Option<&str>,
+    payload_json: &str,
+    observed_at: &str,
+) -> CoreResult<Vec<IndexCard>> {
+    let mut query = raw_command.unwrap_or("").trim().to_owned();
+    let mut brand = device_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let mut citations = Vec::<String>::new();
+    let mut excerpt = String::new();
+
+    if let Ok(serde_json::Value::Object(obj)) =
+        serde_json::from_str::<serde_json::Value>(payload_json)
+    {
+        if let Some(q) = obj
+            .get("query")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            query = q.to_owned();
+        }
+        if let Some(b) = obj
+            .get("brand")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            brand = Some(b.to_owned());
+        }
+        if let Some(arr) = obj.get("citations").and_then(serde_json::Value::as_array) {
+            for item in arr {
+                let path = item
+                    .as_str()
+                    .or_else(|| item.get("source_path").and_then(serde_json::Value::as_str))
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                if let Some(p) = path {
+                    if !citations.iter().any(|c| c == p) {
+                        citations.push(p.to_owned());
+                    }
+                }
+            }
+        }
+        if let Some(out) = obj.get("output").and_then(serde_json::Value::as_str) {
+            let trimmed = out.trim();
+            let mut short: String = trimmed.chars().take(1500).collect();
+            if trimmed.chars().count() > 1500 {
+                short.push('…');
+            }
+            excerpt = short;
+        }
+    } else {
+        let trimmed = payload_json.trim();
+        let mut short: String = trimmed.chars().take(1500).collect();
+        if trimmed.chars().count() > 1500 {
+            short.push('…');
+        }
+        excerpt = short;
+    }
+
+    let subject = brand.as_deref().unwrap_or("nw-docs");
+    let status = if !citations.is_empty() || !excerpt.is_empty() {
+        SnapshotStatus::ObservedData
+    } else {
+        SnapshotStatus::ObservedEmpty
+    };
+    let hash = sha256_hex(payload_json);
+    let snap_id = format!("snap-rag-{}", short_id());
+    store
+        .append_canonical_snapshot(&CanonicalSnapshotRow {
+            snapshot_id: snap_id.clone(),
+            device_id: Some(subject.to_owned()),
+            source_kind: "rag_document".into(),
+            status,
+            content_hash: hash.clone(),
+            payload_json: payload_json.into(),
+            raw_command: (!query.is_empty()).then_some(query.clone()),
+            observed_at: observed_at.into(),
+            ttl_sec: KNOWLEDGE_SNAPSHOT_TTL_SEC,
+            valid: true,
+        })
+        .map_err(store_err)?;
+
+    let first_doc = citations
+        .first()
+        .and_then(|p| p.rsplit('/').next())
+        .filter(|s| !s.is_empty());
+    let metric = match (first_doc, citations.len()) {
+        (Some(doc), n) if n > 1 => format!("{doc} 他{}件", n - 1),
+        (Some(doc), _) => doc.to_owned(),
+        (None, _) if !query.is_empty() => query.chars().take(32).collect(),
+        _ => "参照資料".to_owned(),
+    };
+    let fact_id = format!("F-{}", short_id());
+    let title = format_live_fact_title(&fact_id, subject, "rag", &metric, &[], "0s ago");
+    let dedup_seed = if !citations.is_empty() {
+        citations.join("|")
+    } else {
+        query.clone()
+    };
+    let dedup_key = format!("rag:{}", &sha256_hex(&dedup_seed)[..12]);
+    let body = serde_json::json!({
+        "query": query,
+        "brand": subject,
+        "citations": citations,
+        "excerpt": excerpt,
+    })
+    .to_string();
+
+    let outcome = store
+        .upsert_fact(
+            &NewFactInput {
+                fact_id: fact_id.clone(),
+                tier: FactTier::L1,
+                provenance: FactProvenance::Deterministic,
+                fact_type: "rag_reference".into(),
+                subject_id: subject.into(),
+                dedup_key,
+                title: title.clone(),
+                body_json: body.clone(),
+                anomaly_flags: Vec::new(),
+                observed_at: observed_at.into(),
+                fts_keywords: format!("{subject} rag knowledge {query} {}", citations.join(" ")),
+            },
+            &[FactRefRow {
+                parent_fact_id: fact_id,
+                ref_kind: FactRefKind::Canonical,
+                ref_id: snap_id,
+                ref_hash: hash,
+            }],
+        )
+        .map_err(store_err)?;
+    Ok(vec![IndexCard {
+        card_id: outcome_fact_id(outcome),
+        kind: CardKind::LiveFact,
+        subject_id: subject.into(),
+        title,
+        anomaly_flags: Vec::new(),
+        body: Some(body),
+        age_label: "0s ago".into(),
+    }])
+}
+
 fn outcome_fact_id(outcome: FactUpsertOutcome) -> String {
     match outcome {
         FactUpsertOutcome::Inserted { fact_id }
@@ -2188,6 +2346,44 @@ Ping statistics for 203.0.113.1:
             arp_fresh.recommended_tool.as_deref(),
             Some("get_state(resource=arp)")
         );
+    }
+
+    #[test]
+    fn rag_observations_ingest_without_ttl_expiration() {
+        let store = SqliteStore::in_memory().unwrap();
+        let port = SqliteFactIntentPort::new(store);
+
+        let payload = serde_json::json!({
+            "query": "F220 VLAN設定",
+            "brand": "fitelnet",
+            "citations": [
+                {"source_path": "fitelnet/vlan_access.md", "similarity_score": 0.88, "rank": 1},
+                {"source_path": "fitelnet/vlan_trunk.md", "similarity_score": 0.74, "rank": 2}
+            ],
+            "output": "interface GigaEthernet 1/4\n vlan-id 10"
+        })
+        .to_string();
+        let cards = port
+            .record_tool_observation(
+                "query_rag",
+                Some("fitelnet"),
+                Some("F220 VLAN設定"),
+                &payload,
+                "2026-12-31T04:00:00Z",
+            )
+            .unwrap();
+        assert_eq!(cards.len(), 1);
+        assert!(cards[0].title.contains("rag | vlan_access.md 他1件"));
+
+        // Even 1 year later, RAG knowledge references must never expire by TTL.
+        let detail = port
+            .get_fact_detail(&cards[0].card_id, "2027-12-31T04:00:00Z")
+            .unwrap()
+            .unwrap();
+        assert_eq!(detail.fact.fact_type, "rag_reference");
+        assert!(!detail.expired);
+        assert_eq!(detail.recommended_tool.as_deref(), Some("query_rag"));
+        assert_eq!(detail.snapshots[0].source_kind, "rag_document");
     }
 
     #[test]

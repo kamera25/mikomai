@@ -710,6 +710,22 @@ impl ToolExecutorPort for AgentExecutor {
                 } else {
                     hits.output
                 };
+                if hits.success && (!output.trim().is_empty() || !hits.citations.is_empty()) {
+                    let excerpt: String = output.chars().take(1500).collect();
+                    let payload = serde_json::json!({
+                        "query": query,
+                        "brand": brand,
+                        "citations": hits.citations,
+                        "output": excerpt,
+                    })
+                    .to_string();
+                    record_fact(
+                        tool,
+                        Some(brand.unwrap_or("nw-docs")),
+                        Some(query),
+                        &payload,
+                    );
+                }
                 return Ok(ToolResult {
                     success: hits.success,
                     output,

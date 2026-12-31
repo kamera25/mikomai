@@ -34,9 +34,11 @@ struct DesktopRightSidePane: View {
     }
 
     private var factDetailPane: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let inspection = model.selectedFactInspection()
+        let isRag = inspection?.fact.factType == "rag_reference"
+        return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("Fact 論拠", systemImage: "checkmark.shield")
+                Label(isRag ? "RAG 参照" : "Fact 論拠", systemImage: isRag ? "book.closed" : "checkmark.shield")
                     .font(.system(size: 14, weight: .semibold))
                 Spacer()
                 AccessibleButton("Fact を再読み込み") {
@@ -52,8 +54,9 @@ struct DesktopRightSidePane: View {
                 .help("Fact グラフを再読み込み")
             }
 
-            if let inspection = model.selectedFactInspection() {
+            if let inspection {
                 let fact = inspection.fact
+                let ragBody = isRag ? parseRagBody(fact.bodyJson) : nil
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         VStack(alignment: .leading, spacing: 6) {
@@ -64,18 +67,24 @@ struct DesktopRightSidePane: View {
 
                             HStack(spacing: 6) {
                                 factBadge(fact.factId, color: .secondary)
-                                factBadge(fact.subjectId, color: .blue)
+                                factBadge(fact.subjectId, color: isRag ? .purple : .blue)
                                 factBadge("L\(fact.tier)", color: .secondary)
-                                factBadge(
-                                    !fact.valid ? "無効" : (fact.stale ? "失効" : "有効"),
-                                    color: (!fact.valid || fact.stale) ? .orange : .green
-                                )
+                                if isRag {
+                                    factBadge("知識ベース", color: .purple)
+                                } else {
+                                    factBadge(
+                                        !fact.valid ? "無効" : (fact.stale ? "失効" : "有効"),
+                                        color: (!fact.valid || fact.stale) ? .orange : .green
+                                    )
+                                }
                             }
 
-                            Text("種別: \(fact.factType) · 観測回数: \(fact.seenCount)")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                            Text("最終観測: \(fact.lastSeenAt)")
+                            if !isRag {
+                                Text("種別: \(fact.factType) · 観測回数: \(fact.seenCount)")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Text(isRag ? "参照日時: \(fact.lastSeenAt)" : "最終観測: \(fact.lastSeenAt)")
                                 .font(.system(size: 11, design: .monospaced))
                                 .foregroundStyle(.secondary)
                                 .textSelection(.enabled)
@@ -92,29 +101,70 @@ struct DesktopRightSidePane: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(Color(nsColor: .textBackgroundColor).opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
 
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text("詳細 (body)")
-                                    .font(.system(size: 12, weight: .semibold))
-                                Spacer()
-                                AccessibleButton("Fact本文をコピー") {
-                                    _ = ChatMessageClipboard.copy(text: prettyJSON(fact.bodyJson))
-                                } label: {
-                                    Image(systemName: "doc.on.doc")
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: 22, height: 22)
-                                        .contentShape(Rectangle())
+                        if let ragBody {
+                            if !ragBody.query.isEmpty {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("検索クエリ")
+                                        .font(.system(size: 12, weight: .semibold))
+                                    Text(ragBody.query)
+                                        .font(.system(size: 12))
+                                        .textSelection(.enabled)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(8)
+                                        .background(Color(nsColor: .textBackgroundColor).opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
                                 }
-                                .accessibleButtonStyle(.plain)
-                                .help("JSON をコピー")
                             }
-                            Text(prettyJSON(fact.bodyJson))
-                                .font(.system(size: 11, design: .monospaced))
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(8)
-                                .background(Color(nsColor: .textBackgroundColor).opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
+                            if !ragBody.citations.isEmpty {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("出典 (\(ragBody.citations.count))")
+                                        .font(.system(size: 12, weight: .semibold))
+                                    ForEach(ragBody.citations, id: \.self) { path in
+                                        Label(path, systemImage: "doc.text")
+                                            .font(.system(size: 11, design: .monospaced))
+                                            .textSelection(.enabled)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .padding(6)
+                                            .background(Color(nsColor: .textBackgroundColor).opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+                                    }
+                                }
+                            }
+                            if !ragBody.excerpt.isEmpty {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("抜粋")
+                                        .font(.system(size: 12, weight: .semibold))
+                                    Text(ragBody.excerpt)
+                                        .font(.system(size: 11))
+                                        .textSelection(.enabled)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(8)
+                                        .background(Color(nsColor: .textBackgroundColor).opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
+                                }
+                            }
+                        } else {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Text("詳細 (body)")
+                                        .font(.system(size: 12, weight: .semibold))
+                                    Spacer()
+                                    AccessibleButton("Fact本文をコピー") {
+                                        _ = ChatMessageClipboard.copy(text: prettyJSON(fact.bodyJson))
+                                    } label: {
+                                        Image(systemName: "doc.on.doc")
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(.secondary)
+                                            .frame(width: 22, height: 22)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .accessibleButtonStyle(.plain)
+                                    .help("JSON をコピー")
+                                }
+                                Text(prettyJSON(fact.bodyJson))
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(8)
+                                    .background(Color(nsColor: .textBackgroundColor).opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
+                            }
                         }
 
                         if !inspection.snapshots.isEmpty {
@@ -128,9 +178,11 @@ struct DesktopRightSidePane: View {
                                                 .font(.system(size: 11, weight: .semibold))
                                             factBadge(snap.status, color: snap.status == "error" ? .red : .secondary)
                                             Spacer()
-                                            Text("TTL \(snap.ttlSec)s")
-                                                .font(.system(size: 10))
-                                                .foregroundStyle(.secondary)
+                                            if !isRag {
+                                                Text("TTL \(snap.ttlSec)s")
+                                                    .font(.system(size: 10))
+                                                    .foregroundStyle(.secondary)
+                                            }
                                         }
                                         Text(snap.observedAt)
                                             .font(.system(size: 10, design: .monospaced))
@@ -152,7 +204,7 @@ struct DesktopRightSidePane: View {
                     }
                 }
             } else {
-                Text("回答下の Fact 引用ボタンをクリックすると、根拠となった Fact とスナップショットがここに表示されます。")
+                Text("回答下の Fact / RAG 引用ボタンをクリックすると、根拠となった情報とスナップショットがここに表示されます。")
                     .font(.system(size: 13))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -161,6 +213,17 @@ struct DesktopRightSidePane: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func parseRagBody(_ raw: String) -> (query: String, citations: [String], excerpt: String)? {
+        guard let data = raw.data(using: .utf8),
+              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        let query = dict["query"] as? String ?? ""
+        let citations = dict["citations"] as? [String] ?? []
+        let excerpt = dict["excerpt"] as? String ?? ""
+        return (query, citations, excerpt)
     }
 
     private func factBadge(_ text: String, color: Color) -> some View {
