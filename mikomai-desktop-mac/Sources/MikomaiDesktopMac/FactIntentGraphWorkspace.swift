@@ -7,7 +7,6 @@ struct FactIntentGraphWorkspace: View {
     @ObservedObject var model: DesktopModel
     @ObservedObject private var store: FactIntentGraphStore
 
-    @State private var visibleLayers: Set<FactGraphLayer> = Set(FactGraphLayer.allCases)
     @State private var searchQuery = ""
     @State private var selectedNodeID: String?
     @State private var dragBaseOffsets: [String: CGSize] = [:]
@@ -24,11 +23,12 @@ struct FactIntentGraphWorkspace: View {
     }
 
     private var graphModel: FactIntentGraphModel {
+        let allLayers = Set(FactGraphLayer.allCases)
         guard let snapshot = store.snapshot else {
             return FactIntentGraphModel(
                 nodes: [],
                 edges: [],
-                columns: FactGraphLayer.allCases.filter { visibleLayers.contains($0) }.enumerated().map { idx, layer in
+                columns: FactGraphLayer.allCases.enumerated().map { idx, layer in
                     FactGraphColumn(
                         layer: layer,
                         x: FactIntentGraphBuilder.canvasPadding + Double(idx) * (FactIntentGraphBuilder.nodeWidth + FactIntentGraphBuilder.columnSpacing),
@@ -42,7 +42,7 @@ struct FactIntentGraphWorkspace: View {
         }
         return FactIntentGraphBuilder.build(
             snapshot: snapshot,
-            visibleLayers: visibleLayers,
+            visibleLayers: allLayers,
             searchQuery: searchQuery,
             includeInvalid: store.includeInvalid
         )
@@ -133,50 +133,12 @@ struct FactIntentGraphWorkspace: View {
 
     private func toolbar(graph: FactIntentGraphModel) -> some View {
         HStack(spacing: 8) {
-            ForEach(FactGraphLayer.allCases) { layer in
-                let isOn = visibleLayers.contains(layer)
-                AccessibleButton(
-                    "\(layer.displayName)を表示",
-                    value: isOn ? "表示中" : "非表示"
-                ) {
-                    if isOn {
-                        if visibleLayers.count > 1 {
-                            visibleLayers.remove(layer)
-                        }
-                    } else {
-                        visibleLayers.insert(layer)
-                    }
-                } label: {
-                    Text(layer.shortLabel)
-                        .font(.system(size: 11, weight: .semibold))
-                        .padding(.horizontal, 9)
-                        .frame(minHeight: 26)
-                        .foregroundStyle(isOn ? layerColor(layer) : Color.secondary)
-                        .background(
-                            isOn ? layerColor(layer).opacity(0.16) : Color(nsColor: .textBackgroundColor).opacity(0.6),
-                            in: Capsule()
-                        )
-                        .overlay(
-                            Capsule().stroke(
-                                isOn ? layerColor(layer).opacity(0.55) : Color(nsColor: .separatorColor).opacity(0.5),
-                                lineWidth: 1
-                            )
-                        )
-                        .contentShape(Capsule())
-                }
-                .accessibleButtonStyle(.plain)
-                .accessibleButtonHoverHighlight(cornerRadius: 13)
-                .help("\(layer.displayName)（\(layer.detailLabel)）の表示を切り替え")
-            }
-
-            Divider().frame(height: 18)
-
             CompactSearchField(
                 text: $searchQuery,
                 placeholder: "ID / タイトル / 機器で絞り込み",
                 accessibilityLabel: "ノード検索"
             )
-            .frame(minWidth: 150, maxWidth: 240, minHeight: 24)
+            .frame(minWidth: 180, maxWidth: 320, minHeight: 24)
 
             Spacer(minLength: 4)
 
@@ -329,31 +291,6 @@ struct FactIntentGraphWorkspace: View {
                     context.stroke(path, with: .color(Color.secondary.opacity(0.08)), lineWidth: 0.75)
                 }
 
-                // Column headers
-                ForEach(graph.columns) { column in
-                    HStack(spacing: 6) {
-                        Text(column.layer.displayName)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(layerColor(column.layer))
-                        Text("(\(column.nodeCount))")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text(column.layer.detailLabel)
-                            .font(.system(size: 10))
-                            .foregroundStyle(.tertiary)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .frame(width: column.width, height: 30)
-                    .background(Color(nsColor: .controlBackgroundColor).opacity(0.85), in: RoundedRectangle(cornerRadius: 6))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6)
-                            .stroke(layerColor(column.layer).opacity(0.35), lineWidth: 1)
-                    )
-                    .offset(x: column.x, y: FactIntentGraphBuilder.canvasPadding)
-                }
-
                 // Reference edges (Bezier curves with arrowheads)
                 Canvas { context, _ in
                     for edge in graph.edges {
@@ -460,48 +397,18 @@ struct FactIntentGraphWorkspace: View {
     }
 
     private func nodeCard(node: FactGraphNode, isSelected: Bool, isDimmed: Bool) -> some View {
-        let accent = layerColor(node.layer)
-        let borderColor: Color = isSelected ? accent : (node.stale ? .orange.opacity(0.75) : (!node.valid ? .red.opacity(0.6) : Color(nsColor: .separatorColor).opacity(0.7)))
+        let borderColor: Color = isSelected
+            ? Color.primary.opacity(0.75)
+            : Color(nsColor: .separatorColor).opacity(0.85)
+        let tabShape = UnevenRoundedRectangle(
+            topLeadingRadius: 6,
+            bottomLeadingRadius: 0,
+            bottomTrailingRadius: 0,
+            topTrailingRadius: 6
+        )
 
-        return VStack(spacing: 0) {
-            // Draggable top header strip (separate from AccessibleButton so drag never conflicts with NSButton click handling)
-            HStack(spacing: 5) {
-                Text(node.layer.shortLabel)
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(accent)
-                Text(node.rawID)
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer(minLength: 2)
-                statusBadge(node)
-                Image(systemName: "line.3.horizontal")
-                    .font(.system(size: 9))
-                    .foregroundStyle(.tertiary)
-            }
-            .padding(.horizontal, 9)
-            .frame(height: 24)
-            .background(accent.opacity(isSelected ? 0.18 : 0.08))
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 2)
-                    .onChanged { value in
-                        activeDrag = (node.id, value.translation)
-                    }
-                    .onEnded { value in
-                        let current = dragBaseOffsets[node.id] ?? .zero
-                        dragBaseOffsets[node.id] = CGSize(
-                            width: current.width + value.translation.width,
-                            height: current.height + value.translation.height
-                        )
-                        activeDrag = nil
-                    }
-            )
-
-            Divider()
-
-            // Clickable node body (accessible & keyboard focusable)
+        return ZStack(alignment: .topTrailing) {
+            // Neutral card body (clickable, accessible & keyboard focusable)
             AccessibleButton(
                 "\(node.layer.displayName) \(node.rawID) \(node.title)",
                 value: isSelected ? "選択中" : "未選択",
@@ -509,7 +416,18 @@ struct FactIntentGraphWorkspace: View {
             ) {
                 selectedNodeID = isSelected ? nil : node.id
             } label: {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 5) {
+                        statusIcon(node)
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color.secondary)
+                        Text(node.rawID)
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer(minLength: 2)
+                    }
                     Text(node.title)
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.primary)
@@ -525,11 +443,11 @@ struct FactIntentGraphWorkspace: View {
                         ForEach(node.badges.prefix(3), id: \.self) { badge in
                             Text(badge)
                                 .font(.system(size: 9.5, design: .monospaced))
-                                .foregroundStyle(badge == "失効済" ? Color.red : Color.secondary)
+                                .foregroundStyle(.secondary)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1)
                                 .background(
-                                    (badge == "失効済" ? Color.red : Color.secondary).opacity(0.12),
+                                    Color.secondary.opacity(0.12),
                                     in: RoundedRectangle(cornerRadius: 3)
                                 )
                                 .lineLimit(1)
@@ -537,23 +455,79 @@ struct FactIntentGraphWorkspace: View {
                         Spacer(minLength: 0)
                     }
                 }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 7)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .contentShape(Rectangle())
             }
             .accessibleButtonStyle(.plain)
-            .help("クリックして参照関係と詳細を表示 / 上部バーをドラッグして移動 / 背景右ドラッグで画面移動")
+            .help("クリックして参照関係と詳細を表示 / 右上タブをドラッグして移動 / 背景右ドラッグで画面移動")
+            .frame(width: node.width, height: node.height)
+            .background(Color(nsColor: .textBackgroundColor))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(borderColor, lineWidth: isSelected ? 1.8 : 1)
+            )
+            .shadow(color: .black.opacity(isSelected ? 0.16 : 0.06), radius: isSelected ? 8 : 3, y: 2)
+
+            // Protruding top-right layer tab (drag handle)
+            HStack(spacing: 4) {
+                statusIcon(node)
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.secondary)
+                Text(node.layer.shortLabel)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.primary)
+            }
+            .padding(.horizontal, 9)
+            .frame(height: 20)
+            .background(Color(nsColor: .controlBackgroundColor), in: tabShape)
+            .overlay(
+                tabShape.stroke(borderColor, lineWidth: isSelected ? 1.6 : 1)
+            )
+            .offset(x: -10, y: -19)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 2)
+                    .onChanged { value in
+                        activeDrag = (node.id, value.translation)
+                    }
+                    .onEnded { value in
+                        let current = dragBaseOffsets[node.id] ?? .zero
+                        dragBaseOffsets[node.id] = CGSize(
+                            width: current.width + value.translation.width,
+                            height: current.height + value.translation.height
+                        )
+                        activeDrag = nil
+                    }
+            )
         }
         .frame(width: node.width, height: node.height)
-        .background(Color(nsColor: .textBackgroundColor))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(borderColor, lineWidth: isSelected ? 2.2 : 1)
-        )
-        .shadow(color: .black.opacity(isSelected ? 0.18 : 0.06), radius: isSelected ? 8 : 3, y: 2)
         .opacity(isDimmed ? 0.35 : (node.valid ? 1.0 : 0.72))
+    }
+
+    private func statusIcon(_ node: FactGraphNode) -> Image {
+        if !node.valid {
+            return Image(systemName: "xmark.circle.fill")
+        }
+        if node.stale {
+            return Image(systemName: "exclamationmark.triangle.fill")
+        }
+        switch node.status {
+        case "completed", "succeeded", "live", "observed_data":
+            return Image(systemName: "checkmark.circle.fill")
+        case "failed", "error", "cancelled":
+            return Image(systemName: "xmark.circle.fill")
+        case "running", "queued", "waiting_approval", "blocked_approval":
+            return Image(systemName: "clock.fill")
+        case "observed_empty":
+            return Image(systemName: "circle.dashed")
+        case "episodic":
+            return Image(systemName: "bookmark.fill")
+        default:
+            return Image(systemName: "circle")
+        }
     }
 
     private func statusBadge(_ node: FactGraphNode) -> some View {

@@ -234,9 +234,9 @@ public enum FactIntentGraphBuilder {
     public static let nodeWidth: Double = 244
     public static let nodeHeight: Double = 104
     public static let columnSpacing: Double = 96
-    public static let rowSpacing: Double = 22
+    public static let rowSpacing: Double = 34
     public static let canvasPadding: Double = 32
-    public static let columnHeaderHeight: Double = 46
+    public static let columnHeaderHeight: Double = 24
 
     public static func runNodeID(_ id: String) -> String { "run:\(id)" }
     public static func intentNodeID(_ id: String) -> String { "intent:\(id)" }
