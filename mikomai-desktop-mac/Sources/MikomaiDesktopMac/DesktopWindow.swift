@@ -282,6 +282,10 @@ struct DesktopWindow: View {
             onRegisterTask: { task, scheduleText in
                 model.enqueueTaskRegistration(from: task, scheduleText: scheduleText)
             },
+            registrationState: model.selectedAgentTaskID.flatMap { model.taskRegistrationStates[$0] },
+            onOpenRegisteredTask: { watchID in
+                model.openRegisteredWatch(watchID: watchID)
+            },
             onResumeTask: { task in
                 model.workspace = .chat
                 model.resumeAgentTask(task)

@@ -225,6 +225,7 @@ final class DesktopModel: ObservableObject {
     var agentTasks: [NativeAgentTask] { agentTaskStore.agentTasks }
     var agentTaskError: String { agentTaskStore.agentTaskError }
     var agentTaskStatusMessage: String { agentTaskStore.agentTaskStatusMessage }
+    var taskRegistrationStates: [String: AgentTaskRegistrationState] { agentTaskStore.taskRegistrationStates }
     var selectedAgentHistoryCanRegisterTask: Bool { agentTaskStore.selectedAgentHistoryCanRegisterTask }
     var selectedAgentHistoryDeterministicSteps: [TaskStep] { agentTaskStore.selectedAgentHistoryDeterministicSteps }
     var selectedTaskHistory: [AgentTaskHistoryItem] { agentTaskStore.selectedTaskHistory }
@@ -450,17 +451,21 @@ final class DesktopModel: ObservableObject {
         agentTaskStore.enqueueTaskRegistration(
             from: task,
             scheduleText: scheduleText,
-            onStatusUpdate: { [weak self] message, raisesAlert in
-                guard let self else { return }
-                self.watchStore.watchStatus = message
-                if raisesAlert {
-                    self.watchStore.watchAlert = WatchAlert(message: message)
-                }
+            onStatusUpdate: { [weak self] message in
+                self?.watchStore.watchStatus = message
             },
             onRegistered: { [weak self] in
                 self?.watchStore.refreshWatches()
             }
         )
+    }
+
+    func openRegisteredWatch(watchID: String?) {
+        if let watchID {
+            watchStore.selectedWatchID = watchID
+        }
+        workspace = .monitoring
+        watchStore.refreshWatches()
     }
 
     func resumeAgentTask(_ task: NativeAgentTask) {

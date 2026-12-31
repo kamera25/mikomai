@@ -4,6 +4,12 @@ import AppKit
 import MikomaiBindings
 import MikomaiDesktopCore
 
+enum AgentTaskRegistrationState: Equatable {
+    case registering(message: String)
+    case registered(watchID: String?, name: String)
+    case failed(message: String)
+}
+
 @MainActor
 final class AgentTaskStore: ObservableObject {
     private let service: any MikomaiServiceProtocol
@@ -16,6 +22,7 @@ final class AgentTaskStore: ObservableObject {
     @Published var selectedAgentHistoryCanRegisterTask = false
     @Published var selectedAgentHistoryDeterministicSteps: [TaskStep] = []
     @Published var isProcessingTaskRegistrationQueue = false
+    @Published var taskRegistrationStates: [String: AgentTaskRegistrationState] = [:]
     @Published var operationAuditText = ""
 
     var taskRegistrationQueue: [(taskID: String, goal: String, scheduleText: String)] = []
@@ -194,21 +201,25 @@ final class AgentTaskStore: ObservableObject {
     func enqueueTaskRegistration(
         from task: NativeAgentTask,
         scheduleText: String,
-        onStatusUpdate: @escaping @MainActor (String, Bool) -> Void,
+        onStatusUpdate: @escaping @MainActor (String) -> Void,
         onRegistered: @escaping @MainActor () -> Void
     ) {
         let trimmed = scheduleText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         taskRegistrationQueue.append((taskID: task.id, goal: task.goal, scheduleText: trimmed))
         let pendingCount = taskRegistrationQueue.count + (isProcessingTaskRegistrationQueue ? 1 : 0)
+        let message = pendingCount > 1
+            ? "タスクを登録中（待機含む: \(pendingCount)件）"
+            : "タスクを登録中..."
         agentTaskError = ""
-        agentTaskStatusMessage = "タスク「\(task.goal)」の登録を受け付けました（キュー処理中: \(pendingCount)件）。"
-        onStatusUpdate(agentTaskStatusMessage, false)
+        agentTaskStatusMessage = ""
+        taskRegistrationStates[task.id] = .registering(message: message)
+        onStatusUpdate("タスク「\(task.goal)」の登録を受け付けました（キュー処理中: \(pendingCount)件）。")
         processNextTaskRegistration(onStatusUpdate: onStatusUpdate, onRegistered: onRegistered)
     }
 
     private func processNextTaskRegistration(
-        onStatusUpdate: @escaping @MainActor (String, Bool) -> Void,
+        onStatusUpdate: @escaping @MainActor (String) -> Void,
         onRegistered: @escaping @MainActor () -> Void
     ) {
         guard !isProcessingTaskRegistrationQueue, !taskRegistrationQueue.isEmpty else { return }
@@ -216,10 +227,10 @@ final class AgentTaskStore: ObservableObject {
         let item = taskRegistrationQueue.removeFirst()
         let service = self.service
         Task.detached(priority: .userInitiated) { [weak self] in
-            let outcome: Result<String, Error>
+            let outcome: Result<(id: String?, name: String), Error>
             do {
                 let change = try await NativeAgentTasks.registerTask(item.taskID, scheduleText: item.scheduleText, service: service)
-                outcome = .success(change.definition?.name ?? item.goal)
+                outcome = .success((id: change.definition?.id, name: change.definition?.name ?? item.goal))
             } catch {
                 outcome = .failure(error)
             }
@@ -227,19 +238,20 @@ final class AgentTaskStore: ObservableObject {
                 guard let self else { return }
                 self.isProcessingTaskRegistrationQueue = false
                 switch outcome {
-                case let .success(registeredName):
-                    let message = "タスク「\(registeredName)」を登録しました。"
+                case let .success(registered):
+                    let message = "タスク「\(registered.name)」を登録しました。"
                     self.agentTaskError = ""
-                    self.agentTaskStatusMessage = message
-                    onStatusUpdate(message, true)
-                    NSSound.beep()
+                    self.agentTaskStatusMessage = ""
+                    self.taskRegistrationStates[item.taskID] = .registered(watchID: registered.id, name: registered.name)
+                    onStatusUpdate(message)
                     onRegistered()
                 case let .failure(error):
-                    let message = "タスク「\(item.goal)」の登録に失敗しました: \(NativeModel.errorMessage(error))"
-                    self.agentTaskError = message
+                    let detail = NativeModel.errorMessage(error)
+                    let message = "タスク「\(item.goal)」の登録に失敗しました: \(detail)"
+                    self.agentTaskError = ""
                     self.agentTaskStatusMessage = ""
-                    onStatusUpdate(message, true)
-                    NSSound.beep()
+                    self.taskRegistrationStates[item.taskID] = .failed(message: "登録に失敗しました: \(detail)")
+                    onStatusUpdate(message)
                 }
                 self.processNextTaskRegistration(onStatusUpdate: onStatusUpdate, onRegistered: onRegistered)
             }

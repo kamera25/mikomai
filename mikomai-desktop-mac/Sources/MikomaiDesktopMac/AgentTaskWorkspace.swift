@@ -209,6 +209,8 @@ struct AgentTaskWorkspace: View {
     let canRerunTask: Bool
     var canRegisterTask: Bool = false
     var onRegisterTask: ((NativeAgentTask, String) -> Void)? = nil
+    var registrationState: AgentTaskRegistrationState? = nil
+    var onOpenRegisteredTask: ((String?) -> Void)? = nil
     let onResumeTask: (NativeAgentTask) -> Void
     let onDeleteTask: (NativeAgentTask) -> Void
     let onDeleteAllTasks: () -> Void
@@ -223,7 +225,6 @@ struct AgentTaskWorkspace: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if !errorMessage.isEmpty { Text(errorMessage).foregroundStyle(.red).textSelection(.enabled) }
-            if !statusMessage.isEmpty { Text(statusMessage).foregroundStyle(.green).textSelection(.enabled) }
             HStack {
                 Text("エージェント実行履歴").font(.system(size: 16, weight: .semibold))
                 Spacer()
@@ -293,6 +294,10 @@ struct AgentTaskWorkspace: View {
                 }
                 .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+
+                if let registrationState {
+                    taskRegistrationStatusRow(registrationState)
+                }
 
                 Text("実行タイムライン (\(selectedHistory.count) 件)")
                     .font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
@@ -372,6 +377,63 @@ struct AgentTaskWorkspace: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func taskRegistrationStatusRow(_ state: AgentTaskRegistrationState) -> some View {
+        HStack(spacing: 8) {
+            switch state {
+            case let .registering(message):
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityLabel("タスク登録中")
+                Text(message)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                Spacer(minLength: 0)
+            case let .registered(watchID, name):
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 15))
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(.green)
+                    .accessibilityLabel("登録済み")
+                Text("登録済み")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.green)
+                Text("「\(name)」")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 8)
+                if let onOpenRegisteredTask {
+                    AccessibleButton("タスクへ移動") {
+                        onOpenRegisteredTask(watchID)
+                    } label: {
+                        Label("タスクを開く", systemImage: "arrow.right.circle")
+                    }
+                    .controlSize(.small)
+                    .help("登録されたタスクを開く")
+                }
+            case let .failed(message):
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 15))
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(.red)
+                    .accessibilityLabel("登録失敗")
+                Text(message)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.red)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.8), in: RoundedRectangle(cornerRadius: 8))
     }
 
     private func submitRegisterTask(_ task: NativeAgentTask) {
