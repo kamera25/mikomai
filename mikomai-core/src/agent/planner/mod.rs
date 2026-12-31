@@ -117,7 +117,14 @@ impl AgentPlanner<'_> {
             match decision {
                 ReplanOutcome::EarlyReturn(plan_decision) => Ok(plan_decision),
                 ReplanOutcome::Decision(decision) => {
-                    self.finalize_decision(task, decision, analytics).await
+                    self.finalize_decision(
+                        task,
+                        decision,
+                        analytics,
+                        &planning_tools,
+                        statistics_host.is_some(),
+                    )
+                    .await
                 }
             }
         })
@@ -137,7 +144,7 @@ impl AgentPlanner<'_> {
         let mut decision = None;
         for attempt in 0..2 {
             let raw = self.inference.complete(prompt).await?;
-            let proposed = match PlannerDecision::parse(&raw).and_then(|decision| {
+            let mut proposed = match PlannerDecision::parse(&raw).and_then(|decision| {
                 decision.validate(planning_tools)?;
                 if statistics_host.is_some() && decision.action == crate::ActionType::Finish {
                     // Valid measured statistics would already have completed above.
@@ -292,6 +299,21 @@ impl AgentPlanner<'_> {
                             args: serde_json::json!({"fact_id": fact_id}),
                         }));
                     }
+                }
+            }
+            if matches!(
+                proposed.action,
+                crate::ActionType::Observe | crate::ActionType::Verify
+            ) {
+                if let Some(tool) = proposed.tool.as_deref() {
+                    // Resolve target before duplicate/guard checks so omitted or empty
+                    // targets cannot bypass replanning and fail later in ChatService.
+                    proposed.target = self.resolve_observe_target(
+                        task,
+                        tool,
+                        proposed.target.as_deref(),
+                        &proposed.parameters,
+                    );
                 }
             }
             if let Some(feedback) =
@@ -512,11 +534,58 @@ impl AgentPlanner<'_> {
         None
     }
 
+    /// Resolves omitted/empty observation targets using parameters, goal, evidence,
+    /// or disambiguation history so replanning and finalization see the same target.
+    fn resolve_observe_target(
+        &self,
+        task: &TaskSnapshot,
+        tool: &str,
+        target: Option<&str>,
+        parameters: &serde_json::Value,
+    ) -> Option<String> {
+        let mut resolved = target
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_owned);
+        if resolved.is_none()
+            && matches!(
+                tool,
+                "get_state" | "fetch_config" | "fetch_routing" | "fetch_arp" | "network_show"
+            )
+        {
+            resolved = parameters
+                .get("device")
+                .or_else(|| parameters.get("target"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| resolve_registered_hostname(s, self.inventory));
+            if resolved.is_none() {
+                let goal_matches = matching_registered_devices(&task.task.goal, self.inventory);
+                if goal_matches.len() == 1 {
+                    resolved = Some(goal_matches[0].hostname.clone());
+                } else {
+                    resolved = unique_evidence_target(task, self.inventory, |_| true);
+                }
+                if resolved.is_none() && !self.history.trim().is_empty() {
+                    let history_matches =
+                        matching_registered_devices(self.history, self.inventory);
+                    if history_matches.len() == 1 {
+                        resolved = Some(history_matches[0].hostname.clone());
+                    }
+                }
+            }
+        }
+        resolved
+    }
+
     async fn finalize_decision(
         &self,
         task: &TaskSnapshot,
         decision: PlannerDecision,
         analytics: Option<&dyn ObservationAnalyticsPort>,
+        planning_tools: &[String],
+        has_statistics_host: bool,
     ) -> Result<PlanDecision, CoreError> {
         match decision.action {
             crate::ActionType::Finish => {
@@ -540,39 +609,55 @@ impl AgentPlanner<'_> {
                 let tool = decision
                     .tool
                     .ok_or_else(|| CoreError::validation("planner omitted a read-only tool"))?;
-                let mut target = decision.target.filter(|t| !t.trim().is_empty());
-                if target.is_none()
-                    && matches!(
-                        tool.as_str(),
-                        "get_state"
-                            | "fetch_config"
-                            | "fetch_routing"
-                            | "fetch_arp"
-                            | "network_show"
-                    )
+                let target = self.resolve_observe_target(
+                    task,
+                    &tool,
+                    decision.target.as_deref(),
+                    &decision.parameters,
+                );
+                if observed_request(
+                    task,
+                    &tool,
+                    target.as_deref(),
+                    &decision.parameters,
+                    self.inventory,
+                )
+                .is_some_and(observation_succeeded)
                 {
-                    target = decision
-                        .parameters
-                        .get("device")
-                        .or_else(|| decision.parameters.get("target"))
-                        .and_then(serde_json::Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(|s| resolve_registered_hostname(s, self.inventory));
-                    if target.is_none() {
-                        let goal_matches =
-                            matching_registered_devices(&task.task.goal, self.inventory);
-                        if goal_matches.len() == 1 {
-                            target = Some(goal_matches[0].hostname.clone());
-                        } else {
-                            target = unique_evidence_target(task, self.inventory, |_| true);
+                    match try_fallback_or_finish_from_evidence(
+                        task,
+                        self.inventory,
+                        planning_tools,
+                        has_statistics_host,
+                    ) {
+                        Some(ReplanOutcome::EarlyReturn(plan)) => return Ok(plan),
+                        Some(ReplanOutcome::Decision(finish_decision)) => {
+                            let factual_brief = finish_decision
+                                .final_answer
+                                .unwrap_or(finish_decision.objective);
+                            let answer = crate::response::present_completion_with_analytics(
+                                task,
+                                &factual_brief,
+                                self.history,
+                                self.reference_material,
+                                self.attachments,
+                                self.inference,
+                                analytics,
+                            )
+                            .await;
+                            return Ok(PlanDecision::Complete { brief: answer });
                         }
-                        if target.is_none() && !self.history.trim().is_empty() {
-                            let history_matches =
-                                matching_registered_devices(self.history, self.inventory);
-                            if history_matches.len() == 1 {
-                                target = Some(history_matches[0].hostname.clone());
-                            }
+                        None => {
+                            return Ok(PlanDecision::AskUser {
+                                message: format!(
+                                    "同じ確認の繰り返しを停止しました。依頼全体の完了はまだ確認できません。取得済みの結果:\n{}\n追加で確認する対象・条件を指定してください。",
+                                    task.evidence
+                                        .iter()
+                                        .map(|item| item.content.as_str())
+                                        .collect::<Vec<_>>()
+                                        .join("\n")
+                                ),
+                            });
                         }
                     }
                 }

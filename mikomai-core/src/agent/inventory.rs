@@ -328,13 +328,26 @@ pub(crate) fn observed_request<'a>(
                 | "self_network_route"
         );
         let mut args = args.clone();
-        let mut canonical_target = target.map(str::to_owned);
+        let clean_target = target.map(str::trim).filter(|s| !s.is_empty());
+        let device_arg = args
+            .get("device")
+            .or_else(|| args.get("target"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let resolve_device_target = || {
+            clean_target
+                .or(device_arg.as_deref())
+                .map(|name| resolve_registered_hostname(name, inventory))
+        };
+        let mut canonical_target = clean_target.map(str::to_owned);
         if tool == "get_state" {
-            canonical_target = target
-                .or_else(|| args["device"].as_str())
-                .map(|name| resolve_registered_hostname(name, inventory));
+            canonical_target = resolve_device_target();
             let redundant_device = args["device"].as_str().is_some_and(|device| {
-                Some(resolve_registered_hostname(device, inventory)) == canonical_target
+                let trimmed = device.trim();
+                !trimmed.is_empty()
+                    && Some(resolve_registered_hostname(trimmed, inventory)) == canonical_target
             });
             if let Some(object) = args.as_object_mut() {
                 if redundant_device {
@@ -363,20 +376,14 @@ pub(crate) fn observed_request<'a>(
                 }
             }
         } else if matches!(tool, "fetch_config" | "fetch_arp") {
-            canonical_target = target
-                .or_else(|| args["device"].as_str())
-                .map(|name| resolve_registered_hostname(name, inventory));
+            canonical_target = resolve_device_target();
             args = serde_json::json!({});
         } else if tool == "fetch_routing" {
-            canonical_target = target
-                .or_else(|| args["device"].as_str())
-                .map(|name| resolve_registered_hostname(name, inventory));
+            canonical_target = resolve_device_target();
             let family = normalize_routing_family(&args);
             args = serde_json::json!({"family": family});
         } else if tool == "network_show" {
-            canonical_target = target
-                .or_else(|| args["device"].as_str())
-                .map(|name| resolve_registered_hostname(name, inventory));
+            canonical_target = resolve_device_target();
             if let Some(object) = args.as_object_mut() {
                 object.remove("device");
                 object.remove("target");

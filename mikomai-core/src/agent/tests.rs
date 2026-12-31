@@ -3490,3 +3490,70 @@ fn invalid_yamaha_show_status_syntax_is_intercepted_before_execution_and_unrecov
     };
     assert!(message.contains("同じ確認の繰り返しを停止"));
 }
+
+#[test]
+fn duplicate_get_state_system_with_omitted_or_empty_target_finishes_from_evidence() {
+    let inventory = vec![RegisteredDevice {
+        id: Some("dev-1".into()),
+        hostname: "NakaokuGW".into(),
+        ip: Some("192.0.2.1".into()),
+        device_type: Some("yamaha".into()),
+    }];
+    let devices = vec!["NakaokuGW".into()];
+    let tools = vec!["get_state".into(), "network_show".into()];
+
+    let mut task = TaskSnapshot::new("NakaokuGW のuptimeを教えて");
+    let mut sys_ev = crate::Evidence::from_tool(
+        r#"{"metadata":{"collected_at":"2026-12-31T07:14:16.009600+00:00","os_type":"yamaha","resource":"system","source_device":"NakaokuGW"},"system":[{"boot_time":"2025/05/08 15:01:16 +09:00","model":"NVR510","name":"NakaokuGW","uptime":"602日 01:12:59"}],"version":"router-constrained-index-v1"}"#,
+        Some("NakaokuGW".into()),
+        Some("get_state".into()),
+    );
+    sys_ev.source.request = Some(r#"{"resource":"system"}"#.into());
+    sys_ev.source.success = Some(true);
+    task.evidence.push(sys_ev);
+
+    // Also verify observed_request treats empty target the same as omitted target.
+    assert!(observed_request(
+        &task,
+        "get_state",
+        Some(""),
+        &serde_json::json!({"device": "NakaokuGW", "resource": "system"}),
+        &inventory,
+    )
+    .is_some());
+
+    // Model omits target (null) on attempt 0 and returns empty target ("") on attempt 1,
+    // then formats the final answer during completion presentation.
+    let approval = Approval(Mutex::new(0));
+    let model = Model {
+        replies: Mutex::new(
+            vec![
+                Ok(r#"{"action_type":"OBSERVE","objective":"uptime確認","tool":"get_state","target":null,"parameters":{"resource":"system"}}"#.into()),
+                Ok(r#"{"action_type":"OBSERVE","objective":"uptime確認","tool":"get_state","target":"","parameters":{"resource":"system"}}"#.into()),
+                Ok("NakaokuGW の稼働時間（uptime）は 602日 01:12:59 です。".into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let planner = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        fact_cards: "",
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &model,
+        worker: &model,
+        approval: &approval,
+    };
+    let PlanDecision::Complete { brief } =
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected Complete instead of letting duplicate Observe leak to ChatService")
+    };
+    assert!(brief.contains("602日 01:12:59"), "{brief}");
+    let prompts = model.prompts.lock().unwrap();
+    assert!(prompts[1].contains("The proposed operation already succeeded"));
+}
