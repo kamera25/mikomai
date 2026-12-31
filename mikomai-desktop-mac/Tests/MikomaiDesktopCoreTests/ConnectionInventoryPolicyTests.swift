@@ -81,6 +81,20 @@ struct ConnectionInventoryPolicyTests {
         #expect(invalid.validationError != nil)
     }
 
+    @Test func consoleValidationRequiresSerialDeviceAndReturnsConsoleMessage() {
+        var console = SavedConnection(name: "console-sw", host: "", connectionType: "Console")
+        let emptyError = console.validationError
+        #expect(emptyError != nil)
+        #expect(emptyError?.contains("シリアルデバイス") == true)
+        #expect(emptyError?.contains("IP アドレス") == false)
+
+        console.host = "192.0.2.1"
+        #expect(console.validationError?.contains("シリアルデバイス") == true)
+
+        console.host = "/dev/tty.usbserial-0001"
+        #expect(console.validationError == nil)
+    }
+
     @Test func consoleSettingsRoundTripThroughNativeSettingsCodec() throws {
         let settings = DesktopSettings(consolePort: "/dev/tty.usbserial-A", consoleBaudRate: 115200)
         let decoded = try DesktopSettingsCodec.decode(DesktopSettingsCodec.encode(settings))

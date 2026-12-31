@@ -228,8 +228,14 @@ impl ConnectionRecord {
                 .host
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c));
-        if !serial_path
-            && !safe(&self.host)
+        if serial {
+            if !serial_path {
+                return problem(
+                    ConnectionIssueCode::Host,
+                    "シリアルデバイスを選択してください（例: /dev/tty.usbserial-0001）。",
+                );
+            }
+        } else if !safe(&self.host)
             && !(self.host.len() <= 255 && self.host.parse::<std::net::Ipv6Addr>().is_ok())
         {
             return problem(
@@ -474,5 +480,30 @@ mod tests {
             bad_timeout.validate().unwrap_err().code,
             ErrorCode::InvalidInput
         );
+    }
+
+    #[test]
+    fn console_validation_requires_serial_device_path_with_console_message() {
+        let mut console = record();
+        console.connection_type = Some("Console".into());
+
+        console.host = String::new();
+        let issue = console.issue().expect("empty console host should fail");
+        assert_eq!(issue.code, ConnectionIssueCode::Host);
+        assert!(issue.message.contains("シリアルデバイス"));
+        assert!(!issue.message.contains("IP アドレス"));
+
+        console.host = "192.0.2.1".into();
+        let issue = console.issue().expect("IP host should fail for console");
+        assert_eq!(issue.code, ConnectionIssueCode::Host);
+        assert!(issue.message.contains("シリアルデバイス"));
+
+        console.host = "/dev/../etc/passwd".into();
+        let issue = console.issue().expect("traversal path should fail");
+        assert_eq!(issue.code, ConnectionIssueCode::Host);
+        assert!(issue.message.contains("シリアルデバイス"));
+
+        console.host = "/dev/tty.usbserial-0001".into();
+        assert!(console.issue().is_none());
     }
 }

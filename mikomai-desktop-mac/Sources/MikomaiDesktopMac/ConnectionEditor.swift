@@ -27,6 +27,7 @@ struct ConnectionEditor: View {
     let onCancelTest: (String) -> Void
     @State private var showsDeviceTypes = false
     @State private var deviceTypeQuery = ""
+    @State private var availablePorts: [String] = []
     @State private var isTestingConnection = false
     @State private var activeTestTaskID: String?
     @State private var testTask: Task<Void, Never>?
@@ -92,12 +93,24 @@ struct ConnectionEditor: View {
                     ) {
                         VStack(alignment: .leading, spacing: 12) {
                             if selectedProtocol == "Console" {
-                                AccessibleTextField(
-                                    title: "シリアルデバイス（必須）",
-                                    text: $connection.host,
-                                    help: inputHelp("必須項目。シリアルポートのパス（例: /dev/tty.usbserial-0001）またはホスト名を入力してください。", field: "ホスト"),
-                                    placeholder: "/dev/tty.usbserial-..."
-                                )
+                                HStack(alignment: .center, spacing: 8) {
+                                    AccessiblePicker(
+                                        "シリアルデバイス（必須）",
+                                        selection: Binding(
+                                            get: { consoleSelectedPort },
+                                            set: { connection.host = $0 }
+                                        ),
+                                        options: consolePortOptions
+                                    )
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .help("必須項目。接続に使用するシリアルポートを選択してください。")
+                                    AccessibleButton("シリアルデバイス一覧を更新") {
+                                        refreshAvailablePorts()
+                                    } label: {
+                                        Image(systemName: "arrow.clockwise")
+                                    }
+                                    .help("接続中のシリアルポートを再スキャンします。")
+                                }
                                 AccessibleTextField(title: "ユーザー名", text: $connection.username, help: inputHelp("接続時のユーザー名。省略可能です。128文字以内で入力してください。", field: "ユーザー名"))
                                 Text("Console 接続では TCP ポートは使用しません。")
                                     .font(.system(size: 12))
@@ -334,8 +347,38 @@ struct ConnectionEditor: View {
         .onChange(of: enablePassword) { _ in
             if !isTestingConnection { testResult = nil }
         }
+        .onAppear {
+            refreshAvailablePorts()
+        }
+        .onChange(of: connection.connectionType) { _ in
+            if selectedProtocol == "Console" {
+                refreshAvailablePorts()
+            }
+        }
         .onDisappear {
             cancelConnectionTest()
+        }
+    }
+
+    private var consolePortOptions: [(String, String)] {
+        var ports = availablePorts
+        if connection.host.hasPrefix("/dev/") && !ports.contains(connection.host) {
+            ports.insert(connection.host, at: 0)
+        }
+        return [("", "シリアルデバイスを選択...")] + ports.map { ($0, $0) }
+    }
+
+    private var consoleSelectedPort: String {
+        if connection.host.hasPrefix("/dev/") && consolePortOptions.contains(where: { $0.0 == connection.host }) {
+            return connection.host
+        }
+        return ""
+    }
+
+    private func refreshAvailablePorts() {
+        Task.detached(priority: .userInitiated) {
+            let ports = SerialPortDetector.listPorts()
+            await MainActor.run { availablePorts = ports }
         }
     }
 
