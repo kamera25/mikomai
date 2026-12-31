@@ -1,5 +1,7 @@
 use super::approved::claim_operation;
-use super::commands::validate_show;
+use super::commands::{
+    extract_config_interface_sections, resource_command, validate_show, validate_show_for_device,
+};
 use super::*;
 use mikomai_core::{domain::OperationGate, OperationStatus};
 #[test]
@@ -41,6 +43,8 @@ fn read_only_commands_reject_redirection_controls_and_writes() {
     test_engine.with_scope(|| {
         for command in [
             "show running-config | redirect flash:bad",
+            "show running-config | section interface",
+            "show system processes extensive | match CPU",
             "show version;reload",
             "show version\nconfigure terminal",
             "show version > bad",
@@ -48,7 +52,47 @@ fn read_only_commands_reject_redirection_controls_and_writes() {
         ] {
             assert!(validate_show(&json!([command])).is_err(), "{command}");
         }
-        assert!(validate_show(&json!(["show running-config | section interface"])).is_ok());
+        assert!(validate_show_for_device(
+            &json!(["show system processes extensive | no-more"]),
+            "juniper_junos"
+        )
+        .is_ok());
+        assert!(validate_show_for_device(
+            &json!(["show system processes extensive | match CPU"]),
+            "juniper_junos"
+        )
+        .is_err());
+        assert!(validate_show_for_device(
+            &json!(["show system processes extensive | no-more | match CPU"]),
+            "juniper_junos"
+        )
+        .is_err());
+        assert!(validate_show_for_device(
+            &json!(["show version | no-more"]),
+            "cisco_ios"
+        )
+        .is_err());
+        assert_eq!(
+            resource_command("dhcp_relay", &json!({"deviceType": "cisco_ios"}), &json!({}))
+                .unwrap(),
+            "show running-config"
+        );
+        let cfg = "\
+hostname r1
+!
+interface GigabitEthernet0/1
+ ip address 192.0.2.1 255.255.255.0
+ ip helper-address 198.51.100.10
+!
+line vty 0 4
+ login local
+!
+";
+        let extracted = extract_config_interface_sections(cfg);
+        assert!(extracted.contains("interface GigabitEthernet0/1"));
+        assert!(extracted.contains("ip helper-address 198.51.100.10"));
+        assert!(!extracted.contains("hostname r1"));
+        assert!(!extracted.contains("line vty 0 4"));
     })
 }
 #[test]

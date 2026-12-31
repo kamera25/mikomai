@@ -197,6 +197,7 @@ impl FactIntentPort for SqliteFactIntentPort {
             "ndp_table_summary" => Some("get_state(resource=ndp)".into()),
             "mac_table_summary" => Some("get_state(resource=mac_entry)".into()),
             "rag_reference" => Some("query_rag".into()),
+            "config_state" => Some("fetch_config".into()),
             "graph_neighbors" | "graph_path" | "graph_impact" | "locate_endpoint" => {
                 Some(fact_row.fact_type.clone())
             }
@@ -525,6 +526,9 @@ fn ingest_tool_observation(
         }
         "query_rag" | "query_nw_db" | "network_query_nw_db" | "prefetch_rag" => {
             ingest_rag_observation(store, device_id, raw_command, payload_json, observed_at)
+        }
+        "config" | "fetch_config" => {
+            ingest_config_observation(store, device_id, raw_command, payload_json, observed_at)
         }
         "tunnel"
         | "interfaces"
@@ -1650,6 +1654,90 @@ fn ingest_rag_observation(
     }])
 }
 
+fn ingest_config_observation(
+    store: &SqliteStore,
+    device_id: Option<&str>,
+    raw_command: Option<&str>,
+    payload_json: &str,
+    observed_at: &str,
+) -> CoreResult<Vec<IndexCard>> {
+    let subject = device_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("unknown");
+    let line_count = payload_json.lines().count();
+    let status = if payload_json.trim().is_empty() {
+        SnapshotStatus::ObservedEmpty
+    } else {
+        SnapshotStatus::ObservedData
+    };
+    let hash = sha256_hex(payload_json);
+    let snap_id = format!("snap-cfg-{}", short_id());
+    store
+        .append_canonical_snapshot(&CanonicalSnapshotRow {
+            snapshot_id: snap_id.clone(),
+            device_id: Some(subject.to_owned()),
+            source_kind: "config".into(),
+            status,
+            content_hash: hash.clone(),
+            payload_json: payload_json.into(),
+            raw_command: raw_command.map(str::to_owned),
+            observed_at: observed_at.into(),
+            ttl_sec: DEFAULT_SNAPSHOT_TTL_SEC,
+            valid: true,
+        })
+        .map_err(store_err)?;
+
+    let metric = if line_count == 0 {
+        "0行".to_owned()
+    } else {
+        format!("{line_count}行")
+    };
+    let fact_id = format!("F-{}", short_id());
+    let title = format_live_fact_title(&fact_id, subject, "config", &metric, &[], "0s ago");
+    let preview: String = payload_json.chars().take(4000).collect();
+    let body = serde_json::json!({
+        "resource": "config",
+        "line_count": line_count,
+        "truncated": payload_json.chars().count() > 4000,
+        "preview": preview,
+    })
+    .to_string();
+
+    let outcome = store
+        .upsert_fact(
+            &NewFactInput {
+                fact_id: fact_id.clone(),
+                tier: FactTier::L1,
+                provenance: FactProvenance::Deterministic,
+                fact_type: "config_state".into(),
+                subject_id: subject.into(),
+                dedup_key: "config".into(),
+                title: title.clone(),
+                body_json: body.clone(),
+                anomaly_flags: Vec::new(),
+                observed_at: observed_at.into(),
+                fts_keywords: format!("{subject} config running-config fetch_config"),
+            },
+            &[FactRefRow {
+                parent_fact_id: fact_id,
+                ref_kind: FactRefKind::Canonical,
+                ref_id: snap_id,
+                ref_hash: hash,
+            }],
+        )
+        .map_err(store_err)?;
+    Ok(vec![IndexCard {
+        card_id: outcome_fact_id(outcome),
+        kind: CardKind::LiveFact,
+        subject_id: subject.into(),
+        title,
+        anomaly_flags: Vec::new(),
+        body: Some(body),
+        age_label: "0s ago".into(),
+    }])
+}
+
 fn ingest_generic_state_observation(
     store: &SqliteStore,
     resource: &str,
@@ -1793,12 +1881,12 @@ fn ingest_generic_state_observation(
             &[FactRefRow {
                 parent_fact_id: fact_id,
                 ref_kind: FactRefKind::Canonical,
-                ref_id: snap_id,
-                ref_hash: hash,
+                ref_id: snap_id.clone(),
+                ref_hash: hash.clone(),
             }],
         )
         .map_err(store_err)?;
-    Ok(vec![IndexCard {
+    let mut cards = vec![IndexCard {
         card_id: outcome_fact_id(outcome),
         kind: CardKind::LiveFact,
         subject_id: subject.into(),
@@ -1806,7 +1894,64 @@ fn ingest_generic_state_observation(
         anomaly_flags: Vec::new(),
         body: Some(body),
         age_label: "0s ago".into(),
-    }])
+    }];
+
+    // Config-derived local extracts (e.g. `dhcp_relay` from `section interface`)
+    // store the extracted view as the L0 canonical snapshot and also project a
+    // Config L1 fact referencing that L0 snapshot.
+    if resource == "dhcp_relay" {
+        let cfg_fact_id = format!("F-{}", short_id());
+        let cfg_title = format_live_fact_title(
+            &cfg_fact_id,
+            subject,
+            "config",
+            &format!("from {resource} ({metric})"),
+            &[],
+            "0s ago",
+        );
+        let cfg_body = serde_json::json!({
+            "resource": "config",
+            "derived_from": resource,
+            "filter": "section interface",
+            "snapshot_id": snap_id,
+            "count": count,
+        })
+        .to_string();
+        let cfg_outcome = store
+            .upsert_fact(
+                &NewFactInput {
+                    fact_id: cfg_fact_id.clone(),
+                    tier: FactTier::L1,
+                    provenance: FactProvenance::Deterministic,
+                    fact_type: "config_state".into(),
+                    subject_id: subject.into(),
+                    dedup_key: format!("config:{resource}"),
+                    title: cfg_title.clone(),
+                    body_json: cfg_body.clone(),
+                    anomaly_flags: Vec::new(),
+                    observed_at: observed_at.into(),
+                    fts_keywords: format!("{subject} config {resource} section interface"),
+                },
+                &[FactRefRow {
+                    parent_fact_id: cfg_fact_id,
+                    ref_kind: FactRefKind::Canonical,
+                    ref_id: snap_id,
+                    ref_hash: hash,
+                }],
+            )
+            .map_err(store_err)?;
+        cards.push(IndexCard {
+            card_id: outcome_fact_id(cfg_outcome),
+            kind: CardKind::LiveFact,
+            subject_id: subject.into(),
+            title: cfg_title,
+            anomaly_flags: Vec::new(),
+            body: Some(cfg_body),
+            age_label: "0s ago".into(),
+        });
+    }
+
+    Ok(cards)
 }
 
 fn outcome_fact_id(outcome: FactUpsertOutcome) -> String {
@@ -2811,5 +2956,63 @@ default                  fe80::200:5eff:fe00:5301
         assert!(rt_out.contains("【デフォルトルート観測詳細】"), "{rt_out}");
         assert!(rt_out.contains("`TUNNEL[1]`"), "{rt_out}");
         assert!(rt_out.contains("`LAN2(DHCP)`"), "{rt_out}");
+    }
+
+    #[test]
+    fn config_and_dhcp_relay_project_l1_facts_from_l0_snapshots() {
+        let store = SqliteStore::in_memory().unwrap();
+        let port = SqliteFactIntentPort::new(store);
+        let now = "2026-12-31T12:00:00Z";
+
+        let cfg_cards = port
+            .record_tool_observation(
+                "fetch_config",
+                Some("r1"),
+                Some("show running-config"),
+                "hostname r1\ninterface GigabitEthernet0/1\n ip address 192.0.2.1 255.255.255.0\n",
+                now,
+            )
+            .unwrap();
+        assert_eq!(cfg_cards.len(), 1);
+        let cfg_detail = port
+            .get_fact_detail(&cfg_cards[0].card_id, now)
+            .unwrap()
+            .unwrap();
+        assert_eq!(cfg_detail.fact.fact_type, "config_state");
+        assert_eq!(cfg_detail.fact.tier, FactTierKind::L1);
+        assert_eq!(cfg_detail.snapshots.len(), 1);
+        assert_eq!(cfg_detail.snapshots[0].source_kind, "config");
+        assert_eq!(
+            cfg_detail.recommended_tool.as_deref(),
+            Some("fetch_config")
+        );
+
+        let relay_cards = port
+            .record_tool_observation(
+                "dhcp_relay",
+                Some("r1"),
+                Some("show_config | local section interface"),
+                r#"{"dhcp_relay":[{"interface":"GigabitEthernet0/1","helper_addresses":["198.51.100.10"]}]}"#,
+                now,
+            )
+            .unwrap();
+        assert_eq!(relay_cards.len(), 2);
+        let relay_detail = port
+            .get_fact_detail(&relay_cards[0].card_id, now)
+            .unwrap()
+            .unwrap();
+        let relay_cfg_detail = port
+            .get_fact_detail(&relay_cards[1].card_id, now)
+            .unwrap()
+            .unwrap();
+        assert_eq!(relay_detail.fact.fact_type, "dhcp_relay_state");
+        assert_eq!(relay_cfg_detail.fact.fact_type, "config_state");
+        assert_eq!(relay_cfg_detail.fact.tier, FactTierKind::L1);
+        assert_eq!(relay_detail.snapshots.len(), 1);
+        assert_eq!(relay_detail.snapshots[0].source_kind, "dhcp_relay");
+        assert_eq!(
+            relay_detail.snapshots[0].snapshot_id,
+            relay_cfg_detail.snapshots[0].snapshot_id
+        );
     }
 }

@@ -15,7 +15,7 @@ pub use version::{
 
 use crate::error::{AppError, AppResult};
 use crate::worker_port::{DeviceWorkerPoolPort, WorkerResult};
-use commands::validate_show;
+use commands::validate_show_for_device;
 use serde_json::{json, Value};
 use tokio::sync::watch;
 
@@ -410,7 +410,8 @@ pub(super) async fn device_locked(
     cancel: watch::Receiver<bool>,
 ) -> AppResult<WorkerResult> {
     if op == "show" {
-        validate_show(&commands)?;
+        let device_type = connection["deviceType"].as_str().unwrap_or("");
+        validate_show_for_device(&commands, device_type)?;
     }
     let id = connection["id"]
         .as_str()

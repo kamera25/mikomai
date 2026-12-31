@@ -91,7 +91,7 @@
       "arp_command": "show arp",
       "ipv4_route_command": "show route table inet.0",
       "ipv6_route_command": "show route table inet6.0",
-      "cpu_command": "show system processes extensive | match CPU",
+      "cpu_command": "show system processes extensive | no-more",
       "forbidden_config_patterns": [
         "request system reboot",
         "request system zeroize",

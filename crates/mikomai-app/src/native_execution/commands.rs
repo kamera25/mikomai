@@ -194,6 +194,9 @@ pub fn execute_tool_for(
     if resource == "cpu" {
         return cpu_usage(&output).map(|v| json!({"usage":v}).to_string());
     }
+    if resource == "dhcp_relay" {
+        return Ok(extract_config_interface_sections(&output));
+    }
     Ok(output)
 }
 pub(crate) fn show_config(connection: &Value) -> &str {
@@ -293,7 +296,7 @@ pub(super) fn resource_command(
         "acl_entry" => "show access-lists",
         "acl_binding" => "show ip interface",
         "nat" => "show ip nat translations verbose",
-        "dhcp_relay" => "show running-config | section interface",
+        "dhcp_relay" => show_config(connection),
         "qos" => "show policy-map",
         "qos_interface" => "show policy-map interface",
         "pim" => "show ip pim interface",
@@ -390,26 +393,76 @@ pub(crate) fn cpu_usage(text: &str) -> AppResult<f64> {
         "CPU usage was not present in device output",
     ))
 }
+/// Locally extracts `interface ...` configuration sections (replaces device-side
+/// `| section interface` piping). Falls back to the original output if no
+/// interface section headers match (e.g. non-IOS config syntax).
+pub(crate) fn extract_config_interface_sections(config: &str) -> String {
+    let mut extracted = Vec::<&str>::new();
+    let mut in_section = false;
+    for line in config.lines() {
+        let trimmed = line.trim_start();
+        let is_indented = line.starts_with(' ') || line.starts_with('\t');
+        let is_interface_header = !is_indented
+            && trimmed
+                .to_ascii_lowercase()
+                .starts_with("interface ");
+        if is_interface_header {
+            in_section = true;
+            extracted.push(line);
+        } else if in_section {
+            if trimmed.is_empty() || trimmed == "!" || !is_indented {
+                in_section = false;
+                if trimmed == "!" {
+                    extracted.push(line);
+                }
+            } else {
+                extracted.push(line);
+            }
+        }
+    }
+    if extracted.is_empty() {
+        config.to_owned()
+    } else {
+        extracted.join("\n")
+    }
+}
+
+fn is_junos_device_type(device_type: &str) -> bool {
+    let normalized = device_type.to_ascii_lowercase();
+    normalized.contains("juniper") || normalized.contains("junos")
+}
+
 pub(super) fn validate_show(commands: &Value) -> AppResult<()> {
+    validate_show_for_device(commands, "")
+}
+
+pub(super) fn validate_show_for_device(commands: &Value, device_type: &str) -> AppResult<()> {
     let commands = commands
         .as_array()
         .filter(|v| !v.is_empty())
         .ok_or_else(|| AppError::invalid_input("show commands missing"))?;
+    let allow_junos_no_more = is_junos_device_type(device_type);
     for value in commands {
         let command = value
             .as_str()
             .ok_or_else(|| AppError::invalid_input("show command invalid"))?;
+        let mut pipe_parts = command.split('|');
+        let _base = pipe_parts.next();
+        let pipes: Vec<&str> = pipe_parts.collect();
+        let invalid_pipe = if allow_junos_no_more {
+            pipes.len() > 1
+                || pipes
+                    .first()
+                    .is_some_and(|filter| !filter.trim().eq_ignore_ascii_case("no-more"))
+        } else {
+            !pipes.is_empty()
+        };
         if !command.trim().to_ascii_lowercase().starts_with("show ")
             || command.len() > 2048
             || command
                 .chars()
                 .any(|c| c.is_control() || ";&<>`$\\".contains(c))
-            || command.split('|').skip(1).any(|filter| {
-                !matches!(
-                    filter.split_whitespace().next(),
-                    Some("include" | "exclude" | "begin" | "section" | "match" | "count")
-                )
-            })
+            || invalid_pipe
         {
             return Err(AppError::internal(
                 "only a single bounded read-only show command is allowed",

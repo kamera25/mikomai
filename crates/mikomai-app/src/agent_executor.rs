@@ -317,7 +317,9 @@ impl ToolExecutorPort for AgentExecutor {
                                         serde_json::json!({"device":device.hostname,"resource":resource,"canonical":table}),
                                     );
                                     let output = table.to_string();
-                                    record_fact(resource, Some(&device.hostname), None, &output);
+                                    let raw_cmd = (resource == "dhcp_relay")
+                                        .then_some("show_config | local section interface");
+                                    record_fact(resource, Some(&device.hostname), raw_cmd, &output);
                                     ToolResult {
                                         success: true,
                                         output,
@@ -908,7 +910,11 @@ impl ToolExecutorPort for AgentExecutor {
                         let fact_payload = canonical
                             .as_ref()
                             .or(normalized.as_ref())
-                            .map(|v| v.to_string());
+                            .map(|v| v.to_string())
+                            .or_else(|| {
+                                (kind == crate::graph_port::GraphDataKind::Config)
+                                    .then(|| raw_observation.clone())
+                            });
                         self.graph
                             .ingest(crate::graph_port::GraphIngestInput {
                                 source_id: format!("swift-agent:{}", uuid::Uuid::new_v4()),
