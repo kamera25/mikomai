@@ -103,25 +103,24 @@ struct MessageRow: View {
                         ForEach(citedFacts, id: \.factId) { fact in
                             let isRag = fact.factType == "rag_reference"
                             let isWarning = !isRag && (fact.stale || !fact.valid || !fact.anomalyFlags.isEmpty)
-                            let accent: Color = isRag ? .purple : (isWarning ? .orange : .accentColor)
                             let iconName = isRag ? "book.closed" : (isWarning ? "exclamationmark.triangle" : "checkmark.shield")
                             AccessibleButton("\(isRag ? "RAG参照" : "Fact") \(fact.factId) を右ペインに表示") {
                                 onSelectFact(fact)
                             } label: {
                                 HStack(spacing: 4) {
                                     Image(systemName: iconName)
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(accent)
+                                        .font(.system(size: 11, weight: .medium))
                                     Text(shortFactCitationLabel(fact))
                                         .font(.system(size: 11, weight: .medium))
                                         .lineLimit(1)
                                 }
+                                .foregroundStyle(.secondary)
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 4)
-                                .background(accent.opacity(0.11), in: Capsule())
+                                .background(Color.secondary.opacity(0.08), in: Capsule())
                                 .overlay(
                                     Capsule()
-                                        .stroke(accent.opacity(0.32), lineWidth: 1)
+                                        .stroke(Color.secondary.opacity(0.22), lineWidth: 1)
                                 )
                                 .contentShape(Rectangle())
                             }
