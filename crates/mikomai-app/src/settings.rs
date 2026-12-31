@@ -64,7 +64,7 @@ impl Default for SettingsRecord {
             max_gen: 2048,
             prompt_keep_tokens: 500,
             vision_enabled: false,
-            auto_dry_run: false,
+            auto_dry_run: true,
             mmproj_path: None,
             mtp_enabled: true,
             mtp_model_path: None,

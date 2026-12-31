@@ -42,7 +42,7 @@ public struct DesktopSettings: Codable, Equatable, Sendable {
         preloadKnowledge: Bool = false, preloadAnalysis: Bool = false, preloadRag: Bool = false,
         preloadPlotter: Bool = false, preloadBuilder: Bool = false, preloadSummarization: Bool = false,
         cacheExpiryMinutes: Int? = 10, nCtx: Int = 8192, maxGen: Int = 2048,
-        promptKeepTokens: Int = 500, visionEnabled: Bool = false, autoDryRun: Bool = false,
+        promptKeepTokens: Int = 500, visionEnabled: Bool = false, autoDryRun: Bool = true,
         mmprojPath: String? = nil, llmBackend: LLMBackend = .llamacpp,
         documentsDirectory: String? = nil, knowledgeDirectory: String? = nil,
         mtpEnabled: Bool = true, mtpModelPath: String? = nil, disableKeyring: Bool = false
@@ -108,7 +108,7 @@ public struct DesktopSettings: Codable, Equatable, Sendable {
             maxGen: try values.decodeIfPresent(Int.self, forKey: .maxGen) ?? 2048,
             promptKeepTokens: try values.decodeIfPresent(Int.self, forKey: .promptKeepTokens) ?? 500,
             visionEnabled: try values.decodeIfPresent(Bool.self, forKey: .visionEnabled) ?? false,
-            autoDryRun: try values.decodeIfPresent(Bool.self, forKey: .autoDryRun) ?? false,
+            autoDryRun: try values.decodeIfPresent(Bool.self, forKey: .autoDryRun) ?? true,
             mmprojPath: try values.decodeIfPresent(String.self, forKey: .mmprojPath),
             llmBackend: try values.decodeIfPresent(LLMBackend.self, forKey: .llmBackend) ?? .llamacpp,
             documentsDirectory: try values.decodeIfPresent(String.self, forKey: .documentsDirectory),
