@@ -551,15 +551,21 @@ public enum FactIntentGraphBuilder {
         )
     }
 
+    /// TTLs at or above 1 year (365 days) are treated as effectively non-expiring in node cards.
+    public static let longTTLThresholdSec: Int64 = 365 * 24 * 60 * 60
+
     private static func makeSnapshotNode(_ snap: FactGraphSnapshotRecord, timeZone: TimeZone, now: Date) -> FactGraphNode {
-        var badges = ["ttl:\(snap.ttlSec)s"]
+        let hasLongTTL = snap.ttlSec >= longTTLThresholdSec
+        var badges: [String] = hasLongTTL ? [] : ["ttl:\(snap.ttlSec)s"]
         let observedLocal = formatLocalTimestamp(snap.observedAt, timeZone: timeZone)
         let expiresValue: String
         if let observedDate = parseISO8601(snap.observedAt) {
             let expiresDate = observedDate.addingTimeInterval(Double(snap.ttlSec))
             let formatted = formatExpiration(expiresAt: expiresDate, now: now, timeZone: timeZone)
             expiresValue = "\(formatted.formatted) (\(formatted.badge))"
-            badges.append(formatted.badge)
+            if !hasLongTTL {
+                badges.append(formatted.badge)
+            }
         } else {
             expiresValue = "-"
         }
@@ -600,12 +606,17 @@ public enum FactIntentGraphBuilder {
         timeZone: TimeZone,
         now: Date
     ) -> FactGraphNode {
-        var badges = [fact.provenance, "seen:\(fact.seenCount)"]
+        var badges: [String] = []
+        if !fact.provenance.isEmpty && fact.provenance != "deterministic" {
+            badges.append(fact.provenance)
+        }
+        badges.append("seen:\(fact.seenCount)")
         let expiresValue: String
         if let expiresAt {
             let formatted = formatExpiration(expiresAt: expiresAt, now: now, timeZone: timeZone)
             expiresValue = "\(formatted.formatted) (\(formatted.badge))"
-            if fact.valid && !fact.stale {
+            let isLongTTL = expiresAt.timeIntervalSince(now) >= Double(longTTLThresholdSec)
+            if fact.valid && !fact.stale && !isLongTTL {
                 badges.append(formatted.badge)
             }
         } else {

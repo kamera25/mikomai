@@ -26,6 +26,9 @@ struct DesktopActivityBar: View {
         AccessibleButton(item.rawValue, value: model.workspace == item ? "選択中" : "未選択") {
             model.workspace = item
             if (item == .chat || item == .agentHistory || item == .monitoring) && !isTiled { onOpenHistory() }
+            if item == .factGraph {
+                model.factIntentGraphStore.refresh()
+            }
         } label: {
             Image(systemName: item.icon).font(.system(size: 16, weight: .medium))
                 .foregroundStyle(model.workspace == item ? .primary : .secondary)
@@ -40,7 +43,7 @@ struct DesktopActivityBar: View {
         }
         .accessibleButtonStyle(.plain)
         .accessibleButtonHoverHighlight(cornerRadius: 6)
-        .help(item == .factGraph ? "DBノード（開発支援・高度技術者用）" : item.rawValue)
+        .help(item == .factGraph ? "Factグラフ（開発支援・高度技術者用）" : item.rawValue)
     }
 }
 

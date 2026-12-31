@@ -214,4 +214,88 @@ struct FactIntentGraphTests {
         #expect(expiredExpires.contains("失効済"))
         #expect(expiredSnap.badges.contains("失効済"))
     }
+
+    @Test func hidesLongTTLAndDeterministicBadgesOnNodes() {
+        let jst = TimeZone(secondsFromGMT: 9 * 3600)!
+        let now = FactIntentGraphBuilder.parseISO8601("2026-12-30T10:01:02Z")!
+        let snapshot = FactIntentGraphSnapshot(
+            runs: [],
+            intents: [],
+            snapshots: [
+                FactGraphSnapshotRecord(
+                    snapshotId: "snap-rag-1",
+                    deviceId: "nw-docs",
+                    sourceKind: "rag_document",
+                    status: "observed_data",
+                    contentHash: "hash-rag",
+                    payloadJson: #"{"excerpt":"test"}"#,
+                    rawCommand: "VLAN",
+                    observedAt: "2026-12-30T10:00:00Z",
+                    ttlSec: 315_360_000,
+                    valid: true
+                )
+            ],
+            facts: [
+                FactGraphFactRecord(
+                    factId: "F-RAG",
+                    tier: 1,
+                    provenance: "deterministic",
+                    factType: "rag_reference",
+                    subjectId: "nw-docs",
+                    dedupKey: "rag-1",
+                    title: "[F-RAG] doc",
+                    bodyJson: #"{}"#,
+                    anomalyFlags: [],
+                    seenCount: 1,
+                    firstSeenAt: "2026-12-30T10:00:00Z",
+                    lastSeenAt: "2026-12-30T10:00:00Z",
+                    valid: true,
+                    stale: false
+                ),
+                FactGraphFactRecord(
+                    factId: "F-LLM",
+                    tier: 2,
+                    provenance: "llm_inferred",
+                    factType: "diagnosis",
+                    subjectId: "R1",
+                    dedupKey: "llm-1",
+                    title: "[F-LLM] note",
+                    bodyJson: #"{}"#,
+                    anomalyFlags: [],
+                    seenCount: 2,
+                    firstSeenAt: "2026-12-30T10:00:00Z",
+                    lastSeenAt: "2026-12-30T10:00:00Z",
+                    valid: true,
+                    stale: false
+                )
+            ],
+            factRefs: [
+                FactGraphFactRefRecord(
+                    parentFactId: "F-RAG",
+                    refKind: "canonical",
+                    refId: "snap-rag-1",
+                    refHash: "hash-rag"
+                )
+            ],
+            episodicCards: []
+        )
+
+        let model = FactIntentGraphBuilder.build(
+            snapshot: snapshot,
+            timeZone: jst,
+            now: now
+        )
+
+        let ragSnap = model.node(id: FactIntentGraphBuilder.snapshotNodeID("snap-rag-1"))!
+        #expect(ragSnap.badges.allSatisfy { !$0.hasPrefix("ttl:") && !$0.hasPrefix("残") })
+
+        let ragFact = model.node(id: FactIntentGraphBuilder.factNodeID("F-RAG"))!
+        #expect(!ragFact.badges.contains("deterministic"))
+        #expect(ragFact.badges.allSatisfy { !$0.hasPrefix("残") })
+        #expect(ragFact.badges.contains("seen:1"))
+
+        let llmFact = model.node(id: FactIntentGraphBuilder.factNodeID("F-LLM"))!
+        #expect(llmFact.badges.contains("llm_inferred"))
+        #expect(llmFact.badges.contains("seen:2"))
+    }
 }

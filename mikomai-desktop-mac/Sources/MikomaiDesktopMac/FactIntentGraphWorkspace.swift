@@ -211,7 +211,7 @@ struct FactIntentGraphWorkspace: View {
             .disabled(store.isPruning)
             .help("未参照の失効・無効済 L0/L1/L2 データを削除（各ソース最新 2 世代は保持）")
 
-            AccessibleButton("DBノードを更新") {
+            AccessibleButton("Factグラフを更新") {
                 store.refresh()
             } label: {
                 HStack(spacing: 4) {
@@ -257,7 +257,7 @@ struct FactIntentGraphWorkspace: View {
             Image(systemName: "circle.hexagongrid")
                 .font(.system(size: 40))
                 .foregroundStyle(.secondary.opacity(0.6))
-            Text(store.isLoading ? "DBノードを読み込み中…" : "表示できるノードがありません")
+            Text(store.isLoading ? "Factグラフを読み込み中…" : "表示できるノードがありません")
                 .font(.system(size: 15, weight: .semibold))
             Text("SQLite DB に保存された Run・実行Intent・L0 Snapshot・L1/L2 Fact・L3 Episodic Card と参照線（fact_refs / run_id / result_fact_ids）をノード形式で可視化します。")
                 .font(.system(size: 12))
