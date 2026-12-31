@@ -5633,6 +5633,8 @@ public enum Command: Equatable, Hashable {
     case deleteAgentTask(taskId: String
     )
     case deleteAllAgentTasks
+    case pruneFactIntent(retentionSec: Int64, keepSnapshotsPerKey: UInt32
+    )
     case rerunAgentTaskDeterministic(taskId: String
     )
     case registerTaskFromAgentHistory(taskId: String, scheduleText: String
@@ -5708,40 +5710,43 @@ public struct FfiConverterTypeCommand: FfiConverterRustBuffer {
 
         case 11: return .deleteAllAgentTasks
 
-        case 12: return .rerunAgentTaskDeterministic(taskId: try FfiConverterString.read(from: &buf)
+        case 12: return .pruneFactIntent(retentionSec: try FfiConverterInt64.read(from: &buf), keepSnapshotsPerKey: try FfiConverterUInt32.read(from: &buf)
         )
 
-        case 13: return .registerTaskFromAgentHistory(taskId: try FfiConverterString.read(from: &buf), scheduleText: try FfiConverterString.read(from: &buf)
+        case 13: return .rerunAgentTaskDeterministic(taskId: try FfiConverterString.read(from: &buf)
         )
 
-        case 14: return .configureModel(configuration: try FfiConverterTypeModelConfiguration.read(from: &buf)
+        case 14: return .registerTaskFromAgentHistory(taskId: try FfiConverterString.read(from: &buf), scheduleText: try FfiConverterString.read(from: &buf)
         )
 
-        case 15: return .saveSettings(settings: try FfiConverterTypeSettingsRecord.read(from: &buf)
+        case 15: return .configureModel(configuration: try FfiConverterTypeModelConfiguration.read(from: &buf)
         )
 
-        case 16: return .saveSessions(state: try FfiConverterTypeSessionStateRecord.read(from: &buf)
+        case 16: return .saveSettings(settings: try FfiConverterTypeSettingsRecord.read(from: &buf)
         )
 
-        case 17: return .saveConnections(connections: try FfiConverterSequenceTypeConnectionRecord.read(from: &buf)
+        case 17: return .saveSessions(state: try FfiConverterTypeSessionStateRecord.read(from: &buf)
         )
 
-        case 18: return .chat(request: try FfiConverterTypeChatRequest.read(from: &buf)
+        case 18: return .saveConnections(connections: try FfiConverterSequenceTypeConnectionRecord.read(from: &buf)
         )
 
-        case 19: return .resumeTask(request: try FfiConverterTypeChatRequest.read(from: &buf), taskId: try FfiConverterString.read(from: &buf), saved: try FfiConverterBool.read(from: &buf)
+        case 19: return .chat(request: try FfiConverterTypeChatRequest.read(from: &buf)
         )
 
-        case 20: return .readDevice(target: try FfiConverterString.read(from: &buf), commands: try FfiConverterSequenceString.read(from: &buf), timeoutSeconds: try FfiConverterUInt32.read(from: &buf)
+        case 20: return .resumeTask(request: try FfiConverterTypeChatRequest.read(from: &buf), taskId: try FfiConverterString.read(from: &buf), saved: try FfiConverterBool.read(from: &buf)
         )
 
-        case 21: return .testConnection(request: try FfiConverterTypeConnectionTestRequest.read(from: &buf)
+        case 21: return .readDevice(target: try FfiConverterString.read(from: &buf), commands: try FfiConverterSequenceString.read(from: &buf), timeoutSeconds: try FfiConverterUInt32.read(from: &buf)
         )
 
-        case 22: return .executeApproved(planId: try FfiConverterString.read(from: &buf), planHash: try FfiConverterString.read(from: &buf)
+        case 22: return .testConnection(request: try FfiConverterTypeConnectionTestRequest.read(from: &buf)
         )
 
-        case 23: return .contract(fixtureJson: try FfiConverterString.read(from: &buf)
+        case 23: return .executeApproved(planId: try FfiConverterString.read(from: &buf), planHash: try FfiConverterString.read(from: &buf)
+        )
+
+        case 24: return .contract(fixtureJson: try FfiConverterString.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -5808,69 +5813,75 @@ public struct FfiConverterTypeCommand: FfiConverterRustBuffer {
             writeInt(&buf, Int32(11))
 
 
-        case let .rerunAgentTaskDeterministic(taskId):
+        case let .pruneFactIntent(retentionSec,keepSnapshotsPerKey):
             writeInt(&buf, Int32(12))
+            FfiConverterInt64.write(retentionSec, into: &buf)
+            FfiConverterUInt32.write(keepSnapshotsPerKey, into: &buf)
+
+
+        case let .rerunAgentTaskDeterministic(taskId):
+            writeInt(&buf, Int32(13))
             FfiConverterString.write(taskId, into: &buf)
 
 
         case let .registerTaskFromAgentHistory(taskId,scheduleText):
-            writeInt(&buf, Int32(13))
+            writeInt(&buf, Int32(14))
             FfiConverterString.write(taskId, into: &buf)
             FfiConverterString.write(scheduleText, into: &buf)
 
 
         case let .configureModel(configuration):
-            writeInt(&buf, Int32(14))
+            writeInt(&buf, Int32(15))
             FfiConverterTypeModelConfiguration.write(configuration, into: &buf)
 
 
         case let .saveSettings(settings):
-            writeInt(&buf, Int32(15))
+            writeInt(&buf, Int32(16))
             FfiConverterTypeSettingsRecord.write(settings, into: &buf)
 
 
         case let .saveSessions(state):
-            writeInt(&buf, Int32(16))
+            writeInt(&buf, Int32(17))
             FfiConverterTypeSessionStateRecord.write(state, into: &buf)
 
 
         case let .saveConnections(connections):
-            writeInt(&buf, Int32(17))
+            writeInt(&buf, Int32(18))
             FfiConverterSequenceTypeConnectionRecord.write(connections, into: &buf)
 
 
         case let .chat(request):
-            writeInt(&buf, Int32(18))
+            writeInt(&buf, Int32(19))
             FfiConverterTypeChatRequest.write(request, into: &buf)
 
 
         case let .resumeTask(request,taskId,saved):
-            writeInt(&buf, Int32(19))
+            writeInt(&buf, Int32(20))
             FfiConverterTypeChatRequest.write(request, into: &buf)
             FfiConverterString.write(taskId, into: &buf)
             FfiConverterBool.write(saved, into: &buf)
 
 
         case let .readDevice(target,commands,timeoutSeconds):
-            writeInt(&buf, Int32(20))
+            writeInt(&buf, Int32(21))
             FfiConverterString.write(target, into: &buf)
             FfiConverterSequenceString.write(commands, into: &buf)
             FfiConverterUInt32.write(timeoutSeconds, into: &buf)
 
 
         case let .testConnection(request):
-            writeInt(&buf, Int32(21))
+            writeInt(&buf, Int32(22))
             FfiConverterTypeConnectionTestRequest.write(request, into: &buf)
 
 
         case let .executeApproved(planId,planHash):
-            writeInt(&buf, Int32(22))
+            writeInt(&buf, Int32(23))
             FfiConverterString.write(planId, into: &buf)
             FfiConverterString.write(planHash, into: &buf)
 
 
         case let .contract(fixtureJson):
-            writeInt(&buf, Int32(23))
+            writeInt(&buf, Int32(24))
             FfiConverterString.write(fixtureJson, into: &buf)
 
         }

@@ -37,6 +37,10 @@ pub enum Command {
         task_id: String,
     },
     DeleteAllAgentTasks,
+    PruneFactIntent {
+        retention_sec: i64,
+        keep_snapshots_per_key: u32,
+    },
     RerunAgentTaskDeterministic {
         task_id: String,
     },

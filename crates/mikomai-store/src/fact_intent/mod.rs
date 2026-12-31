@@ -5,10 +5,12 @@
 mod cards;
 mod facts;
 mod intents;
+mod prune;
 mod runs;
 mod snapshots;
 #[cfg(test)]
 mod tests;
 mod types;
 
+pub use prune::{DEFAULT_KEEP_SNAPSHOTS_PER_KEY, DEFAULT_PRUNE_RETENTION_SEC};
 pub use types::*;

@@ -73,6 +73,12 @@ struct DesktopStatusBar: View {
 
             if !isTiled {
                 if model.workspace == .factGraph {
+                    if !model.factIntentGraphStore.lastPruneSummary.isEmpty {
+                        Text(model.factIntentGraphStore.lastPruneSummary)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                        Divider().frame(height: 12)
+                    }
                     Text("ノード \(model.factIntentGraphStore.displayedNodeCount) · 参照線 \(model.factIntentGraphStore.displayedEdgeCount)")
                         .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(.secondary)

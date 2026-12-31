@@ -40,6 +40,20 @@ impl Engine {
                     .map_err(AppError::storage)?;
                 Ok((TaskEventKind::Completed, String::new()))
             }
+            Command::PruneFactIntent {
+                retention_sec,
+                keep_snapshots_per_key,
+            } => {
+                let report = match self.service.graph()?.fact_intent() {
+                    Some(port) => port
+                        .prune_fact_intent(retention_sec, keep_snapshots_per_key as usize)
+                        .map_err(|e| AppError::storage(e.message))?,
+                    None => mikomai_core::domain::fact_intent::PruneFactIntentReport::default(),
+                };
+                let json = serde_json::to_string(&report)
+                    .map_err(|e| AppError::internal(e.to_string()))?;
+                Ok((TaskEventKind::Completed, json))
+            }
             Command::RerunAgentTaskDeterministic { task_id } => {
                 let parsed = uuid::Uuid::parse_str(&task_id)
                     .map_err(|e| AppError::invalid_input(e.to_string()))?;

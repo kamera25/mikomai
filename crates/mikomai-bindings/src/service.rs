@@ -32,6 +32,10 @@ pub enum Command {
         task_id: String,
     },
     DeleteAllAgentTasks,
+    PruneFactIntent {
+        retention_sec: i64,
+        keep_snapshots_per_key: u32,
+    },
     RerunAgentTaskDeterministic {
         task_id: String,
     },
@@ -137,6 +141,13 @@ impl MikomaiService {
             }
             Command::DeleteAgentTask { task_id } => C::DeleteAgentTask { task_id },
             Command::DeleteAllAgentTasks => C::DeleteAllAgentTasks,
+            Command::PruneFactIntent {
+                retention_sec,
+                keep_snapshots_per_key,
+            } => C::PruneFactIntent {
+                retention_sec,
+                keep_snapshots_per_key,
+            },
             Command::RerunAgentTaskDeterministic { task_id } => {
                 C::RerunAgentTaskDeterministic { task_id }
             }

@@ -764,3 +764,169 @@ fn graph_listing_queries_respect_include_invalid_and_return_refs() {
         .iter()
         .any(|r| r.parent_fact_id == "L2-g1" && r.ref_id == "L1-g1"));
 }
+
+#[test]
+fn prune_respects_retention_references_and_snapshot_generations() {
+    let store = SqliteStore::in_memory().unwrap();
+    let old_ts = "2026-12-01T10:00:00Z";
+    let mid_ts = "2026-12-02T10:00:00Z";
+    let recent_ts = "2026-12-20T10:00:00Z";
+    let now_ts = "2026-12-21T10:00:00Z";
+
+    // Three generations of (R1, arp) snapshots: old (expired+invalid), mid (invalid), recent (valid).
+    store
+        .append_canonical_snapshot(&sample_snapshot(
+            "snap-old",
+            Some("R1"),
+            "arp",
+            SnapshotStatus::ObservedData,
+            "h1",
+            "[]",
+            old_ts,
+        ))
+        .unwrap();
+    store
+        .append_canonical_snapshot(&sample_snapshot(
+            "snap-mid",
+            Some("R1"),
+            "arp",
+            SnapshotStatus::ObservedData,
+            "h2",
+            "[]",
+            mid_ts,
+        ))
+        .unwrap();
+    store
+        .append_canonical_snapshot(&sample_snapshot(
+            "snap-new",
+            Some("R1"),
+            "arp",
+            SnapshotStatus::ObservedData,
+            "h3",
+            "[]",
+            recent_ts,
+        ))
+        .unwrap();
+
+    // Another snapshot referenced by a live L1 fact must NOT be deleted even if old.
+    store
+        .append_canonical_snapshot(&sample_snapshot(
+            "snap-pinned-1",
+            Some("R2"),
+            "routing",
+            SnapshotStatus::ObservedData,
+            "hp1",
+            "[]",
+            old_ts,
+        ))
+        .unwrap();
+    store
+        .append_canonical_snapshot(&sample_snapshot(
+            "snap-pinned-2",
+            Some("R2"),
+            "routing",
+            SnapshotStatus::ObservedData,
+            "hp2",
+            "[]",
+            mid_ts,
+        ))
+        .unwrap();
+    store
+        .append_canonical_snapshot(&sample_snapshot(
+            "snap-pinned-3",
+            Some("R2"),
+            "routing",
+            SnapshotStatus::ObservedData,
+            "hp3",
+            "[]",
+            recent_ts,
+        ))
+        .unwrap();
+
+    // Old L1 referenced by an old stale L2: both should be reclaimed together (L2 first, then L1).
+    store
+        .upsert_fact(
+            &sample_fact(
+                "L1-old",
+                FactTier::L1,
+                "arp",
+                "R1",
+                "old",
+                "old L1",
+                "{}",
+                old_ts,
+            ),
+            &[FactRefRow {
+                parent_fact_id: "L1-old".into(),
+                ref_kind: FactRefKind::Canonical,
+                ref_id: "snap-old".into(),
+                ref_hash: "h1".into(),
+            }],
+        )
+        .unwrap();
+    store
+        .upsert_fact(
+            &sample_fact(
+                "L2-old",
+                FactTier::L2,
+                "diag",
+                "R1",
+                "old_d",
+                "old L2",
+                "{}",
+                old_ts,
+            ),
+            &[FactRefRow {
+                parent_fact_id: "L2-old".into(),
+                ref_kind: FactRefKind::Fact,
+                ref_id: "L1-old".into(),
+                ref_hash: "h1".into(),
+            }],
+        )
+        .unwrap();
+    store.invalidate_fact("L1-old").unwrap();
+
+    // Live L1 pinning snap-pinned-1 must survive.
+    store
+        .upsert_fact(
+            &sample_fact(
+                "L1-live",
+                FactTier::L1,
+                "routing",
+                "R2",
+                "live",
+                "live L1",
+                "{}",
+                old_ts,
+            ),
+            &[FactRefRow {
+                parent_fact_id: "L1-live".into(),
+                ref_kind: FactRefKind::Canonical,
+                ref_id: "snap-pinned-1".into(),
+                ref_hash: "hp1".into(),
+            }],
+        )
+        .unwrap();
+
+    // Retention = 7 days, keep latest 2 snapshots per (device_id, source_kind).
+    let res = store.prune_fact_intent_at(now_ts, 7 * 86_400, 2).unwrap();
+    assert_eq!(res.deleted_facts, 2);
+    assert_eq!(res.deleted_snapshots, 1);
+
+    assert!(store.get_fact("L1-old").unwrap().is_none());
+    assert!(store.get_fact("L2-old").unwrap().is_none());
+    assert!(store.get_fact("L1-live").unwrap().is_some());
+
+    assert!(store.get_canonical_snapshot("snap-old").unwrap().is_none());
+    assert!(store.get_canonical_snapshot("snap-mid").unwrap().is_some());
+    assert!(store.get_canonical_snapshot("snap-new").unwrap().is_some());
+    assert!(store
+        .get_canonical_snapshot("snap-pinned-1")
+        .unwrap()
+        .is_some());
+
+    // Immediate manual prune (retention = 0) still preserves live fact and latest 2 snapshots.
+    let res2 = store.prune_fact_intent_at(now_ts, 0, 2).unwrap();
+    assert_eq!(res2.deleted_facts, 0);
+    assert_eq!(res2.deleted_snapshots, 0);
+}

@@ -209,6 +209,12 @@ pub struct FactIntentGraphSnapshot {
     pub episodic_cards: Vec<EpisodicCardRecord>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PruneFactIntentReport {
+    pub deleted_facts: u64,
+    pub deleted_snapshots: u64,
+}
+
 /// Persistence boundary allowing `mikomai-app` to drive the SQLite `fact`/`intent`
 /// store without depending directly on `mikomai-store` or `mikomai-adapters`.
 pub trait FactIntentPort: Send + Sync {
@@ -283,4 +289,11 @@ pub trait FactIntentPort: Send + Sync {
         include_invalid: bool,
         limit: usize,
     ) -> CoreResult<FactIntentGraphSnapshot>;
+
+    /// Safely prunes unreferenced invalid/stale facts and old/expired snapshots.
+    fn prune_fact_intent(
+        &self,
+        retention_sec: i64,
+        keep_snapshots_per_key: usize,
+    ) -> CoreResult<PruneFactIntentReport>;
 }

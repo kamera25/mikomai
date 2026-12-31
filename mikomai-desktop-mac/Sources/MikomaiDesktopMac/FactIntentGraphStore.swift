@@ -9,7 +9,9 @@ final class FactIntentGraphStore: ObservableObject {
 
     @Published var snapshot: FactIntentGraphSnapshot?
     @Published var isLoading = false
+    @Published var isPruning = false
     @Published var errorMessage = ""
+    @Published var lastPruneSummary = ""
     @Published var includeInvalid = true
     @Published var lastUpdated: Date?
     @Published var displayedNodeCount = 0
@@ -51,6 +53,31 @@ final class FactIntentGraphStore: ObservableObject {
                     self.errorMessage = message
                     self.isLoading = false
                 }
+            }
+        }
+    }
+
+    func prune(retentionSeconds: Int64 = 0, keepSnapshotsPerKey: UInt32 = 2) {
+        guard !isPruning else { return }
+        isPruning = true
+        errorMessage = ""
+        let service = self.service
+
+        Task { [weak self] in
+            do {
+                let result = try await NativeFactIntentGraph.prune(
+                    retentionSeconds: retentionSeconds,
+                    keepSnapshotsPerKey: keepSnapshotsPerKey,
+                    service: service
+                )
+                guard let self else { return }
+                self.lastPruneSummary = "整理済: Fact \(result.deletedFacts)件 / L0 \(result.deletedSnapshots)件"
+                self.isPruning = false
+                self.refresh()
+            } catch {
+                guard let self else { return }
+                self.errorMessage = NativeModel.errorMessage(error)
+                self.isPruning = false
             }
         }
     }

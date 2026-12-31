@@ -71,6 +71,11 @@ impl PortableGraph {
             operations_lock: Default::default(),
             documents_lock: Default::default(),
         };
+        // Best-effort automatic retention cleanup for old unreferenced L0/L1/L2 rows.
+        let _ = state.store.prune_fact_intent(
+            mikomai_store::fact_intent::DEFAULT_PRUNE_RETENTION_SEC,
+            mikomai_store::fact_intent::DEFAULT_KEEP_SNAPSHOTS_PER_KEY,
+        );
         // Crash recovery: move orphaned `executing` operations to `unknown`.
         // If `operations` is malformed, leave it untouched so callers receive
         // an explicit storage error instead of blocking unrelated task reads.

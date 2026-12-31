@@ -7,7 +7,7 @@ use mikomai_core::domain::fact_intent::{
     CanonicalSnapshotRecord, CardSearchHit, EpisodicCardRecord, FactDetailRecord,
     FactIntentGraphSnapshot, FactIntentPort, FactProvenanceKind, FactRecord, FactRefKindSpec,
     FactRefRecord, FactTierKind, FactUpsertResult, IntentRecord, IntentStatusKind, NewFactRecord,
-    ObservationState, RunRecord, RunStatusKind, SnapshotStatusKind,
+    ObservationState, PruneFactIntentReport, RunRecord, RunStatusKind, SnapshotStatusKind,
 };
 use mikomai_core::domain::index_card::{
     format_age_label, format_live_fact_title, format_past_context_title, CardKind, IndexCard,
@@ -346,6 +346,21 @@ impl FactIntentPort for SqliteFactIntentPort {
             facts,
             fact_refs,
             episodic_cards,
+        })
+    }
+
+    fn prune_fact_intent(
+        &self,
+        retention_sec: i64,
+        keep_snapshots_per_key: usize,
+    ) -> CoreResult<PruneFactIntentReport> {
+        let res = self
+            .store
+            .prune_fact_intent(retention_sec, keep_snapshots_per_key)
+            .map_err(store_err)?;
+        Ok(PruneFactIntentReport {
+            deleted_facts: res.deleted_facts,
+            deleted_snapshots: res.deleted_snapshots,
         })
     }
 }

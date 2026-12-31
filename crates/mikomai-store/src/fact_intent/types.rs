@@ -337,3 +337,9 @@ pub struct CardFtsHit {
     pub title: String,
     pub rank: f64,
 }
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PruneFactIntentResult {
+    pub deleted_facts: u64,
+    pub deleted_snapshots: u64,
+}

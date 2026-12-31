@@ -13,6 +13,7 @@ struct FactIntentGraphWorkspace: View {
     @State private var activeDrag: (nodeID: String, translation: CGSize)?
     @State private var zoomScale: CGFloat = 1.0
     @State private var copiedPayload = false
+    @State private var showPruneConfirmation = false
 
     private let minZoom: CGFloat = 0.45
     private let maxZoom: CGFloat = 1.75
@@ -116,6 +117,17 @@ struct FactIntentGraphWorkspace: View {
         .onChange(of: graph.edges.count) { _ in
             syncCounts(graph)
         }
+        .confirmationDialog(
+            "失効・無効データを整理しますか？",
+            isPresented: $showPruneConfirmation
+        ) {
+            Button("整理を実行", role: .destructive) {
+                store.prune(retentionSeconds: 0, keepSnapshotsPerKey: 2)
+            }
+            Button("キャンセル", role: .cancel) {}
+        } message: {
+            Text("生存ノードから参照されていない失効・無効済の L0/L1/L2 データを削除します（各観測ソースの最新 2 世代および L3/Run/Intent は保持されます）。")
+        }
     }
 
     private func syncCounts(_ graph: FactIntentGraphModel) {
@@ -177,6 +189,27 @@ struct FactIntentGraphWorkspace: View {
             .accessibleButtonStyle(.plain)
             .accessibleButtonHoverHighlight(cornerRadius: 6)
             .help("ノードのドラッグ移動を初期配置に戻す")
+
+            AccessibleButton("失効・無効データを整理") {
+                showPruneConfirmation = true
+            } label: {
+                HStack(spacing: 4) {
+                    if store.isPruning {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "trash")
+                    }
+                    Text("失効整理")
+                        .font(.system(size: 12))
+                }
+                .padding(.horizontal, 8)
+                .frame(minHeight: 26)
+                .contentShape(Rectangle())
+            }
+            .accessibleButtonStyle(.plain)
+            .accessibleButtonHoverHighlight(cornerRadius: 6)
+            .disabled(store.isPruning)
+            .help("未参照の失効・無効済 L0/L1/L2 データを削除（各ソース最新 2 世代は保持）")
 
             AccessibleButton("DBノードを更新") {
                 store.refresh()
