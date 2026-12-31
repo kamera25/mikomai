@@ -26,6 +26,7 @@ pub mod schema;
 pub mod service_ports;
 pub mod snmp;
 pub mod snmp_crypto;
+pub mod time_calc;
 pub mod tool_kind;
 pub mod ui_policy;
 pub mod vision;
