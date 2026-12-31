@@ -47,6 +47,7 @@ pub struct MikomaiService {
     pub(crate) inference_queue: std::sync::Arc<crate::scheduling::InferenceQueue>,
     pub(crate) watch_runtime: OnceLock<std::sync::Arc<Mutex<Option<WatchController>>>>,
     pub(crate) recent_runs: Mutex<Vec<mikomai_core::domain::fact_intent::RunRecord>>,
+    pub(crate) recent_intents: Mutex<Vec<mikomai_core::domain::fact_intent::IntentRecord>>,
     pub(crate) apple_selected: AtomicBool,
     pub(crate) llama: std::sync::Arc<dyn mikomai_llm::LocalModelBackend>,
     #[cfg(target_os = "macos")]
@@ -82,6 +83,7 @@ impl Default for MikomaiService {
             inference_queue: std::sync::Arc::new(crate::scheduling::InferenceQueue::default()),
             watch_runtime: OnceLock::new(),
             recent_runs: Mutex::new(Vec::new()),
+            recent_intents: Mutex::new(Vec::new()),
             apple_selected: AtomicBool::new(false),
             llama: default_local_backend(),
             #[cfg(target_os = "macos")]
@@ -506,6 +508,87 @@ impl MikomaiService {
         runs.truncate(limit);
         runs
     }
+    /// Records the start of a tool intent in the non-persistent in-memory cache.
+    pub(crate) fn record_intent_start(
+        &self,
+        intent_id: &str,
+        run_id: &str,
+        lane: mikomai_core::domain::planner_action::IntentLaneSpec,
+        tool_kind: &str,
+        device_id: Option<&str>,
+        params_json: &str,
+    ) {
+        const MAX_CACHED_INTENTS: usize = 200;
+        let now = chrono::Utc::now().to_rfc3339();
+        let mut intents = crate::sync::lock_recover(&self.recent_intents);
+        intents.push(mikomai_core::domain::fact_intent::IntentRecord {
+            intent_id: intent_id.to_owned(),
+            run_id: run_id.to_owned(),
+            lane,
+            tool_kind: tool_kind.to_owned(),
+            device_id: device_id.map(str::to_owned),
+            params_json: params_json.to_owned(),
+            status: mikomai_core::domain::fact_intent::IntentStatusKind::Running,
+            result_fact_ids: Vec::new(),
+            error_summary: None,
+            created_at: now,
+            finished_at: None,
+        });
+        if intents.len() > MAX_CACHED_INTENTS {
+            if let Some(idx) = intents.iter().position(|i| {
+                !matches!(
+                    i.status,
+                    mikomai_core::domain::fact_intent::IntentStatusKind::Queued
+                        | mikomai_core::domain::fact_intent::IntentStatusKind::Running
+                        | mikomai_core::domain::fact_intent::IntentStatusKind::BlockedApproval
+                )
+            }) {
+                intents.remove(idx);
+            } else {
+                intents.remove(0);
+            }
+        }
+    }
+    /// Updates the final status and produced/inspected Fact IDs of a cached intent.
+    pub(crate) fn record_intent_finish(
+        &self,
+        intent_id: &str,
+        status: mikomai_core::domain::fact_intent::IntentStatusKind,
+        result_fact_ids: &[String],
+        error_summary: Option<&str>,
+    ) {
+        let now = chrono::Utc::now().to_rfc3339();
+        let mut intents = crate::sync::lock_recover(&self.recent_intents);
+        if let Some(existing) = intents.iter_mut().find(|i| i.intent_id == intent_id) {
+            existing.status = status;
+            let mut deduped = Vec::new();
+            for id in result_fact_ids {
+                if !deduped.contains(id) {
+                    deduped.push(id.clone());
+                }
+            }
+            existing.result_fact_ids = deduped;
+            existing.error_summary = error_summary.map(|msg| {
+                let compact = msg.trim();
+                let mut out: String = compact.chars().take(240).collect();
+                if compact.chars().count() > 240 {
+                    out.push('…');
+                }
+                out
+            });
+            existing.finished_at = Some(now);
+        }
+    }
+    /// Returns cached active and recent intents sorted newest-first.
+    pub(crate) fn cached_recent_intents(
+        &self,
+        limit: usize,
+    ) -> Vec<mikomai_core::domain::fact_intent::IntentRecord> {
+        let mut intents = crate::sync::lock_recover(&self.recent_intents).clone();
+        intents.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        intents.truncate(limit);
+        intents
+    }
 }
 
 impl Drop for MikomaiService {
@@ -770,5 +853,58 @@ mod tests {
         let retained = service.cached_recent_runs(100);
         assert_eq!(retained.len(), 50);
         assert!(retained.iter().any(|r| r.run_id == "run-2"));
+    }
+
+    #[test]
+    fn recent_intents_cache_tracks_run_to_fact_lineage() {
+        use mikomai_core::domain::fact_intent::IntentStatusKind;
+        use mikomai_core::domain::planner_action::IntentLaneSpec;
+        let service = MikomaiService::default();
+
+        service.record_intent_start(
+            "int-active",
+            "run-1",
+            IntentLaneSpec::StatelessIo,
+            "self_network_ping",
+            Some("192.0.2.1"),
+            r#"{"host":"192.0.2.1"}"#,
+        );
+        service.record_intent_start(
+            "int-done",
+            "run-1",
+            IntentLaneSpec::StatelessIo,
+            "self_network_test_connection",
+            Some("192.0.2.1"),
+            r#"{"host":"192.0.2.1","port":22}"#,
+        );
+        service.record_intent_finish(
+            "int-done",
+            IntentStatusKind::Succeeded,
+            &["F-1".into(), "F-1".into(), "F-2".into()],
+            None,
+        );
+
+        let intents = service.cached_recent_intents(10);
+        let done = intents.iter().find(|i| i.intent_id == "int-done").unwrap();
+        assert_eq!(done.status, IntentStatusKind::Succeeded);
+        assert_eq!(done.result_fact_ids, vec!["F-1", "F-2"]);
+        assert!(done.finished_at.is_some());
+
+        // Exceed cache capacity (200) with finished intents; active int-active must stay.
+        for i in 0..205 {
+            let id = format!("int-old-{i}");
+            service.record_intent_start(
+                &id,
+                "run-old",
+                IntentLaneSpec::LocalDb,
+                "read_fact",
+                None,
+                "{}",
+            );
+            service.record_intent_finish(&id, IntentStatusKind::Failed, &[], Some("err"));
+        }
+        let retained = service.cached_recent_intents(300);
+        assert_eq!(retained.len(), 200);
+        assert!(retained.iter().any(|i| i.intent_id == "int-active"));
     }
 }

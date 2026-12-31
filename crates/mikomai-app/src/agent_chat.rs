@@ -219,11 +219,69 @@ fn run_agent_chat_inner(
                         "event_type":"tool_call", "target":"localhost", "confidence":1.0, "tool":shortcut.tool, "args":shortcut.args,
                     }),
                 );
+                let fast_intent_id = shortcut.tool.as_deref().map(|tool_name| {
+                    let id = format!("int-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+                    let lane = crate::intent_dispatcher::classify_tool_lane(tool_name);
+                    let dev = shortcut
+                        .args
+                        .get("host")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .or(shortcut.target.as_deref());
+                    app_service.record_intent_start(
+                        &id,
+                        &run_id,
+                        lane,
+                        tool_name,
+                        dev,
+                        &shortcut.args.to_string(),
+                    );
+                    id
+                });
                 let outcome = execute_fast_route(&shortcut, &registry, transport.as_ref())
                     .unwrap_or_else(|error| ToolResult {
                         success: false,
                         output: error.to_string(),
                     });
+                let mut fast_fact_ids = Vec::new();
+                if outcome.success && shortcut.tool.as_deref() == Some("self_network_ping") {
+                    if let Ok(graph) = crate::runtime_support::portable_graph_for(&app_service) {
+                        let ping_host = shortcut
+                            .args
+                            .get("host")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .or(shortcut.target.as_deref());
+                        let payload = crate::agent_executor::ping_fact_payload(
+                            ping_host,
+                            true,
+                            &outcome.output,
+                        );
+                        fast_fact_ids = crate::agent_executor::record_fact_observation_best_effort(
+                            graph.as_ref(),
+                            "self_network_ping",
+                            ping_host,
+                            Some("ping"),
+                            &payload,
+                        );
+                    }
+                }
+                if let Some(intent_id) = fast_intent_id {
+                    let (status, err) = if outcome.success {
+                        (
+                            mikomai_core::domain::fact_intent::IntentStatusKind::Succeeded,
+                            None,
+                        )
+                    } else {
+                        (
+                            mikomai_core::domain::fact_intent::IntentStatusKind::Failed,
+                            Some(outcome.output.as_str()),
+                        )
+                    };
+                    app_service.record_intent_finish(&intent_id, status, &fast_fact_ids, err);
+                }
                 debug_trace::emit(
                     if next_hop.is_some() {
                         "agent_event"
@@ -253,29 +311,6 @@ fn run_agent_chat_inner(
                     )));
                 }
                 if outcome.success {
-                    if shortcut.tool.as_deref() == Some("self_network_ping") {
-                        if let Ok(graph) = crate::runtime_support::portable_graph_for(&app_service) {
-                            let ping_host = shortcut
-                                .args
-                                .get("host")
-                                .and_then(serde_json::Value::as_str)
-                                .map(str::trim)
-                                .filter(|s| !s.is_empty())
-                                .or(shortcut.target.as_deref());
-                            let payload = crate::agent_executor::ping_fact_payload(
-                                ping_host,
-                                true,
-                                &outcome.output,
-                            );
-                            crate::agent_executor::record_fact_observation_best_effort(
-                                graph.as_ref(),
-                                "self_network_ping",
-                                ping_host,
-                                Some("ping"),
-                                &payload,
-                            );
-                        }
-                    }
                     let answer = if shortcut.tool.as_deref() == Some("get_state")
                         && shortcut.args["resource"] == "ndp"
                     {

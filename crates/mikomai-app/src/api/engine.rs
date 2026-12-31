@@ -245,6 +245,24 @@ impl Engine {
                     merged.truncate(effective_limit);
                     graph.runs = merged;
                 }
+                let cached_intents = self.service.cached_recent_intents(effective_limit);
+                if !cached_intents.is_empty() {
+                    let mut by_id: std::collections::HashMap<
+                        String,
+                        mikomai_core::domain::fact_intent::IntentRecord,
+                    > = graph
+                        .intents
+                        .into_iter()
+                        .map(|i| (i.intent_id.clone(), i))
+                        .collect();
+                    for intent in cached_intents {
+                        by_id.insert(intent.intent_id.clone(), intent);
+                    }
+                    let mut merged: Vec<_> = by_id.into_values().collect();
+                    merged.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+                    merged.truncate(effective_limit);
+                    graph.intents = merged;
+                }
                 Ok(crate::queries::QueryResponse::FactIntentGraph { graph })
             }
             query => crate::queries::evaluate(query),

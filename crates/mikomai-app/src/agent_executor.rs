@@ -29,6 +29,41 @@ impl ToolExecutorPort for AgentExecutor {
         args: &'a serde_json::Value,
     ) -> PortFuture<'a, ToolResult> {
         Box::pin(async move {
+            let run_id_for_intent = crate::api::current_task_id();
+            let intent_id = run_id_for_intent.as_ref().map(|run_id| {
+                let id = format!("int-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+                let lane = crate::intent_dispatcher::classify_tool_lane(tool);
+                let device_id = target
+                    .or_else(|| args.get("device").and_then(serde_json::Value::as_str))
+                    .or_else(|| args.get("host").and_then(serde_json::Value::as_str))
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                self.service.record_intent_start(
+                    &id,
+                    run_id,
+                    lane,
+                    tool,
+                    device_id,
+                    &args.to_string(),
+                );
+                id
+            });
+            let produced_fact_ids = std::sync::Mutex::new(Vec::<String>::new());
+            let record_fact = |tool_kind: &str,
+                               device_id: Option<&str>,
+                               raw_command: Option<&str>,
+                               payload_json: &str| {
+                let ids = record_fact_observation_best_effort(
+                    self.graph.as_ref(),
+                    tool_kind,
+                    device_id,
+                    raw_command,
+                    payload_json,
+                );
+                if !ids.is_empty() {
+                    crate::sync::lock_recover(&produced_fact_ids).extend(ids);
+                }
+            };
             let result: AppResult<ToolResult> = async {
             if self
                 .service
@@ -225,8 +260,7 @@ impl ToolExecutorPort for AgentExecutor {
                                     );
                                     let output = table.to_string();
                                     if matches!(resource, "mac_entry" | "mac_table" | "routing" | "routes") {
-                                        record_fact_observation_best_effort(
-                                            self.graph.as_ref(),
+                                        record_fact(
                                             resource,
                                             Some(&device.hostname),
                                             None,
@@ -406,8 +440,7 @@ impl ToolExecutorPort for AgentExecutor {
                 let output = self.graph.graph_neighbors(args.clone()).await?;
                 let rendered = serde_json::to_string(&output)
                     .map_err(|e| AppError::internal(e.to_string()))?;
-                record_fact_observation_best_effort(
-                    self.graph.as_ref(),
+                record_fact(
                     tool,
                     args.get("device").and_then(|v| v.as_str()).or(target),
                     None,
@@ -422,8 +455,7 @@ impl ToolExecutorPort for AgentExecutor {
                 let output = self.graph.graph_path(args.clone()).await?;
                 let rendered = serde_json::to_string(&output)
                     .map_err(|e| AppError::internal(e.to_string()))?;
-                record_fact_observation_best_effort(
-                    self.graph.as_ref(),
+                record_fact(
                     tool,
                     args.get("src").and_then(|v| v.as_str()).or(target),
                     None,
@@ -438,8 +470,7 @@ impl ToolExecutorPort for AgentExecutor {
                 let output = self.graph.graph_impact(args.clone()).await?;
                 let rendered = serde_json::to_string(&output)
                     .map_err(|e| AppError::internal(e.to_string()))?;
-                record_fact_observation_best_effort(
-                    self.graph.as_ref(),
+                record_fact(
                     tool,
                     args.get("device").and_then(|v| v.as_str()).or(target),
                     None,
@@ -454,8 +485,7 @@ impl ToolExecutorPort for AgentExecutor {
                 let output = self.graph.locate_endpoint(args.clone()).await?;
                 let rendered = serde_json::to_string(&output)
                     .map_err(|e| AppError::internal(e.to_string()))?;
-                record_fact_observation_best_effort(
-                    self.graph.as_ref(),
+                record_fact(
                     tool,
                     args.get("ip")
                         .or_else(|| args.get("mac"))
@@ -501,6 +531,7 @@ impl ToolExecutorPort for AgentExecutor {
                 }
                 let output = serde_json::to_string(&detail)
                     .map_err(|e| AppError::internal(e.to_string()))?;
+                crate::sync::lock_recover(&produced_fact_ids).push(detail.fact.fact_id);
                 return Ok(ToolResult {
                     success: true,
                     output,
@@ -740,13 +771,7 @@ impl ToolExecutorPort for AgentExecutor {
                     .filter(|s| !s.is_empty())
                     .or(target_id);
                 let payload = ping_fact_payload(ping_host, true, &decoded.output);
-                record_fact_observation_best_effort(
-                    self.graph.as_ref(),
-                    tool,
-                    ping_host,
-                    Some("ping"),
-                    &payload,
-                );
+                record_fact(tool, ping_host, Some("ping"), &payload);
             }
             if decoded.success
                 && matches!(
@@ -771,13 +796,7 @@ impl ToolExecutorPort for AgentExecutor {
                     "output": decoded.output,
                 })
                 .to_string();
-                record_fact_observation_best_effort(
-                    self.graph.as_ref(),
-                    tool,
-                    host,
-                    Some("tcp_probe"),
-                    &payload,
-                );
+                record_fact(tool, host, Some("tcp_probe"), &payload);
             }
             if decoded.success {
                 if let Some(device) = target_id.and_then(|target| {
@@ -843,8 +862,7 @@ impl ToolExecutorPort for AgentExecutor {
                                 | crate::graph_port::GraphDataKind::MacTable
                         ) {
                             if let Some(payload_json) = fact_payload.as_deref() {
-                                record_fact_observation_best_effort(
-                                    self.graph.as_ref(),
+                                record_fact(
                                     kind.as_str(),
                                     Some(&device.hostname),
                                     None,
@@ -858,6 +876,25 @@ impl ToolExecutorPort for AgentExecutor {
             Ok(decoded)
             }
             .await;
+            if let Some(intent_id) = intent_id {
+                let fact_ids = crate::sync::lock_recover(&produced_fact_ids).clone();
+                let (status, error_summary) = match &result {
+                    Ok(res) if res.success => (
+                        mikomai_core::domain::fact_intent::IntentStatusKind::Succeeded,
+                        None,
+                    ),
+                    Ok(res) => (
+                        mikomai_core::domain::fact_intent::IntentStatusKind::Failed,
+                        Some(res.output.as_str()),
+                    ),
+                    Err(err) => (
+                        mikomai_core::domain::fact_intent::IntentStatusKind::Failed,
+                        Some(err.user_message.as_str()),
+                    ),
+                };
+                self.service
+                    .record_intent_finish(&intent_id, status, &fact_ids, error_summary);
+            }
             result.map_err(AppError::into_core)
         })
     }
@@ -1147,15 +1184,18 @@ pub(super) fn record_fact_observation_best_effort(
     device_id: Option<&str>,
     raw_command: Option<&str>,
     payload_json: &str,
-) {
+) -> Vec<String> {
     if let Some(port) = graph.fact_intent() {
         let observed_at = chrono::Utc::now().to_rfc3339();
-        let _ = port.record_tool_observation(
+        if let Ok(cards) = port.record_tool_observation(
             tool_kind,
             device_id,
             raw_command,
             payload_json,
             &observed_at,
-        );
+        ) {
+            return cards.into_iter().map(|card| card.card_id).collect();
+        }
     }
+    Vec::new()
 }
