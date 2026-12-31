@@ -39,6 +39,7 @@ struct HistorySelectionRow<Content: View>: View {
 struct AgentTaskHistoryList: View {
     let tasks: [NativeAgentTask]
     @Binding var selectedTaskID: String?
+    var registeredTaskIDs: Set<String> = []
     let onSelect: (NativeAgentTask) -> Void
     var onDelete: ((NativeAgentTask) -> Void)? = nil
     var onDeleteTasks: (([NativeAgentTask]) -> Void)? = nil
@@ -57,8 +58,9 @@ struct AgentTaskHistoryList: View {
                         VStack(alignment: .leading, spacing: 2) {
                             historyDayDivider(group.date.map { AgentTaskHistoryPresentation.dateLabel($0) } ?? "日時不明")
                             ForEach(group.tasks) { task in
+                                let isRegistered = registeredTaskIDs.contains(task.id)
                                 HStack(spacing: 0) {
-                                    HistorySelectionRow("\(task.goal)、\(AgentTaskHistoryIcon(status: task.status).accessibilityLabel)、\(task.eventCount)件", isSelected: selectedIDs.contains(task.id), action: {
+                                    HistorySelectionRow("\(task.goal)、\(AgentTaskHistoryIcon(status: task.status).accessibilityLabel)、\(task.eventCount)件\(isRegistered ? "、タスク登録済み" : "")", isSelected: selectedIDs.contains(task.id), action: {
                                         handleSelect(task, modifiers: [])
                                     }, modifierAction: { modifiers in
                                         handleSelect(task, modifiers: modifiers)
@@ -69,6 +71,13 @@ struct AgentTaskHistoryList: View {
                                                 AgentTaskStatusLabel(status: task.status, updatedAt: task.lastEventAt, showsUnknownTime: true)
                                                 Text("\(task.eventCount)件")
                                                     .font(.system(size: 12)).foregroundStyle(.secondary)
+                                                if isRegistered {
+                                                    Image(systemName: "checklist")
+                                                        .font(.system(size: 12))
+                                                        .foregroundStyle(Color.accentColor)
+                                                        .accessibilityLabel("タスク登録済み")
+                                                        .help("タスク登録済み")
+                                                }
                                             }
                                         }
                                     }

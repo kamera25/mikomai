@@ -111,6 +111,10 @@ struct DesktopHistorySidebar: View {
                         AgentTaskHistoryList(
                             tasks: model.agentTasks,
                             selectedTaskID: $model.selectedAgentTaskID,
+                            registeredTaskIDs: Set(model.taskRegistrationStates.compactMap { taskID, state in
+                                if case .registered = state { return taskID }
+                                return nil
+                            }),
                             onSelect: { task in model.loadAgentTaskHistory(task) },
                             onDelete: { task in model.deleteAgentTask(task) },
                             onDeleteTasks: { tasks in model.deleteAgentTasks(tasks) }
