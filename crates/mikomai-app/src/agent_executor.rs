@@ -18,6 +18,8 @@ pub(super) struct AgentExecutor {
     pub(super) rag_sources: Vec<PathBuf>,
     pub(super) canonical_inference: fn(&crate::MikomaiService, &str, &str) -> AppResult<String>,
     pub(super) decision_port: Option<Arc<dyn mikomai_core::nev::DecisionPort + Send + Sync>>,
+    /// True only when the user goal explicitly asks to re-fetch/refresh live state.
+    pub(super) allow_refresh: bool,
 }
 
 impl ToolExecutorPort for AgentExecutor {
@@ -177,6 +179,31 @@ impl ToolExecutorPort for AgentExecutor {
                 {
                     return Err(AppError::invalid_input(error));
                 }
+                let requested_refresh = args["refresh"].as_bool().unwrap_or(false);
+                let effective_refresh = requested_refresh && self.allow_refresh;
+                if !effective_refresh {
+                    if let Some(snap) = fresh_canonical_snapshot_hit(
+                        self.graph.as_ref(),
+                        &device.hostname,
+                        "interfaces",
+                        args["interface"].as_str(),
+                        chrono::Utc::now(),
+                    ) {
+                        debug_trace::emit(
+                            "interface_state_cache_hit",
+                            serde_json::json!({
+                                "device": device.hostname,
+                                "scope": args["interface"],
+                                "snapshot_id": snap.snapshot_id,
+                                "requested_refresh": requested_refresh,
+                            }),
+                        );
+                        return Ok(ToolResult {
+                            success: true,
+                            output: snap.payload_json,
+                        });
+                    }
+                }
                 let collector = |name: &str| self.collect_resource(name, args).map_err(AppError::into_core);
                 let infer = |prompt: &str, grammar: &str| {
                     (self.canonical_inference)(&self.service, prompt, grammar)
@@ -188,7 +215,7 @@ impl ToolExecutorPort for AgentExecutor {
                         .get_interface_state(
                             &device.hostname,
                             args["interface"].as_str().unwrap_or("all"),
-                            args["refresh"].as_bool().unwrap_or(false),
+                            effective_refresh,
                             os_type,
                             &collector,
                             &infer,
@@ -234,6 +261,31 @@ impl ToolExecutorPort for AgentExecutor {
                                     || device.ip.as_deref() == Some(requested)
                             })
                             .ok_or_else(|| AppError::invalid_input("Router observation target is not registered"))?;
+                        let requested_refresh = args["refresh"].as_bool().unwrap_or(false);
+                        let effective_refresh = requested_refresh && self.allow_refresh;
+                        if !effective_refresh {
+                            if let Some(snap) = fresh_canonical_snapshot_hit(
+                                self.graph.as_ref(),
+                                &device.hostname,
+                                resource,
+                                None,
+                                chrono::Utc::now(),
+                            ) {
+                                debug_trace::emit(
+                                    "router_state_cache_hit",
+                                    serde_json::json!({
+                                        "device": device.hostname,
+                                        "resource": resource,
+                                        "snapshot_id": snap.snapshot_id,
+                                        "requested_refresh": requested_refresh,
+                                    }),
+                                );
+                                return Ok(ToolResult {
+                                    success: true,
+                                    output: snap.payload_json,
+                                });
+                            }
+                        }
                         let collector = |name: &str| {
                             self.collect_resource(name, args).map_err(AppError::into_core)
                         };
@@ -252,7 +304,7 @@ impl ToolExecutorPort for AgentExecutor {
                                 .get_router_state(
                                     &device.hostname,
                                     resource,
-                                    args["refresh"].as_bool().unwrap_or(false),
+                                    effective_refresh,
                                     os_type,
                                     &collector,
                                     &infer,
@@ -1184,6 +1236,83 @@ pub(super) fn ping_fact_payload(host: Option<&str>, success: bool, output: &str)
         "output": output,
     })
     .to_string()
+}
+
+pub(super) fn is_explicit_refresh_request(goal: &str) -> bool {
+    let lower = goal.to_ascii_lowercase();
+    [
+        "再取得",
+        "取り直",
+        "リフレッシュ",
+        "更新して",
+        "最新に",
+        "再確認",
+        "再観測",
+        "再収集",
+        "もう一度確認",
+        "もう一度取得",
+        "refresh",
+        "re-fetch",
+        "refetch",
+        "re-collect",
+        "recollect",
+        "re-check",
+        "recheck",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
+}
+
+fn fresh_canonical_snapshot_hit(
+    graph: &dyn crate::graph_port::GraphPort,
+    device_id: &str,
+    source_kind: &str,
+    interface_scope: Option<&str>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<mikomai_core::domain::fact_intent::CanonicalSnapshotRecord> {
+    let port = graph.fact_intent()?;
+    let coverage = port
+        .check_observation_coverage(Some(device_id), source_kind)
+        .ok()?;
+    let mikomai_core::domain::fact_intent::ObservationState::ObservedData { snapshot } = coverage
+    else {
+        return None;
+    };
+    if !snapshot.valid || snapshot.ttl_sec <= 0 {
+        return None;
+    }
+    let observed_at = chrono::DateTime::parse_from_rfc3339(&snapshot.observed_at)
+        .ok()?
+        .with_timezone(&chrono::Utc);
+    let age_sec = (now - observed_at).num_seconds();
+    if age_sec < 0 || age_sec > snapshot.ttl_sec {
+        return None;
+    }
+    if snapshot.payload_json.trim().is_empty() {
+        return None;
+    }
+    if source_kind == "interfaces" {
+        if let Some(scope) = interface_scope
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"))
+        {
+            let value = serde_json::from_str::<serde_json::Value>(&snapshot.payload_json).ok()?;
+            let found = value
+                .get("interfaces")
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|items| {
+                    items.iter().any(|item| {
+                        item.get("name")
+                            .and_then(serde_json::Value::as_str)
+                            .is_some_and(|name| name.eq_ignore_ascii_case(scope))
+                    })
+                });
+            if !found {
+                return None;
+            }
+        }
+    }
+    Some(snapshot)
 }
 
 pub(super) fn record_fact_observation_best_effort(

@@ -550,6 +550,7 @@ fn run_agent_chat_inner(
                 decision_port: Some(Arc::new(llm_runtime::ServiceDecisionPort(
                     app_service.clone(),
                 ))),
+                allow_refresh: crate::agent_executor::is_explicit_refresh_request(&goal),
             };
             let task_snapshots = Arc::new(Mutex::new(HashMap::new()));
             let reporter = AgentReporter {

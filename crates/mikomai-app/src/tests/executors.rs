@@ -65,6 +65,7 @@ fn named_yamaha_manual_query_executes_filtered_rag_without_device_io() {
             rag_sources: vec![],
             canonical_inference: |_, _, _| unreachable!(),
             decision_port: None,
+            allow_refresh: true,
         };
         let result = runtime
             .block_on(executor.execute(uuid::Uuid::new_v4(), "query_rag", Some(&target), &args))
@@ -120,6 +121,7 @@ fn plotter_validation_and_renderer_errors_remain_observations_for_repair() {
             rag_sources: vec![],
             canonical_inference: |_, _, _| unreachable!(),
             decision_port: None,
+            allow_refresh: true,
         };
         let invalid = serde_json::json!({"schema":"invalid"});
         let result = runtime
@@ -176,6 +178,7 @@ fn stored_state_executor_uses_no_transport_or_inference() {
         rag_sources: vec![],
         canonical_inference: |_, _, _| panic!("inference forbidden"),
         decision_port: None,
+        allow_refresh: true,
     };
     let args =
         serde_json::json!({"snapshot_id":"latest","resource":"interfaces","fields":["status"]});
@@ -242,6 +245,7 @@ fn interface_executor_canonicalizes_with_llm_and_reads_saved_graph_state() {
         graph: crate::test_adapters::wrap_graph(graph.clone()),
         rag_sources: vec![],
         decision_port: None,
+        allow_refresh: true,
         canonical_inference: |_, prompt, grammar| {
             assert!(prompt.contains("PORT1") && grammar.contains("name ::="));
             Ok(r#"{"entries":[{"line_idx":0,"name_idx":0,"status":"up","ip_idxs":[],"prefix_len":null}]}"#.into())
@@ -344,6 +348,7 @@ fn router_state_executor_canonicalizes_registered_target_and_reuses_graph() {
         graph: crate::test_adapters::wrap_graph(graph.clone()),
         rag_sources: vec![],
         decision_port: None,
+        allow_refresh: true,
         canonical_inference: |_, prompt, grammar| {
             assert!(prompt.contains("dns_server") && grammar.contains("field0 ::="));
             let candidates: Vec<serde_json::Value> = serde_json::from_str(
@@ -441,6 +446,7 @@ fn arp_executor_hides_raw_canonicalizes_and_reuses_graph() {
         graph: crate::test_adapters::wrap_graph(graph.clone()),
         rag_sources: vec![],
         decision_port: None,
+        allow_refresh: true,
         canonical_inference: |_, prompt, grammar| {
             assert!(prompt.contains("unusual0"));
             assert!(grammar.contains("ip ::= \"0\""));
@@ -556,6 +562,7 @@ fn device_observation_falls_back_to_args_device_when_target_is_omitted() {
             graph: crate::test_adapters::wrap_graph(graph),
             rag_sources: vec![],
             decision_port: None,
+            allow_refresh: true,
             canonical_inference: |_, _, _| Err(crate::error::AppError::internal("unused")),
         };
         let args = serde_json::json!({
@@ -573,4 +580,120 @@ fn device_observation_falls_back_to_args_device_when_target_is_omitted() {
         assert_eq!(recorded[0].1["hostname"], "NakaokuGW");
         let _ = std::fs::remove_dir_all(root);
     })
+}
+
+#[test]
+fn explicit_refresh_detection_matches_only_refresh_intent() {
+    assert!(!crate::agent_executor::is_explicit_refresh_request(
+        "NakaokuGW のIPIPトンネル2の現在の稼働状態と対向エンドポイントを読み取り専用で確認してください。"
+    ));
+    assert!(!crate::agent_executor::is_explicit_refresh_request(
+        "Show current tunnel status on gw"
+    ));
+    assert!(crate::agent_executor::is_explicit_refresh_request(
+        "NakaokuGW のIPIPトンネルを再取得してください"
+    ));
+    assert!(crate::agent_executor::is_explicit_refresh_request(
+        "最新に更新して状態を取り直して"
+    ));
+    assert!(crate::agent_executor::is_explicit_refresh_request(
+        "Please refresh tunnel state on gw"
+    ));
+}
+
+#[test]
+fn get_state_reuses_fresh_canonical_snapshot_even_when_planner_sets_refresh() {
+    use mikomai_core::domain::fact_intent::{
+        CanonicalSnapshotRecord, ObservationState, SnapshotStatusKind,
+    };
+    use mikomai_core::port::ToolExecutorPort;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        test_engine.service.llama.reset_cancellation();
+        let root =
+            std::env::temp_dir().join(format!("mikomai-snap-reuse-{}", uuid::Uuid::new_v4()));
+        let runtime = crate::runtime_support::portable_runtime_for(&test_engine.service).unwrap();
+        let graph = runtime
+            .block_on(mikomai_adapters::graph::PortableGraph::initialize_at(&root))
+            .unwrap();
+        let fact_port = graph.fact_intent_port();
+        let now = chrono::Utc::now().to_rfc3339();
+        let payload = serde_json::json!({
+            "metadata": {
+                "source_device": "gw",
+                "resource": "tunnel",
+                "os_type": "yamaha",
+                "collected_at": now,
+            },
+            "tunnel": [
+                {"name": "TUNNEL[1]", "status": "up", "src": "2001:db8::1", "dst": "2001:db8::2"},
+                {"name": "TUNNEL[2]", "status": "down"}
+            ]
+        })
+        .to_string();
+        fact_port
+            .append_canonical_snapshot(&CanonicalSnapshotRecord {
+                snapshot_id: "snap-st-cached01".into(),
+                device_id: Some("gw".into()),
+                source_kind: "tunnel".into(),
+                status: SnapshotStatusKind::ObservedData,
+                content_hash: "abc123".into(),
+                payload_json: payload.clone(),
+                raw_command: None,
+                observed_at: now,
+                ttl_sec: 300,
+                valid: true,
+            })
+            .unwrap();
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let recorded_calls = calls.clone();
+        let transport: Arc<dyn CredentialedReadOnlyTransport> =
+            Arc::new(FnTransport::new(move |_, _, _| {
+                recorded_calls.fetch_add(1, Ordering::SeqCst);
+                Ok(serde_json::json!({"success": true, "output": "should not run"}).to_string())
+            }));
+        let executor = crate::agent_executor::AgentExecutor {
+            service: test_engine.service.clone(),
+            registry: mikomai_adapters::device::ReadOnlyToolRegistry::from_json(
+                r#"[{"id":"gw","hostname":"gw","deviceType":"yamaha"}]"#,
+            )
+            .unwrap(),
+            transport,
+            graph: crate::test_adapters::wrap_graph(graph.clone()),
+            rag: Arc::new(mikomai_adapters::rag::PortableRag::new(
+                graph,
+                Arc::new(mikomai_adapters::embedding_gemma2::EmbeddingGemma2::new()),
+            )),
+            rag_sources: vec![],
+            decision_port: None,
+            canonical_inference: |_, _, _| panic!("fresh snapshot cache must not infer"),
+            allow_refresh: false,
+        };
+        let args = serde_json::json!({
+            "resource": "tunnel",
+            "filter": {"id": "2"},
+            "refresh": true,
+        });
+        let result = runtime
+            .block_on(executor.execute(uuid::Uuid::new_v4(), "get_state", Some("gw"), &args))
+            .unwrap();
+        assert!(result.success, "{}", result.output);
+        assert_eq!(result.output, payload);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        // Must NOT create a new snapshot or invalidate snap-st-cached01.
+        match fact_port
+            .check_observation_coverage(Some("gw"), "tunnel")
+            .unwrap()
+        {
+            ObservationState::ObservedData { snapshot } => {
+                assert_eq!(snapshot.snapshot_id, "snap-st-cached01");
+                assert!(snapshot.valid);
+            }
+            other => panic!("expected ObservedData, got {other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(root);
+    });
 }
