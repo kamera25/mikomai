@@ -46,9 +46,6 @@ struct MarkdownMessage: View {
                             .accessibleButtonStyle(.plain)
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
-                            AccessibleButton("変更計画として確認") { onSelectConfig(content) }
-                                .accessibleButtonStyle(.plain).font(.system(size: 12))
-                                .disabled(content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
                         Text(content)
                             .font(.system(size: 14, design: .monospaced))
