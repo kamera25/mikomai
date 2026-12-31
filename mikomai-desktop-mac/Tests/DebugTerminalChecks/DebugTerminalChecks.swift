@@ -48,7 +48,40 @@ struct DebugTerminalChecks {
         assert(scroll.contentView.bounds.origin == .zero, "clear resets viewport")
         assert(CoreDebugTerminal.isAtBottom(scroll), "clear returns to bottom")
         assert(reportedStates.last == true, "coordinator reports true after clear")
+
+        let wideText = String(repeating: "w", count: 800)
+        CoreDebugTerminal.update(scroll, text: wideText, followsOutput: false, wrapsLines: false)
+        pump()
+        let unwrappedWidth = editor.frame.width
+        let unwrappedHeight = editor.frame.height
+        assert(scroll.hasHorizontalScroller, "unwrapped mode shows horizontal scroller")
+        assert(editor.isHorizontallyResizable, "unwrapped mode is horizontally resizable")
+        assert(unwrappedWidth > scroll.contentView.bounds.width, "unwrapped long line overflows horizontally")
+
+        CoreDebugTerminal.update(scroll, text: wideText, followsOutput: false, wrapsLines: true)
+        pump()
+        assert(!scroll.hasHorizontalScroller, "wrapped mode hides horizontal scroller")
+        assert(!editor.isHorizontallyResizable, "wrapped mode disables horizontal resize")
+        assert(editor.textContainer?.widthTracksTextView == true, "wrapped mode tracks text view width")
+        assert(abs(editor.frame.width - scroll.contentView.bounds.width) < 1, "wrapped width matches viewport")
+        assert(editor.frame.height > unwrappedHeight, "wrapped text grows vertically beyond viewport")
+        assert(scroll.contentView.bounds.origin.x == 0, "wrapped view stays aligned to left edge")
+
+        let narrowWrappedHeight = editor.frame.height
+        coordinator.wrapsLines = true
+        scroll.frame = NSRect(x: 0, y: 0, width: 640, height: 200)
+        scroll.layoutSubtreeIfNeeded()
+        pump()
+        assert(abs(editor.frame.width - scroll.contentView.bounds.width) < 1, "resized wrapped width matches viewport")
+        assert(editor.frame.height < narrowWrappedHeight, "widening viewport reduces wrapped height")
+
+        coordinator.wrapsLines = false
+        CoreDebugTerminal.update(scroll, text: wideText, followsOutput: false, wrapsLines: false)
+        pump()
+        assert(scroll.hasHorizontalScroller, "disabling wrap restores horizontal scroller")
+        assert(editor.frame.width > scroll.contentView.bounds.width, "disabling wrap restores horizontal width")
+
         coordinator.stopObserving()
-        print("Debug terminal: viewport preservation, left alignment, tail follow, scroll-to-bottom and clear passed")
+        print("Debug terminal: viewport preservation, left alignment, tail follow, scroll-to-bottom, line wrap and clear passed")
     }
 }

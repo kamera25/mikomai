@@ -8,6 +8,7 @@ struct CoreDebugView: View {
     @State private var search = ""
     @State private var saveError: String?
     @State private var followsOutput = true
+    @State private var wrapsLines = false
     @State private var isAtBottom = true
     @State private var scrollToBottomRequest = 0
     private var matches: [CoreDebugRecord] {
@@ -22,12 +23,16 @@ struct CoreDebugView: View {
                 AccessibleButton("保存", action: save).disabled(model.debugRecords.isEmpty)
                 AccessibleButton("クリア") { model.debugRecords.removeAll() }.disabled(model.debugRecords.isEmpty)
             }
-            AccessibleToggle("末尾に追従", isOn: $followsOutput).font(.caption)
+            HStack(spacing: 12) {
+                AccessibleToggle("末尾に追従", isOn: $followsOutput).font(.caption)
+                AccessibleToggle("右側を折り返す", isOn: $wrapsLines).font(.caption)
+            }
             CoreDebugTerminal(
                 text: model.debugRecords.isEmpty
                     ? "チャットを送信するとcoreとの送受信を表示します。\nログはアプリ終了時に消去されます。"
                     : matches.map(\.formatted).joined(separator: "\n\n"),
                 followsOutput: followsOutput && search.isEmpty,
+                wrapsLines: wrapsLines,
                 scrollToBottomRequest: scrollToBottomRequest,
                 onAtBottomChange: { isAtBottom = $0 }
             )

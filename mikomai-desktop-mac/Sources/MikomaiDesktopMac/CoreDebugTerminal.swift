@@ -6,6 +6,7 @@ import AppKit
 struct CoreDebugTerminal: NSViewRepresentable {
     let text: String
     let followsOutput: Bool
+    var wrapsLines: Bool = false
     var scrollToBottomRequest: Int = 0
     var onAtBottomChange: ((Bool) -> Void)? = nil
 
@@ -45,8 +46,9 @@ struct CoreDebugTerminal: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.onAtBottomChange = onAtBottomChange
+        context.coordinator.wrapsLines = wrapsLines
         context.coordinator.observe(scroll)
-        Self.update(scroll, text: text, followsOutput: followsOutput)
+        Self.update(scroll, text: text, followsOutput: followsOutput, wrapsLines: wrapsLines)
         if context.coordinator.lastScrollToBottomRequest != scrollToBottomRequest {
             context.coordinator.lastScrollToBottomRequest = scrollToBottomRequest
             Self.scrollToBottom(scroll)
@@ -75,36 +77,74 @@ struct CoreDebugTerminal: NSViewRepresentable {
         scroll.reflectScrolledClipView(scroll.contentView)
     }
 
-    static func update(_ scroll: NSScrollView, text: String, followsOutput: Bool) {
-        guard let editor = scroll.documentView as? NSTextView, editor.string != text,
+    @discardableResult
+    private static func applyWrapping(
+        _ scroll: NSScrollView,
+        editor: NSTextView,
+        container: NSTextContainer,
+        wrapsLines: Bool
+    ) -> Bool {
+        let changed = editor.isHorizontallyResizable == wrapsLines
+            || container.widthTracksTextView != wrapsLines
+            || scroll.hasHorizontalScroller == wrapsLines
+        guard changed else { return false }
+        scroll.hasHorizontalScroller = !wrapsLines
+        editor.isHorizontallyResizable = !wrapsLines
+        container.widthTracksTextView = wrapsLines
+        if !wrapsLines {
+            container.containerSize = NSSize(
+                width: CGFloat.greatestFiniteMagnitude,
+                height: CGFloat.greatestFiniteMagnitude
+            )
+        }
+        return true
+    }
+
+    static func update(_ scroll: NSScrollView, text: String, followsOutput: Bool, wrapsLines: Bool = false) {
+        guard let editor = scroll.documentView as? NSTextView,
               let storage = editor.textStorage, let layout = editor.layoutManager,
               let container = editor.textContainer else { return }
+        let textChanged = editor.string != text
+        let wrapChanged = applyWrapping(scroll, editor: editor, container: container, wrapsLines: wrapsLines)
+        let visibleSize = scroll.contentView.bounds.size
+        let widthChanged = wrapsLines && abs(editor.frame.width - max(0, visibleSize.width)) > 0.5
+        guard textChanged || wrapChanged || widthChanged else { return }
         let origin = scroll.contentView.bounds.origin
-        let visibleHeight = scroll.contentView.bounds.height
+        let visibleHeight = visibleSize.height
         let wasAtBottom = origin.y + visibleHeight >= editor.frame.height - 24
         let old = editor.string
         let selection = editor.selectedRanges
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular),
-            .foregroundColor: NSColor(red: 0.64, green: 0.9, blue: 0.72, alpha: 1)
-        ]
-        if !old.isEmpty, text.hasPrefix(old) {
-            storage.append(NSAttributedString(string: String(text.dropFirst(old.count)), attributes: attributes))
-        } else {
-            storage.setAttributedString(NSAttributedString(string: text, attributes: attributes))
+        if textChanged {
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular),
+                .foregroundColor: NSColor(red: 0.64, green: 0.9, blue: 0.72, alpha: 1)
+            ]
+            if !old.isEmpty, text.hasPrefix(old) {
+                storage.append(NSAttributedString(string: String(text.dropFirst(old.count)), attributes: attributes))
+            } else {
+                storage.setAttributedString(NSAttributedString(string: text, attributes: attributes))
+            }
+        }
+        let targetWidth = max(0, visibleSize.width)
+        if wrapsLines {
+            let containerWidth = max(1, targetWidth - editor.textContainerInset.width * 2)
+            container.containerSize = NSSize(width: containerWidth, height: .greatestFiniteMagnitude)
         }
         // Lay out the entire document before clamping the viewport to its new size.
         layout.ensureLayout(for: container)
         let used = layout.usedRect(for: container)
+        let editorWidth = wrapsLines ? targetWidth : max(targetWidth, ceil(used.maxX) + 20)
         editor.setFrameSize(NSSize(
-            width: max(scroll.contentView.bounds.width, ceil(used.maxX) + 20),
+            width: editorWidth,
             height: max(visibleHeight, ceil(used.maxY) + 20)
         ))
-        let length = storage.length
-        editor.selectedRanges = selection.map { value in
-            let range = value.rangeValue
-            let location = min(range.location, length)
-            return NSValue(range: NSRange(location: location, length: min(range.length, length - location)))
+        if textChanged {
+            let length = storage.length
+            editor.selectedRanges = selection.map { value in
+                let range = value.rangeValue
+                let location = min(range.location, length)
+                return NSValue(range: NSRange(location: location, length: min(range.length, length - location)))
+            }
         }
         let maximumY = max(0, editor.frame.height - visibleHeight)
         let y = followsOutput && wasAtBottom ? maximumY : min(origin.y, maximumY)
@@ -116,6 +156,7 @@ struct CoreDebugTerminal: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject {
         var onAtBottomChange: ((Bool) -> Void)?
+        var wrapsLines = false
         var lastScrollToBottomRequest = 0
         private weak var observedScrollView: NSScrollView?
         private var observers: [NSObjectProtocol] = []
@@ -151,6 +192,10 @@ struct CoreDebugTerminal: NSViewRepresentable {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.updatePending = false
+                if let scroll = self.observedScrollView, self.wrapsLines,
+                   let editor = scroll.documentView as? NSTextView {
+                    CoreDebugTerminal.update(scroll, text: editor.string, followsOutput: false, wrapsLines: true)
+                }
                 self.reportBottomState()
             }
         }
