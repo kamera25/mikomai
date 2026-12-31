@@ -550,13 +550,13 @@ pub fn decide_probe_shortcut(
 pub fn anaphora_resolution_question(message: &str) -> ChoiceQuestion {
     ChoiceQuestion {
         task: "context.anaphora_check",
-        instructions: "Decide whether the user message relies on pronouns, demonstratives, or omitted targets referring back to the immediately preceding conversation turn (e.g. 'それ', 'そこ', 'さっきのホスト', 'その機器', '同じホスト', 'もう一回', 'it', 'that host', 'again'). Choose 'no' if the message is self-contained with explicit hostnames/IPs or standalone wording.",
+        instructions: "Decide whether the user message relies on pronouns, demonstratives, or elliptical/omitted subjects referring back to the immediately preceding conversation turn (e.g. 'それ', 'そこ', 'さっきのホスト', 'その機器', '同じホスト', 'もう一回', 'ソースIPは？', 'MTUは？', '対向は？', '詳細は？', '確認コマンドは？', 'it', 'that host', 'what about the source IP?', 'again'). Choose 'no' if the message is self-contained with explicit hostnames/IPs, greetings, or standalone definitions ('〜とは').",
         context: message.trim().to_string(),
         options: vec![
             ChoiceOption {
                 key: "A",
                 label: "yes",
-                description: "Depends on the immediately preceding turn to resolve a pronoun, demonstrative, or omitted target.",
+                description: "Depends on the immediately preceding turn to resolve a pronoun, demonstrative, or omitted target/subject.",
             },
             ChoiceOption {
                 key: "B",
@@ -565,6 +565,95 @@ pub fn anaphora_resolution_question(message: &str) -> ChoiceQuestion {
             },
         ],
     }
+}
+
+/// Deterministic fast-accept check for unmistakable short elliptical or
+/// anaphoric follow-ups (e.g. "ソースIPは？", "MTUは？", "それのIPは？")
+/// when conversation history exists and no explicit device/IP is present.
+pub fn is_elliptical_followup(message: &str) -> bool {
+    let trimmed = message.trim();
+    let char_count = trimmed.chars().count();
+    if trimmed.is_empty() || char_count > 36 {
+        return false;
+    }
+    if fast_route(trimmed).is_some()
+        || local_next_hop_shortcut(trimmed).is_some()
+        || legacy_shortcut(trimmed).is_some_and(|s| s.reply.is_some())
+    {
+        return false;
+    }
+    let lower = trimmed.to_lowercase();
+    if [
+        "とは",
+        "って何",
+        "ってなに",
+        "について教えて",
+        "何ですか",
+        "なんですか",
+        "ありがとう",
+        "こんにちは",
+        "おはよう",
+        "こんばんは",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+    {
+        return false;
+    }
+    let has_explicit_ip_or_fqdn = trimmed.split_whitespace().any(|token| {
+        let tok = token.trim_matches(|c: char| !c.is_ascii_alphanumeric() && !".:-".contains(c));
+        tok.parse::<std::net::IpAddr>().is_ok()
+            || (tok.contains('.')
+                && tok.chars().all(|c| c.is_ascii_alphanumeric() || ".-".contains(c))
+                && tok.split('.').all(|part| !part.is_empty()))
+    });
+    if has_explicit_ip_or_fqdn {
+        return false;
+    }
+    if [
+        "それ",
+        "そこ",
+        "そちら",
+        "その",
+        "この",
+        "さっき",
+        "先ほど",
+        "先程",
+        "前回",
+        "直前",
+        "同じ",
+        "もう一回",
+        "もう一度",
+        "他には",
+        "ほかには",
+        "他に",
+        "ほかに",
+        "残りは",
+        "ついでに",
+    ]
+    .iter()
+    .any(|cue| lower.contains(cue))
+    {
+        return true;
+    }
+    char_count <= 20
+        && [
+            "は？",
+            "は?",
+            "は",
+            "の？",
+            "の?",
+            "も？",
+            "も?",
+            "か？",
+            "か?",
+            "って？",
+            "って?",
+            "？",
+            "?",
+        ]
+        .iter()
+        .any(|suffix| trimmed.ends_with(suffix))
 }
 
 /// Classifies via Nev whether minimal previous-turn disambiguation context is needed.
@@ -789,5 +878,32 @@ mod tests {
         assert!(hint.contains('…'));
         assert!(hint.contains("観測事実の根拠には使用禁止"));
         assert!(hint.chars().count() < 300);
+    }
+
+    #[test]
+    fn elliptical_followup_matches_short_fragment_questions_only() {
+        for q in [
+            "ソースIPは？",
+            "MTUは？",
+            "対向は？",
+            "確認コマンドは？",
+            "それのIPは？",
+            "そのトンネルの状態は",
+            "他には？",
+        ] {
+            assert!(is_elliptical_followup(q), "expected followup: {q}");
+        }
+        for q in [
+            "VLANとは？",
+            "こんにちは",
+            "やっほー！",
+            "ping 192.0.2.1",
+            "F220のVLAN設定方法を、設定例と確認コマンドを含めて教えてください。",
+            "F220について教えて",
+            "今日はいい天気ですね",
+            "",
+        ] {
+            assert!(!is_elliptical_followup(q), "expected standalone: {q}");
+        }
     }
 }

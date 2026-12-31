@@ -183,6 +183,20 @@ impl ChatRequest {
             .collect::<Vec<_>>()
             .join("\n")
     }
+    pub(crate) fn last_user_text(&self) -> Option<&str> {
+        self.history
+            .iter()
+            .rev()
+            .find(|entry| entry.role == ChatRole::User)
+            .map(|entry| entry.text.as_str())
+    }
+    pub(crate) fn mentions_registered_device(&self, message: &str) -> bool {
+        let lower = message.to_lowercase();
+        self.devices.iter().any(|dev| {
+            (!dev.hostname.trim().is_empty() && lower.contains(&dev.hostname.to_lowercase()))
+                || (!dev.ip.trim().is_empty() && lower.contains(&dev.ip.to_lowercase()))
+        })
+    }
     /// Formats only the last user turn and a bounded summary of the immediately
     /// following assistant reply for Nev-gated anaphora/target disambiguation.
     pub(crate) fn last_turn_anaphora_hint(&self) -> Option<String> {

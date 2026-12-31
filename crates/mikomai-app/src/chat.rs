@@ -34,9 +34,11 @@ pub(crate) fn assistant_chat(
     request.validate()?;
     debug_trace::with_listener(listener.clone(), || {
         let question = &request.message;
-        let history = if !request.history.is_empty()
-            && llm_runtime::nev_needs_anaphora_context_for(service, question)
-        {
+        let needs_history = !request.history.is_empty()
+            && ((!request.mentions_registered_device(question)
+                && mikomai_core::nev::is_elliptical_followup(question))
+                || llm_runtime::nev_needs_anaphora_context_for(service, question));
+        let history = if needs_history {
             request.last_turn_anaphora_hint().unwrap_or_default()
         } else {
             String::new()
@@ -65,10 +67,24 @@ pub(crate) fn assistant_chat(
                 return Ok(reply);
             }
         }
-        let fetch_references = mikomai_core::reference_context::needs_selected_references(question);
+        let rag_query = if !history.trim().is_empty() {
+            if let Some(last_user) = request
+                .last_user_text()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                format!("{last_user} {question}")
+            } else {
+                question.to_string()
+            }
+        } else {
+            question.to_string()
+        };
+        let fetch_references =
+            mikomai_core::reference_context::needs_selected_references(&rag_query);
         let reference_start = std::time::Instant::now();
         let evidence = if fetch_references && docs.is_dir() {
-            chat_with_paths(service, question, docs, index).unwrap_or_else(|err| {
+            chat_with_paths(service, &rag_query, docs, index).unwrap_or_else(|err| {
                 eprintln!("RAG lookup failed: {err}");
                 String::new()
             })

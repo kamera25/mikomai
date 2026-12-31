@@ -627,3 +627,41 @@ fn agent_completion_returns_after_snapshot_update_and_can_run_again() {
         }
     })
 }
+
+#[test]
+fn elliptical_followup_matches_fact_cards_from_history_context() {
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        let graph = crate::runtime_support::portable_graph_for(&test_engine.service).unwrap();
+        let payload = serde_json::json!({
+            "metadata": {"source_device": "NakaokuGW", "resource": "tunnel", "os_type": "yamaha"},
+            "tunnel": [
+                {"name": "TUNNEL[1]", "encapsulation": "IPIP", "status": "up", "src": "2001:db8::cf00", "dst": "2001:db8::64"}
+            ]
+        })
+        .to_string();
+        let fact_ids = crate::agent_executor::record_fact_observation_best_effort(
+            graph.as_ref(),
+            "tunnel",
+            Some("NakaokuGW"),
+            Some("tunnel"),
+            &payload,
+        );
+        assert!(!fact_ids.is_empty());
+
+        let devices = vec![mikomai_core::device::RegisteredDevice {
+            id: Some("dev-1".into()),
+            hostname: "NakaokuGW".into(),
+            ip: Some("192.0.2.1".into()),
+            device_type: Some("yamaha".into()),
+        }];
+        let cards = crate::agent_chat::build_matched_fact_cards_context(
+            "ソースIPは？",
+            "直前のユーザー発話: NakaokuGW のIPIPトンネル1の現在の稼働状態と対向エンドポイントを読み取り専用で確認してください。",
+            &devices,
+            graph.as_ref(),
+        );
+        assert!(cards.contains(&fact_ids[0]), "expected fact card in {cards}");
+        assert!(cards.contains("NakaokuGW"), "expected device name in {cards}");
+    });
+}

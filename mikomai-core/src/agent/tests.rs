@@ -3032,3 +3032,105 @@ fn compound_config_and_arp_goal_replans_missing_fetch_config_after_arp() {
     assert_eq!(tool, "fetch_config");
     assert_eq!(target.as_deref(), Some("NakaokuGW"));
 }
+
+#[test]
+fn elliptical_followup_stays_in_agent_and_reads_fact_instead_of_worker_rag() {
+    let inventory = vec![RegisteredDevice {
+        id: Some("dev-1".into()),
+        hostname: "NakaokuGW".into(),
+        ip: Some("192.0.2.1".into()),
+        device_type: Some("yamaha".into()),
+    }];
+    let devices = vec!["NakaokuGW".into()];
+    let tools = vec!["read_fact".into(), "get_state".into(), "fetch_config".into()];
+    let task = TaskSnapshot::new("ソースIPは？");
+
+    let inference = Model {
+        replies: Mutex::new(
+            vec![
+                Ok(r#"{"action_type":"ASK_HUMAN","objective":"確認","final_answer":"対象が不明です"}"#.into()),
+                Ok(r#"{"action_type":"OBSERVE","objective":"Fact確認","tool":"read_fact","target":null,"parameters":{"fact_id":"F-00526676"}}"#.into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let worker = Model {
+        replies: Mutex::new(vec![Ok("worker should not run".into())].into()),
+        prompts: Mutex::new(vec![]),
+    };
+    let approval = Approval(Mutex::new(0));
+    let planner = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        fact_cards: "- [F-00526676] NakaokuGW | tunnel | 1/4 up | 0s ago",
+        history: "直前のユーザー発話: NakaokuGW のIPIPトンネル1の現在の稼働状態と対向エンドポイントを読み取り専用で確認してください。\n直前の応答要約: TUNNEL[1] の稼働状態は up であり、対向エンドポイントは 2001:db8::64 です。\n（※対象の特定専用。観測事実の根拠には使用禁止）",
+        attachments: "",
+        reference_material: "unrelated RAG material",
+        inference: &inference,
+        worker: &worker,
+        approval: &approval,
+    };
+
+    let PlanDecision::Observe { tool, args, .. } =
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected follow-up to stay in AgentPlanner and observe/read_fact")
+    };
+    assert_eq!(tool, "read_fact");
+    assert_eq!(args["fact_id"], "F-00526676");
+    assert!(
+        worker.prompts.lock().unwrap().is_empty(),
+        "Worker must not hijack device follow-up questions"
+    );
+}
+
+#[test]
+fn elliptical_followup_falls_back_to_read_fact_if_planner_refuses_twice() {
+    let inventory = vec![RegisteredDevice {
+        id: Some("dev-1".into()),
+        hostname: "NakaokuGW".into(),
+        ip: Some("192.0.2.1".into()),
+        device_type: Some("yamaha".into()),
+    }];
+    let devices = vec!["NakaokuGW".into()];
+    let tools = vec!["read_fact".into(), "get_state".into()];
+    let task = TaskSnapshot::new("ソースIPは？");
+
+    let inference = Model {
+        replies: Mutex::new(
+            vec![
+                Ok(r#"{"action_type":"FINISH","objective":"回答","final_answer":"不明です"}"#.into()),
+                Ok(r#"{"action_type":"FINISH","objective":"回答","final_answer":"不明です"}"#.into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let worker = Model {
+        replies: Mutex::new(vec![].into()),
+        prompts: Mutex::new(vec![]),
+    };
+    let approval = Approval(Mutex::new(0));
+    let planner = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        fact_cards: "- [F-00526676] NakaokuGW | tunnel | 1/4 up | 0s ago",
+        history: "直前のユーザー発話: NakaokuGW のIPIPトンネル1の現在の稼働状態を確認してください。",
+        attachments: "",
+        reference_material: "",
+        inference: &inference,
+        worker: &worker,
+        approval: &approval,
+    };
+
+    let PlanDecision::Observe { tool, args, .. } =
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected deterministic fallback to read_fact")
+    };
+    assert_eq!(tool, "read_fact");
+    assert_eq!(args["fact_id"], "F-00526676");
+}

@@ -204,6 +204,33 @@ impl AgentPlanner<'_> {
                     return Err(error);
                 }
             };
+            if matches!(
+                proposed.action,
+                crate::ActionType::Finish | crate::ActionType::AskHuman
+            ) && task.evidence.is_empty()
+                && !self.history.trim().is_empty()
+                && (!self.fact_cards.trim().is_empty()
+                    || crate::dispatch::select_dispatch_mode_for_devices(
+                        self.history,
+                        self.devices,
+                    ) == crate::DispatchMode::Agent)
+                && !crate::dispatch::is_explanatory_request(&task.task.goal.to_lowercase())
+                && !crate::reference_context::is_explicit_manual_request(&task.task.goal)
+            {
+                if attempt == 0 {
+                    prompt.push_str("\nThis follow-up depends on the previous device investigation and no Fact or device has been inspected yet. Do not return FINISH or ASK_HUMAN without evidence. Call tool=\"read_fact\" with parameters={\"fact_id\":\"F-...\"} from Known Fact index cards, or inspect the target device from the disambiguation hint with get_state/fetch_config.");
+                    continue;
+                }
+                if planning_tools.iter().any(|tool| tool == "read_fact") {
+                    if let Some(fact_id) = first_fact_card_id(self.fact_cards) {
+                        return Ok(ReplanOutcome::EarlyReturn(PlanDecision::Observe {
+                            tool: "read_fact".into(),
+                            target: None,
+                            args: serde_json::json!({"fact_id": fact_id}),
+                        }));
+                    }
+                }
+            }
             if let Some(feedback) =
                 self.check_missing_observation_feedback(task, &proposed, planning_tools)
             {
@@ -470,6 +497,13 @@ impl AgentPlanner<'_> {
                         } else {
                             target = unique_evidence_target(task, self.inventory, |_| true);
                         }
+                        if target.is_none() && !self.history.trim().is_empty() {
+                            let history_matches =
+                                matching_registered_devices(self.history, self.inventory);
+                            if history_matches.len() == 1 {
+                                target = Some(history_matches[0].hostname.clone());
+                            }
+                        }
                     }
                 }
                 Ok(PlanDecision::Observe {
@@ -513,6 +547,30 @@ impl AgentPlanner<'_> {
 enum ReplanOutcome {
     EarlyReturn(PlanDecision),
     Decision(PlannerDecision),
+}
+
+fn first_fact_card_id(fact_cards: &str) -> Option<String> {
+    let mut fallback = None;
+    for line in fact_cards.lines() {
+        let trimmed = line.trim().trim_start_matches('-').trim();
+        let Some(rest) = trimmed.strip_prefix('[') else {
+            continue;
+        };
+        let Some(end) = rest.find(']') else {
+            continue;
+        };
+        let id = rest[..end].trim();
+        if !id.starts_with("F-") {
+            continue;
+        }
+        if !trimmed.contains("[EXPIRED") {
+            return Some(id.to_string());
+        }
+        if fallback.is_none() {
+            fallback = Some(id.to_string());
+        }
+    }
+    fallback
 }
 
 fn is_retryable_planner_error(message: &str, has_statistics_host: bool) -> bool {

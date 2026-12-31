@@ -72,6 +72,28 @@ pub fn needs_selected_references(goal: &str) -> bool {
     technical_term_regex().is_match(&lower)
 }
 
+pub fn is_explicit_manual_request(goal: &str) -> bool {
+    let lower = goal.to_lowercase();
+    [
+        "設定方法",
+        "設定手順",
+        "確認方法",
+        "やり方",
+        "手順書",
+        "マニュアル",
+        "ドキュメント",
+        "資料",
+        "ナレッジ",
+        "仕様書",
+        "構文",
+        "manual",
+        "documentation",
+        "how to",
+    ]
+    .iter()
+    .any(|term| lower.contains(term))
+}
+
 /// Copies of the same document under different paths contribute one body.
 /// Preserve its source label and every command; do not summarize or truncate.
 pub fn deduplicate_selected_references(material: &str) -> String {

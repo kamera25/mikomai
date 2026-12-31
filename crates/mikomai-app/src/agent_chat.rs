@@ -369,9 +369,11 @@ fn run_agent_chat_inner(
             {
                 return Err(AppError::internal("chat message is required"));
             }
-            let history = if !request.history.is_empty()
-                && llm_runtime::nev_needs_anaphora_context_for(&app_service, &goal)
-            {
+            let needs_history = !request.history.is_empty()
+                && ((!request.mentions_registered_device(&goal)
+                    && mikomai_core::nev::is_elliptical_followup(&goal))
+                    || llm_runtime::nev_needs_anaphora_context_for(&app_service, &goal));
+            let history = if needs_history {
                 request.last_turn_anaphora_hint().unwrap_or_default()
             } else {
                 String::new()
@@ -391,16 +393,50 @@ fn run_agent_chat_inner(
             }
             let attachments = prepare_typed_attachments_for(&app_service, &goal, request)?;
             let registry = ReadOnlyToolRegistry::new(request.registered_devices())?;
+            let registered_devices = registry.devices().to_vec();
+            let graph = crate::runtime_support::portable_graph_for(&app_service)?;
+            let fact_cards = build_matched_fact_cards_context(
+                &goal,
+                &history,
+                &registered_devices,
+                graph.as_ref(),
+            );
+            let devices = registry
+                .devices()
+                .iter()
+                .flat_map(|d| [d.hostname.clone(), d.ip.clone().unwrap_or_default()])
+                .collect::<Vec<_>>();
+            let followup_live_device_turn = !history.trim().is_empty()
+                && (!fact_cards.trim().is_empty()
+                    || mikomai_core::dispatch::select_dispatch_mode_for_devices(
+                        &history, &devices,
+                    ) == DispatchMode::Agent)
+                && !mikomai_core::dispatch::is_explanatory_request(&goal.to_lowercase())
+                && !mikomai_core::reference_context::is_explicit_manual_request(&goal);
+            let rag_query = if !history.trim().is_empty() && !followup_live_device_turn {
+                if let Some(last_user) = request
+                    .last_user_text()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    format!("{last_user} {goal}")
+                } else {
+                    goal.clone()
+                }
+            } else {
+                goal.clone()
+            };
             // Plotter uses supplied topology, history and attachments, rather than
             // configuration manuals. Do not require downloading an embedding model to draw it.
-            let fetch_references = !mikomai_core::plotter::is_diagram_request(&goal)
+            let fetch_references = !followup_live_device_turn
+                && !mikomai_core::plotter::is_diagram_request(&goal)
                 && !mikomai_core::network::ndp::is_local_request(&goal)
                 && mikomai_core::agent::registered_manual_query(&goal, registry.devices())
                     .is_none()
-                && mikomai_core::reference_context::needs_selected_references(&goal);
+                && mikomai_core::reference_context::needs_selected_references(&rag_query);
             let reference_start = std::time::Instant::now();
             let reference_material = if fetch_references && documents.is_dir() {
-                chat_with_paths(&app_service, &goal, documents.clone(), knowledge.clone())
+                chat_with_paths(&app_service, &rag_query, documents.clone(), knowledge.clone())
                     .unwrap_or_default()
             } else {
                 String::new()
@@ -459,11 +495,6 @@ fn run_agent_chat_inner(
                     }),
                 );
             }
-            let devices = registry
-                .devices()
-                .iter()
-                .flat_map(|d| [d.hostname.clone(), d.ip.clone().unwrap_or_default()])
-                .collect::<Vec<_>>();
             let tools = registry
                 .tools()
                 .into_iter()
@@ -496,10 +527,6 @@ fn run_agent_chat_inner(
                 .collect::<Vec<_>>();
             let reference_material =
                 llm_runtime::selected_references_for_model(&app_service, &reference_material)?;
-            let registered_devices = registry.devices().to_vec();
-            let graph = crate::runtime_support::portable_graph_for(&app_service)?;
-            let fact_cards =
-                build_matched_fact_cards_context(&goal, &registered_devices, graph.as_ref());
             let planner = FfiAgentPlanner {
                 service: app_service.clone(),
                 inventory: registered_devices.clone(),
@@ -713,39 +740,45 @@ fn run_agent_chat_inner(
     })
 }
 
-fn build_matched_fact_cards_context(
+pub(crate) fn build_matched_fact_cards_context(
     goal: &str,
+    history: &str,
     devices: &[mikomai_core::device::RegisteredDevice],
     graph: &dyn crate::graph_port::GraphPort,
 ) -> String {
     let Some(port) = graph.fact_intent() else {
         return String::new();
     };
-    let lower_goal = goal.to_ascii_lowercase();
     let mut matched_subjects = std::collections::BTreeSet::<String>::new();
-    for dev in devices {
-        if !dev.hostname.trim().is_empty()
-            && lower_goal.contains(&dev.hostname.to_ascii_lowercase())
-        {
-            matched_subjects.insert(dev.hostname.to_ascii_lowercase());
+    for text in [goal, history] {
+        if text.trim().is_empty() {
+            continue;
         }
-        if let Some(ip) = dev.ip.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            if lower_goal.contains(&ip.to_ascii_lowercase()) {
-                matched_subjects.insert(ip.to_ascii_lowercase());
-                if !dev.hostname.trim().is_empty() {
-                    matched_subjects.insert(dev.hostname.to_ascii_lowercase());
+        let lower_text = text.to_ascii_lowercase();
+        for dev in devices {
+            if !dev.hostname.trim().is_empty()
+                && lower_text.contains(&dev.hostname.to_ascii_lowercase())
+            {
+                matched_subjects.insert(dev.hostname.to_ascii_lowercase());
+            }
+            if let Some(ip) = dev.ip.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                if lower_text.contains(&ip.to_ascii_lowercase()) {
+                    matched_subjects.insert(ip.to_ascii_lowercase());
+                    if !dev.hostname.trim().is_empty() {
+                        matched_subjects.insert(dev.hostname.to_ascii_lowercase());
+                    }
                 }
             }
         }
-    }
-    for candidate in mikomai_core::nev::extract_host_candidates(goal) {
-        let lower = candidate.to_ascii_lowercase();
-        matched_subjects.insert(lower.clone());
-        for dev in devices {
-            if dev.ip.as_deref().is_some_and(|ip| ip.eq_ignore_ascii_case(&candidate))
-                && !dev.hostname.trim().is_empty()
-            {
-                matched_subjects.insert(dev.hostname.to_ascii_lowercase());
+        for candidate in mikomai_core::nev::extract_host_candidates(text) {
+            let lower = candidate.to_ascii_lowercase();
+            matched_subjects.insert(lower.clone());
+            for dev in devices {
+                if dev.ip.as_deref().is_some_and(|ip| ip.eq_ignore_ascii_case(&candidate))
+                    && !dev.hostname.trim().is_empty()
+                {
+                    matched_subjects.insert(dev.hostname.to_ascii_lowercase());
+                }
             }
         }
     }
