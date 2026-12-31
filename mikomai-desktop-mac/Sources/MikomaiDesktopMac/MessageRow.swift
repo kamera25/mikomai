@@ -6,6 +6,7 @@ struct MessageRow: View {
     var isRunning = false
     var taskID: String? = nil
     var feedbackRating: MessageFeedbackRating? = nil
+    var preparsedBlocks: [ChatMarkdownBlock]? = nil
     var onSelectConfig: (String) -> Void = { _ in }
     var onShowTraceResults: () -> Void = {}
     var onFeedback: (MessageFeedbackRating, String?) -> Void = { _, _ in }
@@ -39,7 +40,7 @@ struct MessageRow: View {
     var body: some View {
         let conversationText = message.conversationText
         let markdownBlocks: [ChatMarkdownBlock] = (message.role == .assistant && !conversationText.isEmpty)
-            ? ChatMarkdownParser.parse(conversationText)
+            ? (preparsedBlocks ?? ChatMarkdownParser.parse(conversationText))
             : []
         VStack(alignment: message.role == .user ? .trailing : .leading, spacing: 6) {
             Group {

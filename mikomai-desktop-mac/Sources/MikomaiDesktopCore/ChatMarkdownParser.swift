@@ -1,13 +1,13 @@
 import Foundation
 
-public struct ChatMarkdownBlock: Equatable {
-    public enum TableAlignment: Equatable {
+public struct ChatMarkdownBlock: Equatable, Sendable {
+    public enum TableAlignment: Equatable, Sendable {
         case leading
         case center
         case trailing
     }
 
-    public enum Kind: Equatable {
+    public enum Kind: Equatable, Sendable {
         case heading(Int, String)
         case paragraph(String)
         case code(String, String)

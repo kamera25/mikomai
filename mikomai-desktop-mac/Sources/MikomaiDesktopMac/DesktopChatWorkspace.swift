@@ -20,6 +20,14 @@ struct DesktopChatWorkspace: View {
     @State private var mentionCompletion: ChatMentionCompletion?
     @State private var isAtChatBottom = true
     @State private var chatScrollFollow = ChatScrollFollowState()
+    @State private var loadedSessionID: UUID?
+    @State private var preparsedBlocks: [UUID: (text: String, blocks: [ChatMarkdownBlock])] = [:]
+    @State private var sessionLoadTask: Task<Void, Never>?
+
+    private var isSessionLoading: Bool {
+        guard let session = model.activeSession, !session.messages.isEmpty else { return false }
+        return loadedSessionID != session.id
+    }
 
     private var chatBackground: Color {
         colorScheme == .dark ? Color(white: 0.2) : Color(nsColor: .windowBackgroundColor)
@@ -56,11 +64,18 @@ struct DesktopChatWorkspace: View {
     }
 
     private func messageRow(_ message: ChatMessage, in session: ChatSession) -> some View {
-        MessageRow(
+        let cachedBlocks: [ChatMarkdownBlock]? = {
+            guard message.role == .assistant,
+                  let entry = preparsedBlocks[message.id],
+                  entry.text == message.conversationText else { return nil }
+            return entry.blocks
+        }()
+        return MessageRow(
             message: message,
             isRunning: model.isWorkingInActiveSession && session.messages.last?.id == message.id,
             taskID: model.messageTaskIDs[message.id],
             feedbackRating: model.messageFeedbackRatings[message.id],
+            preparsedBlocks: cachedBlocks,
             onSelectConfig: onSelectConfig,
             onShowTraceResults: {
                 onShowTraceResults(message.id)
@@ -71,68 +86,140 @@ struct DesktopChatWorkspace: View {
         )
     }
 
+    private func loadActiveSession() {
+        sessionLoadTask?.cancel()
+        sessionLoadTask = nil
+        guard let session = model.activeSession else {
+            loadedSessionID = nil
+            preparsedBlocks = [:]
+            return
+        }
+        let targetID = session.id
+        if session.messages.isEmpty {
+            preparsedBlocks = [:]
+            loadedSessionID = targetID
+            return
+        }
+        if loadedSessionID == targetID {
+            return
+        }
+        preparsedBlocks = [:]
+        let items = session.messages.compactMap { message -> (UUID, String)? in
+            guard message.role == .assistant else { return nil }
+            let text = message.conversationText
+            guard !text.isEmpty else { return nil }
+            return (message.id, text)
+        }
+        sessionLoadTask = Task {
+            let parsed = await Task.detached(priority: .userInitiated) {
+                var result: [UUID: (text: String, blocks: [ChatMarkdownBlock])] = [:]
+                result.reserveCapacity(items.count)
+                for (id, text) in items {
+                    if Task.isCancelled { return [UUID: (text: String, blocks: [ChatMarkdownBlock])]() }
+                    result[id] = (text: text, blocks: ChatMarkdownParser.parse(text))
+                }
+                return result
+            }.value
+            guard !Task.isCancelled, model.activeSessionID == targetID else { return }
+            preparsedBlocks = parsed
+            loadedSessionID = targetID
+            sessionLoadTask = nil
+        }
+    }
+
+    private var sessionLoadingView: some View {
+        VStack(spacing: 12) {
+            ProgressView()
+                .progressViewStyle(.circular)
+                .controlSize(.regular)
+            Text("読み込み中…")
+                .font(.system(size: 14))
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(chatBackground)
+        .accessibilityIdentifier("chat-session-loading")
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("読み込み中…")
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             GeometryReader { geometry in
                 ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 18) {
-                            if model.activeSession?.messages.isEmpty ?? true { emptyState }
-                            if let session = model.activeSession {
-                                ForEach(session.messages) { message in
-                                    messageRow(message, in: session).id(message.id)
+                    Group {
+                        if isSessionLoading {
+                            sessionLoadingView
+                        } else {
+                            ScrollView {
+                                LazyVStack(alignment: .leading, spacing: 18) {
+                                    if model.activeSession?.messages.isEmpty ?? true { emptyState }
+                                    if let session = model.activeSession {
+                                        ForEach(session.messages) { message in
+                                            messageRow(message, in: session).id(message.id)
+                                        }
+                                    }
+                                    if model.isWorkingInActiveSession && model.activeSession?.messages.last?.agentProgress == nil {
+                                        WorkingStatusView(isCancelling: model.isCancelling)
+                                        if model.chatWaitingDeviceDecision, model.activeRustTaskID != nil {
+                                            AccessibleButton("機器のロック待ちを続ける") { model.resumeActiveChatTask() }
+                                        }
+                                    }
+                                    ForEach(model.queuedSubmissionsInActiveSession) { submission in
+                                        QueuedSubmissionView(submission: submission) {
+                                            model.removeQueuedSubmission(submission.id)
+                                        }
+                                    }
                                 }
+                                .frame(width: min(760, max(0, geometry.size.width - 48)))
+                                .frame(maxWidth: .infinity).padding(.horizontal, 24).padding(.vertical, 24)
+                                .id("chatBottom")
+                                .background(ChatScrollObserver { top, atBottom in
+                                    chatScrollFollow.observe(contentTop: top, isAtBottom: atBottom)
+                                    isAtChatBottom = atBottom
+                                    chatScrollFollow.updateViewport(isAtBottom: atBottom)
+                                })
                             }
-                            if model.isWorkingInActiveSession && model.activeSession?.messages.last?.agentProgress == nil {
-                                WorkingStatusView(isCancelling: model.isCancelling)
-                                if model.chatWaitingDeviceDecision, model.activeRustTaskID != nil {
-                                    AccessibleButton("機器のロック待ちを続ける") { model.resumeActiveChatTask() }
-                                }
-                            }
-                            ForEach(model.queuedSubmissionsInActiveSession) { submission in
-                                QueuedSubmissionView(submission: submission) {
-                                    model.removeQueuedSubmission(submission.id)
+                            .overlay(alignment: .bottom) {
+                                if !isAtChatBottom {
+                                    AccessibleButton("最新のメッセージへ移動") {
+                                        chatScrollFollow.resume()
+                                        proxy.scrollTo("chatBottom", anchor: .bottom)
+                                    } label: {
+                                        Label("一番下に移動", systemImage: "arrow.down")
+                                            .font(.system(size: 14, weight: .medium))
+                                            .padding(.horizontal, 14).padding(.vertical, 8)
+                                            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(nsColor: .separatorColor), lineWidth: 0.7))
+                                    }
+                                    .accessibilityIdentifier("chat-scroll-to-bottom")
+                                    .accessibilityLabel("最新のメッセージへ移動")
+                                    .accessibleButtonStyle(.plain).padding(.bottom, 8)
                                 }
                             }
                         }
-                        .frame(width: min(760, max(0, geometry.size.width - 48)))
-                        .frame(maxWidth: .infinity).padding(.horizontal, 24).padding(.vertical, 24)
-                        .id("chatBottom")
-                        .background(ChatScrollObserver { top, atBottom in
-                            chatScrollFollow.observe(contentTop: top, isAtBottom: atBottom)
-                            isAtChatBottom = atBottom
-                            chatScrollFollow.updateViewport(isAtBottom: atBottom)
-                        })
+                    }
+                    .onAppear {
+                        loadActiveSession()
                     }
                     .onChange(of: model.activeSession?.messages.last?.text ?? "") { _ in
-                        if chatScrollFollow.followsOutput { proxy.scrollTo("chatBottom", anchor: .bottom) }
+                        if !isSessionLoading && chatScrollFollow.followsOutput { proxy.scrollTo("chatBottom", anchor: .bottom) }
                     }
                     .onChange(of: model.activeSession?.messages.count ?? 0) { _ in
-                        if chatScrollFollow.followsOutput { proxy.scrollTo("chatBottom", anchor: .bottom) }
+                        if !isSessionLoading && chatScrollFollow.followsOutput { proxy.scrollTo("chatBottom", anchor: .bottom) }
                     }
                     .onChange(of: model.queuedSubmissionsInActiveSession.last?.id) { _ in
-                        if chatScrollFollow.followsOutput { proxy.scrollTo("chatBottom", anchor: .bottom) }
+                        if !isSessionLoading && chatScrollFollow.followsOutput { proxy.scrollTo("chatBottom", anchor: .bottom) }
                     }
                     .onChange(of: model.activeSessionID) { _ in
                         isAtChatBottom = true
                         chatScrollFollow.resetForSessionChange()
-                        proxy.scrollTo("chatBottom", anchor: .bottom)
+                        loadActiveSession()
                     }
-                    .overlay(alignment: .bottom) {
-                        if !isAtChatBottom {
-                            AccessibleButton("最新のメッセージへ移動") {
-                                chatScrollFollow.resume()
-                                proxy.scrollTo("chatBottom", anchor: .bottom)
-                            } label: {
-                                Label("一番下に移動", systemImage: "arrow.down")
-                                    .font(.system(size: 14, weight: .medium))
-                                    .padding(.horizontal, 14).padding(.vertical, 8)
-                                    .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(nsColor: .separatorColor), lineWidth: 0.7))
-                            }
-                            .accessibilityIdentifier("chat-scroll-to-bottom")
-                            .accessibilityLabel("最新のメッセージへ移動")
-                            .accessibleButtonStyle(.plain).padding(.bottom, 8)
+                    .onChange(of: loadedSessionID) { id in
+                        guard id != nil, id == model.activeSessionID else { return }
+                        DispatchQueue.main.async {
+                            proxy.scrollTo("chatBottom", anchor: .bottom)
                         }
                     }
                 }
@@ -156,7 +243,11 @@ struct DesktopChatWorkspace: View {
         .modifier(ChatDiagramExpansion(presentation: diagramPresentation))
         .accessibleButtonHoverHighlight(cornerRadius: 6)
         .onChange(of: model.activeSessionID) { _ in diagramPresentation.close() }
-        .onDisappear { diagramPresentation.close() }
+        .onDisappear {
+            sessionLoadTask?.cancel()
+            sessionLoadTask = nil
+            diagramPresentation.close()
+        }
     }
 
     private var dropOverlay: some View {
