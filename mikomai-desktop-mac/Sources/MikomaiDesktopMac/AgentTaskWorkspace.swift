@@ -290,9 +290,6 @@ struct AgentTaskWorkspace: View {
                         Text("\(selectedTask.eventCount)件のイベント")
                             .font(.system(size: 12)).foregroundStyle(.secondary)
                     }
-
-                    Text("再実行は読み取り専用ステップがある場合にLLMなしで決定的に再実行し、新規チャットに結果を表示します（抽出不可時は通常チャットへフォールバック）。タスクとして登録すると指定頻度で定期実行できます。")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
                 }
                 .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
