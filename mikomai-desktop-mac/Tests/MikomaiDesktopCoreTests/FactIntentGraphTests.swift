@@ -128,7 +128,9 @@ struct FactIntentGraphTests {
         let kinds = Set(model.edges.map(\.kind))
         #expect(kinds == Set(FactGraphEdgeKind.allCases))
 
-        // Verify column X positions strictly increase left-to-right across all 6 layers.
+        // Verify column order follows Run -> Intent -> L1 -> L0 -> L2 -> L3
+        // and X positions strictly increase left-to-right across all 6 layers.
+        #expect(model.columns.map(\.layer) == [.run, .intent, .l1, .l0, .l2, .l3])
         let columnXs = model.columns.map(\.x)
         #expect(columnXs.count == 6)
         for index in 1..<columnXs.count {

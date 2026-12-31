@@ -4,8 +4,8 @@ import MikomaiBindings
 public enum FactGraphLayer: String, CaseIterable, Identifiable, Sendable, Hashable {
     case run
     case intent
-    case l0
     case l1
+    case l0
     case l2
     case l3
 
