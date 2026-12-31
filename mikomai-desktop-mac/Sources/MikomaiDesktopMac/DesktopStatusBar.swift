@@ -72,7 +72,17 @@ struct DesktopStatusBar: View {
             Spacer()
 
             if !isTiled {
-                if model.workspace == .monitoring {
+                if model.workspace == .factGraph {
+                    Text("ノード \(model.factIntentGraphStore.displayedNodeCount) · 参照線 \(model.factIntentGraphStore.displayedEdgeCount)")
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                    if let lastUpdated = model.factIntentGraphStore.lastUpdated {
+                        Divider().frame(height: 12)
+                        Text("更新 \(Self.timeFormatter.string(from: lastUpdated))")
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                } else if model.workspace == .monitoring {
                     HStack(spacing: 4) {
                         Image(systemName: "checklist").font(.system(size: 10)).foregroundStyle(.secondary)
                         Text("タスク: \(model.watches.count)件")
@@ -101,4 +111,10 @@ struct DesktopStatusBar: View {
         .background(Color(nsColor: .controlBackgroundColor))
         .overlay(alignment: .top) { Divider() }
     }
+
+    private static let timeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
+        return f
+    }()
 }

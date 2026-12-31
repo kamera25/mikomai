@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 import MikomaiBindings
 @testable import MikomaiDesktopCore
@@ -172,5 +173,43 @@ struct FactIntentGraphTests {
         #expect(searched.node(id: FactIntentGraphBuilder.factNodeID("F-L2")) != nil)
         #expect(searched.node(id: FactIntentGraphBuilder.cardNodeID("H-1")) != nil)
         #expect(searched.node(id: FactIntentGraphBuilder.snapshotNodeID("snap-1")) == nil)
+    }
+
+    @Test func formatsObservedAtInTimeZoneAndComputesFactExpiration() {
+        let jst = TimeZone(secondsFromGMT: 9 * 3600)!
+        let now = FactIntentGraphBuilder.parseISO8601("2026-12-30T10:01:02Z")!
+        let model = FactIntentGraphBuilder.build(
+            snapshot: sampleSnapshot(),
+            timeZone: jst,
+            now: now
+        )
+
+        let snap = model.node(id: FactIntentGraphBuilder.snapshotNodeID("snap-1"))!
+        let snapObserved = snap.metadata.first { $0.key == "observed_at" }?.value ?? ""
+        let snapExpires = snap.metadata.first { $0.key == "expires_at" }?.value ?? ""
+        #expect(snapObserved.contains("2026-12-30 19:00:02"))
+        #expect(snapExpires.contains("2026-12-30 19:05:02"))
+        #expect(snapExpires.contains("残4m"))
+
+        let l1 = model.node(id: FactIntentGraphBuilder.factNodeID("F-L1"))!
+        let l1Expires = l1.metadata.first { $0.key == "expires_at" }?.value ?? ""
+        #expect(l1Expires.contains("2026-12-30 19:05:02"))
+        #expect(l1.badges.contains("残4m"))
+
+        let l2 = model.node(id: FactIntentGraphBuilder.factNodeID("F-L2"))!
+        let l2Expires = l2.metadata.first { $0.key == "expires_at" }?.value ?? ""
+        #expect(l2Expires.contains("2026-12-30 19:05:02"))
+
+        // Past `now` marks expiration as 失効済
+        let lateNow = FactIntentGraphBuilder.parseISO8601("2026-12-30T10:10:00Z")!
+        let expiredModel = FactIntentGraphBuilder.build(
+            snapshot: sampleSnapshot(),
+            timeZone: jst,
+            now: lateNow
+        )
+        let expiredSnap = expiredModel.node(id: FactIntentGraphBuilder.snapshotNodeID("snap-1"))!
+        let expiredExpires = expiredSnap.metadata.first { $0.key == "expires_at" }?.value ?? ""
+        #expect(expiredExpires.contains("失効済"))
+        #expect(expiredSnap.badges.contains("失効済"))
     }
 }

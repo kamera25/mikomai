@@ -249,9 +249,13 @@ public enum FactIntentGraphBuilder {
         visibleLayers: Set<FactGraphLayer> = Set(FactGraphLayer.allCases),
         searchQuery: String = "",
         includeInvalid: Bool = true,
-        runFilterID: String? = nil
+        runFilterID: String? = nil,
+        timeZone: TimeZone = .current,
+        now: Date = Date()
     ) -> FactIntentGraphModel {
         let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let snapshotByID = Dictionary(snapshot.snapshots.map { ($0.snapshotId, $0) }, uniquingKeysWith: { first, _ in first })
+        let factRefsByParent = Dictionary(grouping: snapshot.factRefs, by: \.parentFactId)
 
         // Index intents by run for derived L3 -> Fact lineage edges.
         var factIDsByRun: [String: Set<String>] = [:]
@@ -308,7 +312,7 @@ public enum FactIntentGraphBuilder {
         if visibleLayers.contains(.run) {
             for run in snapshot.runs {
                 if let allowedRuns, !allowedRuns.contains(run.runId) { continue }
-                let node = makeRunNode(run)
+                let node = makeRunNode(run, timeZone: timeZone)
                 if matchesSearch(node, query: trimmedQuery) {
                     nodesByLayer[.run, default: []].append(node)
                 }
@@ -318,7 +322,7 @@ public enum FactIntentGraphBuilder {
         if visibleLayers.contains(.intent) {
             for intent in snapshot.intents {
                 if let allowedIntents, !allowedIntents.contains(intent.intentId) { continue }
-                let node = makeIntentNode(intent)
+                let node = makeIntentNode(intent, timeZone: timeZone)
                 if matchesSearch(node, query: trimmedQuery) {
                     nodesByLayer[.intent, default: []].append(node)
                 }
@@ -329,7 +333,7 @@ public enum FactIntentGraphBuilder {
             for snap in snapshot.snapshots {
                 if !includeInvalid && !snap.valid { continue }
                 if let allowedSnapshots, !allowedSnapshots.contains(snap.snapshotId) { continue }
-                let node = makeSnapshotNode(snap)
+                let node = makeSnapshotNode(snap, timeZone: timeZone, now: now)
                 if matchesSearch(node, query: trimmedQuery) {
                     nodesByLayer[.l0, default: []].append(node)
                 }
@@ -341,7 +345,12 @@ public enum FactIntentGraphBuilder {
             if let allowedFacts, !allowedFacts.contains(fact.factId) { continue }
             let layer: FactGraphLayer = fact.tier == 2 ? .l2 : .l1
             guard visibleLayers.contains(layer) else { continue }
-            let node = makeFactNode(fact, layer: layer)
+            let expiresAt = earliestExpirationDate(
+                forFactID: fact.factId,
+                snapshotByID: snapshotByID,
+                factRefsByParent: factRefsByParent
+            )
+            let node = makeFactNode(fact, layer: layer, expiresAt: expiresAt, timeZone: timeZone, now: now)
             if matchesSearch(node, query: trimmedQuery) {
                 nodesByLayer[layer, default: []].append(node)
             }
@@ -350,7 +359,7 @@ public enum FactIntentGraphBuilder {
         if visibleLayers.contains(.l3) {
             for card in snapshot.episodicCards {
                 if let allowedCards, !allowedCards.contains(card.cardId) { continue }
-                let node = makeCardNode(card)
+                let node = makeCardNode(card, timeZone: timeZone)
                 if matchesSearch(node, query: trimmedQuery) {
                     nodesByLayer[.l3, default: []].append(node)
                 }
@@ -476,15 +485,15 @@ public enum FactIntentGraphBuilder {
         return false
     }
 
-    private static func makeRunNode(_ run: FactGraphRunRecord) -> FactGraphNode {
+    private static func makeRunNode(_ run: FactGraphRunRecord, timeZone: TimeZone) -> FactGraphNode {
         let badges = ["steps:\(run.stepCount)"]
         let metadata = [
             FactGraphField(key: "run_id", value: run.runId),
             FactGraphField(key: "session_id", value: run.sessionId),
             FactGraphField(key: "status", value: run.status),
             FactGraphField(key: "step_count", value: String(run.stepCount)),
-            FactGraphField(key: "created_at", value: run.createdAt),
-            FactGraphField(key: "updated_at", value: run.updatedAt),
+            FactGraphField(key: "created_at", value: formatLocalTimestamp(run.createdAt, timeZone: timeZone)),
+            FactGraphField(key: "updated_at", value: formatLocalTimestamp(run.updatedAt, timeZone: timeZone)),
         ]
         return FactGraphNode(
             id: runNodeID(run.runId),
@@ -495,7 +504,7 @@ public enum FactIntentGraphBuilder {
             status: run.status,
             valid: true,
             stale: false,
-            timestamp: run.updatedAt,
+            timestamp: formatLocalTimestamp(run.updatedAt, timeZone: timeZone),
             subjectOrDevice: run.sessionId,
             badges: badges,
             metadata: metadata,
@@ -503,7 +512,7 @@ public enum FactIntentGraphBuilder {
         )
     }
 
-    private static func makeIntentNode(_ intent: FactGraphIntentRecord) -> FactGraphNode {
+    private static func makeIntentNode(_ intent: FactGraphIntentRecord, timeZone: TimeZone) -> FactGraphNode {
         var badges = [intent.lane]
         if !intent.resultFactIds.isEmpty {
             badges.append("facts:\(intent.resultFactIds.count)")
@@ -515,8 +524,8 @@ public enum FactIntentGraphBuilder {
             FactGraphField(key: "tool_kind", value: intent.toolKind),
             FactGraphField(key: "device_id", value: intent.deviceId ?? "-"),
             FactGraphField(key: "status", value: intent.status),
-            FactGraphField(key: "created_at", value: intent.createdAt),
-            FactGraphField(key: "finished_at", value: intent.finishedAt ?? "-"),
+            FactGraphField(key: "created_at", value: formatLocalTimestamp(intent.createdAt, timeZone: timeZone)),
+            FactGraphField(key: "finished_at", value: intent.finishedAt.map { formatLocalTimestamp($0, timeZone: timeZone) } ?? "-"),
         ]
         if let err = intent.errorSummary, !err.isEmpty {
             metadata.append(FactGraphField(key: "error_summary", value: err))
@@ -534,7 +543,7 @@ public enum FactIntentGraphBuilder {
             status: intent.status,
             valid: true,
             stale: false,
-            timestamp: intent.finishedAt ?? intent.createdAt,
+            timestamp: formatLocalTimestamp(intent.finishedAt ?? intent.createdAt, timeZone: timeZone),
             subjectOrDevice: intent.deviceId ?? intent.lane,
             badges: badges,
             metadata: metadata,
@@ -542,8 +551,18 @@ public enum FactIntentGraphBuilder {
         )
     }
 
-    private static func makeSnapshotNode(_ snap: FactGraphSnapshotRecord) -> FactGraphNode {
+    private static func makeSnapshotNode(_ snap: FactGraphSnapshotRecord, timeZone: TimeZone, now: Date) -> FactGraphNode {
         var badges = ["ttl:\(snap.ttlSec)s"]
+        let observedLocal = formatLocalTimestamp(snap.observedAt, timeZone: timeZone)
+        let expiresValue: String
+        if let observedDate = parseISO8601(snap.observedAt) {
+            let expiresDate = observedDate.addingTimeInterval(Double(snap.ttlSec))
+            let formatted = formatExpiration(expiresAt: expiresDate, now: now, timeZone: timeZone)
+            expiresValue = "\(formatted.formatted) (\(formatted.badge))"
+            badges.append(formatted.badge)
+        } else {
+            expiresValue = "-"
+        }
         if !snap.valid { badges.append("invalid") }
         let metadata = [
             FactGraphField(key: "snapshot_id", value: snap.snapshotId),
@@ -552,8 +571,9 @@ public enum FactIntentGraphBuilder {
             FactGraphField(key: "status", value: snap.status),
             FactGraphField(key: "content_hash", value: snap.contentHash),
             FactGraphField(key: "raw_command", value: snap.rawCommand ?? "-"),
-            FactGraphField(key: "observed_at", value: snap.observedAt),
+            FactGraphField(key: "observed_at", value: observedLocal),
             FactGraphField(key: "ttl_sec", value: String(snap.ttlSec)),
+            FactGraphField(key: "expires_at", value: expiresValue),
             FactGraphField(key: "valid", value: snap.valid ? "true" : "false"),
         ]
         return FactGraphNode(
@@ -565,7 +585,7 @@ public enum FactIntentGraphBuilder {
             status: snap.status,
             valid: snap.valid,
             stale: false,
-            timestamp: snap.observedAt,
+            timestamp: observedLocal,
             subjectOrDevice: snap.deviceId ?? "global",
             badges: badges,
             metadata: metadata,
@@ -573,13 +593,31 @@ public enum FactIntentGraphBuilder {
         )
     }
 
-    private static func makeFactNode(_ fact: FactGraphFactRecord, layer: FactGraphLayer) -> FactGraphNode {
+    private static func makeFactNode(
+        _ fact: FactGraphFactRecord,
+        layer: FactGraphLayer,
+        expiresAt: Date?,
+        timeZone: TimeZone,
+        now: Date
+    ) -> FactGraphNode {
         var badges = [fact.provenance, "seen:\(fact.seenCount)"]
+        let expiresValue: String
+        if let expiresAt {
+            let formatted = formatExpiration(expiresAt: expiresAt, now: now, timeZone: timeZone)
+            expiresValue = "\(formatted.formatted) (\(formatted.badge))"
+            if fact.valid && !fact.stale {
+                badges.append(formatted.badge)
+            }
+        } else {
+            expiresValue = "-"
+        }
         if !fact.valid { badges.append("invalid") }
         if fact.stale { badges.append("stale") }
         if !fact.anomalyFlags.isEmpty {
             badges.append("anomaly:\(fact.anomalyFlags.count)")
         }
+        let firstSeenLocal = formatLocalTimestamp(fact.firstSeenAt, timeZone: timeZone)
+        let lastSeenLocal = formatLocalTimestamp(fact.lastSeenAt, timeZone: timeZone)
         var metadata = [
             FactGraphField(key: "fact_id", value: fact.factId),
             FactGraphField(key: "tier", value: "L\(fact.tier)"),
@@ -588,8 +626,9 @@ public enum FactIntentGraphBuilder {
             FactGraphField(key: "subject_id", value: fact.subjectId),
             FactGraphField(key: "dedup_key", value: fact.dedupKey),
             FactGraphField(key: "seen_count", value: String(fact.seenCount)),
-            FactGraphField(key: "first_seen_at", value: fact.firstSeenAt),
-            FactGraphField(key: "last_seen_at", value: fact.lastSeenAt),
+            FactGraphField(key: "first_seen_at", value: firstSeenLocal),
+            FactGraphField(key: "last_seen_at", value: lastSeenLocal),
+            FactGraphField(key: "expires_at", value: expiresValue),
             FactGraphField(key: "valid", value: fact.valid ? "true" : "false"),
             FactGraphField(key: "stale", value: fact.stale ? "true" : "false"),
         ]
@@ -613,7 +652,7 @@ public enum FactIntentGraphBuilder {
             status: status,
             valid: fact.valid,
             stale: fact.stale,
-            timestamp: fact.lastSeenAt,
+            timestamp: lastSeenLocal,
             subjectOrDevice: fact.subjectId,
             badges: badges,
             metadata: metadata,
@@ -621,13 +660,14 @@ public enum FactIntentGraphBuilder {
         )
     }
 
-    private static func makeCardNode(_ card: FactGraphEpisodicCardRecord) -> FactGraphNode {
+    private static func makeCardNode(_ card: FactGraphEpisodicCardRecord, timeZone: TimeZone) -> FactGraphNode {
         let subjects = card.subjectEntities.joined(separator: ", ")
+        let createdLocal = formatLocalTimestamp(card.createdAt, timeZone: timeZone)
         let metadata = [
             FactGraphField(key: "card_id", value: card.cardId),
             FactGraphField(key: "run_id", value: card.runId),
             FactGraphField(key: "subject_entities", value: subjects.isEmpty ? "-" : subjects),
-            FactGraphField(key: "created_at", value: card.createdAt),
+            FactGraphField(key: "created_at", value: createdLocal),
         ]
         return FactGraphNode(
             id: cardNodeID(card.cardId),
@@ -638,12 +678,106 @@ public enum FactIntentGraphBuilder {
             status: "episodic",
             valid: true,
             stale: false,
-            timestamp: card.createdAt,
+            timestamp: createdLocal,
             subjectOrDevice: subjects.isEmpty ? card.runId : subjects,
             badges: ["hint_only"],
             metadata: metadata,
             payloadText: card.summary
         )
+    }
+
+    private static func earliestExpirationDate(
+        forFactID factID: String,
+        snapshotByID: [String: FactGraphSnapshotRecord],
+        factRefsByParent: [String: [FactGraphFactRefRecord]],
+        visited: Set<String> = []
+    ) -> Date? {
+        if visited.contains(factID) { return nil }
+        var nextVisited = visited
+        nextVisited.insert(factID)
+
+        var earliest: Date?
+        for ref in factRefsByParent[factID] ?? [] {
+            let candidate: Date?
+            if ref.refKind == "canonical" {
+                if let snap = snapshotByID[ref.refId],
+                   let observed = parseISO8601(snap.observedAt) {
+                    candidate = observed.addingTimeInterval(Double(snap.ttlSec))
+                } else {
+                    candidate = nil
+                }
+            } else {
+                candidate = earliestExpirationDate(
+                    forFactID: ref.refId,
+                    snapshotByID: snapshotByID,
+                    factRefsByParent: factRefsByParent,
+                    visited: nextVisited
+                )
+            }
+            if let candidate {
+                if let current = earliest {
+                    earliest = min(current, candidate)
+                } else {
+                    earliest = candidate
+                }
+            }
+        }
+        return earliest
+    }
+
+    public static func parseISO8601(_ raw: String) -> Date? {
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = fractional.date(from: raw) {
+            return date
+        }
+        let standard = ISO8601DateFormatter()
+        standard.formatOptions = [.withInternetDateTime]
+        return standard.date(from: raw)
+    }
+
+    public static func formatLocalTimestamp(_ raw: String, timeZone: TimeZone = .current) -> String {
+        guard let date = parseISO8601(raw) else { return raw }
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss zzz"
+        return formatter.string(from: date)
+    }
+
+    public static func formatExpiration(
+        expiresAt: Date,
+        now: Date = Date(),
+        timeZone: TimeZone = .current
+    ) -> (formatted: String, badge: String, isExpired: Bool) {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss zzz"
+        let formatted = formatter.string(from: expiresAt)
+
+        let remaining = expiresAt.timeIntervalSince(now)
+        if remaining <= 0 {
+            return (formatted, "失効済", true)
+        }
+        let totalSec = Int(remaining.rounded(.down))
+        let days = totalSec / 86_400
+        let hours = (totalSec % 86_400) / 3_600
+        let minutes = (totalSec % 3_600) / 60
+        let seconds = totalSec % 60
+        let badge: String
+        if days > 0 {
+            badge = "残\(days)d\(hours)h"
+        } else if hours > 0 {
+            badge = "残\(hours)h\(minutes)m"
+        } else if minutes > 0 {
+            badge = "残\(minutes)m"
+        } else {
+            badge = "残\(seconds)s"
+        }
+        return (formatted, badge, false)
     }
 
     private static func prettyJSON(_ raw: String) -> String {

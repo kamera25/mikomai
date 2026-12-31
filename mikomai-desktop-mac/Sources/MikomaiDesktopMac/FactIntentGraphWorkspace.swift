@@ -105,137 +105,53 @@ struct FactIntentGraphWorkspace: View {
             }
         }
         .onAppear {
+            syncCounts(graph)
             if store.snapshot == nil && !store.isLoading {
                 store.refresh()
+            }
+        }
+        .onChange(of: graph.nodes.count) { _ in
+            syncCounts(graph)
+        }
+        .onChange(of: graph.edges.count) { _ in
+            syncCounts(graph)
+        }
+    }
+
+    private func syncCounts(_ graph: FactIntentGraphModel) {
+        let nodes = graph.nodes.count
+        let edges = graph.edges.count
+        DispatchQueue.main.async {
+            if store.displayedNodeCount != nodes {
+                store.displayedNodeCount = nodes
+            }
+            if store.displayedEdgeCount != edges {
+                store.displayedEdgeCount = edges
             }
         }
     }
 
     private func toolbar(graph: FactIntentGraphModel) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                HStack(spacing: 6) {
-                    Image(systemName: "wrench.and.screwdriver")
-                        .font(.system(size: 11, weight: .semibold))
-                    Text("開発支援 / 高度技術者用")
-                        .font(.system(size: 11, weight: .semibold))
-                }
-                .foregroundStyle(.orange)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(Color.orange.opacity(0.14), in: Capsule())
-
-                Text("ノード \(graph.nodes.count) · 参照線 \(graph.edges.count)")
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(.secondary)
-
-                if let lastUpdated = store.lastUpdated {
-                    Text("更新 \(Self.timeFormatter.string(from: lastUpdated))")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.tertiary)
-                }
-
-                Spacer()
-
-                HStack(spacing: 4) {
-                    AccessibleButton("縮小") {
-                        zoomScale = max(minZoom, zoomScale - 0.15)
-                    } label: {
-                        Image(systemName: "minus.magnifyingglass")
-                            .frame(width: 26, height: 26)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibleButtonStyle(.plain)
-                    .accessibleButtonHoverHighlight(cornerRadius: 6)
-                    .help("縮小")
-
-                    AccessibleButton("表示倍率を100%に戻す") {
-                        zoomScale = 1.0
-                    } label: {
-                        Text("\(Int((zoomScale * 100).rounded()))%")
-                            .font(.system(size: 11, weight: .medium, design: .monospaced))
-                            .frame(minWidth: 44, minHeight: 26)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibleButtonStyle(.plain)
-                    .accessibleButtonHoverHighlight(cornerRadius: 6)
-                    .help("100%にリセット")
-
-                    AccessibleButton("拡大") {
-                        zoomScale = min(maxZoom, zoomScale + 0.15)
-                    } label: {
-                        Image(systemName: "plus.magnifyingglass")
-                            .frame(width: 26, height: 26)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibleButtonStyle(.plain)
-                    .accessibleButtonHoverHighlight(cornerRadius: 6)
-                    .help("拡大")
-                }
-
-                AccessibleButton("配置リセット") {
-                    withAnimation(.easeInOut(duration: 0.18)) {
-                        dragBaseOffsets = [:]
-                        activeDrag = nil
+        HStack(spacing: 8) {
+            ForEach(FactGraphLayer.allCases) { layer in
+                let isOn = visibleLayers.contains(layer)
+                AccessibleButton(
+                    "\(layer.displayName)を表示",
+                    value: isOn ? "表示中" : "非表示"
+                ) {
+                    if isOn {
+                        if visibleLayers.count > 1 {
+                            visibleLayers.remove(layer)
+                        }
+                    } else {
+                        visibleLayers.insert(layer)
                     }
                 } label: {
-                    Label("配置リセット", systemImage: "arrow.counterclockwise")
-                        .font(.system(size: 12))
-                        .padding(.horizontal, 8)
-                        .frame(minHeight: 28)
-                        .contentShape(Rectangle())
-                }
-                .accessibleButtonStyle(.plain)
-                .accessibleButtonHoverHighlight(cornerRadius: 6)
-                .help("ノードのドラッグ移動を初期配置に戻す")
-
-                AccessibleButton("DBノードを更新") {
-                    store.refresh()
-                } label: {
-                    HStack(spacing: 4) {
-                        if store.isLoading {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Image(systemName: "arrow.clockwise")
-                        }
-                        Text("更新")
-                            .font(.system(size: 12, weight: .medium))
-                    }
-                    .padding(.horizontal, 10)
-                    .frame(minHeight: 28)
-                    .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
-                    .contentShape(Rectangle())
-                }
-                .accessibleButtonStyle(.plain)
-                .accessibleButtonHoverHighlight(cornerRadius: 6)
-                .help("SQLite DB から最新状態を再読み込み")
-            }
-
-            HStack(spacing: 8) {
-                ForEach(FactGraphLayer.allCases) { layer in
-                    let isOn = visibleLayers.contains(layer)
-                    AccessibleButton(
-                        "\(layer.displayName)を表示",
-                        value: isOn ? "表示中" : "非表示"
-                    ) {
-                        if isOn {
-                            if visibleLayers.count > 1 {
-                                visibleLayers.remove(layer)
-                            }
-                        } else {
-                            visibleLayers.insert(layer)
-                        }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Circle()
-                                .fill(layerColor(layer))
-                                .frame(width: 7, height: 7)
-                            Text(layer.shortLabel)
-                                .font(.system(size: 11, weight: .semibold))
-                        }
+                    Text(layer.shortLabel)
+                        .font(.system(size: 11, weight: .semibold))
                         .padding(.horizontal, 9)
                         .frame(minHeight: 26)
-                        .foregroundStyle(isOn ? Color.primary : Color.secondary)
+                        .foregroundStyle(isOn ? layerColor(layer) : Color.secondary)
                         .background(
                             isOn ? layerColor(layer).opacity(0.16) : Color(nsColor: .textBackgroundColor).opacity(0.6),
                             in: Capsule()
@@ -247,49 +163,82 @@ struct FactIntentGraphWorkspace: View {
                             )
                         )
                         .contentShape(Capsule())
-                    }
-                    .accessibleButtonStyle(.plain)
-                    .accessibleButtonHoverHighlight(cornerRadius: 13)
-                    .help("\(layer.displayName)（\(layer.detailLabel)）の表示を切り替え")
                 }
+                .accessibleButtonStyle(.plain)
+                .accessibleButtonHoverHighlight(cornerRadius: 13)
+                .help("\(layer.displayName)（\(layer.detailLabel)）の表示を切り替え")
+            }
 
-                Divider().frame(height: 18)
+            Divider().frame(height: 18)
 
-                AccessibleButton(
-                    "無効・Staleを含む",
-                    value: store.includeInvalid ? "オン" : "オフ"
-                ) {
-                    store.includeInvalid.toggle()
-                    store.refresh()
+            CompactSearchField(
+                text: $searchQuery,
+                placeholder: "ID / タイトル / 機器で絞り込み",
+                accessibilityLabel: "ノード検索"
+            )
+            .frame(minWidth: 150, maxWidth: 240, minHeight: 24)
+
+            Spacer(minLength: 4)
+
+            HStack(spacing: 6) {
+                Slider(value: $zoomScale, in: minZoom...maxZoom)
+                    .frame(width: 110)
+                    .controlSize(.small)
+                    .accessibilityLabel("表示倍率")
+                    .help("スライダーでグラフを拡大・縮小")
+
+                AccessibleButton("表示倍率を100%に戻す") {
+                    zoomScale = 1.0
                 } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: store.includeInvalid ? "checkmark.square.fill" : "square")
-                            .font(.system(size: 11))
-                            .foregroundStyle(store.includeInvalid ? Color.accentColor : Color.secondary)
-                        Text("無効/Stale含む")
-                            .font(.system(size: 11, weight: .medium))
-                    }
-                    .padding(.horizontal, 8)
-                    .frame(minHeight: 26)
-                    .contentShape(Rectangle())
+                    Text("\(Int((zoomScale * 100).rounded()))%")
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .frame(minWidth: 42, minHeight: 24)
+                        .contentShape(Rectangle())
                 }
                 .accessibleButtonStyle(.plain)
                 .accessibleButtonHoverHighlight(cornerRadius: 6)
-                .help("valid=0 や stale=1 のノードも表示する")
-
-                Spacer()
-
-                AccessibleTextField(
-                    title: "ノード検索",
-                    text: $searchQuery,
-                    help: "ID・タイトル・機器名・ツール名で絞り込み",
-                    placeholder: "ID / タイトル / 機器で絞り込み"
-                )
-                .frame(width: 220)
+                .help("100%にリセット")
             }
+
+            AccessibleButton("配置リセット") {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    dragBaseOffsets = [:]
+                    activeDrag = nil
+                }
+            } label: {
+                Label("配置リセット", systemImage: "arrow.counterclockwise")
+                    .font(.system(size: 12))
+                    .padding(.horizontal, 8)
+                    .frame(minHeight: 26)
+                    .contentShape(Rectangle())
+            }
+            .accessibleButtonStyle(.plain)
+            .accessibleButtonHoverHighlight(cornerRadius: 6)
+            .help("ノードのドラッグ移動を初期配置に戻す")
+
+            AccessibleButton("DBノードを更新") {
+                store.refresh()
+            } label: {
+                HStack(spacing: 4) {
+                    if store.isLoading {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    Text("更新")
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .padding(.horizontal, 10)
+                .frame(minHeight: 26)
+                .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
+            }
+            .accessibleButtonStyle(.plain)
+            .accessibleButtonHoverHighlight(cornerRadius: 6)
+            .help("SQLite DB から最新状態を再読み込み")
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.vertical, 8)
         .background(Color(nsColor: .controlBackgroundColor))
     }
 
@@ -383,11 +332,9 @@ struct FactIntentGraphWorkspace: View {
                 // Column headers
                 ForEach(graph.columns) { column in
                     HStack(spacing: 6) {
-                        Circle()
-                            .fill(layerColor(column.layer))
-                            .frame(width: 8, height: 8)
                         Text(column.layer.displayName)
                             .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(layerColor(column.layer))
                         Text("(\(column.nodeCount))")
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(.secondary)
@@ -508,6 +455,7 @@ struct FactIntentGraphWorkspace: View {
             .frame(width: graph.canvasWidth, height: graph.canvasHeight, alignment: .topLeading)
             .scaleEffect(zoomScale, anchor: .topLeading)
             .frame(width: scaledWidth, height: scaledHeight, alignment: .topLeading)
+            .background(RightClickPanBridge())
         }
     }
 
@@ -518,9 +466,6 @@ struct FactIntentGraphWorkspace: View {
         return VStack(spacing: 0) {
             // Draggable top header strip (separate from AccessibleButton so drag never conflicts with NSButton click handling)
             HStack(spacing: 5) {
-                Circle()
-                    .fill(accent)
-                    .frame(width: 7, height: 7)
                 Text(node.layer.shortLabel)
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(accent)
@@ -577,13 +522,16 @@ struct FactIntentGraphWorkspace: View {
                         .truncationMode(.tail)
                     Spacer(minLength: 0)
                     HStack(spacing: 4) {
-                        ForEach(node.badges.prefix(2), id: \.self) { badge in
+                        ForEach(node.badges.prefix(3), id: \.self) { badge in
                             Text(badge)
                                 .font(.system(size: 9.5, design: .monospaced))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(badge == "失効済" ? Color.red : Color.secondary)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1)
-                                .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 3))
+                                .background(
+                                    (badge == "失効済" ? Color.red : Color.secondary).opacity(0.12),
+                                    in: RoundedRectangle(cornerRadius: 3)
+                                )
                                 .lineLimit(1)
                         }
                         Spacer(minLength: 0)
@@ -595,7 +543,7 @@ struct FactIntentGraphWorkspace: View {
                 .contentShape(Rectangle())
             }
             .accessibleButtonStyle(.plain)
-            .help("クリックして参照関係と詳細を表示 / 上部バーをドラッグして移動")
+            .help("クリックして参照関係と詳細を表示 / 上部バーをドラッグして移動 / 背景右ドラッグで画面移動")
         }
         .frame(width: node.width, height: node.height)
         .background(Color(nsColor: .textBackgroundColor))
@@ -604,18 +552,6 @@ struct FactIntentGraphWorkspace: View {
             RoundedRectangle(cornerRadius: 8)
                 .stroke(borderColor, lineWidth: isSelected ? 2.2 : 1)
         )
-        .overlay(alignment: .leading) {
-            Circle()
-                .fill(accent)
-                .frame(width: 7, height: 7)
-                .offset(x: -3.5)
-        }
-        .overlay(alignment: .trailing) {
-            Circle()
-                .fill(accent)
-                .frame(width: 7, height: 7)
-                .offset(x: 3.5)
-        }
         .shadow(color: .black.opacity(isSelected ? 0.18 : 0.06), radius: isSelected ? 8 : 3, y: 2)
         .opacity(isDimmed ? 0.35 : (node.valid ? 1.0 : 0.72))
     }
@@ -858,10 +794,158 @@ struct FactIntentGraphWorkspace: View {
             y: uuu * p0.y + 3 * uu * t * p1.y + 3 * u * tt * p2.y + ttt * p3.y
         )
     }
+}
 
-    private static let timeFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "HH:mm:ss"
-        return f
-    }()
+private struct CompactSearchField: NSViewRepresentable {
+    @Binding var text: String
+    let placeholder: String
+    let accessibilityLabel: String
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField()
+        field.isEditable = true
+        field.isSelectable = true
+        field.isBezeled = true
+        field.bezelStyle = .roundedBezel
+        field.font = .systemFont(ofSize: 12)
+        field.placeholderString = placeholder
+        field.setAccessibilityLabel(accessibilityLabel)
+        field.delegate = context.coordinator
+        field.stringValue = text
+        return field
+    }
+
+    func updateNSView(_ field: NSTextField, context: Context) {
+        context.coordinator.parent = self
+        if field.placeholderString != placeholder {
+            field.placeholderString = placeholder
+        }
+        if field.accessibilityLabel() != accessibilityLabel {
+            field.setAccessibilityLabel(accessibilityLabel)
+        }
+        if field.stringValue != text {
+            field.stringValue = text
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: CompactSearchField
+        init(_ parent: CompactSearchField) { self.parent = parent }
+
+        func controlTextDidChange(_ obj: Notification) {
+            guard let field = obj.object as? NSTextField else { return }
+            parent.text = field.stringValue
+        }
+    }
+}
+
+/// Enables right-click drag panning on empty areas of the enclosing NSScrollView.
+private struct RightClickPanBridge: NSViewRepresentable {
+    func makeNSView(context: Context) -> PanBridgeView {
+        PanBridgeView()
+    }
+
+    func updateNSView(_ nsView: PanBridgeView, context: Context) {}
+
+    final class PanBridgeView: NSView {
+        nonisolated(unsafe) private var monitor: Any?
+        private var isPanning = false
+        private var startScreenPoint: NSPoint = .zero
+        private var startOrigin: NSPoint = .zero
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            removeMonitor()
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(
+                matching: [.rightMouseDown, .rightMouseDragged, .rightMouseUp]
+            ) { [weak self] event in
+                guard let self else { return event }
+                return self.handle(event)
+            }
+        }
+
+        deinit {
+            if let monitor {
+                NSEvent.removeMonitor(monitor)
+            }
+        }
+
+        private func removeMonitor() {
+            if let monitor {
+                NSEvent.removeMonitor(monitor)
+                self.monitor = nil
+            }
+            if isPanning {
+                NSCursor.pop()
+                isPanning = false
+            }
+        }
+
+        private func enclosingScrollView() -> NSScrollView? {
+            var current: NSView? = self
+            while let view = current {
+                if let scroll = view as? NSScrollView {
+                    return scroll
+                }
+                current = view.superview
+            }
+            return nil
+        }
+
+        private func handle(_ event: NSEvent) -> NSEvent? {
+            guard let win = window, event.window == win,
+                  let scrollView = enclosingScrollView(),
+                  let contentView = win.contentView else {
+                return event
+            }
+
+            switch event.type {
+            case .rightMouseDown:
+                let pointInScroll = scrollView.convert(event.locationInWindow, from: nil)
+                guard scrollView.bounds.contains(pointInScroll) else { return event }
+                // Do not start canvas pan when right-clicking on a node card button.
+                let pointInContent = contentView.convert(event.locationInWindow, from: nil)
+                if let hit = contentView.hitTest(pointInContent), hit is NSButton {
+                    return event
+                }
+                isPanning = true
+                startScreenPoint = NSEvent.mouseLocation
+                startOrigin = scrollView.contentView.bounds.origin
+                NSCursor.closedHand.push()
+                return nil
+
+            case .rightMouseDragged:
+                guard isPanning else { return event }
+                let current = NSEvent.mouseLocation
+                let dx = current.x - startScreenPoint.x
+                let dy = current.y - startScreenPoint.y
+                let clipView = scrollView.contentView
+                let docBounds = scrollView.documentView?.bounds ?? clipView.bounds
+                let isFlipped = clipView.isFlipped
+                let newX = startOrigin.x - dx
+                let newY = isFlipped ? (startOrigin.y + dy) : (startOrigin.y - dy)
+                let maxX = max(0, docBounds.width - clipView.bounds.width)
+                let maxY = max(0, docBounds.height - clipView.bounds.height)
+                let clamped = NSPoint(
+                    x: min(max(0, newX), maxX),
+                    y: min(max(0, newY), maxY)
+                )
+                clipView.scroll(to: clamped)
+                scrollView.reflectScrolledClipView(clipView)
+                return nil
+
+            case .rightMouseUp:
+                guard isPanning else { return event }
+                isPanning = false
+                NSCursor.pop()
+                return nil
+
+            default:
+                return event
+            }
+        }
+    }
 }

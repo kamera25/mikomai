@@ -12,6 +12,8 @@ final class FactIntentGraphStore: ObservableObject {
     @Published var errorMessage = ""
     @Published var includeInvalid = true
     @Published var lastUpdated: Date?
+    @Published var displayedNodeCount = 0
+    @Published var displayedEdgeCount = 0
 
     private var requestRevision: UInt64 = 0
 
