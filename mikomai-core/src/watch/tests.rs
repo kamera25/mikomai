@@ -568,3 +568,37 @@ fn parse_ir_resolves_bracket_array_json_paths() {
         "ok"
     );
 }
+
+#[test]
+fn parse_ir_rewrites_request_echo_answer_template() {
+    let valid_ids: std::collections::HashSet<String> = ["step-1".to_owned()].into_iter().collect();
+    let raw = r#"{"extractors":[{"name":"uptime","stepId":"step-1","label":"Uptime","ops":[{"op":"json_field","path":"system[0].uptime"}],"defaultValue":"取得できませんでした","joinAll":false}],"answerTemplate":"{{uptime}} を教えて"}"#;
+    let parsed = parse_generated_parse_ir(raw, &valid_ids).unwrap();
+    assert_eq!(parsed.answer_template.as_deref(), Some("Uptime: {{uptime}}"));
+
+    // Existing saved IR with echoed request phrasing is also normalized during evaluation.
+    let mut ir = sample_ir();
+    ir.extractors = parsed.extractors;
+    ir.answer_template = Some("{{uptime}} を教えて".into());
+    let step = StepRunRecord {
+        step_id: "step-1".into(),
+        tool: TaskTool::GetState,
+        target: "edge-gw".into(),
+        command: "get_state (system)".into(),
+        output: r#"{"system":[{"uptime":"603日 09:13:57"}]}"#.into(),
+        error: None,
+        duration_ms: 10,
+    };
+    let (_, rendered) = evaluate_extractors(&ir, &[step]);
+    assert_eq!(rendered.as_deref(), Some("Uptime: 603日 09:13:57"));
+
+    // Natural templates are untouched.
+    let natural = r#"{"extractors":[{"name":"uptime","stepId":"step-1","label":"Uptime","ops":[{"op":"json_field","path":"system.0.uptime"}]}],"answerTemplate":"稼働時間: {{uptime}}"}"#;
+    assert_eq!(
+        parse_generated_parse_ir(natural, &valid_ids)
+            .unwrap()
+            .answer_template
+            .as_deref(),
+        Some("稼働時間: {{uptime}}")
+    );
+}

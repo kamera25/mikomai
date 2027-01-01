@@ -513,7 +513,14 @@ pub fn evaluate_extractors(
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        Some(render_answer_template(template, &values_by_name))
+        let label_pairs: Vec<(&str, Option<&str>)> = ir
+            .extractors
+            .iter()
+            .map(|e| (e.name.as_str(), e.label.as_deref()))
+            .collect();
+        let effective = sanitize_request_echo_template(template, &label_pairs);
+        let chosen = effective.as_deref().unwrap_or(template);
+        Some(render_answer_template(chosen, &values_by_name))
     } else if !extracted.is_empty() {
         let lines: Vec<String> = extracted
             .iter()
@@ -671,6 +678,7 @@ Rules:\n\
 - Reference extractors in `answerTemplate` using `{{name}}`.\n\
 - Prefer exact `cols: [i]=\"...\"` indices shown in Sample outputs (0-based).\n\
 - Never hardcode the answer value itself into `answerTemplate`; always extract it dynamically from step output.\n\
+- `answerTemplate` must be a natural answer/label statement in Japanese (e.g. \"ラベル: {{value}}\"). Never copy request or question endings from Goal (such as \"を教えて\", \"教えて\", \"確認して\", \"調べて\", \"知りたい\", \"ください\", \"？\").\n\
 - For yes/no existence questions (e.g. \"〇〇はある？\"), use `grep` + `exists` (and optionally a second extractor `grep` + `line: 0` to show the matching line).\n\n\
 Few-shot examples:\n\
 1) Goal: \"192.168.10.1 の MAC アドレスが欲しい\" (step-1: get_state arp, cols: [0]=\"Internet\" [1]=\"192.168.10.1\" [2]=\"12\" [3]=\"1c:7c:98:eb:49:f0\" [4]=\"ARPA\" [5]=\"Gi0/1\")\n\
@@ -678,7 +686,9 @@ Few-shot examples:\n\
 2) Goal: \"NakaokuGW の ARP を確認したい。1c:7c:98:eb:49:f0 はある？\" (step-1: get_state arp)\n\
 {\"extractors\":[{\"name\":\"found\",\"stepId\":\"step-1\",\"label\":\"有無\",\"ops\":[{\"op\":\"grep\",\"pattern\":\"1c:7c:98:eb:49:f0\",\"case_sensitive\":false,\"regex\":false,\"invert\":false},{\"op\":\"exists\",\"true_value\":\"あります\",\"false_value\":\"ありません\"}],\"defaultValue\":null,\"joinAll\":false},{\"name\":\"entry\",\"stepId\":\"step-1\",\"label\":\"該当行\",\"ops\":[{\"op\":\"grep\",\"pattern\":\"1c:7c:98:eb:49:f0\",\"case_sensitive\":false,\"regex\":false,\"invert\":false},{\"op\":\"line\",\"index\":0}],\"defaultValue\":\"該当なし\",\"joinAll\":false}],\"answerTemplate\":\"1c:7c:98:eb:49:f0 は{{found}}（{{entry}}）\"}\n\
 3) Goal: \"router-a の CPU 使用率を確認\" (step-1: get_state cpu, output: {\"usage\":12.5})\n\
-{\"extractors\":[{\"name\":\"usage\",\"stepId\":\"step-1\",\"label\":\"CPU使用率\",\"ops\":[{\"op\":\"json_field\",\"path\":\"usage\"}],\"defaultValue\":\"取得できませんでした\",\"joinAll\":false}],\"answerTemplate\":\"CPU使用率: {{usage}}%\"}\n\n",
+{\"extractors\":[{\"name\":\"usage\",\"stepId\":\"step-1\",\"label\":\"CPU使用率\",\"ops\":[{\"op\":\"json_field\",\"path\":\"usage\"}],\"defaultValue\":\"取得できませんでした\",\"joinAll\":false}],\"answerTemplate\":\"CPU使用率: {{usage}}%\"}\n\
+4) Goal: \"uptimeを教えて\" (step-1: get_state system, output: {\"system\":[{\"uptime\":\"10日 01:02:03\"}]})\n\
+{\"extractors\":[{\"name\":\"uptime\",\"stepId\":\"step-1\",\"label\":\"Uptime\",\"ops\":[{\"op\":\"json_field\",\"path\":\"system.0.uptime\"}],\"defaultValue\":\"取得できませんでした\",\"joinAll\":false}],\"answerTemplate\":\"稼働時間 (uptime): {{uptime}}\"}\n\n",
     );
 
     prompt.push_str("Now generate the JSON for this task.\nGoal:\n");
@@ -771,6 +781,53 @@ pub fn extract_json_object(raw: &str) -> Option<&str> {
     None
 }
 
+/// Rewrites degenerate templates that echo a user's request phrasing around a single
+/// placeholder (e.g. `"{{uptime}} を教えて"` -> `"Uptime: {{uptime}}"`).
+fn sanitize_request_echo_template(
+    template: &str,
+    labels: &[(&str, Option<&str>)],
+) -> Option<String> {
+    let trimmed = template.trim();
+    let after_open = trimmed.strip_prefix("{{")?;
+    let close = after_open.find("}}")?;
+    let name = after_open[..close].trim();
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return None;
+    }
+    let tail = after_open[close + 2..]
+        .trim()
+        .trim_end_matches(['。', '？', '?', '!', '！'])
+        .trim();
+    let is_request_echo = matches!(
+        tail,
+        "を教えて"
+            | "教えて"
+            | "を教えてください"
+            | "教えてください"
+            | "を確認して"
+            | "確認して"
+            | "を確認してください"
+            | "確認してください"
+            | "を調べて"
+            | "調べて"
+            | "を調べてください"
+            | "調べてください"
+            | "を知りたい"
+            | "知りたい"
+    );
+    if !is_request_echo {
+        return None;
+    }
+    let label = labels
+        .iter()
+        .find(|(n, _)| *n == name)
+        .and_then(|(_, l)| *l)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(name);
+    Some(format!("{label}: {{{{{name}}}}}"))
+}
+
 pub fn parse_generated_parse_ir(
     raw: &str,
     valid_step_ids: &HashSet<String>,
@@ -785,6 +842,16 @@ pub fn parse_generated_parse_ir(
         .is_some_and(|s| s.trim().is_empty())
     {
         parsed.answer_template = None;
+    }
+    if let Some(template) = parsed.answer_template.as_deref() {
+        let label_pairs: Vec<(&str, Option<&str>)> = parsed
+            .extractors
+            .iter()
+            .map(|e| (e.name.as_str(), e.label.as_deref()))
+            .collect();
+        if let Some(rewritten) = sanitize_request_echo_template(template, &label_pairs) {
+            parsed.answer_template = Some(rewritten);
+        }
     }
     validate_extractors(
         &parsed.extractors,
