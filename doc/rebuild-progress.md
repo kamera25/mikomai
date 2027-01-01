@@ -1,13 +1,12 @@
 # 再構築チェックリスト
 
-設計正本: [`architecture.md`](architecture.md)
-過去の検証ログ: [`archive/rebuild-progress-log.md`](archive/rebuild-progress-log.md)
+設計書: [`architecture.md`](architecture.md)
 
 ## フェーズ別ステータス
 
 - [x] **P0. 設計書の一本化と品質ゲート**
-  - [x] `doc/architecture.md` を唯一の設計正本として作成（SQLite WAL + FTS5 に整合）
-  - [x] 旧設計書・stage 記録・ログを `doc/archive/` へ退避
+  - [x] `doc/architecture.md` に設計を一本化（SQLite WAL + FTS5 に整合）
+  - [x] 旧設計書・stage 記録・ログを整理（`doc/archive/` へ退避後、不要になったため削除）
   - [x] `scripts/ratchet_check.py` と `scripts/ratchet_baseline.json` を追加
   - [x] CI（`.github/workflows/quality.yml`）へ ratchet チェックと FTS5 eval ゲートを追加
 - [x] **P1. 公開 API のエラー・DTO 型確定（コア基盤完了）**

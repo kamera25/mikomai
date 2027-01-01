@@ -1,8 +1,8 @@
-# Mikomai Architecture（唯一の設計正本）
+# Mikomai Architecture
 
 > [!NOTE]
 > 基準: `main` @ `a253bce`（2026-12-27）。
-> 旧設計書（`greenfield_redesign.md`、`refactoring-plan.md`、`mikomai-app-stage*.md`）は [`archive/`](archive/) へ退避済みです。
+> 旧設計書（`greenfield_redesign.md`、`refactoring-plan.md`、`mikomai-app-stage*.md`）は Git 履歴に保存されています。
 
 ## 1. 方針・決定事項
 

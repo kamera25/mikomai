@@ -2,7 +2,7 @@
 
 ## 1. 概要とスコープ
 
-[architecture.md](architecture.md)（旧 [greenfield_redesign.md](archive/greenfield_redesign.md)）の **Stage 7（Windows x64 Rust基盤・ワーカー・CI）** と **Stage 8（WinUI 3 アプリ）** を対象に、Windows x64 向けのネイティブデスクトップアプリケーションを設計・実装する。
+[architecture.md](architecture.md) の **Stage 7（Windows x64 Rust基盤・ワーカー・CI）** と **Stage 8（WinUI 3 アプリ）** を対象に、Windows x64 向けのネイティブデスクトップアプリケーションを設計・実装する。
 
 - 対象プラットフォーム: **Windows x64 (`x86_64-pc-windows-msvc`)** のみ（ARM64 / 32bit は対象外）
 - 実装順序: Stage 7（Rust 基盤・CI）→ Stage 8（`mikomai-desktop-win/`）

@@ -88,7 +88,7 @@ cargo test --workspace
 
 アーキテクチャの詳細、設計方針、開発手順は `doc/` 配下を参照してください。
 
-- [アーキテクチャ設計（正本）](doc/architecture.md)
+- [アーキテクチャ設計](doc/architecture.md)
 - [エージェント設計](doc/agent-architecture.md)
 - [再構築の進捗チェックリスト](doc/rebuild-progress.md)
 - [macOS ビルド手順](doc/build-macos.md) / [Windows 設計](doc/windows-winui3-design.md)
