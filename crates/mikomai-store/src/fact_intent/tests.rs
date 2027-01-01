@@ -909,15 +909,17 @@ fn prune_respects_retention_references_and_snapshot_generations() {
         .unwrap();
 
     // Retention = 7 days, keep latest 2 snapshots per (device_id, source_kind).
+    // Recent generations per fact key (up to DEFAULT_KEEP_FACTS_PER_KEY) are preserved for timeline diffs,
+    // and any snapshot still referenced by those surviving facts stays protected.
     let res = store.prune_fact_intent_at(now_ts, 7 * 86_400, 2).unwrap();
-    assert_eq!(res.deleted_facts, 2);
-    assert_eq!(res.deleted_snapshots, 1);
+    assert_eq!(res.deleted_facts, 0);
+    assert_eq!(res.deleted_snapshots, 0);
 
-    assert!(store.get_fact("L1-old").unwrap().is_none());
-    assert!(store.get_fact("L2-old").unwrap().is_none());
+    assert!(store.get_fact("L1-old").unwrap().is_some());
+    assert!(store.get_fact("L2-old").unwrap().is_some());
     assert!(store.get_fact("L1-live").unwrap().is_some());
 
-    assert!(store.get_canonical_snapshot("snap-old").unwrap().is_none());
+    assert!(store.get_canonical_snapshot("snap-old").unwrap().is_some());
     assert!(store.get_canonical_snapshot("snap-mid").unwrap().is_some());
     assert!(store.get_canonical_snapshot("snap-new").unwrap().is_some());
     assert!(store
@@ -929,4 +931,86 @@ fn prune_respects_retention_references_and_snapshot_generations() {
     let res2 = store.prune_fact_intent_at(now_ts, 0, 2).unwrap();
     assert_eq!(res2.deleted_facts, 0);
     assert_eq!(res2.deleted_snapshots, 0);
+}
+
+#[test]
+fn fact_history_keeps_latest_20_generations_and_prunes_older() {
+    let store = SqliteStore::in_memory().unwrap();
+    let now_ts = "2026-01-20T00:00:00Z";
+
+    // Insert 22 generations for the same (fact_type, subject_id, dedup_key).
+    // Generations 0..=20 will be invalidated by newer ones; only gen 21 stays valid.
+    for gen in 0..22 {
+        let day = gen + 1;
+        let ts = format!("2026-01-{day:02}T00:00:00Z");
+        let input = NewFactInput {
+            fact_id: format!("F-gen-{gen:02}"),
+            tier: FactTier::L1,
+            provenance: FactProvenance::Deterministic,
+            fact_type: "interface_status".into(),
+            subject_id: "r1.example".into(),
+            dedup_key: "eth0".into(),
+            title: format!("eth0 gen {gen}"),
+            body_json: format!(r#"{{"status":"up","counter":{gen}}}"#),
+            anomaly_flags: Vec::new(),
+            observed_at: ts,
+            fts_keywords: "eth0".into(),
+        };
+        store.upsert_fact(&input, &[]).unwrap();
+    }
+
+    let history_before = store
+        .list_fact_history("interface_status", "r1.example", "eth0", 50)
+        .unwrap();
+    assert_eq!(history_before.len(), 22);
+    assert_eq!(history_before[0].fact_id, "F-gen-21");
+    assert!(history_before[0].valid);
+    assert!(!history_before[1].valid);
+
+    let res = store.prune_fact_intent_at(now_ts, 0, 20).unwrap();
+    assert_eq!(res.deleted_facts, 2);
+
+    let history_after = store
+        .list_fact_history("interface_status", "r1.example", "eth0", 50)
+        .unwrap();
+    assert_eq!(history_after.len(), DEFAULT_KEEP_FACTS_PER_KEY);
+    assert_eq!(history_after[0].fact_id, "F-gen-21");
+    assert_eq!(history_after.last().unwrap().fact_id, "F-gen-02");
+}
+
+#[test]
+fn snapshot_history_filters_by_raw_command() {
+    let store = SqliteStore::in_memory().unwrap();
+    for (id, cmd, ts, hash) in [
+        ("s1", "show arp", "2026-01-01T00:00:00Z", "h1"),
+        ("s2", "show mac", "2026-01-01T00:01:00Z", "h2"),
+        ("s3", "show arp", "2026-01-01T00:02:00Z", "h3"),
+    ] {
+        store
+            .append_canonical_snapshot(&CanonicalSnapshotRow {
+                snapshot_id: id.into(),
+                device_id: Some("sw1".into()),
+                source_kind: "cli".into(),
+                status: SnapshotStatus::ObservedData,
+                content_hash: hash.into(),
+                payload_json: format!(r#"{{"cmd":"{cmd}","id":"{id}"}}"#),
+                raw_command: Some(cmd.into()),
+                observed_at: ts.into(),
+                ttl_sec: 300,
+                valid: true,
+            })
+            .unwrap();
+    }
+
+    let arp_history = store
+        .list_canonical_snapshot_history(Some("sw1"), "cli", Some("show arp"), 10)
+        .unwrap();
+    assert_eq!(arp_history.len(), 2);
+    assert_eq!(arp_history[0].snapshot_id, "s3");
+    assert_eq!(arp_history[1].snapshot_id, "s1");
+
+    let all_history = store
+        .list_canonical_snapshot_history(Some("sw1"), "cli", None, 10)
+        .unwrap();
+    assert_eq!(all_history.len(), 3);
 }

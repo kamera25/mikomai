@@ -202,6 +202,18 @@ pub enum Query {
         include_invalid: bool,
         limit: u32,
     },
+    FactHistory {
+        fact_type: String,
+        subject_id: String,
+        dedup_key: String,
+        limit: u32,
+    },
+    SnapshotHistory {
+        device_id: Option<String>,
+        source_kind: String,
+        raw_command: Option<String>,
+        limit: u32,
+    },
 }
 pub enum QueryResponse {
     Watches {
@@ -302,6 +314,12 @@ pub enum QueryResponse {
     },
     FactIntentGraph {
         graph: mikomai_core::domain::fact_intent::FactIntentGraphSnapshot,
+    },
+    FactHistory {
+        entries: Vec<mikomai_core::domain::fact_intent::FactHistoryEntry>,
+    },
+    SnapshotHistory {
+        entries: Vec<mikomai_core::domain::fact_intent::SnapshotHistoryEntry>,
     },
 }
 pub(crate) fn evaluate(query: Query) -> Result<QueryResponse, AppError> {
@@ -490,6 +508,16 @@ pub(crate) fn evaluate(query: Query) -> Result<QueryResponse, AppError> {
         Q::FactIntentGraph { .. } => {
             return Err(AppError::internal(
                 "fact/intent graph query requires its Engine",
+            ))
+        }
+        Q::FactHistory { .. } => {
+            return Err(AppError::internal(
+                "fact history query requires its Engine",
+            ))
+        }
+        Q::SnapshotHistory { .. } => {
+            return Err(AppError::internal(
+                "snapshot history query requires its Engine",
             ))
         }
     })

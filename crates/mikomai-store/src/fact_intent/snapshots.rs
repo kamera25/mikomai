@@ -143,6 +143,34 @@ impl SqliteStore {
         })
     }
 
+    /// Returns chronological snapshot history (newest first, including invalidated rows)
+    /// for `(device_id, source_kind)` and optionally filtered by `raw_command`.
+    pub fn list_canonical_snapshot_history(
+        &self,
+        device_id: Option<&str>,
+        source_kind: &str,
+        raw_command: Option<&str>,
+        limit: usize,
+    ) -> StoreResult<Vec<CanonicalSnapshotRow>> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT snapshot_id, device_id, source_kind, status, content_hash,
+                        payload_json, raw_command, observed_at, ttl_sec, valid
+                 FROM canonical_snapshots
+                 WHERE device_id IS ?1 AND source_kind = ?2
+                   AND (?3 IS NULL OR raw_command = ?3)
+                 ORDER BY observed_at DESC, snapshot_id DESC
+                 LIMIT ?4",
+            )?;
+            let mut rows = stmt.query(params![device_id, source_kind, raw_command, limit as i64])?;
+            let mut out = Vec::new();
+            while let Some(row) = rows.next()? {
+                out.push(decode_snapshot_row(row)?);
+            }
+            Ok(out)
+        })
+    }
+
     /// Soft-invalidates a canonical snapshot (`valid = 0`) and propagates `stale = 1`
     /// transitively to dependent facts.
     pub fn invalidate_canonical_snapshot(&self, snapshot_id: &str) -> StoreResult<Vec<String>> {

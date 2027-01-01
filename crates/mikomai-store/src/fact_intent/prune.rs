@@ -9,7 +9,8 @@ use rusqlite::params;
 use std::collections::{HashMap, HashSet};
 
 pub const DEFAULT_PRUNE_RETENTION_SEC: i64 = 7 * 86_400;
-pub const DEFAULT_KEEP_SNAPSHOTS_PER_KEY: usize = 2;
+pub const DEFAULT_KEEP_SNAPSHOTS_PER_KEY: usize = 20;
+pub const DEFAULT_KEEP_FACTS_PER_KEY: usize = 20;
 
 impl SqliteStore {
     /// Prunes unreferenced invalid/stale facts and old/expired canonical snapshots
@@ -49,6 +50,9 @@ impl SqliteStore {
             struct FactCandidate {
                 fact_id: String,
                 tier: i64,
+                fact_type: String,
+                subject_id: String,
+                dedup_key: String,
                 valid: bool,
                 stale: bool,
                 last_seen_at: String,
@@ -56,19 +60,47 @@ impl SqliteStore {
 
             let facts: Vec<FactCandidate> = {
                 let mut stmt = conn.prepare(
-                    "SELECT fact_id, tier, valid, stale, last_seen_at FROM facts",
+                    "SELECT fact_id, tier, fact_type, subject_id, dedup_key, valid, stale, last_seen_at FROM facts",
                 )?;
                 let rows = stmt.query_map([], |r| {
                     Ok(FactCandidate {
                         fact_id: r.get(0)?,
                         tier: r.get(1)?,
-                        valid: r.get::<_, i64>(2)? != 0,
-                        stale: r.get::<_, i64>(3)? != 0,
-                        last_seen_at: r.get(4)?,
+                        fact_type: r.get(2)?,
+                        subject_id: r.get(3)?,
+                        dedup_key: r.get(4)?,
+                        valid: r.get::<_, i64>(5)? != 0,
+                        stale: r.get::<_, i64>(6)? != 0,
+                        last_seen_at: r.get(7)?,
                     })
                 })?;
                 rows.collect::<Result<Vec<_>, _>>()?
             };
+
+            // Protect the latest DEFAULT_KEEP_FACTS_PER_KEY generations per
+            // (fact_type, subject_id, dedup_key) so timeline diffs remain available.
+            let mut protected_facts: HashSet<&str> = HashSet::new();
+            let mut facts_by_key: HashMap<(&str, &str, &str), Vec<&FactCandidate>> = HashMap::new();
+            for fact in &facts {
+                facts_by_key
+                    .entry((
+                        fact.fact_type.as_str(),
+                        fact.subject_id.as_str(),
+                        fact.dedup_key.as_str(),
+                    ))
+                    .or_default()
+                    .push(fact);
+            }
+            for group in facts_by_key.values_mut() {
+                group.sort_by(|a, b| {
+                    let ta = parse_rfc3339(&a.last_seen_at);
+                    let tb = parse_rfc3339(&b.last_seen_at);
+                    tb.cmp(&ta).then_with(|| b.fact_id.cmp(&a.fact_id))
+                });
+                for fact in group.iter().take(DEFAULT_KEEP_FACTS_PER_KEY) {
+                    protected_facts.insert(fact.fact_id.as_str());
+                }
+            }
 
             let refs: Vec<(String, String, String)> = {
                 let mut stmt = conn.prepare(
@@ -95,6 +127,9 @@ impl SqliteStore {
                             continue;
                         }
                         if fact.valid && !fact.stale {
+                            continue;
+                        }
+                        if protected_facts.contains(fact.fact_id.as_str()) {
                             continue;
                         }
                         if referenced_by_survivor.contains(fact.fact_id.as_str()) {

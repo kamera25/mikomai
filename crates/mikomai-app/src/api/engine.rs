@@ -265,6 +265,49 @@ impl Engine {
                 }
                 Ok(crate::queries::QueryResponse::FactIntentGraph { graph })
             }
+            crate::queries::Query::FactHistory {
+                fact_type,
+                subject_id,
+                dedup_key,
+                limit,
+            } => {
+                let effective_limit = if limit == 0 {
+                    20
+                } else {
+                    (limit as usize).min(200)
+                };
+                let entries = match self.service.graph()?.fact_intent() {
+                    Some(port) => port
+                        .get_fact_history(&fact_type, &subject_id, &dedup_key, effective_limit)
+                        .map_err(|e| AppError::storage(e.message))?,
+                    None => Vec::new(),
+                };
+                Ok(crate::queries::QueryResponse::FactHistory { entries })
+            }
+            crate::queries::Query::SnapshotHistory {
+                device_id,
+                source_kind,
+                raw_command,
+                limit,
+            } => {
+                let effective_limit = if limit == 0 {
+                    20
+                } else {
+                    (limit as usize).min(200)
+                };
+                let entries = match self.service.graph()?.fact_intent() {
+                    Some(port) => port
+                        .get_snapshot_history(
+                            device_id.as_deref(),
+                            &source_kind,
+                            raw_command.as_deref(),
+                            effective_limit,
+                        )
+                        .map_err(|e| AppError::storage(e.message))?,
+                    None => Vec::new(),
+                };
+                Ok(crate::queries::QueryResponse::SnapshotHistory { entries })
+            }
             query => crate::queries::evaluate(query),
         }
     }

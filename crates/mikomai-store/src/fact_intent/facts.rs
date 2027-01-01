@@ -240,6 +240,34 @@ impl SqliteStore {
         })
     }
 
+    /// Returns all generations (newest first, including invalidated/stale rows)
+    /// for a given `(fact_type, subject_id, dedup_key)` key.
+    pub fn list_fact_history(
+        &self,
+        fact_type: &str,
+        subject_id: &str,
+        dedup_key: &str,
+        limit: usize,
+    ) -> StoreResult<Vec<FactRow>> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT fact_id, tier, provenance, fact_type, subject_id, dedup_key, title,
+                        body_json, anomaly_flags_json, seen_count, first_seen_at, last_seen_at,
+                        valid, stale
+                 FROM facts
+                 WHERE fact_type = ?1 AND subject_id = ?2 AND dedup_key = ?3
+                 ORDER BY last_seen_at DESC, fact_id DESC
+                 LIMIT ?4",
+            )?;
+            let mut rows = stmt.query(params![fact_type, subject_id, dedup_key, limit as i64])?;
+            let mut out = Vec::new();
+            while let Some(row) = rows.next()? {
+                out.push(decode_fact_row(row)?);
+            }
+            Ok(out)
+        })
+    }
+
     pub fn list_all_fact_refs(&self) -> StoreResult<Vec<FactRefRow>> {
         self.with_conn(|conn| {
             let mut stmt = conn.prepare(

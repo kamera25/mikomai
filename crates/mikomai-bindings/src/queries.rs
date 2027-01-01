@@ -658,6 +658,18 @@ pub enum Query {
         include_invalid: bool,
         limit: u32,
     },
+    FactHistory {
+        fact_type: String,
+        subject_id: String,
+        dedup_key: String,
+        limit: u32,
+    },
+    SnapshotHistory {
+        device_id: Option<String>,
+        source_kind: String,
+        raw_command: Option<String>,
+        limit: u32,
+    },
 }
 impl From<Query> for mikomai_app::queries::Query {
     fn from(v: Query) -> Self {
@@ -788,6 +800,28 @@ impl From<Query> for mikomai_app::queries::Query {
                 limit,
             } => Self::FactIntentGraph {
                 include_invalid,
+                limit,
+            },
+            V::FactHistory {
+                fact_type,
+                subject_id,
+                dedup_key,
+                limit,
+            } => Self::FactHistory {
+                fact_type,
+                subject_id,
+                dedup_key,
+                limit,
+            },
+            V::SnapshotHistory {
+                device_id,
+                source_kind,
+                raw_command,
+                limit,
+            } => Self::SnapshotHistory {
+                device_id,
+                source_kind,
+                raw_command,
                 limit,
             },
         }
@@ -1051,6 +1085,124 @@ impl From<mikomai_core::domain::fact_intent::FactIntentGraphSnapshot> for FactIn
         }
     }
 }
+#[derive(uniffi::Record)]
+pub struct FieldDiffEntryRecord {
+    pub path: String,
+    pub kind: String,
+    pub before: Option<String>,
+    pub after: Option<String>,
+}
+impl From<mikomai_core::domain::fact_intent::FieldDiffEntry> for FieldDiffEntryRecord {
+    fn from(v: mikomai_core::domain::fact_intent::FieldDiffEntry) -> Self {
+        let kind = match v.kind {
+            mikomai_core::domain::fact_intent::FieldDiffKind::Added => "added",
+            mikomai_core::domain::fact_intent::FieldDiffKind::Removed => "removed",
+            mikomai_core::domain::fact_intent::FieldDiffKind::Changed => "changed",
+        };
+        Self {
+            path: v.path,
+            kind: kind.to_owned(),
+            before: v.before,
+            after: v.after,
+        }
+    }
+}
+#[derive(uniffi::Record)]
+pub struct FactHistoryDiffRecord {
+    pub fact_type: String,
+    pub subject_id: String,
+    pub dedup_key: String,
+    pub previous_fact_id: String,
+    pub current_fact_id: String,
+    pub previous_observed_at: String,
+    pub current_observed_at: String,
+    pub title_changed: bool,
+    pub previous_title: String,
+    pub current_title: String,
+    pub added_flags: Vec<String>,
+    pub removed_flags: Vec<String>,
+    pub field_diffs: Vec<FieldDiffEntryRecord>,
+    pub line_diff: Option<String>,
+    pub summary: String,
+}
+impl From<mikomai_core::domain::fact_intent::FactHistoryDiff> for FactHistoryDiffRecord {
+    fn from(v: mikomai_core::domain::fact_intent::FactHistoryDiff) -> Self {
+        Self {
+            fact_type: v.fact_type,
+            subject_id: v.subject_id,
+            dedup_key: v.dedup_key,
+            previous_fact_id: v.previous_fact_id,
+            current_fact_id: v.current_fact_id,
+            previous_observed_at: v.previous_observed_at,
+            current_observed_at: v.current_observed_at,
+            title_changed: v.title_changed,
+            previous_title: v.previous_title,
+            current_title: v.current_title,
+            added_flags: v.added_flags,
+            removed_flags: v.removed_flags,
+            field_diffs: v.field_diffs.into_iter().map(Into::into).collect(),
+            line_diff: v.line_diff,
+            summary: v.summary,
+        }
+    }
+}
+#[derive(uniffi::Record)]
+pub struct FactHistoryEntryRecord {
+    pub fact: FactGraphFactRecord,
+    pub diff_from_previous: Option<FactHistoryDiffRecord>,
+}
+impl From<mikomai_core::domain::fact_intent::FactHistoryEntry> for FactHistoryEntryRecord {
+    fn from(v: mikomai_core::domain::fact_intent::FactHistoryEntry) -> Self {
+        Self {
+            fact: v.fact.into(),
+            diff_from_previous: v.diff_from_previous.map(Into::into),
+        }
+    }
+}
+#[derive(uniffi::Record)]
+pub struct SnapshotHistoryDiffRecord {
+    pub device_id: Option<String>,
+    pub source_kind: String,
+    pub raw_command: Option<String>,
+    pub previous_snapshot_id: String,
+    pub current_snapshot_id: String,
+    pub previous_observed_at: String,
+    pub current_observed_at: String,
+    pub content_changed: bool,
+    pub field_diffs: Vec<FieldDiffEntryRecord>,
+    pub line_diff: Option<String>,
+    pub summary: String,
+}
+impl From<mikomai_core::domain::fact_intent::SnapshotHistoryDiff> for SnapshotHistoryDiffRecord {
+    fn from(v: mikomai_core::domain::fact_intent::SnapshotHistoryDiff) -> Self {
+        Self {
+            device_id: v.device_id,
+            source_kind: v.source_kind,
+            raw_command: v.raw_command,
+            previous_snapshot_id: v.previous_snapshot_id,
+            current_snapshot_id: v.current_snapshot_id,
+            previous_observed_at: v.previous_observed_at,
+            current_observed_at: v.current_observed_at,
+            content_changed: v.content_changed,
+            field_diffs: v.field_diffs.into_iter().map(Into::into).collect(),
+            line_diff: v.line_diff,
+            summary: v.summary,
+        }
+    }
+}
+#[derive(uniffi::Record)]
+pub struct SnapshotHistoryEntryRecord {
+    pub snapshot: FactGraphSnapshotRecord,
+    pub diff_from_previous: Option<SnapshotHistoryDiffRecord>,
+}
+impl From<mikomai_core::domain::fact_intent::SnapshotHistoryEntry> for SnapshotHistoryEntryRecord {
+    fn from(v: mikomai_core::domain::fact_intent::SnapshotHistoryEntry) -> Self {
+        Self {
+            snapshot: v.snapshot.into(),
+            diff_from_previous: v.diff_from_previous.map(Into::into),
+        }
+    }
+}
 #[derive(uniffi::Enum)]
 pub enum QueryResponse {
     Watches { definitions: Vec<WatchDefinition> },
@@ -1086,6 +1238,8 @@ pub enum QueryResponse {
     HistoryIndices { indices: Vec<u32> },
     ExtractedHosts { hosts: Vec<String> },
     FactIntentGraph { graph: FactIntentGraphSnapshot },
+    FactHistory { entries: Vec<FactHistoryEntryRecord> },
+    SnapshotHistory { entries: Vec<SnapshotHistoryEntryRecord> },
 }
 impl From<mikomai_app::queries::QueryResponse> for QueryResponse {
     fn from(v: mikomai_app::queries::QueryResponse) -> Self {
@@ -1173,6 +1327,12 @@ impl From<mikomai_app::queries::QueryResponse> for QueryResponse {
             V::ExtractedHosts { hosts } => Self::ExtractedHosts { hosts },
             V::FactIntentGraph { graph } => Self::FactIntentGraph {
                 graph: graph.into(),
+            },
+            V::FactHistory { entries } => Self::FactHistory {
+                entries: entries.into_iter().map(Into::into).collect(),
+            },
+            V::SnapshotHistory { entries } => Self::SnapshotHistory {
+                entries: entries.into_iter().map(Into::into).collect(),
             },
         }
     }

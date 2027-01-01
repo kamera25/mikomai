@@ -942,6 +942,26 @@ impl ToolExecutorPort for AgentExecutor {
             Ok(decoded)
             }
             .await;
+            let mut result = result;
+            if let Ok(ref mut res) = result {
+                if res.success {
+                    let fact_ids = crate::sync::lock_recover(&produced_fact_ids).clone();
+                    if !fact_ids.is_empty() {
+                        let diffs = collect_fact_diff_summaries_best_effort(
+                            self.graph.as_ref(),
+                            &fact_ids,
+                        );
+                        if !diffs.is_empty() {
+                            res.output.push_str("\n\n[前回観測からの差分]\n");
+                            for line in diffs {
+                                res.output.push_str("- ");
+                                res.output.push_str(&line);
+                                res.output.push('\n');
+                            }
+                        }
+                    }
+                }
+            }
             if let Some(intent_id) = intent_id {
                 let fact_ids = crate::sync::lock_recover(&produced_fact_ids).clone();
                 let (status, error_summary) = match &result {
@@ -1341,4 +1361,43 @@ pub(super) fn record_fact_observation_best_effort(
         }
     }
     Vec::new()
+}
+
+pub(super) fn collect_fact_diff_summaries_best_effort(
+    graph: &dyn crate::graph_port::GraphPort,
+    fact_ids: &[String],
+) -> Vec<String> {
+    let Some(port) = graph.fact_intent() else {
+        return Vec::new();
+    };
+    let mut seen_keys = std::collections::HashSet::new();
+    let mut summaries = Vec::new();
+    for fact_id in fact_ids {
+        let Ok(Some(fact)) = port.get_fact(fact_id) else {
+            continue;
+        };
+        let key = (
+            fact.fact_type.clone(),
+            fact.subject_id.clone(),
+            fact.dedup_key.clone(),
+        );
+        if !seen_keys.insert(key) {
+            continue;
+        }
+        let Ok(history) =
+            port.get_fact_history(&fact.fact_type, &fact.subject_id, &fact.dedup_key, 2)
+        else {
+            continue;
+        };
+        if let Some(latest) = history.first() {
+            if latest.fact.fact_id == fact.fact_id {
+                if let Some(diff) = &latest.diff_from_previous {
+                    if diff.summary != "内容変化なし" {
+                        summaries.push(format!("{} ({}): {}", fact.title, fact.subject_id, diff.summary));
+                    }
+                }
+            }
+        }
+    }
+    summaries
 }

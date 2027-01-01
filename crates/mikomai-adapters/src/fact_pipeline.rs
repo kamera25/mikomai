@@ -4,10 +4,11 @@
 
 use chrono::{DateTime, Utc};
 use mikomai_core::domain::fact_intent::{
-    CanonicalSnapshotRecord, CardSearchHit, EpisodicCardRecord, FactDetailRecord,
-    FactIntentGraphSnapshot, FactIntentPort, FactProvenanceKind, FactRecord, FactRefKindSpec,
-    FactRefRecord, FactTierKind, FactUpsertResult, IntentRecord, IntentStatusKind, NewFactRecord,
-    ObservationState, PruneFactIntentReport, RunRecord, RunStatusKind, SnapshotStatusKind,
+    compute_fact_diff, compute_snapshot_diff, CanonicalSnapshotRecord, CardSearchHit,
+    EpisodicCardRecord, FactDetailRecord, FactHistoryEntry, FactIntentGraphSnapshot,
+    FactIntentPort, FactProvenanceKind, FactRecord, FactRefKindSpec, FactRefRecord, FactTierKind,
+    FactUpsertResult, IntentRecord, IntentStatusKind, NewFactRecord, ObservationState,
+    PruneFactIntentReport, RunRecord, RunStatusKind, SnapshotHistoryEntry, SnapshotStatusKind,
 };
 use mikomai_core::domain::index_card::{
     format_age_label, format_live_fact_title, format_past_context_title, CardKind, IndexCard,
@@ -363,6 +364,60 @@ impl FactIntentPort for SqliteFactIntentPort {
             deleted_facts: res.deleted_facts,
             deleted_snapshots: res.deleted_snapshots,
         })
+    }
+
+    fn get_fact_history(
+        &self,
+        fact_type: &str,
+        subject_id: &str,
+        dedup_key: &str,
+        limit: usize,
+    ) -> CoreResult<Vec<FactHistoryEntry>> {
+        let rows: Vec<FactRecord> = self
+            .store
+            .list_fact_history(fact_type, subject_id, dedup_key, limit)
+            .map_err(store_err)?
+            .into_iter()
+            .map(from_store_fact)
+            .collect();
+        let mut out = Vec::with_capacity(rows.len());
+        for (idx, fact) in rows.iter().enumerate() {
+            let diff_from_previous = rows
+                .get(idx + 1)
+                .map(|prev| compute_fact_diff(prev, fact));
+            out.push(FactHistoryEntry {
+                fact: fact.clone(),
+                diff_from_previous,
+            });
+        }
+        Ok(out)
+    }
+
+    fn get_snapshot_history(
+        &self,
+        device_id: Option<&str>,
+        source_kind: &str,
+        raw_command: Option<&str>,
+        limit: usize,
+    ) -> CoreResult<Vec<SnapshotHistoryEntry>> {
+        let rows: Vec<CanonicalSnapshotRecord> = self
+            .store
+            .list_canonical_snapshot_history(device_id, source_kind, raw_command, limit)
+            .map_err(store_err)?
+            .into_iter()
+            .map(from_store_snapshot)
+            .collect();
+        let mut out = Vec::with_capacity(rows.len());
+        for (idx, snapshot) in rows.iter().enumerate() {
+            let diff_from_previous = rows
+                .get(idx + 1)
+                .map(|prev| compute_snapshot_diff(prev, snapshot));
+            out.push(SnapshotHistoryEntry {
+                snapshot: snapshot.clone(),
+                diff_from_previous,
+            });
+        }
+        Ok(out)
     }
 }
 
@@ -3014,5 +3069,106 @@ default                  fe80::200:5eff:fe00:5301
             relay_detail.snapshots[0].snapshot_id,
             relay_cfg_detail.snapshots[0].snapshot_id
         );
+    }
+
+    #[test]
+    fn fact_history_and_snapshot_history_compute_structured_diffs() {
+        let store = SqliteStore::in_memory().unwrap();
+        let port = SqliteFactIntentPort::new(store);
+
+        port.upsert_fact(
+            &NewFactRecord {
+                fact_id: "F-hist-1".into(),
+                tier: FactTierKind::L1,
+                provenance: FactProvenanceKind::Deterministic,
+                fact_type: "routing_summary".into(),
+                subject_id: "r1".into(),
+                dedup_key: "default".into(),
+                title: "Default route via 198.51.100.1".into(),
+                body_json: r#"{"next_hop":"198.51.100.1","metric":10,"raw_output":"line1\nline2"}"#
+                    .into(),
+                anomaly_flags: vec!["flap".into()],
+                observed_at: "2026-01-01T10:00:00Z".into(),
+                fts_keywords: "route default".into(),
+            },
+            &[],
+        )
+        .unwrap();
+
+        port.upsert_fact(
+            &NewFactRecord {
+                fact_id: "F-hist-2".into(),
+                tier: FactTierKind::L1,
+                provenance: FactProvenanceKind::Deterministic,
+                fact_type: "routing_summary".into(),
+                subject_id: "r1".into(),
+                dedup_key: "default".into(),
+                title: "Default route via 203.0.113.1".into(),
+                body_json: r#"{"next_hop":"203.0.113.1","metric":20,"raw_output":"line1\nline3"}"#
+                    .into(),
+                anomaly_flags: vec!["asymmetric".into()],
+                observed_at: "2026-01-01T10:05:00Z".into(),
+                fts_keywords: "route default".into(),
+            },
+            &[],
+        )
+        .unwrap();
+
+        let history = port
+            .get_fact_history("routing_summary", "r1", "default", 10)
+            .unwrap();
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].fact.fact_id, "F-hist-2");
+        assert!(history[1].diff_from_previous.is_none());
+
+        let diff = history[0].diff_from_previous.as_ref().unwrap();
+        assert!(diff.title_changed);
+        assert_eq!(diff.added_flags, vec!["asymmetric"]);
+        assert_eq!(diff.removed_flags, vec!["flap"]);
+        assert!(diff
+            .field_diffs
+            .iter()
+            .any(|d| d.path == "next_hop"
+                && d.before.as_deref() == Some("198.51.100.1")
+                && d.after.as_deref() == Some("203.0.113.1")));
+        assert!(diff.line_diff.as_deref().unwrap_or("").contains("- line2"));
+        assert!(diff.line_diff.as_deref().unwrap_or("").contains("+ line3"));
+        assert!(diff.summary.contains("next_hop"));
+
+        port.append_canonical_snapshot(&CanonicalSnapshotRecord {
+            snapshot_id: "snap-h1".into(),
+            device_id: Some("r1".into()),
+            source_kind: "cli".into(),
+            status: SnapshotStatusKind::ObservedData,
+            content_hash: "h1".into(),
+            payload_json: r#"{"raw_output":"v1\nok"}"#.into(),
+            raw_command: Some("show route".into()),
+            observed_at: "2026-01-01T10:00:00Z".into(),
+            ttl_sec: 300,
+            valid: true,
+        })
+        .unwrap();
+        port.append_canonical_snapshot(&CanonicalSnapshotRecord {
+            snapshot_id: "snap-h2".into(),
+            device_id: Some("r1".into()),
+            source_kind: "cli".into(),
+            status: SnapshotStatusKind::ObservedData,
+            content_hash: "h2".into(),
+            payload_json: r#"{"raw_output":"v2\nok"}"#.into(),
+            raw_command: Some("show route".into()),
+            observed_at: "2026-01-01T10:05:00Z".into(),
+            ttl_sec: 300,
+            valid: true,
+        })
+        .unwrap();
+
+        let snap_history = port
+            .get_snapshot_history(Some("r1"), "cli", Some("show route"), 10)
+            .unwrap();
+        assert_eq!(snap_history.len(), 2);
+        let snap_diff = snap_history[0].diff_from_previous.as_ref().unwrap();
+        assert!(snap_diff.content_changed);
+        assert!(snap_diff.line_diff.as_deref().unwrap_or("").contains("- v1"));
+        assert!(snap_diff.line_diff.as_deref().unwrap_or("").contains("+ v2"));
     }
 }

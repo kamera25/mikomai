@@ -12,5 +12,7 @@ mod snapshots;
 mod tests;
 mod types;
 
-pub use prune::{DEFAULT_KEEP_SNAPSHOTS_PER_KEY, DEFAULT_PRUNE_RETENTION_SEC};
+pub use prune::{
+    DEFAULT_KEEP_FACTS_PER_KEY, DEFAULT_KEEP_SNAPSHOTS_PER_KEY, DEFAULT_PRUNE_RETENTION_SEC,
+};
 pub use types::*;
