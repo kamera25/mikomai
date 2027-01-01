@@ -215,6 +215,31 @@ impl ChatRequest {
             last_assistant,
         ))
     }
+
+    pub(crate) fn last_mentioned_registered_device(
+        &self,
+        devices: &[mikomai_core::device::RegisteredDevice],
+    ) -> Option<String> {
+        for entry in self.history.iter().rev() {
+            let lower = entry.text.to_ascii_lowercase();
+            if lower.trim().is_empty() {
+                continue;
+            }
+            for dev in devices {
+                if !dev.hostname.trim().is_empty()
+                    && lower.contains(&dev.hostname.to_ascii_lowercase())
+                {
+                    return Some(dev.hostname.clone());
+                }
+                if let Some(ip) = dev.ip.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    if lower.contains(&ip.to_ascii_lowercase()) {
+                        return Some(dev.hostname.clone());
+                    }
+                }
+            }
+        }
+        None
+    }
     pub(crate) fn registered_devices(&self) -> Vec<mikomai_core::device::RegisteredDevice> {
         fn non_empty(value: &str) -> Option<String> {
             (!value.trim().is_empty()).then(|| value.to_owned())

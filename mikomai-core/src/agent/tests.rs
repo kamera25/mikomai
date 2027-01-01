@@ -936,11 +936,20 @@ fn malformed_planner_auxiliary_field_is_replanned_before_execution() {
 #[test]
 fn general_conversation_without_references_answers_without_tool_planning() {
     let worker = Model {
-        replies: Mutex::new(vec![Ok("どういたしまして！".into())].into()),
+        replies: Mutex::new(vec![Ok("worker should not run".into())].into()),
         prompts: Mutex::new(Vec::new()),
     };
     let planner_model = Model {
-        replies: Mutex::new(Vec::new().into()),
+        replies: Mutex::new(
+            vec![
+                Ok(
+                    r#"{"action_type":"FINISH","objective":"挨拶に返答","final_answer":"どういたしまして！"}"#
+                        .into(),
+                ),
+                Ok("どういたしまして！".into()),
+            ]
+            .into(),
+        ),
         prompts: Mutex::new(Vec::new()),
     };
     let approval = Approval(Mutex::new(0));
@@ -959,8 +968,8 @@ fn general_conversation_without_references_answers_without_tool_planning() {
     let task = TaskSnapshot::new("ありがとう");
     let result = crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap();
     assert!(matches!(result, PlanDecision::Complete { brief } if brief == "どういたしまして！"));
-    assert!(planner_model.prompts.lock().unwrap().is_empty());
-    assert_eq!(worker.prompts.lock().unwrap().len(), 1);
+    assert_eq!(planner_model.prompts.lock().unwrap().len(), 2);
+    assert!(worker.prompts.lock().unwrap().is_empty());
     assert_eq!(*approval.0.lock().unwrap(), 0);
 }
 

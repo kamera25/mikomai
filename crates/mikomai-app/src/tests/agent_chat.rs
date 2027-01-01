@@ -665,3 +665,51 @@ fn elliptical_followup_matches_fact_cards_from_history_context() {
         assert!(cards.contains("NakaokuGW"), "expected device name in {cards}");
     });
 }
+
+#[test]
+fn last_mentioned_registered_device_scans_older_turns_for_elliptical_followup() {
+    let devices = vec![mikomai_core::device::RegisteredDevice {
+        id: Some("dev-1".into()),
+        hostname: "NakaokuGW".into(),
+        ip: Some("192.0.2.1".into()),
+        device_type: Some("yamaha".into()),
+    }];
+    let request = crate::chat_input::ChatRequest {
+        version: 1,
+        message: "DownになってるTunnelを教えて".into(),
+        history: vec![
+            crate::chat_input::HistoryEntry {
+                role: crate::chat_input::ChatRole::User,
+                text: "NakaokuGW のIPIP Tunnelの情報を教えて".into(),
+            },
+            crate::chat_input::HistoryEntry {
+                role: crate::chat_input::ChatRole::Assistant,
+                text: "NakaokuGWには4つのIPIPトンネルが存在します。".into(),
+            },
+            crate::chat_input::HistoryEntry {
+                role: crate::chat_input::ChatRole::User,
+                text: "DownになってるTunnelを教えて".into(),
+            },
+            crate::chat_input::HistoryEntry {
+                role: crate::chat_input::ChatRole::Assistant,
+                text: "`TUNNEL[2]`, `TUNNEL[3]`, `TUNNEL[4]`".into(),
+            },
+        ],
+        documents_dir: String::new(),
+        knowledge_dir: String::new(),
+        attachments: Vec::new(),
+        devices: vec![crate::chat_input::RegisteredDevice {
+            id: "dev-1".into(),
+            hostname: "NakaokuGW".into(),
+            ip: "192.0.2.1".into(),
+            device_type: "yamaha".into(),
+        }],
+        agent: true,
+    };
+    let last_turn = request.last_turn_anaphora_hint().unwrap();
+    assert!(!request.mentions_registered_device(&last_turn));
+    assert_eq!(
+        request.last_mentioned_registered_device(&devices).as_deref(),
+        Some("NakaokuGW")
+    );
+}

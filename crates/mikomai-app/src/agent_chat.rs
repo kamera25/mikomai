@@ -394,6 +394,21 @@ fn run_agent_chat_inner(
             let attachments = prepare_typed_attachments_for(&app_service, &goal, request)?;
             let registry = ReadOnlyToolRegistry::new(request.registered_devices())?;
             let registered_devices = registry.devices().to_vec();
+            let history = if needs_history && !request.mentions_registered_device(&history) {
+                if let Some(recent_device) =
+                    request.last_mentioned_registered_device(&registered_devices)
+                {
+                    if history.trim().is_empty() {
+                        format!("直近の言及機器: {recent_device}")
+                    } else {
+                        format!("{history}\n直近の言及機器: {recent_device}")
+                    }
+                } else {
+                    history
+                }
+            } else {
+                history
+            };
             let graph = crate::runtime_support::portable_graph_for(&app_service)?;
             let fact_cards = build_matched_fact_cards_context(
                 &goal,

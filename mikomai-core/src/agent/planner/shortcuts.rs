@@ -11,7 +11,7 @@ use super::guards::{
 use super::AgentPlanner;
 use crate::error::CoreError;
 use crate::port::PlanDecision;
-use crate::{DispatchMode, TaskSnapshot};
+use crate::TaskSnapshot;
 
 pub(super) fn try_handle_last_evidence(task: &TaskSnapshot) -> Option<PlanDecision> {
     let last = task.evidence.last()?;
@@ -560,21 +560,6 @@ pub(super) async fn try_handle_deterministic_routes(
                 args,
             }));
         }
-    }
-    let mode = crate::dispatch::select_dispatch_mode_for_devices(&task.task.goal, planner.devices);
-    let follow_up_needs_agent = !planner.history.trim().is_empty()
-        && (!planner.fact_cards.trim().is_empty()
-            || crate::dispatch::select_dispatch_mode_for_devices(planner.history, planner.devices)
-                == DispatchMode::Agent)
-        && !crate::dispatch::is_explanatory_request(&task.task.goal.to_lowercase());
-    if mode == DispatchMode::Worker
-        && !follow_up_needs_agent
-        && task.evidence.is_empty()
-        && (!planner.reference_material.trim().is_empty()
-            || !crate::reference_context::needs_selected_references(&task.task.goal))
-    {
-        let evidence = planner.worker.complete(&task.task.goal).await?;
-        return Ok(Some(PlanDecision::Complete { brief: evidence }));
     }
     Ok(None)
 }
