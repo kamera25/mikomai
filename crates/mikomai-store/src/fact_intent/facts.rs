@@ -261,6 +261,30 @@ impl SqliteStore {
         })
     }
 
+    pub fn find_fact_ids_by_snapshot_id(&self, snapshot_id: &str) -> StoreResult<Vec<String>> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT f.fact_id
+                 FROM fact_refs fr
+                 INNER JOIN facts f ON f.fact_id = fr.parent_fact_id
+                 WHERE fr.ref_kind = 'canonical'
+                   AND fr.ref_id = ?1
+                   AND f.valid = 1
+                   AND f.stale = 0
+                   AND NOT EXISTS (
+                       SELECT 1 FROM fact_supersedes fs WHERE fs.old_fact_id = f.fact_id
+                   )
+                 ORDER BY f.last_seen_at DESC, f.fact_id DESC",
+            )?;
+            let mut rows = stmt.query(params![snapshot_id])?;
+            let mut out = Vec::new();
+            while let Some(row) = rows.next()? {
+                out.push(row.get::<_, String>(0)?);
+            }
+            Ok(out)
+        })
+    }
+
     pub fn list_facts(&self, include_invalid: bool, limit: usize) -> StoreResult<Vec<FactRow>> {
         self.with_conn(|conn| {
             let mut stmt = conn.prepare(

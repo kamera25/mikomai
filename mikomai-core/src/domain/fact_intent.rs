@@ -714,6 +714,11 @@ pub trait FactIntentPort: Send + Sync {
         keep_snapshots_per_key: usize,
     ) -> CoreResult<PruneFactIntentReport>;
 
+    /// Returns live, non-stale, head L1 fact IDs that reference the given canonical snapshot ID.
+    fn find_fact_ids_by_snapshot_id(&self, _snapshot_id: &str) -> CoreResult<Vec<String>> {
+        Ok(Vec::new())
+    }
+
     /// Returns chronological history (newest first) for a fact key
     /// `(fact_type, subject_id, dedup_key)` with structured diffs against the previous generation.
     fn get_fact_history(

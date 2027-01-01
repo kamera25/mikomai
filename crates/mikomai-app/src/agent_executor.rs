@@ -51,6 +51,7 @@ impl ToolExecutorPort for AgentExecutor {
                 id
             });
             let produced_fact_ids = std::sync::Mutex::new(Vec::<String>::new());
+            let cache_hit = std::sync::atomic::AtomicBool::new(false);
             let record_fact = |tool_kind: &str,
                                device_id: Option<&str>,
                                raw_command: Option<&str>,
@@ -189,12 +190,19 @@ impl ToolExecutorPort for AgentExecutor {
                         args["interface"].as_str(),
                         chrono::Utc::now(),
                     ) {
+                        cache_hit.store(true, std::sync::atomic::Ordering::Relaxed);
+                        let linked = link_cached_snapshot_facts_best_effort(
+                            self.graph.as_ref(),
+                            &snap.snapshot_id,
+                        );
+                        crate::sync::lock_recover(&produced_fact_ids).extend(linked.clone());
                         debug_trace::emit(
                             "interface_state_cache_hit",
                             serde_json::json!({
                                 "device": device.hostname,
                                 "scope": args["interface"],
                                 "snapshot_id": snap.snapshot_id,
+                                "fact_ids": linked,
                                 "requested_refresh": requested_refresh,
                             }),
                         );
@@ -271,12 +279,20 @@ impl ToolExecutorPort for AgentExecutor {
                                 None,
                                 chrono::Utc::now(),
                             ) {
+                                cache_hit.store(true, std::sync::atomic::Ordering::Relaxed);
+                                let linked = link_cached_snapshot_facts_best_effort(
+                                    self.graph.as_ref(),
+                                    &snap.snapshot_id,
+                                );
+                                crate::sync::lock_recover(&produced_fact_ids)
+                                    .extend(linked.clone());
                                 debug_trace::emit(
                                     "router_state_cache_hit",
                                     serde_json::json!({
                                         "device": device.hostname,
                                         "resource": resource,
                                         "snapshot_id": snap.snapshot_id,
+                                        "fact_ids": linked,
                                         "requested_refresh": requested_refresh,
                                     }),
                                 );
@@ -947,7 +963,7 @@ impl ToolExecutorPort for AgentExecutor {
             .await;
             let mut result = result;
             if let Ok(ref mut res) = result {
-                if res.success {
+                if res.success && !cache_hit.load(std::sync::atomic::Ordering::Relaxed) {
                     let fact_ids = crate::sync::lock_recover(&produced_fact_ids).clone();
                     if !fact_ids.is_empty() {
                         let diffs = collect_fact_diff_summaries_best_effort(
@@ -1342,6 +1358,18 @@ fn fresh_canonical_snapshot_hit(
         }
     }
     Some(snapshot)
+}
+
+pub(super) fn link_cached_snapshot_facts_best_effort(
+    graph: &dyn crate::graph_port::GraphPort,
+    snapshot_id: &str,
+) -> Vec<String> {
+    if let Some(port) = graph.fact_intent() {
+        if let Ok(fact_ids) = port.find_fact_ids_by_snapshot_id(snapshot_id) {
+            return fact_ids;
+        }
+    }
+    Vec::new()
 }
 
 pub(super) fn record_fact_observation_best_effort(

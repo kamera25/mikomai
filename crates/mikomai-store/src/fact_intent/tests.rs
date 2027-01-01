@@ -1179,3 +1179,81 @@ fn fact_upsert_deduplicates_with_random_id_prefix_and_chains_supersedes() {
     assert_eq!(live.len(), 1);
     assert_eq!(live[0].fact_id, "F-ddd");
 }
+
+#[test]
+fn find_fact_ids_by_snapshot_id_returns_only_live_head_canonical_refs() {
+    let store = SqliteStore::in_memory().unwrap();
+    let s1 = sample_snapshot(
+        "snap-1",
+        Some("r1.example"),
+        "tunnel",
+        SnapshotStatus::ObservedData,
+        "hash-1",
+        r#"{"tunnel":[{"name":"TUNNEL[1]","status":"up"}]}"#,
+        "2026-01-01T00:00:00Z",
+    );
+    store.append_canonical_snapshot(&s1).unwrap();
+
+    let f1 = sample_fact(
+        "F-tun-1",
+        FactTier::L1,
+        "tunnel_state",
+        "r1.example",
+        "tunnel",
+        "[F-tun-1] r1.example | tunnel | 1/1 up | 0s ago",
+        r#"{"up":1}"#,
+        "2026-01-01T00:00:00Z",
+    );
+    let r1 = FactRefRow {
+        parent_fact_id: "F-tun-1".into(),
+        ref_kind: FactRefKind::Canonical,
+        ref_id: "snap-1".into(),
+        ref_hash: "hash-1".into(),
+    };
+    store.upsert_fact(&f1, &[r1]).unwrap();
+    assert_eq!(
+        store.find_fact_ids_by_snapshot_id("snap-1").unwrap(),
+        vec!["F-tun-1".to_owned()]
+    );
+    assert!(store
+        .find_fact_ids_by_snapshot_id("snap-missing")
+        .unwrap()
+        .is_empty());
+
+    // Replacing F-tun-1 with F-tun-2 referencing a new snapshot removes F-tun-1 from live heads.
+    let s2 = sample_snapshot(
+        "snap-2",
+        Some("r1.example"),
+        "tunnel",
+        SnapshotStatus::ObservedData,
+        "hash-2",
+        r#"{"tunnel":[{"name":"TUNNEL[1]","status":"down"}]}"#,
+        "2026-01-01T00:05:00Z",
+    );
+    store.append_canonical_snapshot(&s2).unwrap();
+    let f2 = sample_fact(
+        "F-tun-2",
+        FactTier::L1,
+        "tunnel_state",
+        "r1.example",
+        "tunnel",
+        "[F-tun-2] r1.example | tunnel | 0/1 up | 0s ago",
+        r#"{"up":0}"#,
+        "2026-01-01T00:05:00Z",
+    );
+    let r2 = FactRefRow {
+        parent_fact_id: "F-tun-2".into(),
+        ref_kind: FactRefKind::Canonical,
+        ref_id: "snap-2".into(),
+        ref_hash: "hash-2".into(),
+    };
+    store.upsert_fact(&f2, &[r2]).unwrap();
+    assert!(store
+        .find_fact_ids_by_snapshot_id("snap-1")
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        store.find_fact_ids_by_snapshot_id("snap-2").unwrap(),
+        vec!["F-tun-2".to_owned()]
+    );
+}

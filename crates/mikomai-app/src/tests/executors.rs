@@ -697,3 +697,110 @@ fn get_state_reuses_fresh_canonical_snapshot_even_when_planner_sets_refresh() {
         let _ = std::fs::remove_dir_all(root);
     });
 }
+
+#[test]
+fn router_state_cache_hit_links_existing_l1_fact_without_bumping_seen_count() {
+    use mikomai_core::domain::fact_intent::{
+        CanonicalSnapshotRecord, FactProvenanceKind, FactRefKindSpec, FactRefRecord,
+        FactTierKind, NewFactRecord, SnapshotStatusKind,
+    };
+    use mikomai_core::port::ToolExecutorPort;
+
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        test_engine.service.llama.reset_cancellation();
+        let root =
+            std::env::temp_dir().join(format!("mikomai-cache-link-{}", uuid::Uuid::new_v4()));
+        let runtime = crate::runtime_support::portable_runtime_for(&test_engine.service).unwrap();
+        let graph = runtime
+            .block_on(mikomai_adapters::graph::PortableGraph::initialize_at(&root))
+            .unwrap();
+        let fact_port = graph.fact_intent_port();
+        let now = chrono::Utc::now().to_rfc3339();
+        let payload = serde_json::json!({
+            "metadata": {
+                "source_device": "gw",
+                "resource": "tunnel",
+                "os_type": "yamaha",
+                "collected_at": now,
+            },
+            "tunnel": [
+                {"name": "TUNNEL[1]", "status": "up", "src": "2001:db8::1", "dst": "2001:db8::2"},
+                {"name": "TUNNEL[2]", "status": "down"}
+            ]
+        })
+        .to_string();
+        fact_port
+            .append_canonical_snapshot(&CanonicalSnapshotRecord {
+                snapshot_id: "snap-st-link01".into(),
+                device_id: Some("gw".into()),
+                source_kind: "tunnel".into(),
+                status: SnapshotStatusKind::ObservedData,
+                content_hash: "hash-link01".into(),
+                payload_json: payload.clone(),
+                raw_command: None,
+                observed_at: now.clone(),
+                ttl_sec: 300,
+                valid: true,
+            })
+            .unwrap();
+        fact_port
+            .upsert_fact(
+                &NewFactRecord {
+                    fact_id: "F-link01".into(),
+                    tier: FactTierKind::L1,
+                    provenance: FactProvenanceKind::Deterministic,
+                    fact_type: "tunnel_state".into(),
+                    subject_id: "gw".into(),
+                    dedup_key: "tunnel".into(),
+                    title: "[F-link01] gw | tunnel | 1/2 up | 0s ago".into(),
+                    body_json: payload.clone(),
+                    anomaly_flags: Vec::new(),
+                    observed_at: now,
+                    fts_keywords: "gw tunnel".into(),
+                },
+                &[FactRefRecord {
+                    parent_fact_id: "F-link01".into(),
+                    ref_kind: FactRefKindSpec::Canonical,
+                    ref_id: "snap-st-link01".into(),
+                    ref_hash: "hash-link01".into(),
+                }],
+            )
+            .unwrap();
+
+        let wrapped = crate::test_adapters::wrap_graph(graph.clone());
+        let linked =
+            crate::agent_executor::link_cached_snapshot_facts_best_effort(wrapped.as_ref(), "snap-st-link01");
+        assert_eq!(linked, vec!["F-link01".to_owned()]);
+
+        let executor = crate::agent_executor::AgentExecutor {
+            service: test_engine.service.clone(),
+            registry: mikomai_adapters::device::ReadOnlyToolRegistry::from_json(
+                r#"[{"id":"gw","hostname":"gw","deviceType":"yamaha"}]"#,
+            )
+            .unwrap(),
+            transport: Arc::new(FnTransport::new(|_, _, _| {
+                panic!("cache hit must not touch device transport")
+            })),
+            graph: wrapped,
+            rag: Arc::new(mikomai_adapters::rag::PortableRag::new(
+                graph,
+                Arc::new(mikomai_adapters::embedding_gemma2::EmbeddingGemma2::new()),
+            )),
+            rag_sources: vec![],
+            decision_port: None,
+            canonical_inference: |_, _, _| panic!("cache hit must not infer"),
+            allow_refresh: false,
+        };
+        let args = serde_json::json!({ "resource": "tunnel" });
+        let result = runtime
+            .block_on(executor.execute(uuid::Uuid::new_v4(), "get_state", Some("gw"), &args))
+            .unwrap();
+        assert!(result.success);
+        assert_eq!(result.output, payload);
+        assert!(!result.output.contains("[前回観測からの差分]"));
+        let stored_fact = fact_port.get_fact("F-link01").unwrap().unwrap();
+        assert_eq!(stored_fact.seen_count, 1);
+        let _ = std::fs::remove_dir_all(root);
+    });
+}

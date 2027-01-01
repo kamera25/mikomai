@@ -219,6 +219,12 @@ impl FactIntentPort for SqliteFactIntentPort {
         }))
     }
 
+    fn find_fact_ids_by_snapshot_id(&self, snapshot_id: &str) -> CoreResult<Vec<String>> {
+        self.store
+            .find_fact_ids_by_snapshot_id(snapshot_id)
+            .map_err(store_err)
+    }
+
     fn enqueue_intents(&self, rows: &[IntentRecord]) -> CoreResult<()> {
         let store_rows: Vec<IntentRow> = rows.iter().map(to_store_intent).collect();
         self.store.enqueue_intents(&store_rows).map_err(store_err)
