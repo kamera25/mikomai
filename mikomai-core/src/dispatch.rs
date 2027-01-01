@@ -681,6 +681,13 @@ pub fn select_dispatch_mode(message: &str) -> DispatchMode {
         "トラブル",
         "エラー",
         "異常",
+        "応答が遅",
+        "通信が遅",
+        "ネットが遅",
+        "回線が遅",
+        "インターネットが遅",
+        "インターネットへの応答が遅",
+        "遅延が発生",
     ]
     .iter()
     .any(|m| normalized.contains(m));
@@ -892,6 +899,10 @@ mod tests {
     fn routes_live_requests_to_agent() {
         assert_eq!(
             select_dispatch_mode("R1の状態を確認して"),
+            DispatchMode::Agent
+        );
+        assert_eq!(
+            select_dispatch_mode("インターネットへの応答が遅いです。"),
             DispatchMode::Agent
         );
         assert_eq!(

@@ -529,8 +529,202 @@ fn goal_asks_config(goal_lower: &str) -> bool {
     .any(|kw| goal_lower.contains(kw))
 }
 
+pub(super) struct LatencyInvestigationGap {
+    pub(super) fallback: PlanDecision,
+    pub(super) feedback: String,
+}
+
+fn extract_previous_user_utterance(history: &str) -> &str {
+    for line in history.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("直前のユーザー発話:") {
+            return rest.trim();
+        }
+    }
+    history.trim()
+}
+
+/// Identifies missing diagnostic probes or gateway network-path checks when
+/// investigating slow internet/network response (`遅い` / `遅延` / `latency`).
+pub(super) fn missing_latency_investigation_observation(
+    task: &TaskSnapshot,
+    history: &str,
+    inventory: &[RegisteredDevice],
+    planning_tools: &[String],
+) -> Option<LatencyInvestigationGap> {
+    if crate::intent::is_configuration_change_request(&task.task.goal) {
+        return None;
+    }
+    let goal_lower = task.task.goal.to_lowercase();
+    if crate::dispatch::is_explanatory_request(&goal_lower)
+        || crate::reference_context::is_explicit_manual_request(&task.task.goal)
+    {
+        return None;
+    }
+    let latency_keywords = [
+        "遅い",
+        "遅く",
+        "遅延",
+        "応答が遅",
+        "通信が遅",
+        "ネットが遅",
+        "回線が遅",
+        "重い",
+        "latency",
+        "slow",
+    ];
+    let goal_has_latency = latency_keywords.iter().any(|kw| goal_lower.contains(kw));
+    let explicit_system_only_goal = !goal_has_latency
+        && [
+            "cpu",
+            "メモリ",
+            "uptime",
+            "稼働時間",
+            "シリアル",
+            "機種",
+            "バージョン",
+        ]
+        .iter()
+        .any(|kw| goal_lower.contains(kw));
+    if explicit_system_only_goal {
+        return None;
+    }
+
+    let prev_user = extract_previous_user_utterance(history);
+    let prev_user_lower = prev_user.to_lowercase();
+    let prev_has_latency = latency_keywords
+        .iter()
+        .any(|kw| prev_user_lower.contains(kw));
+    if !goal_has_latency && !prev_has_latency {
+        return None;
+    }
+    if !goal_has_latency {
+        let is_investigation_followup = [
+            "調査",
+            "調べ",
+            "確認",
+            "診断",
+            "切り分け",
+            "原因",
+            "状況",
+            "詳しく",
+            "詳細",
+            "お願い",
+            "investigate",
+            "diagnose",
+            "troubleshoot",
+            "check",
+            "continue",
+        ]
+        .iter()
+        .any(|kw| goal_lower.contains(kw))
+            || crate::nev::is_elliptical_followup(&task.task.goal);
+        if !is_investigation_followup {
+            return None;
+        }
+    }
+
+    let has_tool = |tool_name: &str| planning_tools.iter().any(|t| t == tool_name);
+    let has_attempted_probe = task.evidence.iter().any(|item| {
+        matches!(
+            item.source.tool.as_deref(),
+            Some("self_network_ping" | "self_network_traceroute")
+        )
+    });
+    if !has_attempted_probe && has_tool("self_network_ping") {
+        let ping_host = crate::nev::extract_host_candidates(&task.task.goal)
+            .into_iter()
+            .chain(crate::nev::extract_host_candidates(prev_user))
+            .find(|candidate| {
+                !inventory.iter().any(|d| {
+                    d.hostname.eq_ignore_ascii_case(candidate)
+                        || d.ip
+                            .as_deref()
+                            .is_some_and(|ip| ip.eq_ignore_ascii_case(candidate))
+                })
+            })
+            .unwrap_or_else(|| "8.8.8.8".to_string());
+        return Some(LatencyInvestigationGap {
+            fallback: PlanDecision::Observe {
+                tool: "self_network_ping".into(),
+                target: None,
+                args: serde_json::json!({"host": ping_host}),
+            },
+            feedback: format!(
+                "\nThis task investigates slow network/internet response, which cannot be diagnosed from system info (CPU/memory) alone. Do not finish or ask the user yet. Measure external reachability and RTT/packet loss using tool=\"self_network_ping\", target=null, parameters={{\"host\":\"{ping_host}\"}} (or self_network_traceroute), and inspect the gateway's interfaces and routing."
+            ),
+        });
+    }
+
+    let target_device = {
+        let goal_matches = matching_registered_devices(&task.task.goal, inventory);
+        if goal_matches.len() == 1 {
+            Some(goal_matches[0].hostname.clone())
+        } else {
+            let hist_matches = matching_registered_devices(prev_user, inventory);
+            if hist_matches.len() == 1 {
+                Some(hist_matches[0].hostname.clone())
+            } else {
+                unique_evidence_target(task, inventory, |_| true).or_else(|| {
+                    (inventory.len() == 1).then(|| inventory[0].hostname.clone())
+                })
+            }
+        }
+    };
+    if let Some(target_device) = target_device {
+        let has_gateway_network_check = task.evidence.iter().any(|item| {
+            let same_target = evidence_device_target(item, inventory)
+                .is_some_and(|t| t.eq_ignore_ascii_case(&target_device));
+            if !same_target {
+                return false;
+            }
+            match item.source.tool.as_deref() {
+                Some("fetch_routing" | "fetch_config" | "network_show") => true,
+                Some("get_state") => item.source.request.as_deref().is_none_or(|raw| {
+                    serde_json::from_str::<serde_json::Value>(raw)
+                        .ok()
+                        .is_some_and(|v| v["resource"].as_str() != Some("system"))
+                }),
+                _ => false,
+            }
+        });
+        if !has_gateway_network_check {
+            if has_tool("get_state") {
+                return Some(LatencyInvestigationGap {
+                    fallback: PlanDecision::Observe {
+                        tool: "get_state".into(),
+                        target: Some(target_device.clone()),
+                        args: serde_json::json!({
+                            "device": target_device,
+                            "resource": "interfaces",
+                            "refresh": true
+                        }),
+                    },
+                    feedback: format!(
+                        "\nYou have not inspected the gateway's interface states or routing yet for slow-response diagnostics. Do not finish or ask the user yet. Call tool=\"get_state\", target=\"{target_device}\", parameters={{\"device\":\"{target_device}\",\"resource\":\"interfaces\",\"refresh\":true}} (or tool=\"fetch_routing\")."
+                    ),
+                });
+            }
+            if has_tool("fetch_routing") {
+                return Some(LatencyInvestigationGap {
+                    fallback: PlanDecision::Observe {
+                        tool: "fetch_routing".into(),
+                        target: Some(target_device.clone()),
+                        args: serde_json::json!({}),
+                    },
+                    feedback: format!(
+                        "\nYou have not inspected the gateway's routing table yet for slow-response diagnostics. Do not finish or ask the user yet. Call tool=\"fetch_routing\", target=\"{target_device}\", parameters={{}}."
+                    ),
+                });
+            }
+        }
+    }
+    None
+}
+
 pub(super) fn deterministic_missing_observation_fallback(
     task: &TaskSnapshot,
+    history: &str,
     inventory: &[RegisteredDevice],
     planning_tools: &[String],
 ) -> Option<PlanDecision> {
@@ -602,6 +796,13 @@ pub(super) fn deterministic_missing_observation_fallback(
     if let Some(fallback) = missing_compound_readonly_target(task, inventory, planning_tools) {
         if not_already_observed(&fallback) {
             return Some(fallback);
+        }
+    }
+    if let Some(gap) =
+        missing_latency_investigation_observation(task, history, inventory, planning_tools)
+    {
+        if not_already_observed(&gap.fallback) {
+            return Some(gap.fallback);
         }
     }
     None

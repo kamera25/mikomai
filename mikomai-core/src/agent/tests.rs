@@ -3719,3 +3719,146 @@ fn yamaha_physical_port_query_finishes_from_show_status_lan1_without_forcing_get
     assert!(brief.contains("1000BASE-T Full Duplex"), "{brief}");
     assert!(brief.contains("PORT2"), "{brief}");
 }
+
+#[test]
+fn latency_followup_does_not_finish_after_system_info_alone() {
+    let inventory = vec![RegisteredDevice {
+        id: Some("dev-1".into()),
+        hostname: "NakaokuGW".into(),
+        ip: Some("192.0.2.1".into()),
+        device_type: Some("yamaha".into()),
+    }];
+    let devices = vec!["NakaokuGW".into()];
+    let tools = vec![
+        "get_state".into(),
+        "fetch_routing".into(),
+        "self_network_ping".into(),
+    ];
+    let history = "直前のユーザー発話: インターネットへの応答が遅いです。\n直前の応答要約: 遅延の原因特定のため、以下の情報が必要です。\n（※対象の特定専用。観測事実の根拠には使用禁止）";
+
+    // Step 1: only system info collected so far -> planner tries to FINISH -> must fall back to self_network_ping
+    let mut task = TaskSnapshot::new("調査してください");
+    let mut sys_ev = crate::Evidence::from_tool(
+        r#"{"system":[{"model":"NVR510","name":"NakaokuGW","cpus":[{"interval":"5sec","usage_percent":0}]}]}"#,
+        Some("NakaokuGW".into()),
+        Some("get_state".into()),
+    );
+    sys_ev.source.request = Some(r#"{"refresh":true,"resource":"system"}"#.into());
+    sys_ev.source.success = Some(true);
+    task.evidence.push(sys_ev);
+
+    let inference = Model {
+        replies: Mutex::new(
+            vec![
+                Ok(r#"{"action_type":"FINISH","objective":"調査してください","final_answer":"CPUは0%です"}"#.into()),
+                Ok(r#"{"action_type":"FINISH","objective":"調査してください","final_answer":"CPUは0%です"}"#.into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let approval = Approval(Mutex::new(0));
+    let planner = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        fact_cards: "",
+        history,
+        attachments: "",
+        reference_material: "",
+        inference: &inference,
+        worker: &inference,
+        approval: &approval,
+    };
+
+    let PlanDecision::Observe { tool, args, .. } =
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected latency investigation to require self_network_ping after system info alone")
+    };
+    assert_eq!(tool, "self_network_ping");
+    assert_eq!(args["host"], "8.8.8.8");
+
+    // Step 2: after ping is observed, gateway interfaces have not been inspected yet -> requires get_state(interfaces)
+    let mut ping_ev = crate::Evidence::from_tool(
+        "PING 8.8.8.8: 4 packets transmitted, 4 packets received, 0.0% packet loss, round-trip min/avg/max = 12.1/14.2/18.5 ms",
+        None,
+        Some("self_network_ping".into()),
+    );
+    ping_ev.source.request = Some(r#"{"host":"8.8.8.8"}"#.into());
+    ping_ev.source.success = Some(true);
+    task.evidence.push(ping_ev);
+
+    let inference2 = Model {
+        replies: Mutex::new(
+            vec![
+                Ok(r#"{"action_type":"FINISH","objective":"調査してください","final_answer":"pingは14msです"}"#.into()),
+                Ok(r#"{"action_type":"FINISH","objective":"調査してください","final_answer":"pingは14msです"}"#.into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let planner2 = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        fact_cards: "",
+        history,
+        attachments: "",
+        reference_material: "",
+        inference: &inference2,
+        worker: &inference2,
+        approval: &approval,
+    };
+    let PlanDecision::Observe {
+        tool: gw_tool,
+        target: gw_target,
+        args: gw_args,
+    } = crate::block_on(planner2.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected latency investigation to inspect gateway interfaces after ping")
+    };
+    assert_eq!(gw_tool, "get_state");
+    assert_eq!(gw_target.as_deref(), Some("NakaokuGW"));
+    assert_eq!(gw_args["resource"], "interfaces");
+
+    // Step 3: once ping + gateway interfaces are observed, FINISH succeeds.
+    let mut iface_ev = crate::Evidence::from_tool(
+        r#"{"interfaces":[{"name":"LAN1","status":"up"},{"name":"LAN2","status":"up"}]}"#,
+        Some("NakaokuGW".into()),
+        Some("get_state".into()),
+    );
+    iface_ev.source.request = Some(r#"{"device":"NakaokuGW","resource":"interfaces","refresh":true}"#.into());
+    iface_ev.source.success = Some(true);
+    task.evidence.push(iface_ev);
+
+    let inference3 = Model {
+        replies: Mutex::new(
+            vec![
+                Ok(r#"{"action_type":"FINISH","objective":"調査してください","final_answer":"外部ping平均14.2ms、NakaokuGWのLAN1/LAN2はupです。"}"#.into()),
+                Ok("外部ping (8.8.8.8) の平均応答時間は14.2ms（パケットロス0%）で、NakaokuGWのLAN1/LAN2はup、CPU使用率は0%でした。".into()),
+            ]
+            .into(),
+        ),
+        prompts: Mutex::new(vec![]),
+    };
+    let planner3 = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        fact_cards: "",
+        history,
+        attachments: "",
+        reference_material: "",
+        inference: &inference3,
+        worker: &inference3,
+        approval: &approval,
+    };
+    let PlanDecision::Complete { brief } =
+        crate::block_on(planner3.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected FINISH once ping and gateway interfaces are observed")
+    };
+    assert!(brief.contains("14.2ms"), "{brief}");
+}

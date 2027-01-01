@@ -550,7 +550,7 @@ pub fn decide_probe_shortcut(
 pub fn anaphora_resolution_question(message: &str) -> ChoiceQuestion {
     ChoiceQuestion {
         task: "context.anaphora_check",
-        instructions: "Decide whether the user message relies on pronouns, demonstratives, or elliptical/omitted subjects referring back to the immediately preceding conversation turn (e.g. 'それ', 'そこ', 'さっきのホスト', 'その機器', '同じホスト', 'もう一回', 'ソースIPは？', 'MTUは？', '対向は？', '詳細は？', '確認コマンドは？', 'it', 'that host', 'what about the source IP?', 'again'). Choose 'no' if the message is self-contained with explicit hostnames/IPs, greetings, or standalone definitions ('〜とは').",
+        instructions: "Decide whether the user message relies on pronouns, demonstratives, or elliptical/omitted subjects or objectives referring back to the immediately preceding conversation turn (e.g. 'それ', 'そこ', 'さっきのホスト', 'その機器', '同じホスト', 'もう一回', '調査してください', '確認して', '詳しく教えて', 'ソースIPは？', 'MTUは？', '対向は？', '詳細は？', '確認コマンドは？', 'it', 'that host', 'please investigate', 'check it', 'what about the source IP?', 'again'). Choose 'no' if the message is self-contained with explicit hostnames/IPs, greetings, or standalone definitions ('〜とは').",
         context: message.trim().to_string(),
         options: vec![
             ChoiceOption {
@@ -636,6 +636,9 @@ pub fn is_elliptical_followup(message: &str) -> bool {
     {
         return true;
     }
+    if is_bare_elliptical_request(&lower) {
+        return true;
+    }
     char_count <= 20
         && [
             "は？",
@@ -654,6 +657,106 @@ pub fn is_elliptical_followup(message: &str) -> bool {
         ]
         .iter()
         .any(|suffix| trimmed.ends_with(suffix))
+}
+
+fn is_bare_elliptical_request(lower: &str) -> bool {
+    let normalized = lower
+        .trim_end_matches(|c: char| {
+            c.is_whitespace() || matches!(c, '。' | '．' | '.' | '！' | '!' | '？' | '?' | '、' | ',')
+        })
+        .trim();
+    matches!(
+        normalized,
+        "調査"
+            | "調査して"
+            | "調査してください"
+            | "調査お願い"
+            | "調査お願いします"
+            | "調査をお願いします"
+            | "調べて"
+            | "調べてください"
+            | "調べてみて"
+            | "調べてみてください"
+            | "確認"
+            | "確認して"
+            | "確認してください"
+            | "確認お願い"
+            | "確認お願いします"
+            | "確認をお願いします"
+            | "確認してみて"
+            | "確認してみてください"
+            | "診断"
+            | "診断して"
+            | "診断してください"
+            | "切り分け"
+            | "切り分けて"
+            | "切り分けてください"
+            | "実行"
+            | "実行して"
+            | "実行してください"
+            | "試して"
+            | "試してください"
+            | "試してみて"
+            | "試してみてください"
+            | "見て"
+            | "見てください"
+            | "みて"
+            | "みてください"
+            | "対応して"
+            | "対応してください"
+            | "やって"
+            | "やってください"
+            | "やってみて"
+            | "やってみてください"
+            | "進めて"
+            | "進めてください"
+            | "続けて"
+            | "続けてください"
+            | "お願い"
+            | "お願いします"
+            | "おねがい"
+            | "おねがいします"
+            | "詳しく"
+            | "詳しく教えて"
+            | "詳しく教えてください"
+            | "詳細教えて"
+            | "詳細を教えて"
+            | "詳細を教えてください"
+            | "原因を調べて"
+            | "原因を調べてください"
+            | "原因を調査して"
+            | "原因を調査してください"
+            | "原因を確認して"
+            | "原因を確認してください"
+            | "原因を教えて"
+            | "原因を教えてください"
+            | "原因調べて"
+            | "原因調査して"
+            | "状況を調べて"
+            | "状況を調べてください"
+            | "状況を調査して"
+            | "状況を調査してください"
+            | "状況を確認して"
+            | "状況を確認してください"
+            | "investigate"
+            | "please investigate"
+            | "check"
+            | "please check"
+            | "check it"
+            | "please check it"
+            | "diagnose"
+            | "please diagnose"
+            | "troubleshoot"
+            | "please troubleshoot"
+            | "run it"
+            | "please run it"
+            | "go ahead"
+            | "please go ahead"
+            | "continue"
+            | "please continue"
+            | "tell me more"
+            | "more details"
+    )
 }
 
 /// Classifies via Nev whether minimal previous-turn disambiguation context is needed.
@@ -890,6 +993,15 @@ mod tests {
             "それのIPは？",
             "そのトンネルの状態は",
             "他には？",
+            "調査してください",
+            "調査して。",
+            "調べてください",
+            "確認してください",
+            "原因を調べて",
+            "詳しく教えて",
+            "お願いします",
+            "please investigate",
+            "check it",
         ] {
             assert!(is_elliptical_followup(q), "expected followup: {q}");
         }
@@ -900,6 +1012,8 @@ mod tests {
             "ping 192.0.2.1",
             "F220のVLAN設定方法を、設定例と確認コマンドを含めて教えてください。",
             "F220について教えて",
+            "VLANの調査方法を教えて",
+            "192.0.2.1を調査してください",
             "今日はいい天気ですね",
             "",
         ] {

@@ -19,8 +19,9 @@ use guards::{
     goal_asks_physical_port_status, invalid_yamaha_network_show_reason, is_cli_error_output,
     is_multi_section_compound_goal, matching_registered_devices, missing_arp_or_ndp_target,
     missing_compound_readonly_target, missing_config_target_before_ask_human,
-    missing_ipv6_routing_target, missing_system_state_after_network_show_error,
-    missing_tunnel_endpoint_config_target, unique_evidence_target,
+    missing_ipv6_routing_target, missing_latency_investigation_observation,
+    missing_system_state_after_network_show_error, missing_tunnel_endpoint_config_target,
+    unique_evidence_target,
 };
 #[cfg(test)]
 pub(super) use prompt::compact_observation_for_planner;
@@ -250,6 +251,7 @@ impl AgentPlanner<'_> {
                     }
                     if let Some(fallback) = deterministic_missing_observation_fallback(
                         task,
+                        self.history,
                         self.inventory,
                         planning_tools,
                     ) {
@@ -274,16 +276,24 @@ impl AgentPlanner<'_> {
                     return Err(error);
                 }
             };
+            let has_latency_gap = missing_latency_investigation_observation(
+                task,
+                self.history,
+                self.inventory,
+                planning_tools,
+            )
+            .is_some();
             if matches!(
                 proposed.action,
                 crate::ActionType::Finish | crate::ActionType::AskHuman
             ) && task.evidence.is_empty()
                 && !self.history.trim().is_empty()
                 && (!self.fact_cards.trim().is_empty()
-                    || crate::dispatch::select_dispatch_mode_for_devices(
-                        self.history,
-                        self.devices,
-                    ) == crate::DispatchMode::Agent)
+                    || (!has_latency_gap
+                        && crate::dispatch::select_dispatch_mode_for_devices(
+                            self.history,
+                            self.devices,
+                        ) == crate::DispatchMode::Agent))
                 && !crate::dispatch::is_explanatory_request(&task.task.goal.to_lowercase())
                 && !crate::reference_context::is_explicit_manual_request(&task.task.goal)
             {
@@ -323,9 +333,12 @@ impl AgentPlanner<'_> {
                     prompt.push_str(&feedback);
                     continue;
                 }
-                if let Some(fallback) =
-                    deterministic_missing_observation_fallback(task, self.inventory, planning_tools)
-                {
+                if let Some(fallback) = deterministic_missing_observation_fallback(
+                    task,
+                    self.history,
+                    self.inventory,
+                    planning_tools,
+                ) {
                     return Ok(ReplanOutcome::EarlyReturn(fallback));
                 }
             }
@@ -367,6 +380,7 @@ impl AgentPlanner<'_> {
                     if attempt == 1 {
                         if let Some(outcome) = try_fallback_or_finish_from_evidence(
                             task,
+                            self.history,
                             self.inventory,
                             planning_tools,
                             statistics_host.is_some(),
@@ -411,6 +425,7 @@ impl AgentPlanner<'_> {
                         }
                         if let Some(outcome) = try_fallback_or_finish_from_evidence(
                             task,
+                            self.history,
                             self.inventory,
                             planning_tools,
                             statistics_host.is_some(),
@@ -531,6 +546,20 @@ impl AgentPlanner<'_> {
                 }
             }
         }
+        if (matches!(
+            proposed.action,
+            crate::ActionType::Finish | crate::ActionType::AskHuman
+        ) || is_duplicate_observe)
+        {
+            if let Some(gap) = missing_latency_investigation_observation(
+                task,
+                self.history,
+                self.inventory,
+                planning_tools,
+            ) {
+                return Some(gap.feedback);
+            }
+        }
         None
     }
 
@@ -626,6 +655,7 @@ impl AgentPlanner<'_> {
                 {
                     match try_fallback_or_finish_from_evidence(
                         task,
+                        self.history,
                         self.inventory,
                         planning_tools,
                         has_statistics_host,
@@ -748,16 +778,23 @@ fn is_retryable_planner_error(message: &str, has_statistics_host: bool) -> bool 
 
 fn try_fallback_or_finish_from_evidence(
     task: &TaskSnapshot,
+    history: &str,
     inventory: &[RegisteredDevice],
     planning_tools: &[String],
     has_statistics_host: bool,
 ) -> Option<ReplanOutcome> {
     if let Some(fallback) =
-        deterministic_missing_observation_fallback(task, inventory, planning_tools)
+        deterministic_missing_observation_fallback(task, history, inventory, planning_tools)
     {
         return Some(ReplanOutcome::EarlyReturn(fallback));
     }
-    if can_finish_from_evidence_on_duplicate(task, inventory, planning_tools, has_statistics_host) {
+    if can_finish_from_evidence_on_duplicate(
+        task,
+        history,
+        inventory,
+        planning_tools,
+        has_statistics_host,
+    ) {
         return Some(ReplanOutcome::Decision(PlannerDecision {
             action: crate::ActionType::Finish,
             objective: task.task.goal.clone(),
@@ -774,6 +811,7 @@ fn try_fallback_or_finish_from_evidence(
 
 fn can_finish_from_evidence_on_duplicate(
     task: &TaskSnapshot,
+    history: &str,
     inventory: &[RegisteredDevice],
     planning_tools: &[String],
     has_statistics_host: bool,
@@ -830,6 +868,8 @@ fn can_finish_from_evidence_on_duplicate(
         || missing_system_state_after_network_show_error(task, inventory, planning_tools).is_some()
         || missing_arp_or_ndp_target(task, inventory, planning_tools).is_some()
         || missing_tunnel_endpoint_config_target(task, inventory, planning_tools).is_some()
+        || missing_latency_investigation_observation(task, history, inventory, planning_tools)
+            .is_some()
     {
         return false;
     }
