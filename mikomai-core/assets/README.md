@@ -7,7 +7,6 @@
 ```text
 assets/
 ├── network/             # Python 製ネットワーク支援スクリプト群
-│   ├── config_helper.py    # Cisco 設定の構文検証
 │   └── netmiko_patches.py  # Telnet/暗号化等の互換性パッチ
 └── system_prompt.txt    # LLM 推論用の標準システムプロンプト
 ```
@@ -16,19 +15,9 @@ assets/
 
 ## 主要スクリプトの仕様と利用方法
 
-### 1. `network/config_helper.py` (設定の検証)
+### 1. Cisco 設定の検証・変換
 
-標準入力から JSON を受け取り、標準出力に結果 JSON を返します。
-
-#### 構文検証 (`validate`)
-```bash
-python3 mikomai-core/assets/network/config_helper.py << 'EOF'
-{
-  "action": "validate",
-  "config": "hostname RouterA\ninterface GigabitEthernet0/0\n ip address 192.168.1.1 255.255.255.0"
-}
-EOF
-```
+Cisco 設定の構文検証（`config_helper.py`）は純 Rust の `mikomai-core/src/network/cisco_config.rs` へ移行済みです。Python / `ciscoconfparse2` は不要になりました。
 
 > ベンダー間変換（`convert_cisco_config` / Jinja2 テンプレート）は廃止しました。OpenConfig 指向のモック変換は Rust 側の `crates/mikomai-rag-ingest/src/openconfig_convert.rs` へ移植されています。
 

@@ -31,7 +31,7 @@ class DeviceWorkerUnitTests(unittest.TestCase):
         self.assertEqual(fn("linux", "x86_64"), "mikomai-device-worker-linux-x64")
         self.assertEqual(fn("linux", "aarch64"), "mikomai-device-worker-linux-arm64")
 
-    def test_dry_run_and_config_validate(self):
+    def test_dry_run(self):
         ok = self.worker.execute({"op": "dry_run", "commands": ["show version", "show vlan"]})
         self.assertTrue(ok["success"])
         bad = self.worker.execute({"op": "dry_run", "commands": ["show\nreload", ""]})
@@ -41,9 +41,10 @@ class DeviceWorkerUnitTests(unittest.TestCase):
         nul = self.worker.execute({"op": "dry_run", "commands": ["show\x00version"]})
         self.assertFalse(nul["success"])
 
-        validated = self.worker.execute({"op": "config_validate", "config": "hostname r1\n"})
-        self.assertTrue(validated["success"])
-        self.assertIn("warnings", validated)
+    def test_config_validate_reports_moved_to_rust(self):
+        with self.assertRaises(self.worker.WorkerError) as ctx:
+            self.worker.execute({"op": "config_validate", "config": "hostname r1\n"})
+        self.assertEqual(ctx.exception.reason, "moved_to_rust")
 
     def test_build_error_response_redacts_secrets_and_preserves_worker_error(self):
         generic = RuntimeError("auth failed for secret=TOP_SECRET_PASSWORD")

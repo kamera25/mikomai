@@ -85,18 +85,10 @@ pub fn execute_tool_for(
         ));
     }
     if tool == "validate_cisco_config" {
-        let mut request = args.clone();
-        request["op"] = json!("config_validate");
-        request["timeout"] = json!(30);
-        let result = service.run(super::pool_for(service)?.next().execute(
-            request,
-            &[],
-            cancel,
-        ))??;
-        if result.status != "completed" {
-            return Err(AppError::internal(result.payload.to_string()));
-        }
-        return Ok(result.payload.to_string());
+        let config = args.get("config").and_then(Value::as_str).unwrap_or("");
+        let result = mikomai_core::network::cisco_config::validate_cisco_config(config);
+        return serde_json::to_string(&result)
+            .map_err(|e| AppError::internal(format!("failed to serialize validation result: {e}")));
     }
     if matches!(tool, "query_state" | "diff_state") {
         return execute_stored_state_for(service, tool, args).map(|value| value.to_string());

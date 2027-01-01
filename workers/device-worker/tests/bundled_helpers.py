@@ -23,6 +23,7 @@ DEFAULT_WORKER = default_worker_name()
 WORKER = os.environ.get('MIKOMAI_DEVICE_WORKER', str(ROOT / 'target/debug' / DEFAULT_WORKER))
 CONFIG = 'hostname fixture\ninterface GigabitEthernet0/1\n description test\n'
 requests = [
+    dict(op='dry_run', commands=['show version']),
     dict(op='config_validate', config=CONFIG),
     dict(op='nwdiag_render', schema='nwdiag { network "検証ネットワーク" { a [label="ルータ"]; } }'),
 ]
@@ -33,11 +34,11 @@ try:
         worker.stdin.write(json.dumps(request) + '\n')
         worker.stdin.flush()
         result = json.loads(worker.stdout.readline())
-        assert result['status'] == 'completed', result
         assert result['version'] == 1 and result['id'] == str(index)
-        if request['op'] == 'nwdiag_render':
-            svg = result['payload']['svg']
-            assert 'data:font/ttf;base64,' in svg and 'ルータ' in svg
+        if request['op'] in ('config_validate', 'nwdiag_render'):
+            assert result['status'] == 'failed' and result['reason'] == 'moved_to_rust', result
+        else:
+            assert result['status'] == 'completed', result
         print('PASS bundled worker ' + request['op'])
 finally:
     worker.terminate()

@@ -96,6 +96,32 @@ line vty 0 4
     })
 }
 #[test]
+fn validate_cisco_config_runs_natively_without_device_worker() {
+    let dir = std::env::temp_dir().join(format!("mikomai-cisco-validate-{}", uuid::Uuid::new_v4()));
+    let service = crate::service::MikomaiService::at(&dir);
+    let output = execute_tool_for(
+        &service,
+        "validate_cisco_config",
+        &json!({}),
+        &json!({
+            "config": "hostname r1\ninterface GigabitEthernet0/1\n ip address 192.0.2.10 255.255.255.0\n"
+        }),
+    )
+    .unwrap();
+    let parsed: Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(parsed["success"], true);
+    assert_eq!(parsed["errors"], json!([]));
+    let warnings = parsed["warnings"].as_array().unwrap();
+    assert!(warnings
+        .iter()
+        .any(|w| w.as_str().is_some_and(|s| s.contains("service password-encryption"))));
+    assert!(warnings
+        .iter()
+        .any(|w| w.as_str().is_some_and(|s| s.contains("GigabitEthernet0/1"))));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn connection_test_result_formats_success_and_error_reasons_clearly() {
     let ssh = crate::connections::ConnectionRecord {
         id: uuid::Uuid::new_v4().to_string(),

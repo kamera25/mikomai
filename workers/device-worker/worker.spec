@@ -27,7 +27,6 @@ a = Analysis(
     datas=[],
     hiddenimports=[
         "netmiko_patches",
-        "config_helper",
     ],
     hookspath=[],
     hooksconfig={},

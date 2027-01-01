@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Versioned, persistent stdin/stdout Netmiko worker with TTL session pooling.
 
-Never accept credentials via argv/env. Topology SVG rendering is now handled
-natively in Rust (`mikomai-topology`) — this worker is focused purely on device
-transport (SSH / Telnet / Serial) and Cisco config validation helpers.
+Never accept credentials via argv/env. Topology SVG rendering (`mikomai-topology`)
+and Cisco config validation (`mikomai-core::network::cisco_config`) are now
+handled natively in Rust — this worker is focused purely on device transport
+(SSH / Telnet / Serial).
 """
 import contextlib
 import hashlib
@@ -199,8 +200,11 @@ def execute(req):
         results = [{'command': c, 'ok': bool(c.strip()) and '\n' not in c and '\r' not in c and '\x00' not in c} for c in commands]
         return {'results': results, 'success': bool(results) and all(r['ok'] for r in results)}
     if op == 'config_validate':
-        from config_helper import validate_config
-        return validate_config(req.get('config', ''))
+        raise WorkerError(
+            'NotImplementedError',
+            'moved_to_rust',
+            'Cisco config validation is now handled natively by mikomai-core::network::cisco_config in Rust',
+        )
     if op == 'nwdiag_render':
         raise WorkerError(
             'NotImplementedError',

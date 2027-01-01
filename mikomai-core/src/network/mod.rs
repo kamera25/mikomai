@@ -3,6 +3,7 @@
 pub mod arp;
 pub mod arp_state;
 pub mod canonicalization;
+pub mod cisco_config;
 pub mod interface;
 pub mod interface_check;
 pub mod interface_state;
