@@ -34,6 +34,54 @@ public enum NativeFactIntentGraph {
         return graph
     }
 
+    public static func loadFactHistory(
+        factType: String,
+        subjectID: String,
+        dedupKey: String,
+        limit: UInt32 = 20,
+        service: any MikomaiServiceProtocol = desktopService
+    ) throws -> [FactHistoryEntryRecord] {
+        guard case let .factHistory(entries) = try service.query(
+            query: .factHistory(
+                factType: factType,
+                subjectId: subjectID,
+                dedupKey: dedupKey,
+                limit: limit
+            )
+        ) else {
+            throw AppError.Failure(
+                code: .internal,
+                retryable: false,
+                userMessage: "Unexpected fact history response"
+            )
+        }
+        return entries
+    }
+
+    public static func loadSnapshotHistory(
+        deviceID: String?,
+        sourceKind: String,
+        rawCommand: String?,
+        limit: UInt32 = 20,
+        service: any MikomaiServiceProtocol = desktopService
+    ) throws -> [SnapshotHistoryEntryRecord] {
+        guard case let .snapshotHistory(entries) = try service.query(
+            query: .snapshotHistory(
+                deviceId: deviceID,
+                sourceKind: sourceKind,
+                rawCommand: rawCommand,
+                limit: limit
+            )
+        ) else {
+            throw AppError.Failure(
+                code: .internal,
+                retryable: false,
+                userMessage: "Unexpected snapshot history response"
+            )
+        }
+        return entries
+    }
+
     public static func prune(
         retentionSeconds: Int64 = 0,
         keepSnapshotsPerKey: UInt32 = 2,

@@ -16,8 +16,13 @@ final class FactIntentGraphStore: ObservableObject {
     @Published var lastUpdated: Date?
     @Published var displayedNodeCount = 0
     @Published var displayedEdgeCount = 0
+    @Published var selectedFactHistory: [FactHistoryEntryRecord] = []
+    @Published var selectedSnapshotHistory: [SnapshotHistoryEntryRecord] = []
+    @Published var isLoadingHistory = false
+    @Published var historyErrorMessage = ""
 
     private var requestRevision: UInt64 = 0
+    private var historyRequestRevision: UInt64 = 0
 
     init(service: any MikomaiServiceProtocol = desktopService) {
         self.service = service
@@ -79,6 +84,92 @@ final class FactIntentGraphStore: ObservableObject {
                 self.errorMessage = NativeModel.errorMessage(error)
                 self.isPruning = false
             }
+        }
+    }
+
+    func clearHistory() {
+        historyRequestRevision &+= 1
+        selectedFactHistory = []
+        selectedSnapshotHistory = []
+        historyErrorMessage = ""
+        isLoadingHistory = false
+    }
+
+    func loadHistory(for node: FactGraphNode) {
+        historyRequestRevision &+= 1
+        let revision = historyRequestRevision
+        selectedFactHistory = []
+        selectedSnapshotHistory = []
+        historyErrorMessage = ""
+
+        guard let snapshot else {
+            isLoadingHistory = false
+            return
+        }
+
+        switch node.layer {
+        case .l1, .l2:
+            guard let fact = snapshot.facts.first(where: { $0.factId == node.rawID }) else {
+                isLoadingHistory = false
+                return
+            }
+            let service = self.service
+            isLoadingHistory = true
+            Task.detached(priority: .userInitiated) { [weak self] in
+                do {
+                    let entries = try NativeFactIntentGraph.loadFactHistory(
+                        factType: fact.factType,
+                        subjectID: fact.subjectId,
+                        dedupKey: fact.dedupKey,
+                        limit: 20,
+                        service: service
+                    )
+                    await MainActor.run {
+                        guard let self, self.historyRequestRevision == revision else { return }
+                        self.selectedFactHistory = entries
+                        self.isLoadingHistory = false
+                    }
+                } catch {
+                    let message = NativeModel.errorMessage(error)
+                    await MainActor.run {
+                        guard let self, self.historyRequestRevision == revision else { return }
+                        self.historyErrorMessage = message
+                        self.isLoadingHistory = false
+                    }
+                }
+            }
+        case .l0:
+            guard let snap = snapshot.snapshots.first(where: { $0.snapshotId == node.rawID }) else {
+                isLoadingHistory = false
+                return
+            }
+            let service = self.service
+            isLoadingHistory = true
+            Task.detached(priority: .userInitiated) { [weak self] in
+                do {
+                    let entries = try NativeFactIntentGraph.loadSnapshotHistory(
+                        deviceID: snap.deviceId,
+                        sourceKind: snap.sourceKind,
+                        rawCommand: snap.rawCommand,
+                        limit: 20,
+                        service: service
+                    )
+                    await MainActor.run {
+                        guard let self, self.historyRequestRevision == revision else { return }
+                        self.selectedSnapshotHistory = entries
+                        self.isLoadingHistory = false
+                    }
+                } catch {
+                    let message = NativeModel.errorMessage(error)
+                    await MainActor.run {
+                        guard let self, self.historyRequestRevision == revision else { return }
+                        self.historyErrorMessage = message
+                        self.isLoadingHistory = false
+                    }
+                }
+            }
+        default:
+            isLoadingHistory = false
         }
     }
 }

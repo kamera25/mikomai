@@ -117,16 +117,23 @@ struct FactIntentGraphWorkspace: View {
         .onChange(of: graph.edges.count) { _ in
             syncCounts(graph)
         }
+        .onChange(of: selectedNodeID) { newID in
+            if let newID, let node = graph.node(id: newID) {
+                store.loadHistory(for: node)
+            } else {
+                store.clearHistory()
+            }
+        }
         .confirmationDialog(
             "失効・無効データを整理しますか？",
             isPresented: $showPruneConfirmation
         ) {
             Button("整理を実行", role: .destructive) {
-                store.prune(retentionSeconds: 0, keepSnapshotsPerKey: 2)
+                store.prune(retentionSeconds: 0, keepSnapshotsPerKey: 20)
             }
             Button("キャンセル", role: .cancel) {}
         } message: {
-            Text("生存ノードから参照されていない失効・無効済の L0/L1/L2 データを削除します（各観測ソースの最新 2 世代および L3/Run/Intent は保持されます）。")
+            Text("生存ノードから参照されていない失効・無効済の L0/L1/L2 データを削除します（各観測ソース・Factキーの最新 20 世代および L3/Run/Intent は保持されます）。")
         }
     }
 
@@ -658,6 +665,10 @@ struct FactIntentGraphWorkspace: View {
                         referenceSection(title: "被参照 (\(incoming.count))", edges: incoming, isOutgoing: false, graph: graph)
                     }
 
+                    if node.layer == .l0 || node.layer == .l1 || node.layer == .l2 {
+                        historySection(node: node, graph: graph)
+                    }
+
                     VStack(alignment: .leading, spacing: 6) {
                         Text("メタデータ")
                             .font(.system(size: 12, weight: .semibold))
@@ -717,6 +728,267 @@ struct FactIntentGraphWorkspace: View {
                 .padding(12)
             }
         }
+    }
+
+    private func historySection(node: FactGraphNode, graph: FactIntentGraphModel) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("時系列・差分")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if store.isLoadingHistory {
+                    ProgressView().controlSize(.small)
+                }
+            }
+
+            if !store.historyErrorMessage.isEmpty {
+                Text(store.historyErrorMessage)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.red)
+                    .textSelection(.enabled)
+            } else if node.layer == .l0 {
+                if store.selectedSnapshotHistory.isEmpty && !store.isLoadingHistory {
+                    Text("履歴データがありません")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(store.selectedSnapshotHistory, id: \.snapshot.snapshotId) { entry in
+                        snapshotHistoryRow(entry: entry, currentNode: node, graph: graph)
+                    }
+                }
+            } else {
+                if store.selectedFactHistory.isEmpty && !store.isLoadingHistory {
+                    Text("履歴データがありません")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(store.selectedFactHistory, id: \.fact.factId) { entry in
+                        factHistoryRow(entry: entry, currentNode: node, graph: graph)
+                    }
+                }
+            }
+        }
+    }
+
+    private func factHistoryRow(
+        entry: FactHistoryEntryRecord,
+        currentNode: FactGraphNode,
+        graph: FactIntentGraphModel
+    ) -> some View {
+        let isSelected = entry.fact.factId == currentNode.rawID
+        let targetNodeID = graph.nodes.first(where: { $0.rawID == entry.fact.factId })?.id
+
+        return VStack(alignment: .leading, spacing: 6) {
+            AccessibleButton(
+                "Fact履歴 \(entry.fact.factId) を表示",
+                fillsWidth: true
+            ) {
+                if let targetNodeID {
+                    selectedNodeID = targetNodeID
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(isSelected ? Color.accentColor : (entry.fact.valid ? Color.green : Color.secondary.opacity(0.6)))
+                        .frame(width: 7, height: 7)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 4) {
+                            Text(entry.fact.lastSeenAt)
+                                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            if isSelected {
+                                Text("表示中")
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .foregroundStyle(Color.accentColor)
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 1)
+                                    .background(Color.accentColor.opacity(0.14), in: Capsule())
+                            } else if !entry.fact.valid {
+                                Text("旧世代")
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 1)
+                                    .background(Color.secondary.opacity(0.12), in: Capsule())
+                            }
+                        }
+                        Text("\(entry.fact.title) · 観測\(entry.fact.seenCount)回")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                .background(
+                    (isSelected ? Color.accentColor.opacity(0.10) : Color(nsColor: .textBackgroundColor)),
+                    in: RoundedRectangle(cornerRadius: 6)
+                )
+                .contentShape(Rectangle())
+            }
+            .accessibleButtonStyle(.plain)
+            .accessibleButtonHoverHighlight(cornerRadius: 6)
+            .disabled(targetNodeID == nil)
+
+            if let diff = entry.diffFromPrevious {
+                diffDetailCard(
+                    summary: diff.summary,
+                    addedFlags: diff.addedFlags,
+                    removedFlags: diff.removedFlags,
+                    fieldDiffs: diff.fieldDiffs,
+                    lineDiff: diff.lineDiff
+                )
+            }
+        }
+    }
+
+    private func snapshotHistoryRow(
+        entry: SnapshotHistoryEntryRecord,
+        currentNode: FactGraphNode,
+        graph: FactIntentGraphModel
+    ) -> some View {
+        let isSelected = entry.snapshot.snapshotId == currentNode.rawID
+        let targetNodeID = graph.nodes.first(where: { $0.rawID == entry.snapshot.snapshotId })?.id
+
+        return VStack(alignment: .leading, spacing: 6) {
+            AccessibleButton(
+                "Snapshot履歴 \(entry.snapshot.snapshotId) を表示",
+                fillsWidth: true
+            ) {
+                if let targetNodeID {
+                    selectedNodeID = targetNodeID
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(isSelected ? Color.accentColor : (entry.snapshot.valid ? Color.teal : Color.secondary.opacity(0.6)))
+                        .frame(width: 7, height: 7)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 4) {
+                            Text(entry.snapshot.observedAt)
+                                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            if isSelected {
+                                Text("表示中")
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .foregroundStyle(Color.accentColor)
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 1)
+                                    .background(Color.accentColor.opacity(0.14), in: Capsule())
+                            }
+                        }
+                        Text(entry.snapshot.rawCommand ?? entry.snapshot.sourceKind)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                .background(
+                    (isSelected ? Color.accentColor.opacity(0.10) : Color(nsColor: .textBackgroundColor)),
+                    in: RoundedRectangle(cornerRadius: 6)
+                )
+                .contentShape(Rectangle())
+            }
+            .accessibleButtonStyle(.plain)
+            .accessibleButtonHoverHighlight(cornerRadius: 6)
+            .disabled(targetNodeID == nil)
+
+            if let diff = entry.diffFromPrevious {
+                diffDetailCard(
+                    summary: diff.summary,
+                    addedFlags: [],
+                    removedFlags: [],
+                    fieldDiffs: diff.fieldDiffs,
+                    lineDiff: diff.lineDiff
+                )
+            }
+        }
+    }
+
+    private func diffDetailCard(
+        summary: String,
+        addedFlags: [String],
+        removedFlags: [String],
+        fieldDiffs: [FieldDiffEntryRecord],
+        lineDiff: String?
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("差分: \(summary)")
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(.primary)
+                .textSelection(.enabled)
+
+            if !addedFlags.isEmpty || !removedFlags.isEmpty {
+                HStack(spacing: 4) {
+                    ForEach(addedFlags, id: \.self) { flag in
+                        Text("+ \(flag)")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.red)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.red.opacity(0.12), in: Capsule())
+                    }
+                    ForEach(removedFlags, id: \.self) { flag in
+                        Text("- \(flag)")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.green)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.green.opacity(0.12), in: Capsule())
+                    }
+                }
+            }
+
+            if !fieldDiffs.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(fieldDiffs.prefix(12).enumerated()), id: \.offset) { _, entry in
+                        let text: String = switch entry.kind {
+                        case "added":
+                            "+ \(entry.path): \(entry.after ?? "")"
+                        case "removed":
+                            "- \(entry.path): \(entry.before ?? "")"
+                        default:
+                            "~ \(entry.path): \(entry.before ?? "") → \(entry.after ?? "")"
+                        }
+                        let color: Color = switch entry.kind {
+                        case "added": .green
+                        case "removed": .red
+                        default: .orange
+                        }
+                        Text(text)
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(color)
+                            .textSelection(.enabled)
+                            .lineLimit(3)
+                    }
+                }
+            }
+
+            if let lineDiff, !lineDiff.isEmpty {
+                Text(lineDiff)
+                    .font(.system(size: 9.5, design: .monospaced))
+                    .foregroundStyle(.primary)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(6)
+                    .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.orange.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
     }
 
     private func referenceSection(
