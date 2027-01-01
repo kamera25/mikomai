@@ -302,7 +302,7 @@ struct DesktopChatWorkspace: View {
                     .foregroundStyle(Color.accentColor)
                     .accessibilityHidden(true)
             }
-            Text("インフラについて何を行いますか？")
+            Text("Mikomaiです。何をお手伝いしましょうか？")
                 .font(.system(size: 23, weight: .semibold))
                 .multilineTextAlignment(.center)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: 380))], spacing: 12) {

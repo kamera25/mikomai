@@ -27,7 +27,7 @@ struct MonitoringWorkspace: View {
 
             if let task = selectedWatch {
                 taskSummaryHeader(task)
-                Text("実行タイムライン (\(task.history.count) 件)")
+                Text("タイムライン (\(task.history.count) 件)")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .padding(.top, 4)

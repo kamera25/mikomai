@@ -308,7 +308,7 @@ struct AgentTaskWorkspace: View {
                     taskRegistrationStatusRow(registrationState)
                 }
 
-                Text("実行タイムライン (\(selectedHistory.count) 件)")
+                Text("タイムライン (\(selectedHistory.count) 件)")
                     .font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
                     .padding(.top, 4)
 
