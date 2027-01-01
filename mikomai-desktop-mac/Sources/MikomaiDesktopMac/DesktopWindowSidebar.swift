@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import Foundation
+import MikomaiDesktopCore
 
 // MARK: - Activity Bar & History Sidebar
 
@@ -164,8 +165,9 @@ struct DesktopHistorySidebar: View {
                                 let isWarning = !isRag && (fact.stale || !fact.valid || !fact.anomalyFlags.isEmpty)
                                 let iconName = isRag ? "book.closed" : (isWarning ? "exclamationmark.triangle" : "checkmark.shield")
                                 let iconColor: Color = isRag ? .purple : (isWarning ? .orange : .secondary)
+                                let displayTitle = FactIntentGraphBuilder.displayTitleWithoutIDPrefix(fact.title, factID: fact.factId)
                                 HistorySelectionRow(
-                                    "\(isRag ? "RAG参照" : "Fact") \(fact.title)",
+                                    "\(isRag ? "RAG参照" : "Fact") \(displayTitle)",
                                     isSelected: model.selectedFactID == fact.factId,
                                     action: { onSelectFact(fact.factId) }
                                 ) {
@@ -175,7 +177,7 @@ struct DesktopHistorySidebar: View {
                                             .foregroundStyle(iconColor)
                                             .padding(.top, 2)
                                         VStack(alignment: .leading, spacing: 2) {
-                                            Text(fact.title)
+                                            Text(displayTitle)
                                                 .font(.system(size: 12, weight: .medium))
                                                 .lineLimit(2)
                                                 .multilineTextAlignment(.leading)
@@ -191,7 +193,7 @@ struct DesktopHistorySidebar: View {
                                         }
                                     }
                                 }
-                                .help(fact.title)
+                                .help(displayTitle)
                             }
                         }
                     }

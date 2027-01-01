@@ -747,6 +747,29 @@ public enum FactIntentGraphBuilder {
         return standard.date(from: raw)
     }
 
+    public static func displayTitleWithoutIDPrefix(_ title: String, factID: String? = nil) -> String {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let factID = factID?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !factID.isEmpty {
+            let prefix = "[\(factID)]"
+            if trimmed.hasPrefix(prefix) {
+                let remainder = trimmed.dropFirst(prefix.count).trimmingCharacters(in: .whitespacesAndNewlines)
+                return remainder.isEmpty ? trimmed : remainder
+            }
+        }
+        guard trimmed.hasPrefix("["),
+              let closeIndex = trimmed.firstIndex(of: "]") else {
+            return trimmed
+        }
+        let inner = trimmed[trimmed.index(after: trimmed.startIndex)..<closeIndex]
+        guard !inner.isEmpty,
+              !inner.contains(where: { $0.isWhitespace }) else {
+            return trimmed
+        }
+        let remainder = trimmed[trimmed.index(after: closeIndex)...].trimmingCharacters(in: .whitespacesAndNewlines)
+        return remainder.isEmpty ? trimmed : remainder
+    }
+
     public static func formatLocalTimestamp(_ raw: String, timeZone: TimeZone = .current) -> String {
         guard let date = parseISO8601(raw) else { return raw }
         let formatter = DateFormatter()

@@ -298,4 +298,37 @@ struct FactIntentGraphTests {
         #expect(llmFact.badges.contains("llm_inferred"))
         #expect(llmFact.badges.contains("seen:2"))
     }
+
+    @Test func stripsLeadingBracketedIDFromSidebarFactTitle() {
+        #expect(
+            FactIntentGraphBuilder.displayTitleWithoutIDPrefix(
+                "[F-104] R1 | routing(v4/v6) | 14件 | 1m ago",
+                factID: "F-104"
+            ) == "R1 | routing(v4/v6) | 14件 | 1m ago"
+        )
+        #expect(
+            FactIntentGraphBuilder.displayTitleWithoutIDPrefix(
+                "[fact-abc123] 198.51.100.1 | arp | 3件 | 0s ago",
+                factID: "other-id"
+            ) == "198.51.100.1 | arp | 3件 | 0s ago"
+        )
+        #expect(
+            FactIntentGraphBuilder.displayTitleWithoutIDPrefix(
+                "R1 | arp | 3件 | 0s ago",
+                factID: "F-106"
+            ) == "R1 | arp | 3件 | 0s ago"
+        )
+        #expect(
+            FactIntentGraphBuilder.displayTitleWithoutIDPrefix(
+                "[F-104]",
+                factID: "F-104"
+            ) == "[F-104]"
+        )
+        #expect(
+            FactIntentGraphBuilder.displayTitleWithoutIDPrefix(
+                "[note with space] R1 | arp | 3件",
+                factID: "F-106"
+            ) == "[note with space] R1 | arp | 3件"
+        )
+    }
 }
