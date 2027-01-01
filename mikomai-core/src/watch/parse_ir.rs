@@ -518,7 +518,7 @@ pub fn evaluate_extractors(
             .iter()
             .map(|e| (e.name.as_str(), e.label.as_deref()))
             .collect();
-        let effective = sanitize_request_echo_template(template, &label_pairs);
+        let effective = sanitize_answer_template(template, &label_pairs);
         let chosen = effective.as_deref().unwrap_or(template);
         Some(render_answer_template(chosen, &values_by_name))
     } else if !extracted.is_empty() {
@@ -781,9 +781,10 @@ pub fn extract_json_object(raw: &str) -> Option<&str> {
     None
 }
 
-/// Rewrites degenerate templates that echo a user's request phrasing around a single
-/// placeholder (e.g. `"{{uptime}} を教えて"` -> `"Uptime: {{uptime}}"`).
-fn sanitize_request_echo_template(
+/// Rewrites degenerate templates produced by small SLMs:
+/// 1) Request-echo templates: `"{{uptime}} を教えて"` -> `"Uptime: {{uptime}}"`
+/// 2) Duplicate-placeholder tautologies: `"{{uptime}} は {{uptime}} です。"` -> `"Uptime: {{uptime}}"`
+fn sanitize_answer_template(
     template: &str,
     labels: &[(&str, Option<&str>)],
 ) -> Option<String> {
@@ -815,7 +816,24 @@ fn sanitize_request_echo_template(
             | "を知りたい"
             | "知りたい"
     );
-    if !is_request_echo {
+    let is_duplicate_placeholder = {
+        let token = format!("{{{{{name}}}}}");
+        if let Some(after_sep) = tail
+            .strip_prefix('は')
+            .or_else(|| tail.strip_prefix(':'))
+            .or_else(|| tail.strip_prefix('：'))
+            .or_else(|| tail.strip_prefix('='))
+        {
+            let rhs = after_sep.trim();
+            rhs == token
+                || rhs
+                    .strip_prefix(&token)
+                    .is_some_and(|rest| matches!(rest.trim(), "です" | "でした" | "だ"))
+        } else {
+            false
+        }
+    };
+    if !is_request_echo && !is_duplicate_placeholder {
         return None;
     }
     let label = labels
@@ -849,7 +867,7 @@ pub fn parse_generated_parse_ir(
             .iter()
             .map(|e| (e.name.as_str(), e.label.as_deref()))
             .collect();
-        if let Some(rewritten) = sanitize_request_echo_template(template, &label_pairs) {
+        if let Some(rewritten) = sanitize_answer_template(template, &label_pairs) {
             parsed.answer_template = Some(rewritten);
         }
     }

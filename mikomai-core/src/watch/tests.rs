@@ -602,3 +602,26 @@ fn parse_ir_rewrites_request_echo_answer_template() {
         Some("稼働時間: {{uptime}}")
     );
 }
+
+#[test]
+fn parse_ir_rewrites_duplicate_placeholder_answer_template() {
+    let valid_ids: std::collections::HashSet<String> = ["step-1".to_owned()].into_iter().collect();
+    let raw = r#"{"extractors":[{"name":"uptime","stepId":"step-1","label":"Uptime","ops":[{"op":"json_field","path":"system.0.uptime"}],"defaultValue":"取得できませんでした","joinAll":false}],"answerTemplate":"{{uptime}} は {{uptime}} です。"}"#;
+    let parsed = parse_generated_parse_ir(raw, &valid_ids).unwrap();
+    assert_eq!(parsed.answer_template.as_deref(), Some("Uptime: {{uptime}}"));
+
+    let mut ir = sample_ir();
+    ir.extractors = parsed.extractors;
+    ir.answer_template = Some("{{uptime}} は {{uptime}} です。".into());
+    let step = StepRunRecord {
+        step_id: "step-1".into(),
+        tool: TaskTool::GetState,
+        target: "edge-gw".into(),
+        command: "get_state (system)".into(),
+        output: r#"{"system":[{"uptime":"603日 09:23:50"}]}"#.into(),
+        error: None,
+        duration_ms: 10,
+    };
+    let (_, rendered) = evaluate_extractors(&ir, &[step]);
+    assert_eq!(rendered.as_deref(), Some("Uptime: 603日 09:23:50"));
+}
