@@ -138,6 +138,22 @@ fn connection_test_result_formats_success_and_error_reasons_clearly() {
         snmp_prompted: false,
         last_connected_at: None,
     };
+    let raw_error = WorkerResult {
+        status: "failed".into(),
+        payload: json!({
+            "success": false,
+            "stage": "connect",
+            "error_code": "NetmikoAuthenticationException",
+            "is_os_error": false,
+            "transport": "ssh",
+        }),
+    };
+    let (ok_auth, msg_auth) = format_connection_test_result(&ssh, &raw_error);
+    assert!(!ok_auth && msg_auth.contains("認証に失敗"));
+    assert_eq!(
+        extract_worker_output(&json!({"outputs": ["line1", "line2"]})),
+        "line1\nline2"
+    );
     let ok = WorkerResult {
         status: "completed".into(),
         payload: json!({"success": true, "transport": "ssh", "enable_checked": false}),

@@ -170,7 +170,27 @@ pub(crate) fn format_connection_test_result(
         };
         return (true, message);
     }
-    let reason = result.payload["reason"].as_str().unwrap_or("");
+    let raw_reason = result.payload["reason"].as_str().unwrap_or("");
+    let error_code = result.payload["error_code"].as_str().unwrap_or("");
+    let is_os_error = result.payload["is_os_error"].as_bool().unwrap_or(false);
+    let transport = match protocol {
+        "Console" => "serial",
+        "Telnet" => "telnet",
+        _ => "ssh",
+    };
+    let classified_reason;
+    let reason = if !raw_reason.is_empty() {
+        raw_reason
+    } else if !error_code.is_empty() {
+        classified_reason = mikomai_core::network::worker_policy::classify_connection_error(
+            error_code,
+            transport,
+            is_os_error,
+        );
+        classified_reason
+    } else {
+        ""
+    };
     let stage = result.payload["stage"].as_str().unwrap_or("");
     let error = result.payload["error"].as_str().unwrap_or("");
     let message = match (stage, reason) {
@@ -296,13 +316,18 @@ pub async fn test_connection_task(
         .ok()
         .filter(|p| *p > 0)
         .unwrap_or(if transport == "telnet" { 23 } else { 22 });
+    let device_type = mikomai_core::network::worker_policy::resolve_netmiko_driver(
+        &crate::native_features::canonical_device_id(&connection.device_type),
+        transport,
+    );
     let mut worker_request = json!({
         "op": "test_connection",
         "transport": transport,
-        "device_type": crate::native_features::canonical_device_id(&connection.device_type),
+        "device_type": device_type,
         "host": resolved_host,
         "username": connection.username,
         "port": port,
+        "baud_rate": 9600,
         "credentials": credentials,
         "timeout": request.timeout_seconds as f64
     });
@@ -449,17 +474,40 @@ pub(super) async fn device_locked(
     } else {
         connection["host"].as_str().unwrap_or("").to_string()
     };
-    let request = json!({"op":op,"transport":transport,"device_type":crate::native_features::canonical_device_id(connection["deviceType"].as_str().unwrap_or("cisco_ios")),"host":resolved_host,"username":connection["username"],"port":connection["port"].as_str().and_then(|s|s.parse::<u16>().ok()).unwrap_or(if transport=="telnet" {23} else {22}),"commands":commands,"credentials":credentials,"timeout":timeout});
+    let device_type = mikomai_core::network::worker_policy::resolve_netmiko_driver(
+        &crate::native_features::canonical_device_id(
+            connection["deviceType"].as_str().unwrap_or("cisco_ios"),
+        ),
+        transport,
+    );
+    let request = json!({"op":op,"transport":transport,"device_type":device_type,"host":resolved_host,"username":connection["username"],"port":connection["port"].as_str().and_then(|s|s.parse::<u16>().ok()).unwrap_or(if transport=="telnet" {23} else {22}),"baud_rate":9600,"commands":commands,"credentials":credentials,"timeout":timeout});
     wipe_secret_json(&mut credentials);
     drop(loaded);
-    let result: WorkerResult = pool_for(service)?
+    let mut result: WorkerResult = pool_for(service)?
         .next()
         .execute(request, &secrets, cancel)
         .await?;
     if result.status == "completed" {
+        if let Some(items) = result.payload.get("outputs").and_then(Value::as_array) {
+            let refs: Vec<&str> = items.iter().filter_map(Value::as_str).collect();
+            let joined = mikomai_core::network::worker_policy::join_command_outputs(&refs);
+            if let Some(obj) = result.payload.as_object_mut() {
+                obj.insert("output".to_owned(), Value::String(joined));
+            }
+        }
         let _ = service.touch_connection_last_connected(id);
     }
     Ok(result)
+}
+
+/// Extracts combined command output from a worker payload, preferring the
+/// raw `outputs` array (joined in Rust) and falling back to legacy `output`.
+pub(super) fn extract_worker_output(payload: &Value) -> String {
+    if let Some(items) = payload.get("outputs").and_then(Value::as_array) {
+        let refs: Vec<&str> = items.iter().filter_map(Value::as_str).collect();
+        return mikomai_core::network::worker_policy::join_command_outputs(&refs);
+    }
+    payload["output"].as_str().unwrap_or("").to_owned()
 }
 
 /// Resolve the serial device path for a Console/Serial connection.

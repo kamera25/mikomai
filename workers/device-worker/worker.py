@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Versioned, persistent stdin/stdout Netmiko worker with TTL session pooling.
+"""Versioned, persistent stdin/stdout Netmiko session transport worker.
 
-Never accept credentials via argv/env. Topology SVG rendering (`mikomai-topology`)
-and Cisco config validation (`mikomai-core::network::cisco_config`) are now
-handled natively in Rust — this worker is focused purely on device transport
-(SSH / Telnet / Serial).
+Never accept credentials via argv/env. Topology SVG rendering (`mikomai-topology`),
+Cisco config validation (`mikomai-core::network::cisco_config`), dry-run command
+checks, driver resolution, connection error classification, and multi-command
+output joining (`mikomai-core::network::worker_policy`) are handled natively in
+Rust — this worker keeps only minimal Netmiko session pooling and transport I/O.
 """
 import contextlib
 import hashlib
@@ -136,38 +137,17 @@ def emit(message):
         sys.__stdout__.flush()
 
 
-def classify_connection_error(error, transport):
-    name = type(error).__name__
-    if name in ('NetmikoAuthenticationException', 'AuthenticationException'):
-        return 'auth_failed'
-    if name in ('NetmikoTimeoutException', 'ReadTimeout', 'TimeoutError', 'timeout'):
-        return 'timeout'
-    if name == 'ConnectionRefusedError':
-        return 'connection_refused'
-    if name == 'gaierror':
-        return 'dns_failed'
-    if name in ('BadHostKeyException', 'SSHException'):
-        return 'ssh_error'
-    if name == 'ValueError':
-        return 'unsupported_device_type'
-    if name == 'ReadException':
-        return 'login_failed'
-    if transport == 'serial' and name in ('FileNotFoundError', 'PermissionError', 'SerialException', 'OSError'):
-        return 'serial_error'
-    if isinstance(error, OSError):
-        return 'network_error'
-    return 'connect_failed'
-
-
 def build_error_response(req_id, error, op=None):
     if isinstance(error, WorkerError):
         error_code = error.code
         reason = error.reason
         safe_message = error.safe_message
+        is_os_error = False
     else:
         error_code = type(error).__name__
-        reason = classify_connection_error(error, '')
+        reason = ''
         safe_message = 'Worker operation failed'
+        is_os_error = isinstance(error, OSError)
     return {
         'version': VERSION,
         'id': req_id,
@@ -175,11 +155,13 @@ def build_error_response(req_id, error, op=None):
         'error': safe_message,
         'error_code': error_code,
         'reason': reason,
+        'is_os_error': is_os_error,
         'payload': {
             'success': False,
             'error': safe_message,
             'error_code': error_code,
             'reason': reason,
+            'is_os_error': is_os_error,
             'op': op,
         },
     }
@@ -196,9 +178,11 @@ def _disconnect_quietly(net):
 def execute(req):
     op = req.get('op')
     if op == 'dry_run':
-        commands = req.get('commands', [])
-        results = [{'command': c, 'ok': bool(c.strip()) and '\n' not in c and '\r' not in c and '\x00' not in c} for c in commands]
-        return {'results': results, 'success': bool(results) and all(r['ok'] for r in results)}
+        raise WorkerError(
+            'NotImplementedError',
+            'moved_to_rust',
+            'Command dry-run validation is now handled natively by mikomai-core::network::worker_policy in Rust',
+        )
     if op == 'config_validate':
         raise WorkerError(
             'NotImplementedError',
@@ -232,10 +216,6 @@ def execute(req):
     credentials = req.get('credentials', {})
     transport = req['transport']
     driver = req['device_type']
-    if transport == 'telnet' and not driver.endswith('_telnet'):
-        driver = driver.removesuffix('_ssh') + '_telnet'
-    if transport == 'serial' and not driver.endswith('_serial'):
-        driver = driver.removesuffix('_ssh') + '_serial'
     connection = {
         'device_type': driver,
         'username': req.get('username', ''),
@@ -248,7 +228,7 @@ def execute(req):
     if transport == 'serial':
         connection['serial_settings'] = {'port': req['host'], 'baudrate': req.get('baud_rate', 9600)}
     else:
-        connection.update(host=req['host'], port=req.get('port', 23 if transport == 'telnet' else 22))
+        connection.update(host=req['host'], port=req['port'])
     with contextlib.redirect_stdout(io.StringIO()):
         if op == 'test_connection':
             net = None
@@ -263,7 +243,7 @@ def execute(req):
                         'success': False,
                         'stage': 'login',
                         'error_code': type(error).__name__,
-                        'reason': classify_connection_error(error, transport),
+                        'is_os_error': isinstance(error, OSError),
                         'transport': transport,
                     }
                 enable_checked = False
@@ -294,7 +274,7 @@ def execute(req):
                     'success': False,
                     'stage': 'connect',
                     'error_code': type(error).__name__,
-                    'reason': classify_connection_error(error, transport),
+                    'is_os_error': isinstance(error, OSError),
                     'transport': transport,
                 }
             finally:
@@ -320,7 +300,7 @@ def execute(req):
                     net = ConnectHandler(**connection)
                     texts = [net.send_command(c, read_timeout=req['timeout'], cmd_verify=False) for c in req['commands']]
                 SESSION_POOL.checkin(pool_key, net)
-                return {'success': True, 'output': '\n'.join(texts)}
+                return {'success': True, 'outputs': texts}
             except Exception:
                 _disconnect_quietly(net)
                 raise

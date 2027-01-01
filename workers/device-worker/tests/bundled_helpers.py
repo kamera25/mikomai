@@ -35,7 +35,7 @@ try:
         worker.stdin.flush()
         result = json.loads(worker.stdout.readline())
         assert result['version'] == 1 and result['id'] == str(index)
-        if request['op'] in ('config_validate', 'nwdiag_render'):
+        if request['op'] in ('dry_run', 'config_validate', 'nwdiag_render'):
             assert result['status'] == 'failed' and result['reason'] == 'moved_to_rust', result
         else:
             assert result['status'] == 'completed', result

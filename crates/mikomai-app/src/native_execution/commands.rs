@@ -182,7 +182,7 @@ pub fn execute_tool_for(
         }
         return Err(AppError::internal(result.payload.to_string()));
     }
-    let output = sanitize_terminal_output(result.payload["output"].as_str().unwrap_or(""));
+    let output = sanitize_terminal_output(&super::extract_worker_output(&result.payload));
     if resource == "cpu" {
         return cpu_usage(&output).map(|v| json!({"usage":v}).to_string());
     }

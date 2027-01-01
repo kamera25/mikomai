@@ -31,15 +31,10 @@ class DeviceWorkerUnitTests(unittest.TestCase):
         self.assertEqual(fn("linux", "x86_64"), "mikomai-device-worker-linux-x64")
         self.assertEqual(fn("linux", "aarch64"), "mikomai-device-worker-linux-arm64")
 
-    def test_dry_run(self):
-        ok = self.worker.execute({"op": "dry_run", "commands": ["show version", "show vlan"]})
-        self.assertTrue(ok["success"])
-        bad = self.worker.execute({"op": "dry_run", "commands": ["show\nreload", ""]})
-        self.assertFalse(bad["success"])
-        self.assertFalse(bad["results"][0]["ok"])
-        self.assertFalse(bad["results"][1]["ok"])
-        nul = self.worker.execute({"op": "dry_run", "commands": ["show\x00version"]})
-        self.assertFalse(nul["success"])
+    def test_dry_run_reports_moved_to_rust(self):
+        with self.assertRaises(self.worker.WorkerError) as ctx:
+            self.worker.execute({"op": "dry_run", "commands": ["show version"]})
+        self.assertEqual(ctx.exception.reason, "moved_to_rust")
 
     def test_config_validate_reports_moved_to_rust(self):
         with self.assertRaises(self.worker.WorkerError) as ctx:
@@ -61,23 +56,15 @@ class DeviceWorkerUnitTests(unittest.TestCase):
         self.assertEqual(res_safe["reason"], "unknown_operation")
         self.assertEqual(res_safe["error_code"], "ValueError")
 
-    def test_classify_connection_error(self):
-        self.assertEqual(
-            self.worker.classify_connection_error(TimeoutError("t"), "ssh"),
-            "timeout",
-        )
-        self.assertEqual(
-            self.worker.classify_connection_error(ConnectionRefusedError("c"), "ssh"),
-            "connection_refused",
-        )
-        self.assertEqual(
-            self.worker.classify_connection_error(PermissionError("p"), "serial"),
-            "serial_error",
-        )
-        self.assertEqual(
-            self.worker.classify_connection_error(ValueError("v"), "ssh"),
-            "unsupported_device_type",
-        )
+    def test_build_error_response_defers_classification_to_rust(self):
+        res_timeout = self.worker.build_error_response("req-1", TimeoutError("t"), op="show")
+        self.assertEqual(res_timeout["error_code"], "TimeoutError")
+        self.assertTrue(res_timeout["is_os_error"])
+        self.assertEqual(res_timeout["reason"], "")
+
+        res_val = self.worker.build_error_response("req-2", ValueError("v"), op="show")
+        self.assertEqual(res_val["error_code"], "ValueError")
+        self.assertFalse(res_val["is_os_error"])
 
     def test_netmiko_patches_have_no_import_side_effects(self):
         patches = _load_module("mikomai_netmiko_patches_test", ASSETS_NETWORK / "netmiko_patches.py")
@@ -127,10 +114,10 @@ class DeviceWorkerUnitTests(unittest.TestCase):
 
     def test_subprocess_jsonl_protocol(self):
         payloads = [
-            {"version": 1, "id": "ok-1", "op": "dry_run", "timeout": 5, "commands": ["show version"]},
+            {"version": 1, "id": "moved-1", "op": "dry_run", "timeout": 5, "commands": ["show version"]},
             {"version": 1, "id": "bad-op", "op": "not_a_real_op", "timeout": 5},
-            {"version": 1, "id": "bad-timeout", "op": "dry_run", "timeout": 999},
-            {"version": 2, "id": "bad-ver", "op": "dry_run", "timeout": 5},
+            {"version": 1, "id": "bad-timeout", "op": "show", "timeout": 999},
+            {"version": 2, "id": "bad-ver", "op": "show", "timeout": 5},
         ]
         stdin_text = "\n".join(json.dumps(p) for p in payloads) + "\nnot-json\n"
         proc = subprocess.run(
@@ -144,7 +131,8 @@ class DeviceWorkerUnitTests(unittest.TestCase):
         lines = [json.loads(line) for line in proc.stdout.splitlines()]
         self.assertEqual(len(lines), 5)
         by_id = {line["id"]: line for line in lines}
-        self.assertEqual(by_id["ok-1"]["status"], "completed")
+        self.assertEqual(by_id["moved-1"]["status"], "failed")
+        self.assertEqual(by_id["moved-1"]["reason"], "moved_to_rust")
         self.assertEqual(by_id["bad-op"]["status"], "failed")
         self.assertEqual(by_id["bad-op"]["reason"], "unknown_operation")
         self.assertEqual(by_id["bad-timeout"]["reason"], "invalid_timeout")

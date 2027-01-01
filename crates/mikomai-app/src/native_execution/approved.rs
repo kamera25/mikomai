@@ -164,7 +164,7 @@ pub fn execute_approved_with_cancel(
                 "pre-change configuration could not be read; nothing sent",
             ));
         }
-        result.payload["output"].as_str().unwrap_or("").to_owned()
+        super::extract_worker_output(&result.payload)
     } else {
         String::new()
     };
@@ -231,7 +231,7 @@ pub fn execute_approved_with_cancel(
     if plan.tool_id == "network_config" {
         if let Ok(result) = &mut outcome {
             if result.status == "completed" {
-                let output = result.payload["output"].as_str().unwrap_or("").to_owned();
+                let output = super::extract_worker_output(&result.payload);
                 let rejected = is_config_output_rejected(&output);
                 let after = service
                     .run(device_locked(
@@ -245,8 +245,8 @@ pub fn execute_approved_with_cancel(
                     .and_then(|result| result);
                 match after {
                     Ok(after) if after.status == "completed" && !rejected => {
-                        let text = after.payload["output"].as_str().unwrap_or("");
-                        result.payload = json!({"output":output,"before_config":before,"after_config":text,"verification":"configuration_read_back","diff":line_diff(&before,text)});
+                        let text = super::extract_worker_output(&after.payload);
+                        result.payload = json!({"output":output,"before_config":before,"after_config":text,"verification":"configuration_read_back","diff":line_diff(&before,&text)});
                     }
                     _ => {
                         result.status = "unknown".into();
@@ -279,7 +279,7 @@ pub fn execute_approved_with_cancel(
     };
     let (output, mut message, after_config, diff, verified) = match outcome {
         Ok(result) => (
-            result.payload["output"].as_str().unwrap_or("").to_owned(),
+            super::extract_worker_output(&result.payload),
             result.payload["error"].as_str().unwrap_or("").to_owned(),
             result.payload["after_config"].as_str().map(str::to_owned),
             result.payload["diff"]
