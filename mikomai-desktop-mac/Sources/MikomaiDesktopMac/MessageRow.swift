@@ -94,6 +94,7 @@ struct MessageRow: View {
                                 }
                             }
                         }
+                        .padding(.vertical, 8)
                     }
                 }
             }
