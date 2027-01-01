@@ -38,7 +38,7 @@ struct DesktopRightSidePane: View {
         let isRag = inspection?.fact.factType == "rag_reference"
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label(isRag ? "RAG 参照" : "Fact 論拠", systemImage: isRag ? "book.closed" : "checkmark.shield")
+                Label(isRag ? "RAG" : "Fact", systemImage: isRag ? "book.closed" : "checkmark.shield")
                     .font(.system(size: 14, weight: .semibold))
                 Spacer()
                 AccessibleButton("Fact を再読み込み") {
