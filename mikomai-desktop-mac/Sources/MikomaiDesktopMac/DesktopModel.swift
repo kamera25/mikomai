@@ -103,6 +103,22 @@ final class DesktopModel: ObservableObject {
         factIntentGraphStore.refresh()
     }
 
+    func recentFacts(limit: Int = 8) -> [FactGraphFactRecord] {
+        guard limit > 0, let facts = factIntentGraphStore.snapshot?.facts, !facts.isEmpty else {
+            return []
+        }
+        return Array(
+            facts
+                .sorted {
+                    if $0.lastSeenAt != $1.lastSeenAt {
+                        return $0.lastSeenAt > $1.lastSeenAt
+                    }
+                    return $0.factId > $1.factId
+                }
+                .prefix(limit)
+        )
+    }
+
     func citedFacts(for taskID: String?) -> [FactGraphFactRecord] {
         guard let taskID = taskID?.trimmingCharacters(in: .whitespacesAndNewlines),
               !taskID.isEmpty,

@@ -49,6 +49,7 @@ struct DesktopActivityBar: View {
 
 struct DesktopHistorySidebar: View {
     @ObservedObject var model: DesktopModel
+    var onSelectFact: (String) -> Void = { _ in }
     @Environment(\.colorScheme) private var colorScheme
     @State private var pendingDeleteWatches: [NativeWatch] = []
 
@@ -148,21 +149,56 @@ struct DesktopHistorySidebar: View {
                     }
                 }.padding(8)
             }
-            if model.workspace == .chat && !model.recentToolResults.isEmpty {
+            let latestFacts = model.recentFacts()
+            if model.workspace == .chat && !latestFacts.isEmpty {
                 Divider()
-                VStack(alignment: .leading, spacing: 7) {
-                    Text("取得した状態・DB検索").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
-                    ForEach(model.recentToolResults, id: \.id) { item in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Label(item.tool, systemImage: item.succeeded ? "checkmark.circle" : "exclamationmark.circle")
-                                .font(.system(size: 12, weight: .medium)).foregroundStyle(item.succeeded ? Color.secondary : Color.red)
-                            Text(item.output.isEmpty ? "結果は空です" : item.output)
-                                .font(.system(size: 12, design: .monospaced)).lineLimit(5).textSelection(.enabled)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("最新のFact")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 2) {
+                            ForEach(latestFacts, id: \.factId) { fact in
+                                let isRag = fact.factType == "rag_reference"
+                                let isWarning = !isRag && (fact.stale || !fact.valid || !fact.anomalyFlags.isEmpty)
+                                let iconName = isRag ? "book.closed" : (isWarning ? "exclamationmark.triangle" : "checkmark.shield")
+                                let iconColor: Color = isRag ? .purple : (isWarning ? .orange : .secondary)
+                                HistorySelectionRow(
+                                    "\(isRag ? "RAG参照" : "Fact") \(fact.title)",
+                                    isSelected: model.selectedFactID == fact.factId,
+                                    action: { onSelectFact(fact.factId) }
+                                ) {
+                                    HStack(alignment: .top, spacing: 7) {
+                                        Image(systemName: iconName)
+                                            .font(.system(size: 12, weight: .medium))
+                                            .foregroundStyle(iconColor)
+                                            .padding(.top, 2)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(fact.title)
+                                                .font(.system(size: 12, weight: .medium))
+                                                .lineLimit(2)
+                                                .multilineTextAlignment(.leading)
+                                            HStack(spacing: 5) {
+                                                Text(fact.subjectId)
+                                                    .lineLimit(1)
+                                                Text("·")
+                                                Text(fact.lastSeenAt)
+                                                    .lineLimit(1)
+                                            }
+                                            .font(.system(size: 10, design: .monospaced))
+                                            .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                }
+                                .help(fact.title)
+                            }
                         }
-                        .padding(7).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
                     }
-                }.padding(10)
+                    .frame(maxHeight: 240)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 10)
             }
             Spacer(minLength: 0)
             Divider()

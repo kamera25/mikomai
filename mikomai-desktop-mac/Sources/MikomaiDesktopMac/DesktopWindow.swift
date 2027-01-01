@@ -152,7 +152,12 @@ struct DesktopWindow: View {
             }
             HSplitView {
                 if showsHistorySidebar && isHistoryOpen {
-                    DesktopHistorySidebar(model: model)
+                    DesktopHistorySidebar(model: model) { factID in
+                        model.selectedFactID = factID
+                        model.workspace = .chat
+                        rightPaneTab = "fact"
+                        isRightPaneOpen = true
+                    }
                         .frame(minWidth: 180, idealWidth: historyWidth, maxWidth: 420)
                         .background(PaneInitialSizing(width: historyWidth, isHistoryPane: true))
                         .overlay(alignment: .trailing) {
