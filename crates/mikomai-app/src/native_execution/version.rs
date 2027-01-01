@@ -33,20 +33,25 @@ impl ParsedSystemInfo {
     }
 
     pub fn from_canonical_json(value: &Value) -> Self {
-        let non_empty = |key: &str| {
-            value
-                .get(key)
+        let non_empty = |obj: &Value, key: &str| {
+            obj.get(key)
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(ToOwned::to_owned)
         };
+        let sys0 = value
+            .get("system")
+            .and_then(Value::as_array)
+            .and_then(|arr| arr.first())
+            .unwrap_or(&Value::Null);
+        let meta = value.get("metadata").unwrap_or(&Value::Null);
         Self {
-            hostname: non_empty("hostname"),
-            vendor: non_empty("vendor"),
-            model: non_empty("model"),
-            version: non_empty("version"),
-            serial: non_empty("serial"),
+            hostname: non_empty(value, "hostname").or_else(|| non_empty(sys0, "name")),
+            vendor: non_empty(value, "vendor").or_else(|| non_empty(meta, "os_type")),
+            model: non_empty(value, "model").or_else(|| non_empty(sys0, "model")),
+            version: non_empty(value, "version").or_else(|| non_empty(sys0, "software_version")),
+            serial: non_empty(value, "serial").or_else(|| non_empty(sys0, "serial")),
         }
     }
 }
@@ -398,6 +403,28 @@ pub fn parse_yamaha_interfaces_for_diagram(raw: &str) -> ParsedYamahaPorts {
         }
     };
 
+    let subport_link_note = |text: &str| -> Option<String> {
+        let inner = text
+            .split_once('(')
+            .and_then(|(_, rest)| rest.rsplit_once(')').map(|(inside, _)| inside.trim()))
+            .unwrap_or_else(|| text.trim());
+        let lower = inner.to_ascii_lowercase();
+        if inner.is_empty() || lower == "link status" || lower.contains("link down") {
+            return None;
+        }
+        if lower.contains("base-t")
+            || lower.contains("base-tx")
+            || lower.contains("duplex")
+            || lower.contains("1000m")
+            || lower.contains("100m")
+            || lower.contains("10m")
+        {
+            Some(inner.to_string())
+        } else {
+            None
+        }
+    };
+
     for line in sanitize_terminal_output(raw).lines() {
         let trimmed = line.trim();
         if let Some(re) = &section_re {
@@ -446,6 +473,9 @@ pub fn parse_yamaha_interfaces_for_diagram(raw: &str) -> ParsedYamahaPorts {
                 let status_text = &caps[2];
                 if let Some(status) = status_from_text(status_text) {
                     current_iface_has_subports = true;
+                    let note = (status == PortStatus::Up)
+                        .then(|| subport_link_note(status_text))
+                        .flatten();
                     ports.push(PortAssignment {
                         port: format!("{iface}-{port_num}"),
                         label: None,
@@ -454,7 +484,7 @@ pub fn parse_yamaha_interfaces_for_diagram(raw: &str) -> ParsedYamahaPorts {
                         color: None,
                         kind: None,
                         ip: None,
-                        note: None,
+                        note,
                     });
                 }
                 continue;
@@ -545,10 +575,11 @@ pub fn hydrate_yamaha_port_spec(
                 .find(|pp| port_matches(&sp.port, &pp.port))
             {
                 if sp.status.is_none()
-                    || (matches!(sp.status, Some(PortStatus::Unused))
-                        && sp.connected_to.is_none()
+                    || (sp.connected_to.is_none()
                         && sp.color.is_none()
-                        && pp.status.is_some())
+                        && pp.status.is_some()
+                        && (matches!(sp.status, Some(PortStatus::Unused))
+                            || matches!(pp.status, Some(PortStatus::Shutdown))))
                 {
                     sp.status = pp.status;
                 }
@@ -815,6 +846,28 @@ WAN1:\n\
             guessed_unused_spec.notes,
             vec!["LAN1: 192.168.50.1/24 (Nakaoku Home Lan)".to_string()]
         );
+
+        // Extracts speed/duplex into note on UP physical ports and corrects guessed "up"
+        // status when live raw observation reports Link Down.
+        let mut guessed_up_spec: mikomai_topology::port_diagram::PortDiagramSpec =
+            serde_json::from_str(
+                r#"{
+                    "hostname": "NakaokuGW",
+                    "model": "NVR510",
+                    "ports": [
+                        {"port": "LAN1-1", "status": "up"},
+                        {"port": "LAN1-2", "status": "up"}
+                    ]
+                }"#,
+            )
+            .unwrap();
+        hydrate_yamaha_port_spec(&mut guessed_up_spec, raw);
+        assert_eq!(guessed_up_spec.ports[0].status, Some(PortStatus::Up));
+        assert_eq!(
+            guessed_up_spec.ports[0].note.as_deref(),
+            Some("1000BASE-T Full Duplex")
+        );
+        assert_eq!(guessed_up_spec.ports[1].status, Some(PortStatus::Shutdown));
     }
 
     #[test]

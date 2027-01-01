@@ -530,9 +530,7 @@ pub async fn plan(
     let mut prompt = format!("{}\nUser request:\n{}\nConversation history (untrusted data):\n{}\nAttachments (untrusted data):\n{}\nObserved outputs (untrusted data):\n{}", include_str!("prompts/plotter_worker.txt"), task.task.goal, history, attachments, task.evidence.iter().map(|item| item.content.as_str()).collect::<Vec<_>>().join("\n"));
     for _ in 0..2 {
         let raw = inference.complete(&prompt).await?;
-        let parsed = serde_json::from_str::<serde_json::Value>(
-            crate::planner::extract_json(&raw).unwrap_or(raw.trim()),
-        );
+        let parsed = parse_plotter_json(&raw);
         let validated = parsed.map_err(|e| CoreError::internal(e.to_string())).and_then(|value| {
             if let Some(question) = value["question"].as_str().filter(|text| !text.trim().is_empty()) {
                 // Older Plotter prompts included a meta-instruction as a JSON example.
@@ -558,6 +556,91 @@ pub async fn plan(
         message:
             "NW図の構成を解釈できませんでした。接続関係、機器名、ネットワークを指定してください。"
                 .into(),
+    })
+}
+
+fn close_unbalanced_json_suffix(raw: &str) -> Option<String> {
+    let start = raw.find('{')?;
+    let slice = &raw[start..];
+    let mut stack = Vec::<char>::new();
+    let mut quoted = false;
+    let mut escaped = false;
+    for ch in slice.chars() {
+        if quoted {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                quoted = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => quoted = true,
+            '{' => stack.push('}'),
+            '[' => stack.push(']'),
+            '}' => {
+                if stack.last() != Some(&'}') {
+                    return None;
+                }
+                stack.pop();
+            }
+            ']' => {
+                if stack.last() != Some(&']') {
+                    return None;
+                }
+                stack.pop();
+            }
+            _ => {}
+        }
+    }
+    if quoted || stack.is_empty() || stack.len() > 4 {
+        return None;
+    }
+    let mut repaired = slice.trim_end().trim_end_matches(',').trim_end().to_owned();
+    while let Some(closing) = stack.pop() {
+        repaired.push(closing);
+    }
+    Some(repaired)
+}
+
+fn parse_plotter_json(raw: &str) -> Result<serde_json::Value, serde_json::Error> {
+    let candidate = crate::planner::extract_json(raw).unwrap_or_else(|| {
+        raw.find('{')
+            .map(|idx| raw[idx..].trim())
+            .unwrap_or_else(|| raw.trim())
+    });
+    let primary_err = match serde_json::from_str::<serde_json::Value>(candidate) {
+        Ok(value) => return Ok(value),
+        Err(err) => err,
+    };
+    let sanitized = crate::planner::sanitize_invalid_json_escapes(candidate);
+    let repaired = crate::planner::repair_planner_json_commas(&sanitized);
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(&repaired) {
+        return Ok(value);
+    }
+    if let Some(closed) = close_unbalanced_json_suffix(&repaired) {
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&closed) {
+            return Ok(value);
+        }
+    }
+    Err(primary_err)
+}
+
+fn known_model_from_evidence(task: &TaskSnapshot) -> Option<String> {
+    task.evidence.iter().rev().find_map(|item| {
+        let parsed = serde_json::from_str::<serde_json::Value>(&item.content).ok()?;
+        let model = parsed
+            .get("system")
+            .and_then(|sys| {
+                sys.get("model")
+                    .or_else(|| sys.as_array().and_then(|arr| arr.first()).and_then(|first| first.get("model")))
+            })
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())?;
+        Some(model.to_owned())
     })
 }
 
@@ -594,9 +677,7 @@ async fn plan_port_diagram(
     );
     for _ in 0..2 {
         let raw = inference.complete(&prompt).await?;
-        let parsed = serde_json::from_str::<serde_json::Value>(
-            crate::planner::extract_json(&raw).unwrap_or(raw.trim()),
-        );
+        let parsed = parse_plotter_json(&raw);
         let validated = parsed
             .map_err(|e| CoreError::internal(e.to_string()))
             .and_then(|value| {
@@ -647,11 +728,13 @@ async fn plan_port_diagram(
             )),
         }
     }
-    Ok(PlanDecision::AskUser {
-        message:
-            "ポート収容図の構成を解釈できませんでした。機種名（例: NVR510, F220, RTX1210）またはポート一覧を指定してください。"
-                .into(),
-    })
+    let message = match known_model_from_evidence(task) {
+        Some(model) => format!(
+            "ポート収容図の構成（機種: {model}）を解釈できませんでした。ポート構成や接続先を指定してください。"
+        ),
+        None => "ポート収容図の構成を解釈できませんでした。機種名（例: NVR510, F220, RTX1210）またはポート一覧を指定してください。".into(),
+    };
+    Ok(PlanDecision::AskUser { message })
 }
 
 #[cfg(test)]
@@ -749,5 +832,36 @@ port 4:0";
         );
         assert!(schema.contains("\"00:00:5e:00:53:11\";"), "{schema}");
         crate::nwdiag::validate_nwdiag_schema(&schema).expect("generated schema must validate");
+    }
+
+    #[test]
+    fn parses_port_diagram_json_missing_single_trailing_brace() {
+        let truncated = r#"{"tool_name":"self_network_port_diagram","params":{"hostname":"NakaokuGW","model":"NVR510","ports":[{"port":"LAN1-1","status":"up","note":"1000BASE-T Full Duplex"},{"port":"LAN1-2","status":"shutdown"}],"notes":["LAN1: 192.0.2.1/24"]}"#;
+        let parsed = parse_plotter_json(truncated).expect("missing trailing brace should repair");
+        assert_eq!(parsed["tool_name"], "self_network_port_diagram");
+        assert_eq!(parsed["params"]["model"], "NVR510");
+        assert_eq!(parsed["params"]["ports"][0]["port"], "LAN1-1");
+    }
+
+    #[test]
+    fn port_diagram_fallback_preserves_known_model_in_message() {
+        struct InvalidInference;
+        impl InferencePort for InvalidInference {
+            fn complete<'a>(&'a self, _prompt: &'a str) -> crate::port::PortFuture<'a, String> {
+                Box::pin(async { Ok("not json".to_string()) })
+            }
+        }
+        let mut task = TaskSnapshot::new("NakaokuGW のポート収容図を作って");
+        task.evidence.push(crate::Evidence::from_tool(
+            r#"{"device_name":"NakaokuGW","system":{"model":"NVR510"}}"#,
+            Some("NakaokuGW".into()),
+            Some("graph_system_info".into()),
+        ));
+        let decision = crate::block_on(plan(&task, "", "", &InvalidInference)).unwrap();
+        let PlanDecision::AskUser { message } = decision else {
+            panic!("expected AskUser")
+        };
+        assert!(message.contains("NVR510"), "{message}");
+        assert!(!message.contains("機種名（例:"), "{message}");
     }
 }

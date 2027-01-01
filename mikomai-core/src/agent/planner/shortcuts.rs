@@ -5,7 +5,9 @@ use super::super::inventory::{
     registered_arp_decision, registered_manual_query, resolve_registered_hostname,
     single_ping_request,
 };
-use super::guards::{matching_registered_devices, missing_diagram_mac_or_arp_observation};
+use super::guards::{
+    contains_ascii_word, matching_registered_devices, missing_diagram_mac_or_arp_observation,
+};
 use super::AgentPlanner;
 use crate::error::CoreError;
 use crate::port::PlanDecision;
@@ -77,6 +79,114 @@ pub(super) fn try_handle_last_evidence(task: &TaskSnapshot) -> Option<PlanDecisi
     None
 }
 
+fn has_known_model_in_evidence(task: &TaskSnapshot) -> bool {
+    task.evidence.iter().any(|item| {
+        let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&item.content) else {
+            return false;
+        };
+        parsed
+            .get("system")
+            .and_then(|sys| {
+                sys.get("model").or_else(|| {
+                    sys.as_array()
+                        .and_then(|arr| arr.first())
+                        .and_then(|first| first.get("model"))
+                })
+            })
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty())
+    })
+}
+
+fn has_attempted_get_state_resource(
+    task: &TaskSnapshot,
+    target: &str,
+    resource: &str,
+    inventory: &[super::super::inventory::RegisteredDevice],
+) -> bool {
+    task.evidence.iter().any(|item| {
+        item.source.tool.as_deref() == Some("get_state")
+            && item.source.target.as_deref().is_some_and(|t| {
+                resolve_registered_hostname(t, inventory).eq_ignore_ascii_case(target)
+            })
+            && item.source.request.as_deref().is_some_and(|raw| {
+                serde_json::from_str::<serde_json::Value>(raw)
+                    .ok()
+                    .is_some_and(|args| args["resource"] == resource)
+            })
+    })
+}
+
+fn asks_yamaha_physical_port_details(goal: &str) -> bool {
+    let lower = goal.to_lowercase();
+    if [
+        "物理リンク",
+        "物理ポート",
+        "リンク速度",
+        "速度",
+        "デュプレックス",
+        "duplex",
+        "speed",
+        "スイッチポート",
+        "未使用ポート",
+        "空きポート",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
+    {
+        return true;
+    }
+    [
+        "port1",
+        "port2",
+        "port3",
+        "port4",
+        "ポート1",
+        "ポート2",
+        "ポート3",
+        "ポート4",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
+}
+
+fn missing_yamaha_port_diagram_show_command(
+    task: &TaskSnapshot,
+    target: &str,
+    inventory: &[super::super::inventory::RegisteredDevice],
+) -> Option<String> {
+    let goal_lower = task.task.goal.to_lowercase();
+    if !asks_yamaha_physical_port_details(&goal_lower) {
+        return None;
+    }
+    let mut required_cmds: Vec<String> = ["lan1", "lan2", "lan3", "wan1"]
+        .into_iter()
+        .filter(|iface| contains_ascii_word(&goal_lower, iface))
+        .map(|iface| format!("show status {iface}"))
+        .collect();
+    if required_cmds.is_empty() {
+        required_cmds.push("show status lan1".into());
+    }
+    required_cmds.into_iter().find(|cmd| {
+        !task.evidence.iter().any(|item| {
+            item.source.tool.as_deref() == Some("network_show")
+                && item.source.target.as_deref().is_some_and(|t| {
+                    resolve_registered_hostname(t, inventory).eq_ignore_ascii_case(target)
+                })
+                && item.source.request.as_deref().is_some_and(|raw| {
+                    serde_json::from_str::<serde_json::Value>(raw)
+                        .ok()
+                        .and_then(|v| {
+                            v["command"]
+                                .as_str()
+                                .map(|s| s.trim().eq_ignore_ascii_case(cmd))
+                        })
+                        .unwrap_or(false)
+                })
+        })
+    })
+}
+
 pub(super) async fn try_handle_diagram_request(
     planner: &AgentPlanner<'_>,
     task: &TaskSnapshot,
@@ -132,6 +242,43 @@ pub(super) async fn try_handle_diagram_request(
                         "resource": resource,
                     }),
                 }));
+            }
+        }
+        if required_tool == "self_network_port_diagram"
+            && matched_devices.len() == 1
+            && planner.attachments.trim().is_empty()
+        {
+            let target = &matched_devices[0].hostname;
+            if planner.tools.iter().any(|tool| tool == "get_state")
+                && !has_known_model_in_evidence(task)
+                && !has_attempted_get_state_resource(task, target, "system", planner.inventory)
+            {
+                return Ok(Some(PlanDecision::Observe {
+                    tool: "get_state".into(),
+                    target: Some(target.clone()),
+                    args: serde_json::json!({
+                        "device": target,
+                        "resource": "system",
+                    }),
+                }));
+            }
+            if matched_devices[0]
+                .device_type
+                .as_deref()
+                .is_some_and(|dt| dt.to_ascii_lowercase().contains("yamaha"))
+                && planner.tools.iter().any(|tool| tool == "network_show")
+            {
+                if let Some(cmd) =
+                    missing_yamaha_port_diagram_show_command(task, target, planner.inventory)
+                {
+                    return Ok(Some(PlanDecision::Observe {
+                        tool: "network_show".into(),
+                        target: Some(target.clone()),
+                        args: serde_json::json!({
+                            "command": cmd,
+                        }),
+                    }));
+                }
             }
         }
         return crate::plotter::plan(

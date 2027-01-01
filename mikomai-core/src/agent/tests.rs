@@ -1436,6 +1436,111 @@ fn port_diagram_for_registered_device_observes_interfaces_even_without_status_ke
 }
 
 #[test]
+fn yamaha_port_diagram_with_physical_speed_fetches_show_status_and_system_model() {
+    let inventory = vec![RegisteredDevice {
+        id: Some("dev-1".into()),
+        hostname: "NakaokuGW".into(),
+        ip: Some("192.0.2.1".into()),
+        device_type: Some("yamaha".into()),
+    }];
+    let devices = vec!["NakaokuGW".into()];
+    let tools = vec![
+        "get_state".into(),
+        "network_show".into(),
+        "self_network_port_diagram".into(),
+    ];
+    // Simulate local LLM dropping the final closing brace.
+    let truncated_plotter_reply = r#"{"tool_name":"self_network_port_diagram","params":{"hostname":"NakaokuGW","model":"NVR510","ports":[{"port":"LAN1-1","status":"up","note":"1000BASE-T Full Duplex"},{"port":"LAN1-2","status":"shutdown"}]}"#;
+    let model = Model {
+        replies: Mutex::new(vec![Ok(truncated_plotter_reply.into())].into()),
+        prompts: Mutex::new(vec![]),
+    };
+    let approval = Approval(Mutex::new(0));
+    let planner = AgentPlanner {
+        inventory: &inventory,
+        devices: &devices,
+        tools: &tools,
+        fact_cards: "",
+        history: "",
+        attachments: "",
+        reference_material: "",
+        inference: &model,
+        worker: &model,
+        approval: &approval,
+    };
+
+    let mut task = TaskSnapshot::new(
+        "NakaokuGW のLAN1ポート1〜4の現在の物理リンク状態と、リンクアップしているポートの速度・デュプレックスをまとめてポート収容図を作ってください",
+    );
+
+    // 1. Live interfaces observation first.
+    let PlanDecision::Observe { tool, target, args } =
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected get_state interfaces first")
+    };
+    assert_eq!(tool, "get_state");
+    assert_eq!(target.as_deref(), Some("NakaokuGW"));
+    assert_eq!(args["resource"], "interfaces");
+    let mut if_ev = crate::Evidence::from_tool(
+        r#"{"interfaces":[{"name":"LAN1","status":"up","ipv4_addresses":["192.0.2.1"],"prefix_len":24}]}"#,
+        Some("NakaokuGW".into()),
+        Some("get_state".into()),
+    );
+    if_ev.source.request = Some(args.to_string());
+    if_ev.source.success = Some(true);
+    task.evidence.push(if_ev);
+
+    // 2. When graph_system_info is absent, automatically fetch get_state(system) for model.
+    let PlanDecision::Observe { tool, target, args } =
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected get_state system when model is missing")
+    };
+    assert_eq!(tool, "get_state");
+    assert_eq!(target.as_deref(), Some("NakaokuGW"));
+    assert_eq!(args["resource"], "system");
+    let mut sys_ev = crate::Evidence::from_tool(
+        r#"{"system":[{"model":"NVR510","name":"NakaokuGW"}]}"#,
+        Some("NakaokuGW".into()),
+        Some("get_state".into()),
+    );
+    sys_ev.source.request = Some(args.to_string());
+    sys_ev.source.success = Some(true);
+    task.evidence.push(sys_ev);
+
+    // 3. For Yamaha physical port link/speed/duplex queries, run `show status lan1`.
+    let PlanDecision::Observe { tool, target, args } =
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected network_show show status lan1")
+    };
+    assert_eq!(tool, "network_show");
+    assert_eq!(target.as_deref(), Some("NakaokuGW"));
+    assert_eq!(args["command"], "show status lan1");
+    let mut show_ev = crate::Evidence::from_tool(
+        "LAN1\nPORT1: Auto Negotiation (1000BASE-T Full Duplex)\nPORT2: Auto Negotiation (Link Down)\n",
+        Some("NakaokuGW".into()),
+        Some("network_show".into()),
+    );
+    show_ev.source.request = Some(args.to_string());
+    show_ev.source.success = Some(true);
+    task.evidence.push(show_ev);
+
+    // 4. Plotter sees model + physical ports and parses even without trailing `}`.
+    let PlanDecision::Observe { tool, args, .. } =
+        crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
+    else {
+        panic!("expected self_network_port_diagram")
+    };
+    assert_eq!(tool, "self_network_port_diagram");
+    assert_eq!(args["model"], "NVR510");
+    assert_eq!(args["ports"][0]["note"], "1000BASE-T Full Duplex");
+    let prompts = model.prompts.lock().unwrap();
+    assert!(prompts[0].contains("1000BASE-T Full Duplex"));
+}
+
+#[test]
 fn structured_final_answer_object_after_fetch_config_completes_without_error() {
     let inventory = vec![RegisteredDevice {
         id: Some("dev-1".into()),
