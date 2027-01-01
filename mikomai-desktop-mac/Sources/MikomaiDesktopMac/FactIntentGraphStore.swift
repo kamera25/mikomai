@@ -12,7 +12,7 @@ final class FactIntentGraphStore: ObservableObject {
     @Published var isPruning = false
     @Published var errorMessage = ""
     @Published var lastPruneSummary = ""
-    @Published var includeInvalid = true
+    @Published var includeInvalid = false
     @Published var lastUpdated: Date?
     @Published var displayedNodeCount = 0
     @Published var displayedEdgeCount = 0

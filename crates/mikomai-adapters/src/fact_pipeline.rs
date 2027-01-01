@@ -6,9 +6,10 @@ use chrono::{DateTime, Utc};
 use mikomai_core::domain::fact_intent::{
     compute_fact_diff, compute_snapshot_diff, CanonicalSnapshotRecord, CardSearchHit,
     EpisodicCardRecord, FactDetailRecord, FactHistoryEntry, FactIntentGraphSnapshot,
-    FactIntentPort, FactProvenanceKind, FactRecord, FactRefKindSpec, FactRefRecord, FactTierKind,
-    FactUpsertResult, IntentRecord, IntentStatusKind, NewFactRecord, ObservationState,
-    PruneFactIntentReport, RunRecord, RunStatusKind, SnapshotHistoryEntry, SnapshotStatusKind,
+    FactIntentPort, FactProvenanceKind, FactRecord, FactRefKindSpec, FactRefRecord,
+    FactSupersedesRecord, FactTierKind, FactUpsertResult, IntentRecord, IntentStatusKind,
+    NewFactRecord, ObservationState, PruneFactIntentReport, RunRecord, RunStatusKind,
+    SnapshotHistoryEntry, SnapshotStatusKind,
 };
 use mikomai_core::domain::index_card::{
     format_age_label, format_live_fact_title, format_past_context_title, CardKind, IndexCard,
@@ -334,6 +335,21 @@ impl FactIntentPort for SqliteFactIntentPort {
             .filter(|r| loaded_fact_ids.contains(r.parent_fact_id.as_str()))
             .map(from_store_fact_ref)
             .collect();
+        let supersedes_edges = self
+            .store
+            .list_all_fact_supersedes()
+            .map_err(store_err)?
+            .into_iter()
+            .filter(|e| {
+                loaded_fact_ids.contains(e.new_fact_id.as_str())
+                    || loaded_fact_ids.contains(e.old_fact_id.as_str())
+            })
+            .map(|e| FactSupersedesRecord {
+                new_fact_id: e.new_fact_id,
+                old_fact_id: e.old_fact_id,
+                created_at: e.created_at,
+            })
+            .collect();
         let episodic_cards = self
             .store
             .list_recent_episodic_cards(limit)
@@ -347,6 +363,7 @@ impl FactIntentPort for SqliteFactIntentPort {
             snapshots,
             facts,
             fact_refs,
+            supersedes_edges,
             episodic_cards,
         })
     }
@@ -671,10 +688,9 @@ fn ingest_neighbor_observation(
         SnapshotStatus::ObservedData
     };
     let hash = sha256_hex(payload_json);
-    let snap_id = format!("snap-{source_kind}-{}", short_id());
-    store
-        .append_canonical_snapshot(&CanonicalSnapshotRow {
-            snapshot_id: snap_id.clone(),
+    let (snap_id, _, _) = store
+        .append_or_dedup_canonical_snapshot(&CanonicalSnapshotRow {
+            snapshot_id: format!("snap-{source_kind}-{}", short_id()),
             device_id: device_id.map(str::to_owned),
             source_kind: source_kind.into(),
             status,
@@ -835,7 +851,9 @@ fn ingest_routing_observation(
             ttl_sec: DEFAULT_SNAPSHOT_TTL_SEC,
             valid: true,
         };
-        store.append_canonical_snapshot(&snap).map_err(store_err)?;
+        let (snap_id, _, _) = store
+            .append_or_dedup_canonical_snapshot(&snap)
+            .map_err(store_err)?;
         refs.push(FactRefRow {
             parent_fact_id: String::new(),
             ref_kind: FactRefKind::Canonical,
@@ -870,7 +888,9 @@ fn ingest_routing_observation(
             ttl_sec: DEFAULT_SNAPSHOT_TTL_SEC,
             valid: true,
         };
-        store.append_canonical_snapshot(&snap).map_err(store_err)?;
+        let (snap_id, _, _) = store
+            .append_or_dedup_canonical_snapshot(&snap)
+            .map_err(store_err)?;
         refs.push(FactRefRow {
             parent_fact_id: String::new(),
             ref_kind: FactRefKind::Canonical,
@@ -962,10 +982,9 @@ fn ingest_mac_observation(
         SnapshotStatus::ObservedData
     };
     let hash = sha256_hex(payload_json);
-    let snap_id = format!("snap-mac-{}", short_id());
-    store
-        .append_canonical_snapshot(&CanonicalSnapshotRow {
-            snapshot_id: snap_id.clone(),
+    let (snap_id, _, _) = store
+        .append_or_dedup_canonical_snapshot(&CanonicalSnapshotRow {
+            snapshot_id: format!("snap-mac-{}", short_id()),
             device_id: device_id.map(str::to_owned),
             source_kind: "mac_table".into(),
             status,
@@ -1065,10 +1084,9 @@ fn ingest_graph_observation(
         SnapshotStatus::ObservedData
     };
     let hash = sha256_hex(payload_json);
-    let snap_id = format!("snap-gr-{}", short_id());
-    store
-        .append_canonical_snapshot(&CanonicalSnapshotRow {
-            snapshot_id: snap_id.clone(),
+    let (snap_id, _, _) = store
+        .append_or_dedup_canonical_snapshot(&CanonicalSnapshotRow {
+            snapshot_id: format!("snap-gr-{}", short_id()),
             device_id: device_id.map(str::to_owned),
             source_kind: tool_kind.into(),
             status,
@@ -1307,10 +1325,9 @@ fn ingest_ping_observation(
     };
 
     let hash = sha256_hex(payload_json);
-    let snap_id = format!("snap-ping-{}", short_id());
-    store
-        .append_canonical_snapshot(&CanonicalSnapshotRow {
-            snapshot_id: snap_id.clone(),
+    let (snap_id, _, _) = store
+        .append_or_dedup_canonical_snapshot(&CanonicalSnapshotRow {
+            snapshot_id: format!("snap-ping-{}", short_id()),
             device_id: Some(subject.to_owned()),
             source_kind: "ping".into(),
             status,
@@ -1472,10 +1489,9 @@ fn ingest_tcp_connection_observation(
         SnapshotStatus::Error
     };
     let hash = sha256_hex(payload_json);
-    let snap_id = format!("snap-tcp-{}", short_id());
-    store
-        .append_canonical_snapshot(&CanonicalSnapshotRow {
-            snapshot_id: snap_id.clone(),
+    let (snap_id, _, _) = store
+        .append_or_dedup_canonical_snapshot(&CanonicalSnapshotRow {
+            snapshot_id: format!("snap-tcp-{}", short_id()),
             device_id: Some(subject.to_owned()),
             source_kind: "tcp_probe".into(),
             status,
@@ -1633,10 +1649,9 @@ fn ingest_rag_observation(
         SnapshotStatus::ObservedEmpty
     };
     let hash = sha256_hex(payload_json);
-    let snap_id = format!("snap-rag-{}", short_id());
-    store
-        .append_canonical_snapshot(&CanonicalSnapshotRow {
-            snapshot_id: snap_id.clone(),
+    let (snap_id, _, _) = store
+        .append_or_dedup_canonical_snapshot(&CanonicalSnapshotRow {
+            snapshot_id: format!("snap-rag-{}", short_id()),
             device_id: Some(subject.to_owned()),
             source_kind: "rag_document".into(),
             status,
@@ -1727,10 +1742,9 @@ fn ingest_config_observation(
         SnapshotStatus::ObservedData
     };
     let hash = sha256_hex(payload_json);
-    let snap_id = format!("snap-cfg-{}", short_id());
-    store
-        .append_canonical_snapshot(&CanonicalSnapshotRow {
-            snapshot_id: snap_id.clone(),
+    let (snap_id, _, _) = store
+        .append_or_dedup_canonical_snapshot(&CanonicalSnapshotRow {
+            snapshot_id: format!("snap-cfg-{}", short_id()),
             device_id: Some(subject.to_owned()),
             source_kind: "config".into(),
             status,
@@ -1871,10 +1885,9 @@ fn ingest_generic_state_observation(
         SnapshotStatus::ObservedData
     };
     let hash = sha256_hex(payload_json);
-    let snap_id = format!("snap-st-{}", short_id());
-    store
-        .append_canonical_snapshot(&CanonicalSnapshotRow {
-            snapshot_id: snap_id.clone(),
+    let (snap_id, _, _) = store
+        .append_or_dedup_canonical_snapshot(&CanonicalSnapshotRow {
+            snapshot_id: format!("snap-st-{}", short_id()),
             device_id: Some(subject.to_owned()),
             source_kind: resource.into(),
             status,

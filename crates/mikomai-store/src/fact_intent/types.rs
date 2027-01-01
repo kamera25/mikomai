@@ -93,6 +93,13 @@ pub struct CanonicalSnapshotRow {
     pub valid: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FactSupersedesRow {
+    pub new_fact_id: String,
+    pub old_fact_id: String,
+    pub created_at: String,
+}
+
 /// Distinguishes explicitly observed empty results from completely unobserved sources.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ObservationCoverage {

@@ -26,11 +26,13 @@ CREATE TABLE IF NOT EXISTS canonical_snapshots (
     payload_json TEXT NOT NULL,
     raw_command  TEXT,
     observed_at  TEXT NOT NULL,
+    seen_count   INTEGER NOT NULL DEFAULT 1,
+    last_seen_at TEXT NOT NULL,
     ttl_sec      INTEGER NOT NULL,
     valid        INTEGER NOT NULL DEFAULT 1 CHECK (valid IN (0, 1))
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_canonical_snapshots_lookup
-    ON canonical_snapshots(device_id, source_kind, valid, observed_at DESC);
+    ON canonical_snapshots(device_id, source_kind, valid, last_seen_at DESC);
 CREATE INDEX IF NOT EXISTS idx_canonical_snapshots_valid_kind
     ON canonical_snapshots(valid, source_kind);
 
@@ -66,6 +68,15 @@ CREATE TABLE IF NOT EXISTS fact_refs (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_fact_refs_reverse
     ON fact_refs(ref_kind, ref_id);
+
+CREATE TABLE IF NOT EXISTS fact_supersedes (
+    new_fact_id TEXT NOT NULL REFERENCES facts(fact_id) ON DELETE CASCADE,
+    old_fact_id TEXT NOT NULL REFERENCES facts(fact_id) ON DELETE CASCADE,
+    created_at  TEXT NOT NULL,
+    PRIMARY KEY (new_fact_id, old_fact_id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_fact_supersedes_old
+    ON fact_supersedes(old_fact_id);
 
 CREATE TABLE IF NOT EXISTS intents (
     intent_id            TEXT PRIMARY KEY,

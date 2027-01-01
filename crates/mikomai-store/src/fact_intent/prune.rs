@@ -177,7 +177,7 @@ impl SqliteStore {
 
             let snapshots: Vec<SnapshotCandidate> = {
                 let mut stmt = conn.prepare(
-                    "SELECT snapshot_id, device_id, source_kind, observed_at, ttl_sec, valid
+                    "SELECT snapshot_id, device_id, source_kind, last_seen_at, ttl_sec, valid
                      FROM canonical_snapshots",
                 )?;
                 let rows = stmt.query_map([], |r| {

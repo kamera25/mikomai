@@ -50,6 +50,7 @@ public enum FactGraphEdgeKind: String, CaseIterable, Sendable, Hashable {
     case intentToFact
     case factToCanonical
     case factToFact
+    case supersedes
     case cardToRun
     case cardToFact
 
@@ -59,6 +60,7 @@ public enum FactGraphEdgeKind: String, CaseIterable, Sendable, Hashable {
         case .intentToFact: "生成Fact"
         case .factToCanonical: "L0参照"
         case .factToFact: "L1参照"
+        case .supersedes: "置換"
         case .cardToRun: "元Run"
         case .cardToFact: "関連Fact"
         }
@@ -66,7 +68,7 @@ public enum FactGraphEdgeKind: String, CaseIterable, Sendable, Hashable {
 
     public var isDashed: Bool {
         switch self {
-        case .factToCanonical, .cardToFact: true
+        case .factToCanonical, .supersedes, .cardToFact: true
         case .runToIntent, .intentToFact, .factToFact, .cardToRun: false
         }
     }
@@ -248,7 +250,7 @@ public enum FactIntentGraphBuilder {
         snapshot: FactIntentGraphSnapshot,
         visibleLayers: Set<FactGraphLayer> = Set(FactGraphLayer.allCases),
         searchQuery: String = "",
-        includeInvalid: Bool = true,
+        includeInvalid: Bool = false,
         runFilterID: String? = nil,
         timeZone: TimeZone = .current,
         now: Date = Date()
@@ -256,6 +258,7 @@ public enum FactIntentGraphBuilder {
         let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let snapshotByID = Dictionary(snapshot.snapshots.map { ($0.snapshotId, $0) }, uniquingKeysWith: { first, _ in first })
         let factRefsByParent = Dictionary(grouping: snapshot.factRefs, by: \.parentFactId)
+        let supersededFactIDs = Set(snapshot.supersedesEdges.map(\.oldFactId))
 
         // Index intents by run for derived L3 -> Fact lineage edges.
         var factIDsByRun: [String: Set<String>] = [:]
@@ -340,8 +343,14 @@ public enum FactIntentGraphBuilder {
             }
         }
 
+        var seenActiveFactKeys: Set<String> = []
         for fact in snapshot.facts {
-            if !includeInvalid && (!fact.valid || fact.stale) { continue }
+            let isSuperseded = supersededFactIDs.contains(fact.factId)
+            if !includeInvalid {
+                if !fact.valid || fact.stale || isSuperseded { continue }
+                let dedupGroupKey = "\(fact.factType)\u{0}\(fact.subjectId)\u{0}\(fact.dedupKey)"
+                if !seenActiveFactKeys.insert(dedupGroupKey).inserted { continue }
+            }
             if let allowedFacts, !allowedFacts.contains(fact.factId) { continue }
             let layer: FactGraphLayer = fact.tier == 2 ? .l2 : .l1
             guard visibleLayers.contains(layer) else { continue }
@@ -350,7 +359,14 @@ public enum FactIntentGraphBuilder {
                 snapshotByID: snapshotByID,
                 factRefsByParent: factRefsByParent
             )
-            let node = makeFactNode(fact, layer: layer, expiresAt: expiresAt, timeZone: timeZone, now: now)
+            let node = makeFactNode(
+                fact,
+                layer: layer,
+                isSuperseded: isSuperseded,
+                expiresAt: expiresAt,
+                timeZone: timeZone,
+                now: now
+            )
             if matchesSearch(node, query: trimmedQuery) {
                 nodesByLayer[layer, default: []].append(node)
             }
@@ -440,6 +456,16 @@ public enum FactIntentGraphBuilder {
                     refHash: ref.refHash
                 ))
             }
+        }
+
+        // 4b. Supersedes (new Fact -> old Fact)
+        for sup in snapshot.supersedesEdges {
+            appendEdge(FactGraphEdge(
+                id: "supersedes:\(sup.newFactId)->\(sup.oldFactId)",
+                fromID: factNodeID(sup.newFactId),
+                toID: factNodeID(sup.oldFactId),
+                kind: .supersedes
+            ))
         }
 
         // 5. L3 Card -> Run & 6. L3 Card -> Fact (derived via shared run_id)
@@ -602,6 +628,7 @@ public enum FactIntentGraphBuilder {
     private static func makeFactNode(
         _ fact: FactGraphFactRecord,
         layer: FactGraphLayer,
+        isSuperseded: Bool,
         expiresAt: Date?,
         timeZone: TimeZone,
         now: Date
@@ -622,7 +649,11 @@ public enum FactIntentGraphBuilder {
         } else {
             expiresValue = "-"
         }
-        if !fact.valid { badges.append("invalid") }
+        if isSuperseded && !fact.valid {
+            badges.append("superseded")
+        } else if !fact.valid {
+            badges.append("invalid")
+        }
         if fact.stale { badges.append("stale") }
         if !fact.anomalyFlags.isEmpty {
             badges.append("anomaly:\(fact.anomalyFlags.count)")
@@ -642,12 +673,15 @@ public enum FactIntentGraphBuilder {
             FactGraphField(key: "expires_at", value: expiresValue),
             FactGraphField(key: "valid", value: fact.valid ? "true" : "false"),
             FactGraphField(key: "stale", value: fact.stale ? "true" : "false"),
+            FactGraphField(key: "superseded", value: isSuperseded ? "true" : "false"),
         ]
         if !fact.anomalyFlags.isEmpty {
             metadata.append(FactGraphField(key: "anomaly_flags", value: fact.anomalyFlags.joined(separator: ", ")))
         }
         let status: String
-        if !fact.valid {
+        if isSuperseded && !fact.valid {
+            status = "superseded"
+        } else if !fact.valid {
             status = "invalid"
         } else if fact.stale {
             status = "stale"

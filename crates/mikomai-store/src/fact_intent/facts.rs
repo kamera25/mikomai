@@ -2,7 +2,8 @@
 
 use super::cards::{delete_card_fts_on, sync_fact_fts_on};
 use super::types::{
-    FactProvenance, FactRefKind, FactRefRow, FactRow, FactTier, FactUpsertOutcome, NewFactInput,
+    FactProvenance, FactRefKind, FactRefRow, FactRow, FactSupersedesRow, FactTier,
+    FactUpsertOutcome, NewFactInput,
 };
 use crate::error::{StoreError, StoreResult};
 use crate::SqliteStore;
@@ -48,7 +49,7 @@ impl SqliteStore {
                 let first_flags_json = serde_json::to_string(&first.anomaly_flags)?;
                 let same_content = first.tier == input.tier
                     && first.provenance == input.provenance
-                    && first.title == input.title
+                    && normalize_fact_title(&first.title) == normalize_fact_title(&input.title)
                     && first.body_json == input.body_json
                     && first_flags_json == anomaly_flags_json;
 
@@ -72,7 +73,7 @@ impl SqliteStore {
                         conn,
                         &first.fact_id,
                         &input.subject_id,
-                        &input.title,
+                        &first.title,
                         &input.fts_keywords,
                     )?;
                     return Ok(FactUpsertOutcome::Deduplicated {
@@ -103,6 +104,13 @@ impl SqliteStore {
                 }
                 insert_fact_row_on(conn, input, &anomaly_flags_json)?;
                 insert_fact_refs_on(conn, &input.fact_id, refs)?;
+                for old_id in &invalidated_fact_ids {
+                    conn.execute(
+                        "INSERT OR IGNORE INTO fact_supersedes (new_fact_id, old_fact_id, created_at)
+                         VALUES (?1, ?2, ?3)",
+                        params![input.fact_id, old_id, input.observed_at],
+                    )?;
+                }
                 sync_fact_fts_on(
                     conn,
                     &input.fact_id,
@@ -185,13 +193,47 @@ impl SqliteStore {
                  FROM facts
                  WHERE valid = 1 AND stale = 0
                    AND (?1 IS NULL OR subject_id = ?1)
-                 ORDER BY last_seen_at DESC, fact_id DESC
-                 LIMIT ?2",
+                   AND NOT EXISTS (
+                       SELECT 1 FROM fact_supersedes fs WHERE fs.old_fact_id = facts.fact_id
+                   )
+                 ORDER BY last_seen_at DESC, fact_id DESC",
             )?;
-            let mut rows = stmt.query(params![subject_id, limit as i64])?;
+            let mut rows = stmt.query(params![subject_id])?;
+            let mut seen_keys = HashSet::new();
             let mut out = Vec::new();
             while let Some(row) = rows.next()? {
-                out.push(decode_fact_row(row)?);
+                let fact = decode_fact_row(row)?;
+                let key = (
+                    fact.fact_type.clone(),
+                    fact.subject_id.clone(),
+                    fact.dedup_key.clone(),
+                );
+                if seen_keys.insert(key) {
+                    out.push(fact);
+                    if out.len() >= limit {
+                        break;
+                    }
+                }
+            }
+            Ok(out)
+        })
+    }
+
+    pub fn list_all_fact_supersedes(&self) -> StoreResult<Vec<FactSupersedesRow>> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT new_fact_id, old_fact_id, created_at
+                 FROM fact_supersedes
+                 ORDER BY created_at DESC, new_fact_id ASC, old_fact_id ASC",
+            )?;
+            let mut rows = stmt.query([])?;
+            let mut out = Vec::new();
+            while let Some(row) = rows.next()? {
+                out.push(FactSupersedesRow {
+                    new_fact_id: row.get(0)?,
+                    old_fact_id: row.get(1)?,
+                    created_at: row.get(2)?,
+                });
             }
             Ok(out)
         })
@@ -463,6 +505,41 @@ fn insert_fact_refs_on(
         )?;
     }
     Ok(())
+}
+
+/// Strips a leading `[<id>] ` prefix and trailing ` (<age>)` suffix so facts
+/// whose generated `fact_id` or age label changed can still be deduplicated.
+pub(super) fn normalize_fact_title(title: &str) -> &str {
+    let trimmed = title.trim();
+    let without_prefix = if let Some(rest) = trimmed.strip_prefix('[') {
+        if let Some(close_idx) = rest.find(']') {
+            let inner = &rest[..close_idx];
+            if !inner.is_empty() && !inner.chars().any(char::is_whitespace) {
+                rest[close_idx + 1..].trim_start()
+            } else {
+                trimmed
+            }
+        } else {
+            trimmed
+        }
+    } else {
+        trimmed
+    };
+    if let Some(open_idx) = without_prefix.rfind(" (") {
+        let suffix = &without_prefix[open_idx + 2..];
+        if let Some(inner) = suffix.strip_suffix(')') {
+            let is_age = inner == "0s ago"
+                || inner == "now"
+                || inner.ends_with("s ago")
+                || inner.ends_with("m ago")
+                || inner.ends_with("h ago")
+                || inner.ends_with("d ago");
+            if is_age {
+                return without_prefix[..open_idx].trim_end();
+            }
+        }
+    }
+    without_prefix
 }
 
 fn decode_fact_row(row: &rusqlite::Row<'_>) -> StoreResult<FactRow> {

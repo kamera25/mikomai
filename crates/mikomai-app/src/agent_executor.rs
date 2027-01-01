@@ -620,13 +620,16 @@ impl ToolExecutorPort for AgentExecutor {
                 }
                 let lower_query = query.to_ascii_lowercase();
                 if let Ok(snapshot) = port.load_fact_intent_graph(false, 100) {
-                    for fact in snapshot.facts {
+                    for fact in mikomai_core::domain::fact_intent::filter_live_head_facts(
+                        &snapshot.facts,
+                        &snapshot.supersedes_edges,
+                    ) {
                         let matches = lower_query.is_empty()
                             || fact.subject_id.to_ascii_lowercase().contains(&lower_query)
                             || fact.fact_type.to_ascii_lowercase().contains(&lower_query)
                             || fact.title.to_ascii_lowercase().contains(&lower_query);
                         if matches && seen.insert(fact.fact_id.clone()) {
-                            ordered_ids.push(fact.fact_id);
+                            ordered_ids.push(fact.fact_id.clone());
                         }
                     }
                 }

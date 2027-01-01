@@ -159,6 +159,16 @@ struct FactIntentGraphWorkspace: View {
             )
             .frame(minWidth: 180, maxWidth: 320, minHeight: 24)
 
+            Toggle("履歴・無効も表示", isOn: $store.includeInvalid)
+                .toggleStyle(.checkbox)
+                .controlSize(.small)
+                .font(.system(size: 11.5))
+                .accessibilityLabel("旧世代や無効・失効済みノードも表示")
+                .help("デフォルトでは最新世代（Head）とアクティブなFactのみ表示します")
+                .onChange(of: store.includeInvalid) { _ in
+                    store.refresh()
+                }
+
             Spacer(minLength: 4)
 
             HStack(spacing: 6) {
@@ -341,20 +351,38 @@ struct FactIntentGraphWorkspace: View {
 
                         let fromCenterX = fromPos.x + fromNode.width / 2
                         let toCenterX = toPos.x + toNode.width / 2
+                        let sameColumn = abs(fromCenterX - toCenterX) < 12
                         let forward = toCenterX >= fromCenterX
 
-                        let start = CGPoint(
-                            x: forward ? fromPos.x + fromNode.width : fromPos.x,
-                            y: fromPos.y + fromNode.height / 2
-                        )
-                        let end = CGPoint(
-                            x: forward ? toPos.x : toPos.x + toNode.width,
-                            y: toPos.y + toNode.height / 2
-                        )
-
-                        let dx = max(56, abs(end.x - start.x) * 0.45)
-                        let ctrl1 = CGPoint(x: forward ? start.x + dx : start.x - dx, y: start.y)
-                        let ctrl2 = CGPoint(x: forward ? end.x - dx : end.x + dx, y: end.y)
+                        let start: CGPoint
+                        let end: CGPoint
+                        let ctrl1: CGPoint
+                        let ctrl2: CGPoint
+                        if sameColumn {
+                            start = CGPoint(
+                                x: fromPos.x + fromNode.width,
+                                y: fromPos.y + fromNode.height / 2
+                            )
+                            end = CGPoint(
+                                x: toPos.x + toNode.width,
+                                y: toPos.y + toNode.height / 2
+                            )
+                            let archX = max(44, abs(end.y - start.y) * 0.22)
+                            ctrl1 = CGPoint(x: start.x + archX, y: start.y)
+                            ctrl2 = CGPoint(x: end.x + archX, y: end.y)
+                        } else {
+                            start = CGPoint(
+                                x: forward ? fromPos.x + fromNode.width : fromPos.x,
+                                y: fromPos.y + fromNode.height / 2
+                            )
+                            end = CGPoint(
+                                x: forward ? toPos.x : toPos.x + toNode.width,
+                                y: toPos.y + toNode.height / 2
+                            )
+                            let dx = max(56, abs(end.x - start.x) * 0.45)
+                            ctrl1 = CGPoint(x: forward ? start.x + dx : start.x - dx, y: start.y)
+                            ctrl2 = CGPoint(x: forward ? end.x - dx : end.x + dx, y: end.y)
+                        }
 
                         var curve = Path()
                         curve.move(to: start)
@@ -1057,6 +1085,7 @@ struct FactIntentGraphWorkspace: View {
         case .intentToFact: .blue
         case .factToCanonical: .teal
         case .factToFact: .orange
+        case .supersedes: .secondary
         case .cardToRun: .purple
         case .cardToFact: .pink
         }

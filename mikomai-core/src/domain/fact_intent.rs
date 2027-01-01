@@ -144,6 +144,13 @@ pub struct FactRefRecord {
     pub ref_hash: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FactSupersedesRecord {
+    pub new_fact_id: String,
+    pub old_fact_id: String,
+    pub created_at: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum IntentStatusKind {
@@ -206,6 +213,8 @@ pub struct FactIntentGraphSnapshot {
     pub snapshots: Vec<CanonicalSnapshotRecord>,
     pub facts: Vec<FactRecord>,
     pub fact_refs: Vec<FactRefRecord>,
+    #[serde(default)]
+    pub supersedes_edges: Vec<FactSupersedesRecord>,
     pub episodic_cards: Vec<EpisodicCardRecord>,
 }
 
@@ -280,6 +289,41 @@ pub struct SnapshotHistoryEntry {
 const MAX_FIELD_DIFF_ENTRIES: usize = 50;
 const MAX_LINE_DIFF_LINES: usize = 40;
 const TEXT_DIFF_FIELD_KEYS: &[&str] = &["raw_output", "output", "config", "text", "stdout"];
+
+/// Returns only live, non-stale head facts (one newest generation per
+/// `(fact_type, subject_id, dedup_key)` excluding any fact superseded by a newer one).
+pub fn filter_live_head_facts<'a>(
+    facts: &'a [FactRecord],
+    supersedes_edges: &[FactSupersedesRecord],
+) -> Vec<&'a FactRecord> {
+    use std::collections::HashSet;
+    let superseded: HashSet<&str> = supersedes_edges
+        .iter()
+        .map(|e| e.old_fact_id.as_str())
+        .collect();
+    let mut candidates: Vec<&'a FactRecord> = facts
+        .iter()
+        .filter(|f| f.valid && !f.stale && !superseded.contains(f.fact_id.as_str()))
+        .collect();
+    candidates.sort_by(|a, b| {
+        b.last_seen_at
+            .cmp(&a.last_seen_at)
+            .then_with(|| b.fact_id.cmp(&a.fact_id))
+    });
+    let mut seen_keys = HashSet::new();
+    let mut out = Vec::new();
+    for fact in candidates {
+        let key = (
+            fact.fact_type.as_str(),
+            fact.subject_id.as_str(),
+            fact.dedup_key.as_str(),
+        );
+        if seen_keys.insert(key) {
+            out.push(fact);
+        }
+    }
+    out
+}
 
 /// Computes structured field-level differences between two JSON strings.
 /// Falls back to an empty list if either string is not valid JSON.

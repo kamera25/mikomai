@@ -2496,6 +2496,64 @@ public func FfiConverterTypeFactGraphSnapshotRecord_lower(_ value: FactGraphSnap
 }
 
 
+public struct FactGraphSupersedesRecord: Equatable, Hashable {
+    public var newFactId: String
+    public var oldFactId: String
+    public var createdAt: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(newFactId: String, oldFactId: String, createdAt: String) {
+        self.newFactId = newFactId
+        self.oldFactId = oldFactId
+        self.createdAt = createdAt
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension FactGraphSupersedesRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFactGraphSupersedesRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FactGraphSupersedesRecord {
+        return
+            try FactGraphSupersedesRecord(
+                newFactId: FfiConverterString.read(from: &buf), 
+                oldFactId: FfiConverterString.read(from: &buf), 
+                createdAt: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FactGraphSupersedesRecord, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.newFactId, into: &buf)
+        FfiConverterString.write(value.oldFactId, into: &buf)
+        FfiConverterString.write(value.createdAt, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFactGraphSupersedesRecord_lift(_ buf: RustBuffer) throws -> FactGraphSupersedesRecord {
+    return try FfiConverterTypeFactGraphSupersedesRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFactGraphSupersedesRecord_lower(_ value: FactGraphSupersedesRecord) -> RustBuffer {
+    return FfiConverterTypeFactGraphSupersedesRecord.lower(value)
+}
+
+
 public struct FactHistoryDiffRecord: Equatable, Hashable {
     public var factType: String
     public var subjectId: String
@@ -2662,16 +2720,18 @@ public struct FactIntentGraphSnapshot: Equatable, Hashable {
     public var snapshots: [FactGraphSnapshotRecord]
     public var facts: [FactGraphFactRecord]
     public var factRefs: [FactGraphFactRefRecord]
+    public var supersedesEdges: [FactGraphSupersedesRecord]
     public var episodicCards: [FactGraphEpisodicCardRecord]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(runs: [FactGraphRunRecord], intents: [FactGraphIntentRecord], snapshots: [FactGraphSnapshotRecord], facts: [FactGraphFactRecord], factRefs: [FactGraphFactRefRecord], episodicCards: [FactGraphEpisodicCardRecord]) {
+    public init(runs: [FactGraphRunRecord], intents: [FactGraphIntentRecord], snapshots: [FactGraphSnapshotRecord], facts: [FactGraphFactRecord], factRefs: [FactGraphFactRefRecord], supersedesEdges: [FactGraphSupersedesRecord], episodicCards: [FactGraphEpisodicCardRecord]) {
         self.runs = runs
         self.intents = intents
         self.snapshots = snapshots
         self.facts = facts
         self.factRefs = factRefs
+        self.supersedesEdges = supersedesEdges
         self.episodicCards = episodicCards
     }
 
@@ -2696,6 +2756,7 @@ public struct FfiConverterTypeFactIntentGraphSnapshot: FfiConverterRustBuffer {
                 snapshots: FfiConverterSequenceTypeFactGraphSnapshotRecord.read(from: &buf), 
                 facts: FfiConverterSequenceTypeFactGraphFactRecord.read(from: &buf), 
                 factRefs: FfiConverterSequenceTypeFactGraphFactRefRecord.read(from: &buf), 
+                supersedesEdges: FfiConverterSequenceTypeFactGraphSupersedesRecord.read(from: &buf), 
                 episodicCards: FfiConverterSequenceTypeFactGraphEpisodicCardRecord.read(from: &buf)
         )
     }
@@ -2706,6 +2767,7 @@ public struct FfiConverterTypeFactIntentGraphSnapshot: FfiConverterRustBuffer {
         FfiConverterSequenceTypeFactGraphSnapshotRecord.write(value.snapshots, into: &buf)
         FfiConverterSequenceTypeFactGraphFactRecord.write(value.facts, into: &buf)
         FfiConverterSequenceTypeFactGraphFactRefRecord.write(value.factRefs, into: &buf)
+        FfiConverterSequenceTypeFactGraphSupersedesRecord.write(value.supersedesEdges, into: &buf)
         FfiConverterSequenceTypeFactGraphEpisodicCardRecord.write(value.episodicCards, into: &buf)
     }
 }
@@ -11200,6 +11262,31 @@ fileprivate struct FfiConverterSequenceTypeFactGraphSnapshotRecord: FfiConverter
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeFactGraphSnapshotRecord.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeFactGraphSupersedesRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [FactGraphSupersedesRecord]
+
+    public static func write(_ value: [FactGraphSupersedesRecord], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeFactGraphSupersedesRecord.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [FactGraphSupersedesRecord] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [FactGraphSupersedesRecord]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeFactGraphSupersedesRecord.read(from: &buf))
         }
         return seq
     }

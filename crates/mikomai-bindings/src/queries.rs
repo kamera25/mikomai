@@ -1065,12 +1065,28 @@ impl From<mikomai_core::domain::fact_intent::EpisodicCardRecord> for FactGraphEp
     }
 }
 #[derive(uniffi::Record)]
+pub struct FactGraphSupersedesRecord {
+    pub new_fact_id: String,
+    pub old_fact_id: String,
+    pub created_at: String,
+}
+impl From<mikomai_core::domain::fact_intent::FactSupersedesRecord> for FactGraphSupersedesRecord {
+    fn from(v: mikomai_core::domain::fact_intent::FactSupersedesRecord) -> Self {
+        Self {
+            new_fact_id: v.new_fact_id,
+            old_fact_id: v.old_fact_id,
+            created_at: v.created_at,
+        }
+    }
+}
+#[derive(uniffi::Record)]
 pub struct FactIntentGraphSnapshot {
     pub runs: Vec<FactGraphRunRecord>,
     pub intents: Vec<FactGraphIntentRecord>,
     pub snapshots: Vec<FactGraphSnapshotRecord>,
     pub facts: Vec<FactGraphFactRecord>,
     pub fact_refs: Vec<FactGraphFactRefRecord>,
+    pub supersedes_edges: Vec<FactGraphSupersedesRecord>,
     pub episodic_cards: Vec<FactGraphEpisodicCardRecord>,
 }
 impl From<mikomai_core::domain::fact_intent::FactIntentGraphSnapshot> for FactIntentGraphSnapshot {
@@ -1081,6 +1097,7 @@ impl From<mikomai_core::domain::fact_intent::FactIntentGraphSnapshot> for FactIn
             snapshots: v.snapshots.into_iter().map(Into::into).collect(),
             facts: v.facts.into_iter().map(Into::into).collect(),
             fact_refs: v.fact_refs.into_iter().map(Into::into).collect(),
+            supersedes_edges: v.supersedes_edges.into_iter().map(Into::into).collect(),
             episodic_cards: v.episodic_cards.into_iter().map(Into::into).collect(),
         }
     }

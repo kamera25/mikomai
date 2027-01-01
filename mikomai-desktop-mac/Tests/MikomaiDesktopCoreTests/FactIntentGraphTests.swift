@@ -76,6 +76,22 @@ struct FactIntentGraphTests {
                     stale: false
                 ),
                 FactGraphFactRecord(
+                    factId: "F-L1-old",
+                    tier: 1,
+                    provenance: "deterministic",
+                    factType: "routing_summary",
+                    subjectId: "R1",
+                    dedupKey: "default_route",
+                    title: "[F-L1-old] R1 old default route",
+                    bodyJson: #"{"next_hop":"198.51.100.1"}"#,
+                    anomalyFlags: [],
+                    seenCount: 1,
+                    firstSeenAt: "2026-12-30T09:50:00Z",
+                    lastSeenAt: "2026-12-30T09:50:00Z",
+                    valid: false,
+                    stale: false
+                ),
+                FactGraphFactRecord(
                     factId: "F-L2",
                     tier: 2,
                     provenance: "deterministic",
@@ -106,6 +122,13 @@ struct FactIntentGraphTests {
                     refHash: "hash-f1"
                 )
             ],
+            supersedesEdges: [
+                FactGraphSupersedesRecord(
+                    newFactId: "F-L1",
+                    oldFactId: "F-L1-old",
+                    createdAt: "2026-12-30T10:00:03Z"
+                )
+            ],
             episodicCards: [
                 FactGraphEpisodicCardRecord(
                     cardId: "H-1",
@@ -120,13 +143,19 @@ struct FactIntentGraphTests {
     }
 
     @Test func projectsAllLayersAndReferenceEdges() {
-        let model = FactIntentGraphBuilder.build(snapshot: sampleSnapshot())
+        let model = FactIntentGraphBuilder.build(
+            snapshot: sampleSnapshot(),
+            includeInvalid: true
+        )
 
-        #expect(model.nodes.count == 7)
-        #expect(model.edges.count == 6)
+        #expect(model.nodes.count == 8)
+        #expect(model.edges.count == 7)
 
         let kinds = Set(model.edges.map(\.kind))
         #expect(kinds == Set(FactGraphEdgeKind.allCases))
+        let oldL1 = model.node(id: FactIntentGraphBuilder.factNodeID("F-L1-old"))!
+        #expect(oldL1.status == "superseded")
+        #expect(oldL1.badges.contains("superseded"))
 
         // Verify column order follows Run -> Intent -> L1 -> L0 -> L2 -> L3
         // and X positions strictly increase left-to-right across all 6 layers.
@@ -142,14 +171,15 @@ struct FactIntentGraphTests {
         #expect(l0Nodes.count == 2)
         #expect(l0Nodes[1].y >= l0Nodes[0].y + l0Nodes[0].height)
 
-        // Connected lookups for L1 node should link Intent, L0, L2, and L3.
+        // Connected lookups for L1 node should link Intent, L0, L2, superseded old L1, and L3.
         let l1ID = FactIntentGraphBuilder.factNodeID("F-L1")
         let connectedNodes = model.connectedNodeIDs(for: l1ID)
         #expect(connectedNodes.contains(FactIntentGraphBuilder.intentNodeID("int-1")))
         #expect(connectedNodes.contains(FactIntentGraphBuilder.snapshotNodeID("snap-1")))
+        #expect(connectedNodes.contains(FactIntentGraphBuilder.factNodeID("F-L1-old")))
         #expect(connectedNodes.contains(FactIntentGraphBuilder.factNodeID("F-L2")))
         #expect(connectedNodes.contains(FactIntentGraphBuilder.cardNodeID("H-1")))
-        #expect(model.connectedEdgeIDs(for: l1ID).count == 4)
+        #expect(model.connectedEdgeIDs(for: l1ID).count == 5)
     }
 
     @Test func filtersInvalidAndStaleAndLayersAndSearch() {
@@ -158,19 +188,26 @@ struct FactIntentGraphTests {
             includeInvalid: false
         )
         #expect(activeOnly.node(id: FactIntentGraphBuilder.snapshotNodeID("snap-old")) == nil)
+        #expect(activeOnly.node(id: FactIntentGraphBuilder.factNodeID("F-L1-old")) == nil)
         #expect(activeOnly.node(id: FactIntentGraphBuilder.factNodeID("F-L2")) == nil)
         #expect(activeOnly.node(id: FactIntentGraphBuilder.factNodeID("F-L1")) != nil)
 
+        let defaultModel = FactIntentGraphBuilder.build(snapshot: sampleSnapshot())
+        #expect(defaultModel.node(id: FactIntentGraphBuilder.factNodeID("F-L1-old")) == nil)
+        #expect(defaultModel.node(id: FactIntentGraphBuilder.factNodeID("F-L1")) != nil)
+
         let l1ToL3Only = FactIntentGraphBuilder.build(
             snapshot: sampleSnapshot(),
-            visibleLayers: [.l1, .l2, .l3]
+            visibleLayers: [.l1, .l2, .l3],
+            includeInvalid: true
         )
         #expect(l1ToL3Only.columns.map(\.layer) == [.l1, .l2, .l3])
-        #expect(l1ToL3Only.edges.allSatisfy { $0.kind == .factToFact || $0.kind == .cardToFact })
+        #expect(l1ToL3Only.edges.allSatisfy { $0.kind == .factToFact || $0.kind == .supersedes || $0.kind == .cardToFact })
 
         let searched = FactIntentGraphBuilder.build(
             snapshot: sampleSnapshot(),
-            searchQuery: "ipv6"
+            searchQuery: "ipv6",
+            includeInvalid: true
         )
         #expect(searched.node(id: FactIntentGraphBuilder.factNodeID("F-L2")) != nil)
         #expect(searched.node(id: FactIntentGraphBuilder.cardNodeID("H-1")) != nil)
@@ -182,6 +219,7 @@ struct FactIntentGraphTests {
         let now = FactIntentGraphBuilder.parseISO8601("2026-12-30T10:01:02Z")!
         let model = FactIntentGraphBuilder.build(
             snapshot: sampleSnapshot(),
+            includeInvalid: true,
             timeZone: jst,
             now: now
         )
@@ -277,6 +315,7 @@ struct FactIntentGraphTests {
                     refHash: "hash-rag"
                 )
             ],
+            supersedesEdges: [],
             episodicCards: []
         )
 

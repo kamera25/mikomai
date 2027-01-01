@@ -1014,3 +1014,168 @@ fn snapshot_history_filters_by_raw_command() {
         .unwrap();
     assert_eq!(all_history.len(), 3);
 }
+
+#[test]
+fn snapshot_deduplicates_matching_content_and_extends_ttl_without_stale() {
+    let store = SqliteStore::in_memory().unwrap();
+    let s1 = sample_snapshot(
+        "snap-1",
+        Some("r1.example"),
+        "config",
+        SnapshotStatus::ObservedData,
+        "hash-same",
+        r#"{"line_count":10}"#,
+        "2026-01-01T00:00:00Z",
+    );
+    let (id1, dedup1, staled1) = store.append_or_dedup_canonical_snapshot(&s1).unwrap();
+    assert_eq!(id1, "snap-1");
+    assert!(!dedup1);
+    assert!(staled1.is_empty());
+
+    let mut f1 = sample_fact(
+        "F-1",
+        FactTier::L1,
+        "config_state",
+        "r1.example",
+        "config",
+        "[F-1] r1.example config: 10行 (0s ago)",
+        r#"{"line_count":10}"#,
+        "2026-01-01T00:00:00Z",
+    );
+    f1.fts_keywords = "r1 config".into();
+    store
+        .upsert_fact(
+            &f1,
+            &[FactRefRow {
+                parent_fact_id: "F-1".into(),
+                ref_kind: FactRefKind::Canonical,
+                ref_id: id1.clone(),
+                ref_hash: "hash-same".into(),
+            }],
+        )
+        .unwrap();
+
+    // Same payload & hash re-observed later -> deduplicated, TTL extended, no stale!
+    let s2 = sample_snapshot(
+        "snap-2",
+        Some("r1.example"),
+        "config",
+        SnapshotStatus::ObservedData,
+        "hash-same",
+        r#"{"line_count":10}"#,
+        "2026-01-01T00:04:00Z",
+    );
+    let (id2, dedup2, staled2) = store.append_or_dedup_canonical_snapshot(&s2).unwrap();
+    assert_eq!(id2, "snap-1");
+    assert!(dedup2);
+    assert!(staled2.is_empty());
+
+    let (seen, last_seen): (i64, String) = store
+        .with_conn(|conn| {
+            conn.query_row(
+                "SELECT seen_count, last_seen_at FROM canonical_snapshots WHERE snapshot_id = 'snap-1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(Into::into)
+        })
+        .unwrap();
+    assert_eq!(seen, 2);
+    assert_eq!(last_seen, "2026-01-01T00:04:00Z");
+
+    // Pruning at 00:06:00 (past original 00:05:00 expiry, inside extended 00:09:00 window) keeps it.
+    let kept = store
+        .prune_fact_intent_at("2026-01-01T00:06:00Z", 0, 0)
+        .unwrap();
+    assert_eq!(kept.deleted_snapshots, 0);
+
+    // Dependent fact remains live & non-stale.
+    let live = store.get_fact("F-1").unwrap().unwrap();
+    assert!(live.valid);
+    assert!(!live.stale);
+}
+
+#[test]
+fn fact_upsert_deduplicates_with_random_id_prefix_and_chains_supersedes() {
+    let store = SqliteStore::in_memory().unwrap();
+    let f1 = sample_fact(
+        "F-aaa",
+        FactTier::L1,
+        "config_state",
+        "r1.example",
+        "config",
+        "[F-aaa] r1.example config: 10行 (0s ago)",
+        r#"{"line_count":10}"#,
+        "2026-01-01T00:00:00Z",
+    );
+    assert!(matches!(
+        store.upsert_fact(&f1, &[]).unwrap(),
+        FactUpsertOutcome::Inserted { ref fact_id } if fact_id == "F-aaa"
+    ));
+
+    // Different generated ID prefix & age suffix, same body -> deduplicated!
+    let f1_dup = sample_fact(
+        "F-bbb",
+        FactTier::L1,
+        "config_state",
+        "r1.example",
+        "config",
+        "[F-bbb] r1.example config: 10行 (5m ago)",
+        r#"{"line_count":10}"#,
+        "2026-01-01T00:05:00Z",
+    );
+    assert!(matches!(
+        store.upsert_fact(&f1_dup, &[]).unwrap(),
+        FactUpsertOutcome::Deduplicated { ref fact_id, seen_count: 2 } if fact_id == "F-aaa"
+    ));
+    assert!(store.list_all_fact_supersedes().unwrap().is_empty());
+
+    // Changed content -> new fact supersedes F-aaa.
+    let f2 = sample_fact(
+        "F-ccc",
+        FactTier::L1,
+        "config_state",
+        "r1.example",
+        "config",
+        "[F-ccc] r1.example config: 12行 (0s ago)",
+        r#"{"line_count":12}"#,
+        "2026-01-01T00:10:00Z",
+    );
+    assert!(matches!(
+        store.upsert_fact(&f2, &[]).unwrap(),
+        FactUpsertOutcome::Replaced { ref fact_id, ref invalidated_fact_ids, .. }
+            if fact_id == "F-ccc" && invalidated_fact_ids == &vec!["F-aaa".to_owned()]
+    ));
+
+    // Third generation -> F-ddd supersedes F-ccc.
+    let f3 = sample_fact(
+        "F-ddd",
+        FactTier::L1,
+        "config_state",
+        "r1.example",
+        "config",
+        "[F-ddd] r1.example config: 15行 (0s ago)",
+        r#"{"line_count":15}"#,
+        "2026-01-01T00:15:00Z",
+    );
+    store.upsert_fact(&f3, &[]).unwrap();
+
+    let edges = store.list_all_fact_supersedes().unwrap();
+    assert_eq!(edges.len(), 2);
+    assert!(edges
+        .iter()
+        .any(|e| e.new_fact_id == "F-ddd" && e.old_fact_id == "F-ccc"));
+    assert!(edges
+        .iter()
+        .any(|e| e.new_fact_id == "F-ccc" && e.old_fact_id == "F-aaa"));
+
+    // Old generations stay preserved with valid = false.
+    assert!(!store.get_fact("F-aaa").unwrap().unwrap().valid);
+    assert!(!store.get_fact("F-ccc").unwrap().unwrap().valid);
+    assert!(store.get_fact("F-ddd").unwrap().unwrap().valid);
+
+    // Head extraction returns only F-ddd.
+    let live = store.list_live_facts(Some("r1.example"), 10).unwrap();
+    assert_eq!(live.len(), 1);
+    assert_eq!(live[0].fact_id, "F-ddd");
+}

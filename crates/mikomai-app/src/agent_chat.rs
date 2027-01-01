@@ -797,7 +797,10 @@ pub(crate) fn build_matched_fact_cards_context(
 
     if !matched_subjects.is_empty() {
         if let Ok(snapshot) = port.load_fact_intent_graph(false, 100) {
-            for fact in snapshot.facts {
+            for fact in mikomai_core::domain::fact_intent::filter_live_head_facts(
+                &snapshot.facts,
+                &snapshot.supersedes_edges,
+            ) {
                 // Keep RAG knowledge references out of the Planner's live-device Fact cards.
                 if fact.fact_type == "rag_reference" {
                     continue;
@@ -805,7 +808,7 @@ pub(crate) fn build_matched_fact_cards_context(
                 let subj = fact.subject_id.to_ascii_lowercase();
                 if matched_subjects.contains(&subj) && candidate_fact_ids.insert(fact.fact_id.clone())
                 {
-                    ordered_ids.push(fact.fact_id);
+                    ordered_ids.push(fact.fact_id.clone());
                 }
             }
         }
