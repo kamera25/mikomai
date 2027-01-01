@@ -113,12 +113,12 @@ struct AccessibleButton<Label: View>: NSViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: KeyboardActionButton, context: Context) -> CGSize? {
         let natural = nsView.intrinsicContentSize
         if fillsWidth {
-            return CGSize(width: proposal.width ?? natural.width, height: min(natural.height, proposal.height ?? natural.height))
+            return CGSize(width: proposal.width ?? natural.width, height: natural.height)
         }
         if nsView.appearanceKind != .plain {
             return natural
         }
-        return CGSize(width: min(natural.width, proposal.width ?? natural.width), height: min(natural.height, proposal.height ?? natural.height))
+        return CGSize(width: min(natural.width, proposal.width ?? natural.width), height: natural.height)
     }
 
     @MainActor

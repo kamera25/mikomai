@@ -87,6 +87,8 @@ struct MessageRow: View {
                                     AccessibleButton("\(name)の結果を右ペインに表示", action: onShowTraceResults) {
                                         Label("\(name)の結果", systemImage: "terminal")
                                             .font(.system(size: 13))
+                                            .padding(.vertical, 4)
+                                            .fixedSize(horizontal: false, vertical: true)
                                             .contentShape(Rectangle())
                                     }
                                     .accessibleButtonStyle(.plain)
