@@ -431,6 +431,16 @@ pub struct CanonicalRouterOutput {
 pub trait CanonicalizerPort: Send + Sync {
     fn supports_resource(&self, resource: &str) -> bool;
     fn is_cli_error(&self, output: &str) -> bool;
+    fn canonicalize_deterministic(
+        &self,
+        _raw: &str,
+        _table: &str,
+        _device_name: &str,
+        _os_type: &str,
+        _observed_at: chrono::DateTime<chrono::Utc>,
+    ) -> crate::error::CoreResult<Option<CanonicalRouterOutput>> {
+        Ok(None)
+    }
     fn canonicalize(
         &self,
         raw: &str,

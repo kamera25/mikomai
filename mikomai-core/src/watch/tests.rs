@@ -526,3 +526,45 @@ fn parse_ir_annotates_columns_and_parses_llm_json_with_fences() {
     assert_eq!(parsed.extractors.len(), 1);
     assert_eq!(parsed.answer_template.as_deref(), Some("MAC: {{mac}}"));
 }
+
+#[test]
+fn parse_ir_resolves_bracket_array_json_paths() {
+    let output = r#"{"system":[{"name":"edge-gw","uptime":"603日 08:58:54"}],"matrix":[[1,2],[3,4]]}"#;
+    let make_extractor = |path: &str| OutputExtractor {
+        name: "val".into(),
+        step_id: "step-1".into(),
+        label: None,
+        ops: vec![ParseOp::JsonField { path: path.into() }],
+        default_value: Some("取得できませんでした".into()),
+        join_all: false,
+    };
+
+    assert_eq!(
+        run_extractor(&make_extractor("system[0].uptime"), output).value,
+        "603日 08:58:54"
+    );
+    assert_eq!(
+        run_extractor(&make_extractor("system.0.uptime"), output).value,
+        "603日 08:58:54"
+    );
+    assert_eq!(
+        run_extractor(&make_extractor("/system/0/uptime"), output).value,
+        "603日 08:58:54"
+    );
+    assert_eq!(
+        run_extractor(&make_extractor("matrix[1][0]"), output).value,
+        "3"
+    );
+    assert_eq!(
+        run_extractor(&make_extractor("system[9].uptime"), output).value,
+        "取得できませんでした"
+    );
+    assert_eq!(
+        run_extractor(&make_extractor("system[0"), output).value,
+        "取得できませんでした"
+    );
+    assert_eq!(
+        run_extractor(&make_extractor("[0].name"), r#"[{"name":"ok"}]"#).value,
+        "ok"
+    );
+}

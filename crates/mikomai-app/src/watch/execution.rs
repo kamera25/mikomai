@@ -88,12 +88,48 @@ pub(crate) fn execute_task_step(
     if let Some(port) = step.port {
         args.insert("port".into(), serde_json::json!(port));
     }
-    crate::native_execution::execute_tool_for(
+    let raw = crate::native_execution::execute_tool_for(
         service,
         tool,
         &target,
         &serde_json::Value::Object(args),
-    )
+    )?;
+    if step.tool == domain::TaskTool::GetState {
+        if let (Some(device), Some(resource)) = (step.device.as_deref(), step.resource.as_deref()) {
+            if let Some(canonical) = try_canonicalize_watch_state(service, device, resource, &raw) {
+                return Ok(canonical);
+            }
+        }
+    }
+    Ok(raw)
+}
+
+fn try_canonicalize_watch_state(
+    service: &crate::MikomaiService,
+    device: &str,
+    resource: &str,
+    raw: &str,
+) -> Option<String> {
+    let canonicalizer = service.canonicalizer();
+    if !canonicalizer.supports_resource(resource) {
+        return None;
+    }
+    let connection = crate::native_execution::connection_for(service, device).ok();
+    let device_name = connection
+        .as_ref()
+        .and_then(|c| c["hostname"].as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(device);
+    let os_type = connection
+        .as_ref()
+        .and_then(|c| c["deviceType"].as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("unknown");
+    canonicalizer
+        .canonicalize_deterministic(raw, resource, device_name, os_type, chrono::Utc::now())
+        .ok()
+        .flatten()
+        .map(|out| out.canonical_json)
 }
 
 pub(crate) fn step_args_json(step: &domain::TaskStep) -> serde_json::Value {
@@ -467,4 +503,42 @@ pub(crate) async fn run(
         },
         guard,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn try_canonicalize_watch_state_extracts_yamaha_system_uptime() {
+        let dir = std::env::temp_dir().join(format!("mikomai-watch-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let service = crate::MikomaiService::at(dir.join("test.sqlite3"))
+            .with_data_dir(dir.clone());
+        let raw = "\
+NVR510 BootROM Ver. 1.06
+NVR510 Rev.15.01.26 (Fri Aug 23 10:36:30 2024)
+  main:  NVR510 ver=00 serial=DEMO00001 MAC-Address=00:00:5e:00:53:01 MAC-Address=00:00:5e:00:53:02
+CPU:    3%(5sec)   0%(1min)   0%(5min)    メモリ: 20% used
+起動時刻: 2025/05/08 15:01:16 +09:00
+現在の時刻: 2027/01/02 00:00:10 +09:00
+起動からの経過時間: 603日 08:58:54
+";
+        let canonical =
+            try_canonicalize_watch_state(&service, "edge-gw", "system", raw).expect("canonical json");
+        let extractor = domain::OutputExtractor {
+            name: "uptime".into(),
+            step_id: "step-1".into(),
+            label: Some("Uptime".into()),
+            ops: vec![domain::ParseOp::JsonField {
+                path: "system[0].uptime".into(),
+            }],
+            default_value: Some("取得できませんでした".into()),
+            join_all: false,
+        };
+        let extracted = domain::run_extractor(&extractor, &canonical);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(extracted.matched);
+        assert_eq!(extracted.value, "603日 08:58:54");
+    }
 }

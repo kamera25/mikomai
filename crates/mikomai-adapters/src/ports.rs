@@ -234,6 +234,32 @@ impl mikomai_core::port::CanonicalizerPort for DefaultCanonicalizerPort {
         crate::router_canonicalization::is_cli_error(output)
     }
 
+    fn canonicalize_deterministic(
+        &self,
+        raw: &str,
+        table: &str,
+        device_name: &str,
+        os_type: &str,
+        observed_at: chrono::DateTime<chrono::Utc>,
+    ) -> CoreResult<Option<mikomai_core::port::CanonicalRouterOutput>> {
+        let Some(result) = crate::router_canonicalization::canonicalize_deterministic(
+            raw,
+            table,
+            device_name,
+            os_type,
+            observed_at,
+        )
+        .map_err(adapter_to_core)?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(mikomai_core::port::CanonicalRouterOutput {
+            version: crate::router_canonicalization::VERSION.into(),
+            normalized_json: result.normalized.to_string(),
+            canonical_json: result.canonical.to_string(),
+        }))
+    }
+
     fn canonicalize(
         &self,
         raw: &str,

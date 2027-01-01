@@ -296,7 +296,23 @@ fn resolve_json_path<'a>(
         if segment.is_empty() {
             continue;
         }
-        if let Some(obj) = cur.as_object() {
+        if let Some(bracket_pos) = segment.find('[') {
+            let key = &segment[..bracket_pos];
+            if !key.is_empty() {
+                cur = cur.as_object()?.get(key)?;
+            }
+            let mut rest = &segment[bracket_pos..];
+            while let Some(after_open) = rest.strip_prefix('[') {
+                let close_pos = after_open.find(']')?;
+                let idx_str = &after_open[..close_pos];
+                let idx = idx_str.parse::<usize>().ok()?;
+                cur = cur.as_array()?.get(idx)?;
+                rest = &after_open[close_pos + 1..];
+            }
+            if !rest.is_empty() {
+                return None;
+            }
+        } else if let Some(obj) = cur.as_object() {
             cur = obj.get(segment)?;
         } else {
             let idx = segment.parse::<usize>().ok()?;

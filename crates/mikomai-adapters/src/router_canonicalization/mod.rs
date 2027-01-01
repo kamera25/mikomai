@@ -410,6 +410,35 @@ pub fn is_cli_error(raw: &str) -> bool {
     .any(|marker| lower.contains(marker))
 }
 
+/// Attempts deterministic vendor-specific canonicalization without invoking an LLM.
+/// Returns `Ok(None)` when no deterministic parser matches the vendor/resource.
+pub fn canonicalize_deterministic(
+    raw: &str,
+    table: &str,
+    device: &str,
+    os_type: &str,
+    collected_at: DateTime<Utc>,
+) -> AdapterResult<Option<CanonicalRouterResult>> {
+    let _schema = router_schema::resource_schema(table)?;
+    if is_cli_error(raw) {
+        return Err(AdapterError::invalid_input(
+            "Router command failed or output is paginated; refusing canonicalization",
+        ));
+    }
+    let Some(parsed) = vendors::try_parse(table, device, os_type, raw)? else {
+        return Ok(None);
+    };
+    router_schema::validate_normalized(&parsed.normalized)?;
+    let mut canonical = parsed.normalized.clone();
+    canonical["version"] = json!(VERSION);
+    canonical["metadata"] = json!({"source_device":device,"resource":table,"os_type":os_type,"collected_at":collected_at.to_rfc3339()});
+    Ok(Some(CanonicalRouterResult {
+        canonical,
+        normalized: parsed.normalized,
+        evidence: json!({"mode":parsed.mode,"line_count":raw.lines().count()}),
+    }))
+}
+
 pub fn canonicalize<F>(
     raw: &str,
     table: &str,
@@ -429,16 +458,8 @@ where
     }
     // Deterministic vendor parsers run before LLM candidate extraction limits so
     // large valid tables (e.g. 1,000+ Yamaha NDP entries) canonicalize cleanly.
-    if let Some(parsed) = vendors::try_parse(table, device, os_type, raw)? {
-        router_schema::validate_normalized(&parsed.normalized)?;
-        let mut canonical = parsed.normalized.clone();
-        canonical["version"] = json!(VERSION);
-        canonical["metadata"] = json!({"source_device":device,"resource":table,"os_type":os_type,"collected_at":collected_at.to_rfc3339()});
-        return Ok(CanonicalRouterResult {
-            canonical,
-            normalized: parsed.normalized,
-            evidence: json!({"mode":parsed.mode,"line_count":raw.lines().count()}),
-        });
+    if let Some(result) = canonicalize_deterministic(raw, table, device, os_type, collected_at)? {
+        return Ok(result);
     }
     // Like ARP, already-native structured observations need no model inference.
     if let Ok(value) = serde_json::from_str::<Value>(raw) {
