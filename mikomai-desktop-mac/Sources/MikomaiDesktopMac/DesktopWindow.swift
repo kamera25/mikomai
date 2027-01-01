@@ -54,6 +54,7 @@ struct DesktopWindow: View {
         .sheet(item: $model.editingConnection) { connection in
             ConnectionEditor(
                 connection: connection,
+                globalConsolePort: model.settings.consolePort,
                 initialSnmpCommunity: model.pendingInitialSnmpCommunity,
                 onTestConnection: { tested, pwd, enPwd, onTaskID in
                     await model.testConnection(tested, password: pwd, enablePassword: enPwd, onTaskID: onTaskID)

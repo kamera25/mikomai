@@ -33,10 +33,12 @@ struct ConnectionEditor: View {
     @State private var testTask: Task<Void, Never>?
     @State private var testResult: ConnectionTestResult?
     @State private var testRunID = UUID()
+    private let globalConsolePort: String?
     private let isNewConnection: Bool
 
     init(
         connection: SavedConnection,
+        globalConsolePort: String? = nil,
         initialSnmpCommunity: String? = nil,
         onTestConnection: @escaping (SavedConnection, String?, String?, @escaping @Sendable (String) -> Void) async -> ConnectionTestResult = { connection, password, enablePassword, onTaskID in
             await NativeConnections.test(connection, password: password, enablePassword: enablePassword, onTaskID: onTaskID)
@@ -47,6 +49,7 @@ struct ConnectionEditor: View {
         onSave: @escaping (SavedConnection, String?, String?, String?, String?, String?, Bool) -> Void
     ) {
         self._connection = State(initialValue: connection)
+        self.globalConsolePort = globalConsolePort
         self.isNewConnection = connection.name.isEmpty
         self.onTestConnection = onTestConnection
         self.onCancelTest = onCancelTest
@@ -103,7 +106,7 @@ struct ConnectionEditor: View {
                                         options: consolePortOptions
                                     )
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .help("必須項目。接続に使用するシリアルポートを選択してください。")
+                                    .help("接続に使用するシリアルポートを選択してください。既定ではグローバル設定のシリアル設定を使用します。")
                                     AccessibleButton("シリアルデバイス一覧を更新") {
                                         refreshAvailablePorts()
                                     } label: {
@@ -246,7 +249,7 @@ struct ConnectionEditor: View {
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(2)
             }
-            if let validationError = connection.validationError {
+            if let validationError = effectiveConnection.validationError {
                 Text(validationError).font(.system(size: 13)).foregroundStyle(.red)
                     .keyboardReadable("入力エラー", text: validationError)
             }
@@ -293,7 +296,7 @@ struct ConnectionEditor: View {
                 AccessibleButton("テスト接続") {
                     startConnectionTest()
                 }
-                .disabled(connection.validationError != nil || isTestingConnection)
+                .disabled(effectiveConnection.validationError != nil || isTestingConnection)
                 .help("現在の入力内容と登録済みの資格情報を使って、機器へのログインを確認します。")
                 if isTestingConnection {
                     AccessibleButton("中止") {
@@ -308,8 +311,7 @@ struct ConnectionEditor: View {
                 }.accessibleCancelAction()
                 AccessibleButton("保存") {
                     cancelConnectionTest()
-                    var toSave = connection
-                    toSave.connectionType = selectedProtocol
+                    var toSave = effectiveConnection
                     var snmpConfig = toSave.snmp ?? SavedSnmpConfig()
                     snmpConfig.enabled = snmpEnabled
                     snmpConfig.version = snmpVersion
@@ -334,7 +336,7 @@ struct ConnectionEditor: View {
                     dismiss()
                 }
                 .accessibleDefaultAction()
-                .disabled(connection.validationError != nil)
+                .disabled(effectiveConnection.validationError != nil)
             }
         }.padding(18).frame(width: 620, height: 720)
         .background(KeyboardNavigationScope())
@@ -360,12 +362,25 @@ struct ConnectionEditor: View {
         }
     }
 
+    private var normalizedGlobalConsolePort: String? {
+        guard let trimmed = globalConsolePort?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+
     private var consolePortOptions: [(String, String)] {
         var ports = availablePorts
         if connection.host.hasPrefix("/dev/") && !ports.contains(connection.host) {
             ports.insert(connection.host, at: 0)
         }
-        return [("", "シリアルデバイスを選択...")] + ports.map { ($0, $0) }
+        let globalLabel: String
+        if let global = normalizedGlobalConsolePort {
+            globalLabel = "グローバル設定のシリアル設定 (\(global))"
+        } else {
+            globalLabel = "グローバル設定のシリアル設定（未設定）"
+        }
+        return [("", globalLabel)] + ports.map { ($0, $0) }
     }
 
     private var consoleSelectedPort: String {
@@ -373,6 +388,15 @@ struct ConnectionEditor: View {
             return connection.host
         }
         return ""
+    }
+
+    private var effectiveConnection: SavedConnection {
+        var resolved = connection
+        resolved.connectionType = selectedProtocol
+        if selectedProtocol == "Console" && consoleSelectedPort.isEmpty, let global = normalizedGlobalConsolePort {
+            resolved.host = global
+        }
+        return resolved
     }
 
     private func refreshAvailablePorts() {
@@ -383,8 +407,7 @@ struct ConnectionEditor: View {
     }
 
     private func startConnectionTest() {
-        var toTest = connection
-        toTest.connectionType = selectedProtocol
+        let toTest = effectiveConnection
         guard toTest.validationError == nil, !isTestingConnection else { return }
         let pwd = password.isEmpty ? nil : password
         let enPwd = enablePassword.isEmpty ? nil : enablePassword
@@ -424,7 +447,7 @@ struct ConnectionEditor: View {
     }
 
     private func inputHelp(_ description: String, field: String) -> String {
-        guard let error = connection.validationError, error.hasPrefix(field) else { return description }
+        guard let error = effectiveConnection.validationError, error.hasPrefix(field) else { return description }
         return description + " 入力エラー: " + error
     }
 }

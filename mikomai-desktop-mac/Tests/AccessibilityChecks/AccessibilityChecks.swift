@@ -214,7 +214,9 @@ import MikomaiDesktopCore
     consoleTab.performClick(nil)
     pump()
     precondition(button("Console", in: editorHost).accessibilityValue() as? String == "選択中")
-    precondition(descendants(editorHost).compactMap { $0 as? KeyboardPopUpButton }.contains { $0.accessibilityLabel() == "シリアルデバイス（必須）" })
+    let serialPicker = descendants(editorHost).compactMap { $0 as? KeyboardPopUpButton }.first { $0.accessibilityLabel() == "シリアルデバイス（必須）" }
+    precondition(serialPicker != nil)
+    precondition(serialPicker?.titleOfSelectedItem?.hasPrefix("グローバル設定のシリアル設定") == true)
     precondition(buttons(editorHost).contains { $0.accessibilityLabel() == "シリアルデバイス一覧を更新" })
     sshTab.performClick(nil)
     pump()
