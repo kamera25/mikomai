@@ -83,10 +83,8 @@ struct ConnectionInventoryPolicyTests {
 
     @Test func consoleValidationRequiresSerialDeviceAndReturnsConsoleMessage() {
         var console = SavedConnection(name: "console-sw", host: "", connectionType: "Console")
-        let emptyError = console.validationError
-        #expect(emptyError != nil)
-        #expect(emptyError?.contains("シリアルデバイス") == true)
-        #expect(emptyError?.contains("IP アドレス") == false)
+        // Empty host inherits the global serial console setting.
+        #expect(console.validationError == nil)
 
         console.host = "192.0.2.1"
         #expect(console.validationError?.contains("シリアルデバイス") == true)

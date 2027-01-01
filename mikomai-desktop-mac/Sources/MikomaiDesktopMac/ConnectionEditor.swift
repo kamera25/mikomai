@@ -249,7 +249,7 @@ struct ConnectionEditor: View {
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(2)
             }
-            if let validationError = effectiveConnection.validationError {
+            if let validationError = connection.validationError {
                 Text(validationError).font(.system(size: 13)).foregroundStyle(.red)
                     .keyboardReadable("入力エラー", text: validationError)
             }
@@ -296,7 +296,7 @@ struct ConnectionEditor: View {
                 AccessibleButton("テスト接続") {
                     startConnectionTest()
                 }
-                .disabled(effectiveConnection.validationError != nil || isTestingConnection)
+                .disabled(connection.validationError != nil || isTestingConnection)
                 .help("現在の入力内容と登録済みの資格情報を使って、機器へのログインを確認します。")
                 if isTestingConnection {
                     AccessibleButton("中止") {
@@ -311,7 +311,8 @@ struct ConnectionEditor: View {
                 }.accessibleCancelAction()
                 AccessibleButton("保存") {
                     cancelConnectionTest()
-                    var toSave = effectiveConnection
+                    var toSave = connection
+                    toSave.connectionType = selectedProtocol
                     var snmpConfig = toSave.snmp ?? SavedSnmpConfig()
                     snmpConfig.enabled = snmpEnabled
                     snmpConfig.version = snmpVersion
@@ -336,7 +337,7 @@ struct ConnectionEditor: View {
                     dismiss()
                 }
                 .accessibleDefaultAction()
-                .disabled(effectiveConnection.validationError != nil)
+                .disabled(connection.validationError != nil)
             }
         }.padding(18).frame(width: 620, height: 720)
         .background(KeyboardNavigationScope())
@@ -447,7 +448,7 @@ struct ConnectionEditor: View {
     }
 
     private func inputHelp(_ description: String, field: String) -> String {
-        guard let error = effectiveConnection.validationError, error.hasPrefix(field) else { return description }
+        guard let error = connection.validationError, error.hasPrefix(field) else { return description }
         return description + " 入力エラー: " + error
     }
 }

@@ -262,8 +262,13 @@ pub async fn test_connection_task(
         "Telnet" => "telnet",
         _ => "ssh",
     };
+    let resolved_host = if transport == "serial" {
+        resolve_serial_host(engine.service(), &connection.host)?
+    } else {
+        connection.host.clone()
+    };
     let key = if transport == "serial" {
-        format!("serial:{}", connection.host)
+        format!("serial:{resolved_host}")
     } else {
         format!(
             "device:{}",
@@ -295,7 +300,7 @@ pub async fn test_connection_task(
         "op": "test_connection",
         "transport": transport,
         "device_type": crate::native_features::canonical_device_id(&connection.device_type),
-        "host": connection.host,
+        "host": resolved_host,
         "username": connection.username,
         "port": port,
         "credentials": credentials,
@@ -341,7 +346,8 @@ pub async fn device(
         .as_str()
         .ok_or_else(|| AppError::invalid_input("registered device ID missing"))?;
     let key = if transport == "serial" {
-        format!("serial:{}", connection["host"].as_str().unwrap_or(""))
+        let host = resolve_serial_host(service, connection["host"].as_str().unwrap_or(""))?;
+        format!("serial:{host}")
     } else {
         format!(
             "device:{}",
@@ -438,7 +444,12 @@ pub(super) async fn device_locked(
         "telnet" => "telnet",
         _ => "ssh",
     };
-    let request = json!({"op":op,"transport":transport,"device_type":crate::native_features::canonical_device_id(connection["deviceType"].as_str().unwrap_or("cisco_ios")),"host":connection["host"],"username":connection["username"],"port":connection["port"].as_str().and_then(|s|s.parse::<u16>().ok()).unwrap_or(if transport=="telnet" {23} else {22}),"commands":commands,"credentials":credentials,"timeout":timeout});
+    let resolved_host = if transport == "serial" {
+        resolve_serial_host(service, connection["host"].as_str().unwrap_or(""))?
+    } else {
+        connection["host"].as_str().unwrap_or("").to_string()
+    };
+    let request = json!({"op":op,"transport":transport,"device_type":crate::native_features::canonical_device_id(connection["deviceType"].as_str().unwrap_or("cisco_ios")),"host":resolved_host,"username":connection["username"],"port":connection["port"].as_str().and_then(|s|s.parse::<u16>().ok()).unwrap_or(if transport=="telnet" {23} else {22}),"commands":commands,"credentials":credentials,"timeout":timeout});
     wipe_secret_json(&mut credentials);
     drop(loaded);
     let result: WorkerResult = pool_for(service)?
@@ -449,6 +460,30 @@ pub(super) async fn device_locked(
         let _ = service.touch_connection_last_connected(id);
     }
     Ok(result)
+}
+
+/// Resolve the serial device path for a Console/Serial connection.
+/// An empty host inherits the global `consolePort` from settings.
+pub(super) fn resolve_serial_host(
+    service: &crate::MikomaiService,
+    host: &str,
+) -> AppResult<String> {
+    let trimmed = host.trim();
+    if !trimmed.is_empty() {
+        return Ok(trimmed.to_string());
+    }
+    let global = service
+        .load_document("settings")
+        .ok()
+        .flatten()
+        .and_then(|v| v.get("consolePort").and_then(Value::as_str).map(str::to_string))
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    global.ok_or_else(|| {
+        AppError::invalid_input(
+            "グローバル設定のシリアル設定が未設定です。設定画面でシリアルポートを指定するか、この機器のシリアルデバイスを選択してください。",
+        )
+    })
 }
 
 /// Shared stored-state entry point with explicit service ownership.

@@ -80,7 +80,11 @@ pub fn execute_approved_with_cancel(
     let serial = connection_type.eq_ignore_ascii_case("console")
         || connection_type.eq_ignore_ascii_case("serial");
     let key = if serial {
-        format!("serial:{}", connection["host"].as_str().unwrap_or(""))
+        let host = crate::native_execution::resolve_serial_host(
+            &service,
+            connection["host"].as_str().unwrap_or(""),
+        )?;
+        format!("serial:{host}")
     } else {
         format!(
             "device:{}",

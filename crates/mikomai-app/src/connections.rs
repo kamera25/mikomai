@@ -229,7 +229,7 @@ impl ConnectionRecord {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c));
         if serial {
-            if !serial_path {
+            if !self.host.is_empty() && !serial_path {
                 return problem(
                     ConnectionIssueCode::Host,
                     "シリアルデバイスを選択してください（例: /dev/tty.usbserial-0001）。",
@@ -487,11 +487,9 @@ mod tests {
         let mut console = record();
         console.connection_type = Some("Console".into());
 
+        // Empty host inherits the global serial console setting.
         console.host = String::new();
-        let issue = console.issue().expect("empty console host should fail");
-        assert_eq!(issue.code, ConnectionIssueCode::Host);
-        assert!(issue.message.contains("シリアルデバイス"));
-        assert!(!issue.message.contains("IP アドレス"));
+        assert!(console.issue().is_none());
 
         console.host = "192.0.2.1".into();
         let issue = console.issue().expect("IP host should fail for console");
