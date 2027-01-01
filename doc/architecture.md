@@ -1,7 +1,6 @@
 # Mikomai Architecture
 
 > [!NOTE]
-> 基準: `main` @ `a253bce`（2026-12-27）。
 > 旧設計書（`greenfield_redesign.md`、`refactoring-plan.md`、`mikomai-app-stage*.md`）は Git 履歴に保存されています。
 
 ## 1. 方針・決定事項
@@ -39,7 +38,7 @@ flowchart TB
   App --> Vendors["mikomai-vendors"]
   App --> Topo["mikomai-topology"]
   Ad -.implements.-> Core
-  Ad --> Store["mikomai-store (SQLite WAL + FTS5)"]
+  Ad --> Store["mikomai-store (SQLite STRICT / WAL + FTS5 + Fact/Intent v6)"]
   Ad --> Worker["workers/device-worker (Python Netmiko)"]
 ```
 
@@ -88,23 +87,43 @@ flowchart TB
 - `scripts/test-contracts.sh`: Rust / Swift / C# / CLI の契約テスト。
 - FTS5 回帰評価（`eval/rag_cases.json` / `eval/cmdref_cases.json`）。
 
-## 6. 最近のアーキテクチャ拡張（Fact グラフ・UI・資格情報）
+## 6. データモデルと設計上の不変条件
 
-- **Fact / Intent グラフ基盤（`0006_fact_intent_store.sql`）**:
-  - 観測結果（`get_state` 全リソース、グラフ観測、Ping、TCP プローブ、設定 Fact、非期限切れ RAG 参照）を Run → Intent → L1 → L0 → L2 → L3 の階層構造で管理。
-  - SQLite の全通常テーブルで `STRICT` モードを有効化し、ARP/NDP 結合・テーブル集計・デフォルトルート抽出を SQLite 側へ集約。
-  - 3 レーン Intent Dispatcher と Canonical-to-Fact パイプライン、鮮度内スナップショット再利用、未参照の古い L0/L1/L2 レコードの自動・手動プルーニングを実装。
-  - インメモリの `recent_runs` / `recent_intents` キャッシュで Run → Intent → Fact リネージを保持。
-- **Fact カードによるコンテキスト圧縮 & 決定論的補助**:
-  - 生の会話履歴の代わりに Fact カードで文脈を引き継ぎ、送信履歴は直近 1 ターンに抑制。
-  - 再帰的な Fact 参照ツール、決定論的な uptime マイルストーン・相対日付計算、LLM プロンプトへのローカル時刻注入を実装。
-- **ポート収容図・マルチベンダー正規化**:
-  - `mikomai-topology` にポート収容図（RJ45 アイコン、remarks / IP 情報、実機モデル、物理ポート状態）の SVG レンダリングを追加。
-  - 機器保存時の `show version` 自動取得・グラフ DB 格納、Yamaha 物理ポート / MAC テーブル / NDP 正規化、デバイス側パイプ除去（Junos `no-more` を除く）に対応。
-- **macOS デスクトップ UI**:
-  - 開発者向け **Fact グラフ** ビュー（Run → Intent → L1 → L0 → L2 → L3 カラム表示、パン/ズーム、モノクロカード、ローカル TTL 表示、アイコンクリック更新）。
-  - 回答下の引用 Fact / RAG ボタンとサイドバーからの右ペイン Fact インスペクタ連携。
-  - タスク履歴の監視（Watch）登録メタデータ永続化・インライン登録状態表示・フィードバック（Bad コメント / タスク ID コピー）。
-- **資格情報・CLI**:
-  - Keyring 無効環境向けに `MIKOMAI_DISABLE_KEYRING` 環境変数 / `disableKeyring` 設定トグルと `.env` フォールバックを追加（`scripts/export-keyring-to-env.sh` で移行可能）。
-  - CLI に直近タスクのフィードバック記録（`chat --bad`）を追加。
+### Fact / Intent ストア（`0006_fact_intent_store.sql`）
+
+- 主要テーブル:
+  - `runs`: 1 回のユーザー依頼単位の実行状態（`running` / `waiting_choice` / `waiting_approval` / `completed` / `failed` / `cancelled`）。
+  - `canonical_snapshots`: 観測の append-only スナップショット。`status` で `observed_data` / `observed_empty` / `error` を明示区別し、`ttl_sec` と `content_hash` で鮮度と重複を管理する。
+  - `facts`: 決定論的生成またはユーザー入力（`provenance`: `deterministic` / `user_input`）の階層 Fact（`tier`: `1` / `2`）。`dedup_key` で集約し、`valid` / `stale` フラグを持つ。
+  - `fact_refs`: `facts` から `canonical_snapshots` または上位 `facts` への DAG 参照。逆引きインデックスで元データの更新・失効時の `stale` 伝播を行う。
+  - `intents`: 実行待ち・実行済みのツール呼び出しキュー。`lane` は `local_db` / `stateless_io` / `session_io` / `write_gate` の 4 区分でルーティングする。
+  - `episodic_cards` / `cards_fts`: 過去 Run の要約カードと FTS5 検索インデックス。
+- 鮮度とプルーニング:
+  - 取得系は `ttl_sec` 内の有効スナップショットを再利用する（ユーザー明示の再取得時は除く）。
+  - 未参照かつ古い L0 / L1 / L2 レコードは自動・手動でプルーニングし、非期限切れの RAG 参照は保持する。
+- スキーマ方針:
+  - SQLite の通常テーブルは原則 `STRICT` モードで作成する。
+  - 既存の `recent_runs` / `recent_intents` はインメモリキャッシュとして Run → Intent → Fact のリネージ表示を補助する。
+
+### 変更・機密情報の不変条件
+
+- **書き込み承認ゲート**: 変更系操作は必ず `intents.lane = 'write_gate'` を通り、SHA-256 ハッシュ・有効期限付きの `OperationPlan` とユーザー承認（`AwaitingApproval`）が揃うまで機器へ送信しない。
+- **機密情報の分離**: 認証情報は OS Keychain / Credential Manager（無効環境では `MIKOMAI_DISABLE_KEYRING=1` / `disableKeyring` + `.env` フォールバック）に置き、DB には参照 ID のみ保存する。メモリ上ではゼロ消去付き構造体（`DeviceSecrets` / `SnmpSecrets`）で扱い、LLM プロンプト・ログ・Fact グラフへ出力しない。
+- **テスト・ドキュメントのアドレス**: 実環境の IPv4 / IPv6 / MAC アドレスは使用せず、RFC 5737 / RFC 3849 / RFC 7042 のドキュメント用アドレスを使用する。
+
+## 7. 拡張時の実装規約
+
+| 変更内容 | 実装先とルール |
+| --- | --- |
+| 新ベンダー追加 | `crates/mikomai-vendors` の宣言的ドライバに追加。`mikomai-core` にベンダー固有分岐を増やさない。 |
+| 新ツール / Intent 追加 | `mikomai-core` に契約、`mikomai-adapters` に実装を追加し、`intents.lane`（`local_db` / `stateless_io` / `session_io` / `write_gate`）を明示する。 |
+| DB スキーマ変更 | `crates/mikomai-store/migrations/` に連番 SQL を追加（通常テーブルは `STRICT` 必須）。マイグレーション互換性とテストを同時に入れる。 |
+| 構成図・ポート収容図 | `crates/mikomai-topology`（純 Rust）に実装し、Python `nwdiag` へ依存しない。 |
+| macOS / Windows UI | 業務ロジックや LLM プロンプトを UI に書かず、`mikomai-bindings`（UniFFI）経由で `mikomai-app` を呼ぶ。 |
+
+## 8. 最近のアーキテクチャ拡張（概要）
+
+- **Fact カードによるコンテキスト圧縮 & 決定論的補助**: 生の会話履歴の代わりに Fact カードで文脈を引き継ぎ（送信履歴は直近 1 ターンに抑制）。再帰的な Fact 参照ツール、決定論的な uptime マイルストーン・相対日付計算、LLM プロンプトへのローカル時刻注入を実装。
+- **ポート収容図・マルチベンダー正規化**: `mikomai-topology` にポート収容図（RJ45 アイコン、remarks / IP 情報、実機モデル、物理ポート状態）の SVG レンダリングを追加。機器保存時の `show version` 自動取得・グラフ DB 格納、Yamaha 物理ポート / MAC テーブル / NDP 正規化、デバイス側パイプ除去（Junos `no-more` を除く）に対応。
+- **macOS デスクトップ UI**: 開発者向け **Fact グラフ** ビュー（Run → Intent → L1 → L0 → L2 → L3 カラム表示、パン/ズーム、モノクロカード、ローカル TTL 表示、アイコンクリック更新）、回答下の引用 Fact / RAG ボタンと右ペイン Fact インスペクタ連携、監視（Watch）登録メタデータ永続化・フィードバック UI を追加。
+- **資格情報・CLI**: `MIKOMAI_DISABLE_KEYRING` / `disableKeyring` と `.env` フォールバック（`scripts/export-keyring-to-env.sh` で移行可能）、CLI の `chat --bad` フィードバック記録を追加。
