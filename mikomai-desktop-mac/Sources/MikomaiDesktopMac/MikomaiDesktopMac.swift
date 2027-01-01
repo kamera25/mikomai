@@ -31,30 +31,52 @@ private final class DesktopAppDelegate: NSObject, NSApplicationDelegate {
 }
 @main
 struct MikomaiDesktopMac: App {
+    static let mainWindowID = "main"
+
     @NSApplicationDelegateAdaptor(DesktopAppDelegate.self) private var appDelegate
     @StateObject private var model = DesktopModel()
 
     var body: some Scene {
-        WindowGroup {
+        Window("Mikomai", id: Self.mainWindowID) {
             DesktopWindow(model: model)
                 .frame(minWidth: 520, idealWidth: 1120, minHeight: 560, idealHeight: 760)
         }
         .windowStyle(.hiddenTitleBar)
         .windowToolbarStyle(.unifiedCompact)
         .commands {
-            CommandGroup(replacing: .newItem) {
-                Button("新しい会話") {
-                    model.createSession()
-                }
-                .keyboardShortcut("n", modifiers: .command)
-            }
-            CommandMenu("表示") {
-                Button("チャット") { model.workspace = .chat }.keyboardShortcut("1", modifiers: .command)
-                Button("機器情報一覧") { model.workspace = .connections }.keyboardShortcut("2", modifiers: .command)
-                Button("エージェント履歴") { model.workspace = .agentHistory }.keyboardShortcut("3", modifiers: .command)
-                Button("設定") { model.workspace = .settings }.keyboardShortcut("4", modifiers: .command)
-                Button("CPU監視") { model.workspace = .monitoring }.keyboardShortcut("5", modifiers: .command)
-            }
+            DesktopCommands(model: model)
         }
+    }
+}
+
+private struct DesktopCommands: Commands {
+    @ObservedObject var model: DesktopModel
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button("新しい会話") {
+                model.createSession()
+                openMainWindow()
+            }
+            .keyboardShortcut("n", modifiers: .command)
+        }
+        CommandMenu("表示") {
+            Button("チャット") { showWorkspace(.chat) }.keyboardShortcut("1", modifiers: .command)
+            Button("機器情報一覧") { showWorkspace(.connections) }.keyboardShortcut("2", modifiers: .command)
+            Button("エージェント履歴") { showWorkspace(.agentHistory) }.keyboardShortcut("3", modifiers: .command)
+            Button("設定") { showWorkspace(.settings) }.keyboardShortcut("4", modifiers: .command)
+            Button("CPU監視") { showWorkspace(.monitoring) }.keyboardShortcut("5", modifiers: .command)
+        }
+    }
+
+    private func showWorkspace(_ workspace: Workspace) {
+        model.workspace = workspace
+        openMainWindow()
+    }
+
+    private func openMainWindow() {
+        openWindow(id: MikomaiDesktopMac.mainWindowID)
+        NSApplication.shared.activate(ignoringOtherApps: true)
     }
 }
