@@ -73,11 +73,8 @@ static class Program {
         var listener = new Listener(); service.Subscribe(listener);
         if (service.Query(new Query.ModelPresets()) is not QueryResponse.ModelPresets presets || !presets.Presets.Any(p => p.Id == "gemma-4-e4b-qat" && p.MmprojFilename == "mmproj-F16.gguf" && p.MtpFilename == "mtp-gemma-4-E4B-it.gguf")) throw new Exception("model catalog query mismatch");
         if (service.Query(new Query.DeviceCatalog()) is not QueryResponse.DeviceCatalog catalog || !catalog.Catalog.DeviceTypes.Contains("cisco_ios")) throw new Exception("device catalog query mismatch");
-        if (service.Query(new Query.PingParse("ping 192.0.2.1 size 64 count 3 df")) is not QueryResponse.PingParse ping || ping.Command is not { Count: 3, Size: 64, Df: true }) throw new Exception("ping parse mismatch");
-        if (service.Query(new Query.PingArguments(ping.Command)) is not QueryResponse.PingArguments pingArgs || !pingArgs.Arguments!.SequenceEqual(new[] { "-c", "3", "-s", "64", "-D", "192.0.2.1" })) throw new Exception("ping args mismatch");
-        if (service.Query(new Query.NetworkError("% Invalid input detected")) is not QueryResponse.NetworkError { Error.Kind: DeviceOutputErrorKind.InvalidInput }) throw new Exception("device error query mismatch");
-        try { service.Query(new Query.InterfaceCommand("yamaha", null)); throw new Exception("Yamaha requires a LAN"); }
-        catch (AppException.Failure error) { if (error.code != ErrorCode.InvalidInput || error.retryable) throw new Exception("interface error mismatch"); }
+        if (service.Query(new Query.VersionCommand("yamaha")) is not QueryResponse.VersionCommand { Command: "show environment" }) throw new Exception("yamaha version command mismatch");
+        if (service.Query(new Query.VersionCommand("cisco_ios")) is not QueryResponse.VersionCommand { Command: "show version" }) throw new Exception("cisco version command mismatch");
         var modelConfig = new ModelConfiguration(RuntimeLlmBackend.Llamacpp, null, 0.3f, 1.1f, 2048, 128, false, null, true, null);
         var modelID = service.Submit(new Command.ConfigureModel(modelConfig));
         var modelDeadline = DateTime.UtcNow.AddSeconds(10);
@@ -86,7 +83,7 @@ static class Program {
         if (modelTask.State != TaskState.Completed || service.Query(new Query.ModelStatus()) is not QueryResponse.ModelStatus { Status.Backend: RuntimeLlmBackend.Llamacpp, Status.Readiness: ModelReadiness.NotLoaded, Status.ModelPath: null }) throw new Exception("model configuration/state mismatch");
         try { service.Submit(new Command.ConfigureModel(modelConfig with { Temperature = float.NaN })); throw new Exception("invalid inference value accepted"); }
         catch (AppException.Failure error) { if (error.code != ErrorCode.InvalidInput) throw new Exception("model error code mismatch"); }
-        var connection = new ConnectionRecord(Guid.NewGuid().ToString(), "inventory-1", "router", "2001:db8::1", "23", "Telnet", "admin", "cisco_xr", true, false);
+        var connection = new ConnectionRecord(Guid.NewGuid().ToString(), "inventory-1", "router", "2001:db8::1", "23", "Telnet", "admin", "cisco_xr", true, false, null, false, null);
         if (service.Query(new Query.ConnectionPolicy(connection, "cisco_xr_ssh")) is not QueryResponse.ConnectionPolicy { Policy.DefaultPort: "23", Policy.Driver: "cisco_xr_telnet", Policy.Issue: null }) throw new Exception("connection policy mismatch");
         if (service.Query(new Query.ApplyCredentialFlags(connection, null, true)) is not QueryResponse.Connection { ConnectionValue.HasPassword: true, ConnectionValue.HasEnablePassword: true }) throw new Exception("credential flags mismatch");
         try { service.Submit(new Command.SaveConnections(new[] { connection with { Host = "localhost;touch" } })); throw new Exception("invalid connection accepted"); }
@@ -136,7 +133,7 @@ static class Program {
         Snapshot sessionSaved;
         do { sessionSaved = service.TaskSnapshot(sessionSaveID); if (DateTime.UtcNow > sessionDeadline) throw new Exception("session save timeout"); Thread.Sleep(5); } while (sessionSaved.State != TaskState.Completed && sessionSaved.State != TaskState.Failed);
         if (sessionSaved.State != TaskState.Completed || service.Query(new Query.LoadSessions()) is not QueryResponse.Sessions { State: {} restored } || restored.ActiveSessionId != sessionId || restored.Sessions[0].Messages[0].AgentProgress![0].Phase != "確認" || restored.Sessions[0].Messages[0].ProbeResults![0].MessageId != messageId) throw new Exception("session save/load mismatch");
-        var settings = new SettingsRecord(7, 0.3, 1.2, "/資料", "/knowledge", "/models/example.gguf", RuntimeLlmBackend.Apple, new[] { "192.0.2.1" }, 45, "ipv6", "/dev/tty.usbserial", 115200, true, false, true, false, true, false, 15, 16384, 4096, 700, true, true, "/models/mmproj.gguf", true, "/models/mtp-gemma-4-E4B-it.gguf");
+        var settings = new SettingsRecord(7, 0.3, 1.2, "/資料", "/knowledge", "/models/example.gguf", RuntimeLlmBackend.Apple, new[] { "192.0.2.1" }, "ipv6", "/dev/tty.usbserial", 115200, 15, 16384, 4096, 700, true, true, "/models/mmproj.gguf", true, "/models/mtp-gemma-4-E4B-it.gguf", false);
         var settingsSaveID = service.Submit(new Command.SaveSettings(settings));
         var settingsDeadline = DateTime.UtcNow.AddSeconds(10);
         Snapshot settingsSaved;
@@ -144,9 +141,6 @@ static class Program {
         if (settingsSaved.State != TaskState.Completed || service.Query(new Query.LoadSettings()) is not QueryResponse.Settings { SettingsValue: {} restoredSettings } || JsonSerializer.Serialize(restoredSettings) != JsonSerializer.Serialize(settings)) throw new Exception("settings save/load mismatch");
         try { service.Submit(new Command.SaveSettings(settings with { Temperature = double.PositiveInfinity })); throw new Exception("invalid settings accepted"); }
         catch (AppException.Failure error) { if (error.code != ErrorCode.InvalidInput) throw new Exception("settings error mismatch"); }
-        if (service.Query(new Query.HostNetwork(new HostNetworkRequest.Routes(RouteScope.Table, null))) is not QueryResponse.HostNetwork { Observation.Succeeded: true, Observation.ExitCode: 0, Observation.Command: "/usr/sbin/netstat -rn" } routeTable || String.IsNullOrEmpty(routeTable.Observation.Stdout)) throw new Exception("host route observation mismatch");
-        try { service.Query(new Query.HostNetwork(new HostNetworkRequest.Routes(RouteScope.Destination, "192.0.2.1;touch"))); throw new Exception("unsafe destination accepted"); }
-        catch (AppException.Failure error) { if (error.code != ErrorCode.InvalidInput || error.retryable) throw new Exception("host query error mismatch"); }
         try { service.Cancel("missing"); throw new Exception("Missing task cancellation must fail"); }
         catch (AppException.Failure error) {
             if (error.code!=ErrorCode.NotFound || error.retryable || String.IsNullOrEmpty(error.userMessage))

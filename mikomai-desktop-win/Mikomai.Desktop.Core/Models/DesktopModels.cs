@@ -280,16 +280,9 @@ public sealed record SettingsModel(
     string? ModelPath,
     LlmBackendKind LlmBackend,
     IReadOnlyList<string> RecentIps,
-    long? McpTimeout,
     string? IpVersion,
     string? ConsolePort,
     long? ConsoleBaudRate,
-    bool PreloadKnowledge,
-    bool PreloadAnalysis,
-    bool PreloadRag,
-    bool PreloadPlotter,
-    bool PreloadBuilder,
-    bool PreloadSummarization,
     long? CacheExpiryMinutes,
     long NCtx,
     long MaxGen,
@@ -298,7 +291,8 @@ public sealed record SettingsModel(
     bool AutoDryRun,
     string? MmprojPath,
     bool MtpEnabled = true,
-    string? MtpModelPath = null)
+    string? MtpModelPath = null,
+    bool DisableKeyring = false)
 {
     public static SettingsModel Default { get; } = new(
         HistoryLimit: 5,
@@ -309,16 +303,9 @@ public sealed record SettingsModel(
         ModelPath: null,
         LlmBackend: LlmBackendKind.LlamaCpp,
         RecentIps: Array.Empty<string>(),
-        McpTimeout: 30,
         IpVersion: "auto",
         ConsolePort: null,
         ConsoleBaudRate: 9600,
-        PreloadKnowledge: false,
-        PreloadAnalysis: false,
-        PreloadRag: false,
-        PreloadPlotter: false,
-        PreloadBuilder: false,
-        PreloadSummarization: false,
         CacheExpiryMinutes: 10,
         NCtx: 8192,
         MaxGen: 2048,
@@ -327,7 +314,8 @@ public sealed record SettingsModel(
         AutoDryRun: false,
         MmprojPath: null,
         MtpEnabled: true,
-        MtpModelPath: null);
+        MtpModelPath: null,
+        DisableKeyring: false);
 }
 
 public sealed record HostSuggestionItem(

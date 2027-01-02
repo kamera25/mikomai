@@ -179,51 +179,39 @@ pub(crate) fn ping_arguments(command: &Value) -> Value {
     args.push(host.into());
     json!(args)
 }
-pub(crate) fn parse_ping(text: &str) -> Value {
-    let text = text.to_lowercase();
-    let capture = |pattern: &str| {
-        regex::Regex::new(pattern)
-            .ok()?
-            .captures(&text)?
-            .get(1)
-            .map(|m| m.as_str().to_owned())
-    };
-    let Some(host) = capture(r"(?:ping|ピン|ピング)\s+([a-zA-Z0-9.:-]+)")
-        .or_else(|| capture(r"([a-zA-Z0-9.:-]+)\s*(?:に|へ)?\s*(?:ping|ピン|ピング)"))
-    else {
-        return Value::Null;
-    };
-    let size = capture(r"(?:size|サイズ)\s*(\d+)").and_then(|n| n.parse::<i64>().ok());
-    let count = capture(r"(?:count|回数|回)\s*(\d+)")
-        .or_else(|| capture(r"(\d+)\s*回(?:実行)?"))
-        .and_then(|n| n.parse::<i64>().ok());
-    json!({"host":host,"size":size,"count":count,"df":if ["df","フラグメント禁止","断片化禁止"].iter().any(|word|text.contains(word)){Some(true)}else{None}})
-}
-pub(crate) fn network_error(text: &str) -> Value {
-    let lower = text.to_lowercase();
-    for (kind, marker) in [
-        ("invalidInput", "% invalid input"),
-        ("incompleteCommand", "% incomplete command"),
-        ("ambiguousCommand", "% ambiguous command"),
-        ("syntaxError", "syntax error"),
-        ("netmikoError", "netmiko error:"),
-        ("deviceError", "error: device"),
-    ] {
-        if lower.contains(marker) {
-            return json!({"kind":kind,"detail":marker});
-        }
-    }
-    Value::Null
-}
 pub(crate) fn diagnostic_host(host: &str, connections: &Value) -> AppResult<String> {
-    let connections: Vec<crate::queries::DeviceAddressRecord> =
+    #[derive(serde::Deserialize)]
+    struct DeviceAddress {
+        id: String,
+        #[serde(rename = "sourceID")]
+        source_id: Option<String>,
+        name: String,
+        host: String,
+    }
+    let connections: Vec<DeviceAddress> =
         serde_json::from_value(connections.clone()).map_err(|_| AppError::internal("ambiguous"))?;
-    use crate::queries::HostResolution as R;
-    match crate::queries::resolve_host(host, &connections) {
-        R::Resolved { host } => Ok(host),
-        R::Ambiguous => Err(AppError::internal("ambiguous")),
-        R::MissingAddress => Err(AppError::internal("missingAddress")),
-        R::InvalidAddress => Err(AppError::internal("invalidAddress")),
+    let host = host.trim();
+    let matches: Vec<&DeviceAddress> = connections
+        .iter()
+        .filter(|c| {
+            c.name.trim().eq_ignore_ascii_case(host)
+                || c.id.eq_ignore_ascii_case(host)
+                || c.source_id.as_deref() == Some(host)
+        })
+        .collect();
+    if matches.len() > 1 {
+        return Err(AppError::internal("ambiguous"));
+    }
+    let Some(record) = matches.first() else {
+        return Ok(host.into());
+    };
+    let address = record.host.trim();
+    if address.is_empty() {
+        Err(AppError::internal("missingAddress"))
+    } else if address.parse::<std::net::IpAddr>().is_err() {
+        Err(AppError::internal("invalidAddress"))
+    } else {
+        Ok(address.into())
     }
 }
 pub(crate) fn interface_command(

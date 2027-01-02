@@ -13,7 +13,6 @@ public sealed class CrossPlatformParityTests
         Assert.Equal(5, defaults.HistoryLimit);
         Assert.Equal(0.0, defaults.Temperature);
         Assert.Equal(1.1, defaults.RepetitionPenalty);
-        Assert.Equal(30, defaults.McpTimeout);
         Assert.Equal("auto", defaults.IpVersion);
         Assert.Equal(9600, defaults.ConsoleBaudRate);
         Assert.Equal(10, defaults.CacheExpiryMinutes);

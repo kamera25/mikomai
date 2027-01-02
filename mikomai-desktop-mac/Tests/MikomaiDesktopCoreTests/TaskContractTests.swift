@@ -19,14 +19,8 @@ struct TaskContractTests {
         }
         if case let .modelPresets(presets) = try service.query(query: .modelPresets) { #expect(presets.contains { $0.id == "gemma-4-e4b-qat" && $0.mmprojFilename == "mmproj-F16.gguf" && $0.mtpFilename == "mtp-gemma-4-E4B-it.gguf" }) } else { Issue.record("Wrong model catalog result") }
         if case let .deviceCatalog(catalog) = try service.query(query: .deviceCatalog) { #expect(catalog.deviceTypes.contains("cisco_ios")) } else { Issue.record("Wrong device catalog result") }
-        if case let .pingParse(command) = try service.query(query: .pingParse(input: "ping 192.0.2.1 size 64 count 3 df")) {
-            let command = try #require(command)
-            #expect(command.count == 3 && command.size == 64 && command.df == true)
-            if case let .pingArguments(arguments) = try service.query(query: .pingArguments(command: command)) { #expect(arguments == ["-c", "3", "-s", "64", "-D", "192.0.2.1"]) } else { Issue.record("Wrong ping args result") }
-        } else { Issue.record("Wrong ping parse result") }
-        if case let .networkError(error) = try service.query(query: .networkError(output: "% Invalid input detected")) { #expect(error?.kind == .invalidInput) } else { Issue.record("Wrong error result") }
-        do { _ = try service.query(query: .interfaceCommand(deviceType: "yamaha", interface: nil)); Issue.record("Yamaha requires a LAN") }
-        catch let AppError.Failure(code, retryable, _) { #expect(code == .invalidInput); #expect(!retryable) }
+        if case let .versionCommand(command) = try service.query(query: .versionCommand(deviceType: "yamaha")) { #expect(command == "show environment") } else { Issue.record("Wrong yamaha version command") }
+        if case let .versionCommand(command) = try service.query(query: .versionCommand(deviceType: "cisco_ios")) { #expect(command == "show version") } else { Issue.record("Wrong cisco version command") }
         do {
             try service.cancel(taskId: "missing")
             Issue.record("Missing task cancellation must fail")

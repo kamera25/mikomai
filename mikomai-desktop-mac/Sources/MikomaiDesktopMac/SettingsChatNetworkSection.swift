@@ -43,22 +43,6 @@ struct SettingsChatNetworkSection: View {
 
             Divider()
 
-            // MCP Timeout
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("ツール実行タイムアウト (秒)")
-                    Spacer()
-                    Text("\(model.settings.mcpTimeout ?? 30) 秒").font(.system(size: 14, design: .monospaced)).bold()
-                }
-                AccessibleSlider("ツール実行タイムアウト（秒）", value: Binding(
-                    get: { Double(model.settings.mcpTimeout ?? 30) },
-                    set: { model.settings.mcpTimeout = Int($0); model.saveSettings() }
-                ), in: 5...120, step: 5)
-                Text("ネットワークツールやコマンド実行の待機タイムアウト時間です。").font(.system(size: 13)).foregroundStyle(.secondary)
-            }
-
-            Divider()
-
             // Cache Expiry
             VStack(alignment: .leading, spacing: 6) {
                 HStack {

@@ -95,9 +95,12 @@ public enum NativeConnections {
         timeoutSeconds: UInt32 = 20,
         service: any MikomaiServiceProtocol = desktopService
     ) async -> Result<String, Error> {
-        let command = connection.deviceType.lowercased().contains("yamaha")
-            ? "show environment"
-            : "show version"
+        let command: String
+        if case let .versionCommand(cmd) = NativeQueries.request(.versionCommand(deviceType: connection.deviceType)) {
+            command = cmd
+        } else {
+            command = "show version"
+        }
         let taskID: String
         do {
             taskID = try service.submit(command: .readDevice(

@@ -95,15 +95,13 @@ struct ConnectionInventoryPolicyTests {
 
     @Test func consoleSettingsRoundTripThroughNativeSettingsCodec() throws {
         let settings = DesktopSettings(consolePort: "/dev/tty.usbserial-A", consoleBaudRate: 115200)
-        let decoded = try DesktopSettingsCodec.decode(DesktopSettingsCodec.encode(settings))
+        let decoded = try JSONDecoder().decode(DesktopSettings.self, from: JSONEncoder().encode(settings))
         #expect(decoded.consolePort == "/dev/tty.usbserial-A")
         #expect(decoded.consoleBaudRate == 115200)
 
-        var patch = DesktopSettingsPatch()
-        patch.consolePort = .set(nil)
-        patch.consoleBaudRate = .set(9600)
         var merged = decoded
-        merged.merge(patch)
+        merged.consolePort = nil
+        merged.consoleBaudRate = 9600
         #expect(merged.consolePort == nil)
         #expect(merged.consoleBaudRate == 9600)
     }

@@ -8,7 +8,7 @@ mod version;
 
 pub use approved::execute_approved_with_cancel;
 pub use commands::execute_tool_for;
-pub(crate) use commands::{arp_command, cpu_command, cpu_usage, show_config};
+pub(crate) use commands::show_config;
 pub use version::{
     ingest_show_version_for, latest_system_info_for, parse_show_version, ParsedSystemInfo,
 };

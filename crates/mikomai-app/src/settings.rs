@@ -17,16 +17,9 @@ pub struct SettingsRecord {
     pub model_path: Option<String>,
     pub llm_backend: RuntimeLlmBackend,
     pub recent_ips: Vec<String>,
-    pub mcp_timeout: Option<i64>,
     pub ip_version: Option<String>,
     pub console_port: Option<String>,
     pub console_baud_rate: Option<i64>,
-    pub preload_knowledge: bool,
-    pub preload_analysis: bool,
-    pub preload_rag: bool,
-    pub preload_plotter: bool,
-    pub preload_builder: bool,
-    pub preload_summarization: bool,
     pub cache_expiry_minutes: Option<i64>,
     pub n_ctx: i64,
     pub max_gen: i64,
@@ -49,16 +42,9 @@ impl Default for SettingsRecord {
             model_path: None,
             llm_backend: RuntimeLlmBackend::Llamacpp,
             recent_ips: vec![],
-            mcp_timeout: Some(30),
             ip_version: Some("auto".into()),
             console_port: None,
             console_baud_rate: Some(9600),
-            preload_knowledge: false,
-            preload_analysis: false,
-            preload_rag: false,
-            preload_plotter: false,
-            preload_builder: false,
-            preload_summarization: false,
             cache_expiry_minutes: Some(10),
             n_ctx: 8192,
             max_gen: 2048,
@@ -98,7 +84,6 @@ mod tests {
     fn defaults_and_partial_settings_preserve_canonical_semantics() {
         let value:SettingsRecord=serde_json::from_value(serde_json::json!({"temperature":0.5,"consolePort":"/dev/tty.usbserial","llmBackend":"apple"})).unwrap();
         assert_eq!(value.n_ctx, 8192);
-        assert_eq!(value.mcp_timeout, Some(30));
         assert_eq!(value.llm_backend, RuntimeLlmBackend::Apple);
         assert_eq!(value.temperature, 0.5);
         assert!(!value.disable_keyring);

@@ -121,24 +121,6 @@ run_chat_composer() {
     "$check_dir/checks"
 }
 
-run_local_routing() {
-    check_dir="$WORK_ROOT/local-routing"
-    mkdir -p "$check_dir"
-    sh "$APP/test-core.sh" --skip-build --filter HostNetworkQueryTests.readsMeasuredRouteTableThroughTypedPort
-    products_dir="$(resolve_products_dir)"
-    lib_dir="$(resolve_lib_dir)"
-    swiftc -parse-as-library -swift-version 6 -sdk "$SDK" -module-cache-path "$CLANG_CACHE" \
-        -I "$products_dir" \
-        -Xcc "-fmodule-map-file=$MODULE_MAP" \
-        "$products_dir/MikomaiDesktopCore.o" \
-        "$products_dir/MikomaiBindings.o" \
-        "$APP/Tests/LocalRoutingChecks/LocalRoutingChecks.swift" \
-        -L "$lib_dir" -lmikomai_bindings \
-        -Xlinker -rpath -Xlinker "$lib_dir" \
-        -o "$check_dir/check"
-    "$check_dir/check"
-}
-
 APP_SHARED_READY=0
 
 ensure_app_shared() {
@@ -228,7 +210,6 @@ run_suite() {
         debug-terminal) run_debug_terminal ;;
         pane-drag) run_pane_drag ;;
         chat-composer) run_chat_composer ;;
-        local-routing) run_local_routing ;;
         chat-window) run_app_harness "chat-window" "${MIKOMAI_WINDOW_CHECK_SOURCE:-$APP/Tests/ChatWindowChecks/ChatWindowChecks.swift}" ;;
         chat-scroll) run_app_harness "chat-scroll" "$APP/Tests/ChatScrollChecks/ChatScrollChecks.swift" ;;
         connections) run_app_harness "connections" "${MIKOMAI_WINDOW_CHECK_SOURCE:-$APP/Tests/ConnectionInteractionChecks/ConnectionInteractionChecks.swift}" ;;
@@ -240,14 +221,12 @@ run_suite() {
         headless)
             run_suite core "$@"
             run_suite debug-terminal
-            run_suite local-routing
             ;;
         all)
             run_suite core "$@"
             run_suite debug-terminal
             run_suite pane-drag
             run_suite chat-composer
-            run_suite local-routing
             run_suite chat-window
             run_suite chat-scroll
             run_suite connections
@@ -258,7 +237,7 @@ run_suite() {
             ;;
         *)
             printf 'Unknown suite: %s\n' "$suite" >&2
-            printf 'Usage: %s [all|headless|core|debug-terminal|pane-drag|chat-composer|local-routing|chat-window|chat-scroll|connections|accessibility|execution-queue|agent-task-rerun|network-diagram|interface] [args...]\n' "$0" >&2
+            printf 'Usage: %s [all|headless|core|debug-terminal|pane-drag|chat-composer|chat-window|chat-scroll|connections|accessibility|execution-queue|agent-task-rerun|network-diagram|interface] [args...]\n' "$0" >&2
             exit 2
             ;;
     esac

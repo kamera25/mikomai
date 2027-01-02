@@ -53,198 +53,6 @@ impl From<DeviceCatalogRecord> for mikomai_app::queries::DeviceCatalogRecord {
         }
     }
 }
-#[derive(uniffi::Record)]
-pub struct PingSpec {
-    pub host: String,
-    pub size: Option<i64>,
-    pub count: Option<i64>,
-    pub df: Option<bool>,
-}
-impl From<mikomai_app::queries::PingSpec> for PingSpec {
-    fn from(v: mikomai_app::queries::PingSpec) -> Self {
-        Self {
-            host: v.host,
-            size: v.size,
-            count: v.count,
-            df: v.df,
-        }
-    }
-}
-impl From<PingSpec> for mikomai_app::queries::PingSpec {
-    fn from(v: PingSpec) -> Self {
-        Self {
-            host: v.host,
-            size: v.size,
-            count: v.count,
-            df: v.df,
-        }
-    }
-}
-#[derive(uniffi::Record)]
-pub struct DeviceAddressRecord {
-    pub id: String,
-    pub source_id: Option<String>,
-    pub name: String,
-    pub host: String,
-}
-impl From<mikomai_app::queries::DeviceAddressRecord> for DeviceAddressRecord {
-    fn from(v: mikomai_app::queries::DeviceAddressRecord) -> Self {
-        Self {
-            id: v.id,
-            source_id: v.source_id,
-            name: v.name,
-            host: v.host,
-        }
-    }
-}
-impl From<DeviceAddressRecord> for mikomai_app::queries::DeviceAddressRecord {
-    fn from(v: DeviceAddressRecord) -> Self {
-        Self {
-            id: v.id,
-            source_id: v.source_id,
-            name: v.name,
-            host: v.host,
-        }
-    }
-}
-#[derive(uniffi::Record)]
-pub struct DeviceOutputError {
-    pub kind: DeviceOutputErrorKind,
-    pub detail: String,
-}
-impl From<mikomai_app::queries::DeviceOutputError> for DeviceOutputError {
-    fn from(v: mikomai_app::queries::DeviceOutputError) -> Self {
-        Self {
-            kind: v.kind.into(),
-            detail: v.detail,
-        }
-    }
-}
-impl From<DeviceOutputError> for mikomai_app::queries::DeviceOutputError {
-    fn from(v: DeviceOutputError) -> Self {
-        Self {
-            kind: v.kind.into(),
-            detail: v.detail,
-        }
-    }
-}
-#[derive(uniffi::Enum)]
-pub enum DeviceOutputErrorKind {
-    InvalidInput,
-    IncompleteCommand,
-    AmbiguousCommand,
-    SyntaxError,
-    NetmikoError,
-    DeviceError,
-}
-impl From<mikomai_app::queries::DeviceOutputErrorKind> for DeviceOutputErrorKind {
-    fn from(v: mikomai_app::queries::DeviceOutputErrorKind) -> Self {
-        use mikomai_app::queries::DeviceOutputErrorKind as V;
-        match v {
-            V::InvalidInput => Self::InvalidInput,
-            V::IncompleteCommand => Self::IncompleteCommand,
-            V::AmbiguousCommand => Self::AmbiguousCommand,
-            V::SyntaxError => Self::SyntaxError,
-            V::NetmikoError => Self::NetmikoError,
-            V::DeviceError => Self::DeviceError,
-        }
-    }
-}
-impl From<DeviceOutputErrorKind> for mikomai_app::queries::DeviceOutputErrorKind {
-    fn from(v: DeviceOutputErrorKind) -> Self {
-        use DeviceOutputErrorKind as V;
-        match v {
-            V::InvalidInput => Self::InvalidInput,
-            V::IncompleteCommand => Self::IncompleteCommand,
-            V::AmbiguousCommand => Self::AmbiguousCommand,
-            V::SyntaxError => Self::SyntaxError,
-            V::NetmikoError => Self::NetmikoError,
-            V::DeviceError => Self::DeviceError,
-        }
-    }
-}
-#[derive(uniffi::Enum)]
-pub enum HostResolution {
-    Resolved { host: String },
-    Ambiguous,
-    MissingAddress,
-    InvalidAddress,
-}
-impl From<mikomai_app::queries::HostResolution> for HostResolution {
-    fn from(v: mikomai_app::queries::HostResolution) -> Self {
-        use mikomai_app::queries::HostResolution as V;
-        match v {
-            V::Resolved { host } => Self::Resolved { host },
-            V::Ambiguous => Self::Ambiguous,
-            V::MissingAddress => Self::MissingAddress,
-            V::InvalidAddress => Self::InvalidAddress,
-        }
-    }
-}
-impl From<HostResolution> for mikomai_app::queries::HostResolution {
-    fn from(v: HostResolution) -> Self {
-        use HostResolution as V;
-        match v {
-            V::Resolved { host } => Self::Resolved { host },
-            V::Ambiguous => Self::Ambiguous,
-            V::MissingAddress => Self::MissingAddress,
-            V::InvalidAddress => Self::InvalidAddress,
-        }
-    }
-}
-#[derive(uniffi::Enum)]
-pub enum RouteScope {
-    Default,
-    Destination,
-    Table,
-}
-impl From<RouteScope> for mikomai_app::queries::RouteScope {
-    fn from(v: RouteScope) -> Self {
-        match v {
-            RouteScope::Default => Self::Default,
-            RouteScope::Destination => Self::Destination,
-            RouteScope::Table => Self::Table,
-        }
-    }
-}
-#[derive(uniffi::Enum)]
-pub enum HostNetworkRequest {
-    Neighbors,
-    Routes {
-        scope: RouteScope,
-        destination: Option<String>,
-    },
-}
-impl From<HostNetworkRequest> for mikomai_app::queries::HostNetworkRequest {
-    fn from(v: HostNetworkRequest) -> Self {
-        match v {
-            HostNetworkRequest::Neighbors => Self::Neighbors,
-            HostNetworkRequest::Routes { scope, destination } => Self::Routes {
-                scope: scope.into(),
-                destination,
-            },
-        }
-    }
-}
-#[derive(uniffi::Record)]
-pub struct HostNetworkObservation {
-    pub stdout: String,
-    pub stderr: String,
-    pub exit_code: Option<i32>,
-    pub command: String,
-    pub succeeded: bool,
-}
-impl From<mikomai_app::queries::HostNetworkObservation> for HostNetworkObservation {
-    fn from(v: mikomai_app::queries::HostNetworkObservation) -> Self {
-        Self {
-            stdout: v.stdout,
-            stderr: v.stderr,
-            exit_code: v.exit_code,
-            command: v.command,
-            succeeded: v.succeeded,
-        }
-    }
-}
 #[derive(uniffi::Enum)]
 pub enum AgentHistoryPayload {
     Started {
@@ -558,9 +366,6 @@ pub enum Query {
         device_names: Vec<String>,
     },
     ModelStatus,
-    HostNetwork {
-        request: HostNetworkRequest,
-    },
     LoadSettings,
     LoadSessions,
     EditSessions {
@@ -602,38 +407,11 @@ pub enum Query {
     PublicIp {
         value: String,
     },
-    CpuCommand {
-        device_type: String,
-    },
-    CpuUsage {
-        output: String,
-    },
-    ArpCommand {
-        device_type: String,
-    },
     ConfigCommand {
         device_type: String,
     },
-    InterfaceCommand {
+    VersionCommand {
         device_type: String,
-        interface: Option<String>,
-    },
-    PingParse {
-        input: String,
-    },
-    PingArguments {
-        command: PingSpec,
-    },
-    NetworkError {
-        output: String,
-    },
-    DiagnosticHost {
-        host: String,
-        connections: Vec<DeviceAddressRecord>,
-    },
-    DryRun {
-        process_succeeded: bool,
-        output: String,
     },
     SuggestHosts {
         query: String,
@@ -688,9 +466,6 @@ impl From<Query> for mikomai_app::queries::Query {
                 device_names,
             },
             V::ModelStatus => Self::ModelStatus,
-            V::HostNetwork { request } => Self::HostNetwork {
-                request: request.into(),
-            },
             V::LoadSettings => Self::LoadSettings,
             V::LoadSessions => Self::LoadSessions,
             V::EditSessions { state, edit, now } => Self::EditSessions {
@@ -732,39 +507,8 @@ impl From<Query> for mikomai_app::queries::Query {
             V::DeviceCatalog => Self::DeviceCatalog,
             V::CanonicalDeviceId { value } => Self::CanonicalDeviceId { value },
             V::PublicIp { value } => Self::PublicIp { value },
-            V::CpuCommand { device_type } => Self::CpuCommand {
-                device_type,
-            },
-            V::CpuUsage { output } => Self::CpuUsage { output },
-            V::ArpCommand { device_type } => Self::ArpCommand {
-                device_type,
-            },
-            V::ConfigCommand { device_type } => Self::ConfigCommand {
-                device_type,
-            },
-            V::InterfaceCommand {
-                device_type,
-                interface,
-            } => Self::InterfaceCommand {
-                device_type,
-                interface,
-            },
-            V::PingParse { input } => Self::PingParse { input },
-            V::PingArguments { command } => Self::PingArguments {
-                command: command.into(),
-            },
-            V::NetworkError { output } => Self::NetworkError { output },
-            V::DiagnosticHost { host, connections } => Self::DiagnosticHost {
-                host,
-                connections: connections.into_iter().map(Into::into).collect(),
-            },
-            V::DryRun {
-                process_succeeded,
-                output,
-            } => Self::DryRun {
-                process_succeeded,
-                output,
-            },
+            V::ConfigCommand { device_type } => Self::ConfigCommand { device_type },
+            V::VersionCommand { device_type } => Self::VersionCommand { device_type },
             V::SuggestHosts {
                 query,
                 available_hosts,
@@ -1229,7 +973,6 @@ pub enum QueryResponse {
     AgentTasks { tasks: Vec<AgentTaskSummary> },
     Dispatch { mode: DispatchMode },
     ModelStatus { status: ModelStatusRecord },
-    HostNetwork { observation: HostNetworkObservation },
     Settings { settings: Option<SettingsRecord> },
     Sessions { state: Option<SessionStateRecord> },
     Connections { connections: Vec<ConnectionRecord> },
@@ -1240,16 +983,8 @@ pub enum QueryResponse {
     DeviceCatalog { catalog: DeviceCatalogRecord },
     CanonicalDeviceId { value: String },
     PublicIp { is_global: bool },
-    CpuCommand { command: String },
-    CpuUsage { value: Option<f64> },
-    ArpCommand { command: String },
     ConfigCommand { command: String },
-    InterfaceCommand { command: String },
-    PingParse { command: Option<PingSpec> },
-    PingArguments { arguments: Option<Vec<String>> },
-    NetworkError { error: Option<DeviceOutputError> },
-    DiagnosticHost { resolution: HostResolution },
-    DryRun { accepted: bool },
+    VersionCommand { command: String },
     HostSuggestions { suggestions: Vec<HostSuggestionEntry> },
     RecentHosts { hosts: Vec<String> },
     HistoryIndices { indices: Vec<u32> },
@@ -1287,9 +1022,6 @@ impl From<mikomai_app::queries::QueryResponse> for QueryResponse {
             V::ModelStatus { status } => Self::ModelStatus {
                 status: status.into(),
             },
-            V::HostNetwork { observation } => Self::HostNetwork {
-                observation: observation.into(),
-            },
             V::Settings { settings } => Self::Settings {
                 settings: settings.map(Into::into),
             },
@@ -1315,27 +1047,9 @@ impl From<mikomai_app::queries::QueryResponse> for QueryResponse {
                 catalog: catalog.into(),
             },
             V::CanonicalDeviceId { value } => Self::CanonicalDeviceId { value },
-            V::PublicIp { is_global } => Self::PublicIp {
-                is_global,
-            },
-            V::CpuCommand { command } => Self::CpuCommand { command },
-            V::CpuUsage { value } => Self::CpuUsage { value },
-            V::ArpCommand { command } => Self::ArpCommand { command },
+            V::PublicIp { is_global } => Self::PublicIp { is_global },
             V::ConfigCommand { command } => Self::ConfigCommand { command },
-            V::InterfaceCommand { command } => Self::InterfaceCommand { command },
-            V::PingParse { command } => Self::PingParse {
-                command: command.map(Into::into),
-            },
-            V::PingArguments { arguments } => Self::PingArguments {
-                arguments,
-            },
-            V::NetworkError { error } => Self::NetworkError {
-                error: error.map(Into::into),
-            },
-            V::DiagnosticHost { resolution } => Self::DiagnosticHost {
-                resolution: resolution.into(),
-            },
-            V::DryRun { accepted } => Self::DryRun { accepted },
+            V::VersionCommand { command } => Self::VersionCommand { command },
             V::HostSuggestions { suggestions } => Self::HostSuggestions {
                 suggestions: suggestions.into_iter().map(Into::into).collect(),
             },

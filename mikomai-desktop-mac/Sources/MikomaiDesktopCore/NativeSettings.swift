@@ -11,16 +11,9 @@ extension DesktopSettings {
    modelPath: modelPath,
    llmBackend: llmBackend == .apple ? .apple : .llamacpp,
    recentIps: recentIps,
-   mcpTimeout: mcpTimeout.map(Int64.init),
    ipVersion: ipVersion,
    consolePort: consolePort,
    consoleBaudRate: consoleBaudRate.map(Int64.init),
-   preloadKnowledge: preloadKnowledge,
-   preloadAnalysis: preloadAnalysis,
-   preloadRag: preloadRag,
-   preloadPlotter: preloadPlotter,
-   preloadBuilder: preloadBuilder,
-   preloadSummarization: preloadSummarization,
    cacheExpiryMinutes: cacheExpiryMinutes.map(Int64.init),
    nCtx: Int64(nCtx),
    maxGen: Int64(maxGen),
@@ -41,16 +34,9 @@ extension DesktopSettings {
   modelPath = record.modelPath
   llmBackend = record.llmBackend == .apple ? .apple : .llamacpp
   recentIps = record.recentIps
-  mcpTimeout = record.mcpTimeout.map(Int.init)
   ipVersion = record.ipVersion
   consolePort = record.consolePort
   consoleBaudRate = record.consoleBaudRate.map(Int.init)
-  preloadKnowledge = record.preloadKnowledge
-  preloadAnalysis = record.preloadAnalysis
-  preloadRag = record.preloadRag
-  preloadPlotter = record.preloadPlotter
-  preloadBuilder = record.preloadBuilder
-  preloadSummarization = record.preloadSummarization
   cacheExpiryMinutes = record.cacheExpiryMinutes.map(Int.init)
   nCtx = Int(record.nCtx)
   maxGen = Int(record.maxGen)

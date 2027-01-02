@@ -354,16 +354,9 @@ public sealed class UniFfiMikomaiClient : IMikomaiClient, EventListener
                 s.ModelPath,
                 s.LlmBackend == RuntimeLlmBackend.Apple ? LlmBackendKind.Apple : LlmBackendKind.LlamaCpp,
                 s.RecentIps,
-                s.McpTimeout,
                 s.IpVersion,
                 s.ConsolePort,
                 s.ConsoleBaudRate,
-                s.PreloadKnowledge,
-                s.PreloadAnalysis,
-                s.PreloadRag,
-                s.PreloadPlotter,
-                s.PreloadBuilder,
-                s.PreloadSummarization,
                 s.CacheExpiryMinutes,
                 s.NCtx,
                 s.MaxGen,
@@ -372,7 +365,8 @@ public sealed class UniFfiMikomaiClient : IMikomaiClient, EventListener
                 s.AutoDryRun,
                 s.MmprojPath,
                 s.MtpEnabled,
-                s.MtpModelPath);
+                s.MtpModelPath,
+                s.DisableKeyring);
         }
         return SettingsModel.Default;
     }
@@ -531,16 +525,9 @@ public sealed class UniFfiMikomaiClient : IMikomaiClient, EventListener
         s.ModelPath,
         s.LlmBackend == LlmBackendKind.Apple ? RuntimeLlmBackend.Apple : RuntimeLlmBackend.Llamacpp,
         s.RecentIps.ToArray(),
-        s.McpTimeout,
         s.IpVersion,
         s.ConsolePort,
         s.ConsoleBaudRate,
-        s.PreloadKnowledge,
-        s.PreloadAnalysis,
-        s.PreloadRag,
-        s.PreloadPlotter,
-        s.PreloadBuilder,
-        s.PreloadSummarization,
         s.CacheExpiryMinutes,
         s.NCtx,
         s.MaxGen,
@@ -549,7 +536,8 @@ public sealed class UniFfiMikomaiClient : IMikomaiClient, EventListener
         s.AutoDryRun,
         s.MmprojPath,
         s.MtpEnabled,
-        s.MtpModelPath);
+        s.MtpModelPath,
+        s.DisableKeyring);
 
     private static SessionRecord ToRecord(SessionItem item) => new(
         item.Id,

@@ -302,7 +302,7 @@ struct SettingsNativeSection: View {
                     Text("• サンプリング温度 (`temperature`), 繰り返しペナルティ (`repetitionPenalty`)")
                     Text("• モデルパス (`modelPath`), リポジトリ名, GGUFファイル名")
                     Text("• コンテキスト長 (`nCtx`), 最大生成数 (`maxGen`), プロンプト保持数 (`promptKeepTokens`)")
-                    Text("• MCP タイムアウト (`mcpTimeout`), キャッシュ保持時間 (`cacheExpiryMinutes`), IP設定 (`ipVersion`)")
+                    Text("• キャッシュ保持時間 (`cacheExpiryMinutes`), IP設定 (`ipVersion`)")
                     Text("• 自動 Dry-Run (`autoDryRun`), シリアルポート (`consolePort`), ボーレート (`consoleBaudRate`)")
                     Text("• KV キャッシュ再利用 (`kvCacheEnabled` / 環境変数 `MIKOMAI_DISABLE_KV_CACHE`)")
                     Text("• Vision 有効化 (`visionEnabled`) およびプロジェクターパス (`mmprojPath`)")
