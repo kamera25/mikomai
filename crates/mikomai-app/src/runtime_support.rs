@@ -68,17 +68,17 @@ pub(super) fn portable_runtime_for(
     service
         .runtime()
         .map(|rt| rt.handle().clone())
-        .map_err(crate::error::AppError::internal)
+        
 }
 
 pub(super) fn portable_graph_for(
     service: &crate::MikomaiService,
 ) -> crate::error::AppResult<std::sync::Arc<dyn crate::graph_port::GraphPort>> {
-    service.graph().map_err(crate::error::AppError::storage)
+    service.graph()
 }
 
 pub(super) fn resolve_portable_graph_path() -> AppResult<PathBuf> {
-    if let Some(path) = std::env::var_os("MIKOMAI_GRAPH_DB_PATH") {
+    if let Some(path) = std::env::var_os("MIKOMAI_DB_PATH") {
         return Ok(PathBuf::from(path));
     }
     #[cfg(test)]
@@ -88,7 +88,7 @@ pub(super) fn resolve_portable_graph_path() -> AppResult<PathBuf> {
     #[cfg(not(test))]
     {
         let base = portable_app_data_dir().map_err(|_| {
-            AppError::internal("graph database path is unavailable; set MIKOMAI_GRAPH_DB_PATH")
+            AppError::internal("graph database path is unavailable; set MIKOMAI_DB_PATH")
         })?;
         Ok(base.join("mikomai.sqlite3"))
     }

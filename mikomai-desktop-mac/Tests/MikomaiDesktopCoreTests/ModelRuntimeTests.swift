@@ -3,7 +3,7 @@ import Testing
 import MikomaiBindings
 @testable import MikomaiDesktopCore
 
-@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["MIKOMAI_GRAPH_DB_PATH"]?.contains("mikomai-test-") == true))
+@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["MIKOMAI_DB_PATH"]?.contains("mikomai-test-") == true))
 struct ModelRuntimeTests {
     @Test func typedConfigurationValidatesFailuresAndLoadsConfiguredModel() async throws {
         // Use the app's persistent service owner for this UI runtime integration.

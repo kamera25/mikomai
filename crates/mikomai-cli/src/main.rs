@@ -19,8 +19,8 @@ fn main() {
     } else {
         std::env::var_os("HOME")
     };
-    if let Some(path) = cli_graph_path(std::env::var_os("MIKOMAI_GRAPH_DB_PATH"), home) {
-        std::env::set_var("MIKOMAI_GRAPH_DB_PATH", path);
+    if let Some(path) = cli_graph_path(std::env::var_os("MIKOMAI_DB_PATH"), home) {
+        std::env::set_var("MIKOMAI_DB_PATH", path);
     }
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let json = args.iter().any(|arg| arg == "--json" || arg == "-j");

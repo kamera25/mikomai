@@ -89,7 +89,7 @@ npm run --silent cli -- chat "F220のVLAN設定方法を教えて" --json
 - `cli_request` の入力・backendと、`llm_request` / `llm_response` または `agent_event` の処理内容を確認する。モデル未設定時のMarkdown経路でLLMの検証を合格にしない。
 - パイプを使う場合は、後段のパーサーだけでなく CLI 自身の終了コードも保持する。終了コードは実行直後に取得する。
 - `--json` の追加検証ではstdout全体を単一のJSONとしてパースする。余分な行を削除したり、最後のJSONだけ抽出して成功扱いにしない。
-- 現在のCLI JSON指定は `--json` / `-j`。実行環境、モデル、資料、`MIKOMAI_GRAPH_DB_PATH` を再現に必要な範囲で記録する。通常の保存先は macOS Application Support 内の `Mikomai/mikomai.sqlite3`。
+- 現在のCLI JSON指定は `--json` / `-j`。実行環境、モデル、資料、`MIKOMAI_DB_PATH` を再現に必要な範囲で記録する。通常の保存先は macOS Application Support 内の `Mikomai/mikomai.sqlite3`。
 - 実行が完了するまで待ち、出力途中や回答表示直後だけで成功としない。タイムアウト・中断は成功に含めず、停止時点を記録する。
 
 ## 3. 成否を二段階で判定する

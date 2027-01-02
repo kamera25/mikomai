@@ -24,8 +24,7 @@ pub fn connection_for(
     target: &str,
 ) -> crate::error::AppResult<Value> {
     let records = service
-        .load_document("connections")
-        .map_err(crate::error::AppError::storage)?
+        .load_document("connections")?
         .unwrap_or(json!([]));
     records
         .as_array()
@@ -546,6 +545,5 @@ pub fn execute_stored_state_for(
 ) -> crate::error::AppResult<Value> {
     let graph = crate::runtime_support::portable_graph_for(service)?;
     service
-        .run(graph.execute_state(tool, args))
-        .map_err(crate::error::AppError::internal)?
+        .run(graph.execute_state(tool, args))?
 }

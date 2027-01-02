@@ -149,19 +149,16 @@ impl Engine {
                     .map(|records| crate::queries::QueryResponse::OperationAudit {
                         records: records.into_iter().map(Into::into).collect(),
                     })
-                    .map_err(AppError::storage)
+                    
             }
             crate::queries::Query::AgentTasks => crate::audit::agent_task_summaries(&self.service)
-                .map(|tasks| crate::queries::QueryResponse::AgentTasks { tasks })
-                .map_err(AppError::storage),
+                .map(|tasks| crate::queries::QueryResponse::AgentTasks { tasks }),
             crate::queries::Query::ModelStatus => crate::model::status(&self.service)
-                .map(|status| crate::queries::QueryResponse::ModelStatus { status })
-                .map_err(AppError::internal),
+                .map(|status| crate::queries::QueryResponse::ModelStatus { status }),
             crate::queries::Query::LoadSettings => {
                 let value = self
                     .service
-                    .load_document("settings")
-                    .map_err(AppError::storage)?;
+                    .load_document("settings")?;
                 let settings: Option<crate::settings::SettingsRecord> = value
                     .map(serde_json::from_value)
                     .transpose()
@@ -176,8 +173,7 @@ impl Engine {
             crate::queries::Query::LoadSessions => {
                 let value = self
                     .service
-                    .load_document("sessions")
-                    .map_err(AppError::storage)?;
+                    .load_document("sessions")?;
                 let state = value
                     .map(serde_json::from_value)
                     .transpose()
@@ -187,8 +183,7 @@ impl Engine {
             crate::queries::Query::LoadConnections => {
                 let value = self
                     .service
-                    .load_document("connections")
-                    .map_err(AppError::storage)?
+                    .load_document("connections")?
                     .unwrap_or(json!([]));
                 let connections = serde_json::from_value(value)
                     .map_err(|e| AppError::storage(format!("invalid connection records: {e}")))?;
@@ -271,8 +266,7 @@ impl Engine {
         }
         let document = self
             .service
-            .load_document("tasks")
-            .map_err(AppError::storage)?
+            .load_document("tasks")?
             .ok_or_else(|| AppError::not_found("task not found"))?;
         let value = document
             .get("scheduled")
@@ -452,7 +446,7 @@ impl Engine {
         {
             uuid::Uuid::parse_str(connection_id)
                 .map_err(|_| AppError::invalid_input("invalid connection id"))?;
-            crate::operations::config_commands(proposal).map_err(AppError::invalid_input)?;
+            crate::operations::config_commands(proposal)?;
             if rationale.trim().is_empty() {
                 return Err(AppError::invalid_input("operation rationale is required"));
             }
@@ -510,7 +504,7 @@ impl Engine {
             uuid::Uuid::parse_str(task_id.trim())
                 .map_err(|e| AppError::invalid_input(format!("invalid agent task id: {e}")))?;
         }
-        let runtime = self.service.runtime().map_err(AppError::internal)?;
+        let runtime = self.service.runtime()?;
         let id = uuid::Uuid::new_v4().to_string();
         let (sender, receiver) = watch::channel(false);
         let (resume, _) = watch::channel(0);
@@ -547,7 +541,7 @@ impl Engine {
             },
         ) {
             crate::sync::lock_recover(&self.tasks).remove(&id);
-            return Err(AppError::storage(error));
+            return Err(error);
         }
         let engine = self.clone();
         let task_id = id.clone();

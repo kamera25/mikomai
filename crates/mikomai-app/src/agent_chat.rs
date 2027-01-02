@@ -968,7 +968,7 @@ fn try_run_with_card_planner(
     };
     let outcome = service
         .run(coordinator.execute_run("chat", goal))
-        .map_err(AppError::internal)??;
+        ??;
     match outcome {
         crate::run_coordinator::RunOutcome::Completed { answer, .. } => {
             if let Some(l) = &listener {

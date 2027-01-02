@@ -2,7 +2,7 @@ import Foundation
 import Testing
 import MikomaiBindings
 
-@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["MIKOMAI_GRAPH_DB_PATH"]?.contains("mikomai-test-") == true))
+@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["MIKOMAI_DB_PATH"]?.contains("mikomai-test-") == true))
 struct StorageOwnershipTests {
     private func completed(_ service: MikomaiService, id: String) async throws {
         let deadline = Date().addingTimeInterval(10)

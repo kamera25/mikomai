@@ -15,7 +15,7 @@ pub(super) fn operation_plans_for(
         .get_or_init(|| {
             let value = service
                 .load_document("operations")
-                .map_err(String::from)?
+                .map_err(|e| e.user_message)?
                 .unwrap_or(serde_json::json!({}));
             let plans: HashMap<String, OperationPlan> = serde_json::from_value(value)
                 .map_err(|e| format!("invalid operation store: {e}"))?;
@@ -54,7 +54,7 @@ fn persist_generic_execution_claims_for(
             &serde_json::to_value(claims)
                 .map_err(|e| crate::error::AppError::internal(e.to_string()))?,
         )
-        .map_err(crate::error::AppError::storage)
+        
 }
 
 pub(super) fn persist_operation_plans_for(
@@ -66,25 +66,23 @@ pub(super) fn persist_operation_plans_for(
     service
         .run(
             service
-                .graph()
-                .map_err(crate::error::AppError::storage)?
+                .graph()?
                 .save_operation_state(&payload),
-        )
-        .map_err(crate::error::AppError::internal)?
-        .map_err(crate::error::AppError::storage)
+        )?
+        
 }
 
 pub(super) fn validate_native_config_command(command: &str) -> AppResult<()> {
     let trimmed = command.trim();
     if trimmed.is_empty() {
-        return Err(AppError::internal("Config command cannot be empty"));
+        return Err(AppError::invalid_input("Config command cannot be empty"));
     }
     let disallowed = [
         ';', '|', '&', '$', '(', ')', '`', '>', '<', '\\', '\n', '\r', '"', '\'',
     ];
     for character in trimmed.chars() {
         if disallowed.contains(&character) {
-            return Err(AppError::internal(format!(
+            return Err(AppError::invalid_input(format!(
                 "Config command contains forbidden character: '{character}'"
             )));
         }
@@ -94,7 +92,7 @@ pub(super) fn validate_native_config_command(command: &str) -> AppResult<()> {
             ]
             .contains(&character)
         {
-            return Err(AppError::internal(format!(
+            return Err(AppError::invalid_input(format!(
                 "Config command contains unsafe character: '{character}'"
             )));
         }
@@ -132,7 +130,7 @@ pub(crate) fn config_commands(proposal: &str) -> AppResult<Vec<String>> {
         .map(str::to_owned)
         .collect();
     if commands.is_empty() {
-        return Err(AppError::internal(
+        return Err(AppError::invalid_input(
             "at least one non-empty configuration command is required",
         ));
     }
@@ -168,7 +166,7 @@ pub(crate) fn create_config_plan(
         return Err(AppError::internal("a registered target device is required"));
     }
     if commands.is_empty() {
-        return Err(AppError::internal(
+        return Err(AppError::invalid_input(
             "at least one non-empty configuration command is required",
         ));
     }
@@ -310,8 +308,7 @@ pub(crate) fn stored_plan(
 ) -> Result<OperationPlan, crate::error::AppError> {
     let id = validate_plan_id(id)?;
     let plans = service
-        .load_document("operations")
-        .map_err(crate::error::AppError::storage)?
+        .load_document("operations")?
         .unwrap_or(serde_json::json!({}));
     if !plans.is_object() {
         return Err(crate::error::AppError::storage("invalid operation store"));

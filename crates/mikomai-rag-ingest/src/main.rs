@@ -199,7 +199,7 @@ fn ingest_into_sqlite(docs_dir: &Path, explicit_db: Option<PathBuf>) -> CoreResu
     use sha2::{Digest, Sha256};
 
     let db_path = explicit_db
-        .or_else(|| std::env::var_os("MIKOMAI_GRAPH_DB_PATH").map(PathBuf::from))
+        .or_else(|| std::env::var_os("MIKOMAI_DB_PATH").map(PathBuf::from))
         .unwrap_or_else(default_graph_path);
     let store = mikomai_store::SqliteStore::open(&db_path)
         .map_err(|e| CoreError::internal(e.to_string()))?;

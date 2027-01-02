@@ -10,7 +10,7 @@ import MikomaiDesktopCore
         try! FileManager.default.createDirectory(atPath: documents, withIntermediateDirectories: true)
         setenv("MIKOMAI_ARTIFACTS_DIR", root, 1)
         setenv("MIKOMAI_DATA_DIR", "\(root)/data", 1)
-        setenv("MIKOMAI_GRAPH_DB_PATH", "\(root)/graph", 1)
+        setenv("MIKOMAI_DB_PATH", "\(root)/graph", 1)
         setenv("MIKOMAI_EMBEDDING_CACHE_DIR", "\(root)/embedding", 1)
         let schema = "nwdiag {\n network lan {\n address = \"192.168.1.0/24\";\n router01 [address = \"192.168.1.1\"];\n switch01 [address = \"192.168.1.2\"];\n }\n}"
         var records: [String] = []

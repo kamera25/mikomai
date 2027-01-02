@@ -88,26 +88,24 @@ pub fn target_from_record(
 
 /// Ensure built-in IETF/IANA standard MIBs are seeded into SQLite, and return all MIB objects.
 pub fn load_mib_objects(service: &crate::MikomaiService) -> AppResult<Vec<MibObjectRecord>> {
-    let graph = portable_graph_for(service).map_err(AppError::storage)?;
-    portable_runtime_for(service)
-        .map_err(AppError::internal)?
+    let graph = portable_graph_for(service)?;
+    portable_runtime_for(service)?
         .block_on(async {
             let _ = graph.seed_builtin_mibs().await;
             graph.load_all_mib_objects().await
         })
-        .map_err(AppError::storage)
+        
 }
 
 /// List all MIB modules currently installed in SQLite (auto-seeding built-ins).
 pub fn list_mib_modules(service: &crate::MikomaiService) -> AppResult<Vec<MibModuleRecord>> {
-    let graph = portable_graph_for(service).map_err(AppError::storage)?;
-    portable_runtime_for(service)
-        .map_err(AppError::internal)?
+    let graph = portable_graph_for(service)?;
+    portable_runtime_for(service)?
         .block_on(async {
             let _ = graph.seed_builtin_mibs().await;
             graph.list_mib_modules().await
         })
-        .map_err(AppError::storage)
+        
 }
 
 /// Parse and install a dropped MIB file into SQLite MIB-DB.
@@ -133,24 +131,21 @@ pub fn install_mib_bytes(
     };
     let (module, objects) =
         parse_mib_text(text, fallback, vendor_label).map_err(AppError::invalid_input)?;
-    let graph = portable_graph_for(service).map_err(AppError::storage)?;
-    portable_runtime_for(service)
-        .map_err(AppError::internal)?
+    let graph = portable_graph_for(service)?;
+    portable_runtime_for(service)?
         .block_on(async {
             let _ = graph.seed_builtin_mibs().await;
             graph.install_mib_module(&module, &objects).await
-        })
-        .map_err(AppError::storage)?;
+        })?;
     Ok(module)
 }
 
 /// Delete a user-installed MIB module from SQLite.
 pub fn delete_mib_module(service: &crate::MikomaiService, module_name: &str) -> AppResult<()> {
-    let graph = portable_graph_for(service).map_err(AppError::storage)?;
-    portable_runtime_for(service)
-        .map_err(AppError::internal)?
+    let graph = portable_graph_for(service)?;
+    portable_runtime_for(service)?
         .block_on(async { graph.delete_mib_module(module_name).await })
-        .map_err(AppError::storage)
+        
 }
 
 /// Resolve an OID or symbol (e.g. `"sysDescr.0"`, `"IF-MIB::ifName"`) using SQLite MIB-DB.

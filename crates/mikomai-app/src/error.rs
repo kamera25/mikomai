@@ -104,12 +104,6 @@ impl From<mikomai_adapters::error::AdapterError> for AppError {
         }
     }
 }
-// Transitional conversion for legacy native execution and CLI display callers.
-impl From<AppError> for String {
-    fn from(error: AppError) -> Self {
-        error.user_message
-    }
-}
 
 #[cfg(test)]
 mod tests {

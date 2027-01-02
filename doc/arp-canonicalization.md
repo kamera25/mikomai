@@ -15,7 +15,7 @@ Agent は `get_state` の `resource: "arp"` を呼び、検証済みの Universa
 
 Canonical 化専用の推論は Grammar を実行できるロード済み GGUF が必要です。AFM の自由文生成はこの制約を保証できないため、この内部処理には使いません。ロード済み GGUF がなければ明示的なエラーになります。今後ほかの制約付き推論器を接続する場合も core の contract と検証を共用できます。
 
-Standalone CLI の localhost ARP も同じ Graph adapter と core 処理を通ります。`MIKOMAI_GRAPH_DB_PATH` で検証用DBを選べます。診断用の Canonical 化推論ログは `arp_canonicalization_request` / `arp_canonicalization_response` として計画LLMのログから区別されます。
+Standalone CLI の localhost ARP も同じ Graph adapter と core 処理を通ります。`MIKOMAI_DB_PATH` で検証用DBを選べます。診断用の Canonical 化推論ログは `arp_canonicalization_request` / `arp_canonicalization_response` として計画LLMのログから区別されます。
 
 ## 検証
 

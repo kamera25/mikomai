@@ -7,12 +7,10 @@ pub(super) fn host_tool_for(
     args: &Value,
 ) -> AppResult<String> {
     let connections = service
-        .load_document("connections")
-        .map_err(AppError::storage)?
+        .load_document("connections")?
         .unwrap_or(json!([]));
     let resolved =
-        crate::native_features::diagnostic_host(args["host"].as_str().unwrap_or(""), &connections)
-            .map_err(AppError::invalid_input)?;
+        crate::native_features::diagnostic_host(args["host"].as_str().unwrap_or(""), &connections)?;
     let host = resolved.as_str();
     if tool == "self_network_route"
         && !["default", "destination", "table"]

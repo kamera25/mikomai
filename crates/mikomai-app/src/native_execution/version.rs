@@ -225,8 +225,7 @@ pub fn ingest_show_version_for(
     };
     service
         .run(graph.ingest(input))
-        .map_err(AppError::internal)?
-        .map_err(AppError::internal)?;
+        ??;
     let _ = crate::agent_executor::record_fact_observation_best_effort(
         graph.as_ref(),
         "system",

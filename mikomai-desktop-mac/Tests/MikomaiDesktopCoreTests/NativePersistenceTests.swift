@@ -4,7 +4,7 @@ import MikomaiBindings
 @testable import MikomaiDesktopCore
 
 // Run against an explicitly isolated database, never the user's application DB.
-@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["MIKOMAI_GRAPH_DB_PATH"]?.contains("mikomai-test-") == true))
+@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["MIKOMAI_DB_PATH"]?.contains("mikomai-test-") == true))
 struct NativePersistenceTests {
     @Test func savesSessionsConnectionsAndSettingsThroughRust() throws {
         var session = ChatSession(title: "日本語の会話\n引用符\"", messages: [ChatMessage(role: .user, text: "VLAN 設定\n\"確認\"")], updatedAt: Date(timeIntervalSinceReferenceDate: 1234))

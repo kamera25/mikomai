@@ -34,8 +34,8 @@ git -c core.fsmonitor=false diff --check
 GGUFモデルは既存設定から読み込んだ `local_model` 経路。ドキュメントは既存の `nw-docs`、GraphDBの設定先は以下の一時パスに分離した。
 
 ```bash
-MIKOMAI_GRAPH_DB_PATH=/tmp/mikomai-router-schema-cli-db npm run --silent cli -- chat "F220のVLAN設定方法を教えて" --debug-jsonl
-MIKOMAI_GRAPH_DB_PATH=/tmp/mikomai-router-schema-cli-feature-db npm run --silent cli -- chat "LLDPとOSPFはルータでそれぞれどのような役割を持つのか、違いを説明してください" --debug-jsonl
+MIKOMAI_DB_PATH=/tmp/mikomai-router-schema-cli-db npm run --silent cli -- chat "F220のVLAN設定方法を教えて" --debug-jsonl
+MIKOMAI_DB_PATH=/tmp/mikomai-router-schema-cli-feature-db npm run --silent cli -- chat "LLDPとOSPFはルータでそれぞれどのような役割を持つのか、違いを説明してください" --debug-jsonl
 ```
 
 基本質問: 最終コードで再実行し終了コード0、438行をすべてJSON解析。入力、local_model backend、llm_request/llm_response、reference_context、最後のcore_responseを確認。最終 `payload.status == 0`、空でない `payload.text`。F220のAccess/Trunk VLANテンプレートと引用先を `nw-docs/fitelnet/02-2_make_access_vlan.md` / `02-1_make_trunk_vlan.md` に照合し一致。回答は設定テンプレートとして提示され、内部の推論指示の露出なし。正常応答・形式・この質問の資料整合性は合格。

@@ -123,7 +123,7 @@ jobs:
           $env:PATH = "$PWD\target\release;$env:PATH"
           $tmp = Join-Path $env:TEMP "mikomai-win-contract"
           New-Item -ItemType Directory -Force -Path $tmp | Out-Null
-          $env:MIKOMAI_GRAPH_DB_PATH = "$tmp\csharp-db"
+          $env:MIKOMAI_DB_PATH = "$tmp\csharp-db"
           $actual = dotnet run --project contracts/csharp/Contracts.csproj -- contracts/fixtures/task-lifecycle.json
           Set-Content -Path "$tmp\csharp.json" -Value $actual -Encoding utf8
           python -c "import json,pathlib; exp=json.loads(pathlib.Path('contracts/fixtures/task-lifecycle.expected.json').read_text(encoding='utf-8')); act=json.loads(pathlib.Path(r'$tmp\csharp.json').read_text(encoding='utf-8-sig')); assert act==exp, act; print('PASS Windows C# contract')"

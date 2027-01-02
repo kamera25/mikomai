@@ -5,7 +5,7 @@ import MikomaiDesktopCore
         _ = NSApplication.shared
         let root = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MIKOMAI_EXECUTION_CHECK_DIR"]!)
         setenv("MIKOMAI_DATA_DIR", root.path, 1)
-        setenv("MIKOMAI_GRAPH_DB_PATH", root.appendingPathComponent("graph").path, 1)
+        setenv("MIKOMAI_DB_PATH", root.appendingPathComponent("graph").path, 1)
         let auditDirectory = root.appendingPathComponent("agent-events")
         try FileManager.default.createDirectory(at: auditDirectory, withIntermediateDirectories: true)
         let taskID = UUID().uuidString.lowercased()

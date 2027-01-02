@@ -2,7 +2,7 @@ import Foundation
 import Testing
 import MikomaiBindings
 import MikomaiDesktopCore
-@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["MIKOMAI_GRAPH_DB_PATH"]?.contains("mikomai-test-") == true))
+@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["MIKOMAI_DB_PATH"]?.contains("mikomai-test-") == true))
 struct TaskContractTests {
     final class Listener: EventListener, @unchecked Sendable {
         let lock=NSLock();var events:[TaskEvent]=[]

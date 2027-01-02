@@ -85,7 +85,8 @@ fn apple_ready_for(service: &crate::MikomaiService) -> AppResult<()> {
 #[cfg(test)]
 pub fn status_for(service: &crate::MikomaiService) -> mikomai_core::error::CoreResult<String> {
     if apple_selected_for(service) {
-        apple_ready_for(service).map_err(mikomai_core::error::CoreError::unsupported)?;
+        apple_ready_for(service)
+            .map_err(|e| mikomai_core::error::CoreError::unsupported(e.user_message))?;
         Ok(APPLE_MODEL_ID.into())
     } else {
         service.llama.status()
@@ -118,9 +119,9 @@ fn infer_untraced_for(
     if apple_selected_for(service) {
         #[cfg(target_os = "macos")]
         return apple_session_for(service, mikomai_core::response::SYSTEM_PROMPT)
-            .map_err(mikomai_core::error::CoreError::unsupported)?
+            .map_err(|e| mikomai_core::error::CoreError::unsupported(e.user_message))?
             .respond(prompt)
-            .map_err(mikomai_core::error::CoreError::internal);
+            .map_err(|e| mikomai_core::error::CoreError::internal(e.message));
         #[cfg(not(target_os = "macos"))]
         return Err(mikomai_core::error::CoreError::unsupported(
             "AFM 3 Core はこの OS では利用できません",

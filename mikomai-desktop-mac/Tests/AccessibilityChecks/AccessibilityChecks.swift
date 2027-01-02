@@ -8,7 +8,7 @@ import MikomaiDesktopCore
     defer { defaults.removePersistentDomain(forName: suite) }
     let dataRoot = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
     setenv("MIKOMAI_DATA_DIR", dataRoot.path, 1)
-    setenv("MIKOMAI_GRAPH_DB_PATH", dataRoot.appendingPathComponent("graph").path, 1)
+    setenv("MIKOMAI_DB_PATH", dataRoot.appendingPathComponent("graph").path, 1)
     defer { try? FileManager.default.removeItem(at: dataRoot) }
     let model = DesktopModel(defaults: defaults)
     let host = NSHostingView(rootView: DesktopWindow(model: model))

@@ -16,7 +16,7 @@ import MikomaiBindings
         }
         let root = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MIKOMAI_EXECUTION_CHECK_DIR"]!)
         setenv("MIKOMAI_DATA_DIR", root.appendingPathComponent("data").path, 1)
-        setenv("MIKOMAI_GRAPH_DB_PATH", root.appendingPathComponent("graph").path, 1)
+        setenv("MIKOMAI_DB_PATH", root.appendingPathComponent("graph").path, 1)
         try NativeConnections.save([connection])
         let prompt = ProcessInfo.processInfo.environment["MIKOMAI_INTERFACE_CHECK_PROMPT"] ?? "\(target)の\(interface)がupしているか確認して"
         var settings = DesktopSettings()

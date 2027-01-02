@@ -52,7 +52,7 @@ GPU の同一入力では186/187入力トークンを再利用した。入力末
 
 CLI 検証（最終コード）:
 
-- `MIKOMAI_GRAPH_DB_PATH=/tmp/mikomai-llama-verification-db`、`MIKOMAI_DOCS_DIR=/tmp/mikomai-llama-verification-docs`、実モデルの `MIKOMAI_MODEL_PATH` を指定し、`npm run --silent cli -- chat "F220のVLAN設定方法を教えて" --debug-jsonl --debug` を実行。終了コード0。
+- `MIKOMAI_DB_PATH=/tmp/mikomai-llama-verification-db`、`MIKOMAI_DOCS_DIR=/tmp/mikomai-llama-verification-docs`、実モデルの `MIKOMAI_MODEL_PATH` を指定し、`npm run --silent cli -- chat "F220のVLAN設定方法を教えて" --debug-jsonl --debug` を実行。終了コード0。
 - `nw-docs/fitelnet/02-1_make_trunk_vlan.md` と `02-2_make_access_vlan.md` を変更せずに検証用資料ディレクトリへコピーし、原資料とのバイト一致を確認した。
 - stdout 全453行をJSONとして解析。`cli_request.backend=local_model`、`llm_request`、`llm_response`、最後の `core_response.payload.status=0`（数値）、空でない回答を確認した。LLM応答・ストリーム連結・最終回答は一致。
 - Access/Trunk両方の説明、パラメータ、設定コマンドテンプレート、出典が原資料に一致し、内部プロンプトのマーカーが回答に混入していないことを確認した。今回の質問は設定方法を求めているため、資料のテンプレートとして変数を提示する回答を検証した。

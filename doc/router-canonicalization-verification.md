@@ -56,8 +56,8 @@ FFIのfake Swift callbackで登録IDからhostnameへの解決、`get_state`のr
 次を最終本番コードで再実行し、両方とも終了コード0。基本質問は438行、関連質問は360行をすべてJSON解析した。入力・local_model・reference_context・llm_request/response・最後のcore_response.status=0・空でないtextを確認した。基本質問のAccess/Trunkテンプレートと資料引用、関連質問のL2/L3の区別を確認。一時DBでRAGの書き込みエラーは発生しなかった。新規Canonical化の判定はCLI一般回答とは区別する。
 
 ```bash
-MIKOMAI_GRAPH_DB_PATH=/tmp/mikomai-router-canonical-cli-basic-db npm run --silent cli -- chat "F220のVLAN設定方法を教えて" --debug-jsonl
-MIKOMAI_GRAPH_DB_PATH=/tmp/mikomai-router-canonical-cli-feature-db npm run --silent cli -- chat "LLDPとOSPFはルータでそれぞれどのような役割を持つのか、違いを説明してください" --debug-jsonl
+MIKOMAI_DB_PATH=/tmp/mikomai-router-canonical-cli-basic-db npm run --silent cli -- chat "F220のVLAN設定方法を教えて" --debug-jsonl
+MIKOMAI_DB_PATH=/tmp/mikomai-router-canonical-cli-feature-db npm run --silent cli -- chat "LLDPとOSPFはルータでそれぞれどのような役割を持つのか、違いを説明してください" --debug-jsonl
 ```
 
 ログ: `/tmp/mikomai-router-cli-basic-verified.jsonl` / `.stderr`, `/tmp/mikomai-router-cli-feature-verified.jsonl` / `.stderr`。

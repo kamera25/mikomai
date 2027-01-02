@@ -12,7 +12,7 @@ import ObjectiveC
     @MainActor static func main() {
         let dataRoot = FileManager.default.temporaryDirectory.appendingPathComponent("mikomai-connections-check-\(UUID().uuidString)")
         setenv("MIKOMAI_DATA_DIR", dataRoot.path, 1)
-        setenv("MIKOMAI_GRAPH_DB_PATH", dataRoot.appendingPathComponent("graph").path, 1)
+        setenv("MIKOMAI_DB_PATH", dataRoot.appendingPathComponent("graph").path, 1)
         defer { try? FileManager.default.removeItem(at: dataRoot) }
         _ = NSApplication.shared
         let model = DesktopModel()

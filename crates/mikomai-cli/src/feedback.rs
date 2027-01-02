@@ -64,7 +64,7 @@ pub fn now_iso8601() -> String {
 }
 
 pub fn default_app_data_dir() -> Option<PathBuf> {
-    if let Some(graph_db_path) = std::env::var_os("MIKOMAI_GRAPH_DB_PATH") {
+    if let Some(graph_db_path) = std::env::var_os("MIKOMAI_DB_PATH") {
         let path = PathBuf::from(graph_db_path);
         return Some(
             path.parent()

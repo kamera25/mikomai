@@ -23,21 +23,18 @@ impl Engine {
             TaskEventPayload::Lifecycle {
                 text: String::new(),
             },
-        )
-        .map_err(AppError::storage)?;
+        )?;
         match command {
             Command::DeleteAgentTask { task_id } => {
                 crate::audit::delete_agent_audit_for(
                     &self.service,
                     uuid::Uuid::parse_str(&task_id)
                         .map_err(|e| AppError::invalid_input(e.to_string()))?,
-                )
-                .map_err(AppError::storage)?;
+                )?;
                 Ok((TaskEventKind::Completed, String::new()))
             }
             Command::DeleteAllAgentTasks => {
-                crate::audit::delete_all_agent_audits_for(&self.service)
-                    .map_err(AppError::storage)?;
+                crate::audit::delete_all_agent_audits_for(&self.service)?;
                 Ok((TaskEventKind::Completed, String::new()))
             }
             Command::PruneFactIntent {
@@ -67,8 +64,7 @@ impl Engine {
                         text: report.clone(),
                         done: false,
                     },
-                )
-                .map_err(AppError::storage)?;
+                )?;
                 self.event_payload(
                     id,
                     TaskEventKind::Stream,
@@ -76,8 +72,7 @@ impl Engine {
                         text: String::new(),
                         done: true,
                     },
-                )
-                .map_err(AppError::storage)?;
+                )?;
                 Ok((TaskEventKind::Completed, report))
             }
             Command::RegisterTaskFromAgentHistory {
@@ -100,8 +95,7 @@ impl Engine {
                     id,
                     TaskEventKind::WatchChanged,
                     TaskEventPayload::WatchChange { change },
-                )
-                .map_err(AppError::storage)?;
+                )?;
                 Ok((TaskEventKind::Completed, String::new()))
             }
             Command::ConfigureModel { configuration } => {
@@ -124,8 +118,7 @@ impl Engine {
                         "settings",
                         &serde_json::to_value(&settings)
                             .map_err(|e| AppError::internal(e.to_string()))?,
-                    )
-                    .map_err(AppError::storage)?;
+                    )?;
                 settings.sync_runtime_flags(self.service.secrets().as_ref());
                 Ok((TaskEventKind::Completed, String::new()))
             }
@@ -135,8 +128,7 @@ impl Engine {
                         "sessions",
                         &serde_json::to_value(state)
                             .map_err(|e| AppError::internal(e.to_string()))?,
-                    )
-                    .map_err(AppError::storage)?;
+                    )?;
                 Ok((TaskEventKind::Completed, String::new()))
             }
             Command::SaveConnections { connections } => {
@@ -145,8 +137,7 @@ impl Engine {
                         "connections",
                         &serde_json::to_value(connections)
                             .map_err(|e| AppError::internal(e.to_string()))?,
-                    )
-                    .map_err(AppError::storage)?;
+                    )?;
                 Ok((TaskEventKind::Completed, String::new()))
             }
             Command::Contract { fixture_json } => {
@@ -166,24 +157,22 @@ impl Engine {
                         permit.take();
                         self.event_payload(
                             id,
-                            TaskEventKind::from_wire(state).map_err(AppError::invalid_input)?,
+                            TaskEventKind::from_wire(state)?,
                             TaskEventPayload::Lifecycle {
                                 text: String::new(),
                             },
-                        )
-                        .map_err(AppError::storage)?;
+                        )?;
                     } else if state == "running" {
                         if permit.is_none() {
                             permit = Some(self.scheduler.acquire(&mut cancel).await?);
                         }
                         self.event_payload(
                             id,
-                            TaskEventKind::from_wire(state).map_err(AppError::invalid_input)?,
+                            TaskEventKind::from_wire(state)?,
                             TaskEventPayload::Lifecycle {
                                 text: String::new(),
                             },
-                        )
-                        .map_err(AppError::storage)?;
+                        )?;
                     } else {
                         return Err(AppError::invalid_input("invalid contract transition"));
                     }
@@ -195,8 +184,7 @@ impl Engine {
                         let payload: TaskEventPayload =
                             serde_json::from_value(value["payload"].clone())
                                 .map_err(|e| AppError::invalid_input(e.to_string()))?;
-                        self.event_payload(id, kind, payload)
-                            .map_err(AppError::storage)?;
+                        self.event_payload(id, kind, payload)?;
                     }
                 }
                 Ok((
@@ -217,8 +205,7 @@ impl Engine {
                     TaskEventPayload::Lifecycle {
                         text: String::new(),
                     },
-                )
-                .map_err(AppError::storage)?;
+                )?;
                 let has_show_version = commands.iter().any(|c| {
                     let cmd = c.trim();
                     cmd.eq_ignore_ascii_case("show version")
@@ -251,7 +238,7 @@ impl Engine {
                     Ok((TaskEventKind::Completed, result.payload.to_string()))
                 } else {
                     Ok((
-                        TaskEventKind::from_wire(&result.status).map_err(AppError::internal)?,
+                        TaskEventKind::from_wire(&result.status)?,
                         result.payload.to_string(),
                     ))
                 }
@@ -264,8 +251,7 @@ impl Engine {
                     TaskEventPayload::Lifecycle {
                         text: String::new(),
                     },
-                )
-                .map_err(AppError::storage)?;
+                )?;
                 let (succeeded, message) = crate::native_execution::test_connection_task(
                     self,
                     id,
@@ -306,8 +292,7 @@ impl Engine {
                     id,
                     TaskEventKind::WatchRun,
                     TaskEventPayload::WatchRun { result },
-                )
-                .map_err(AppError::storage)?;
+                )?;
                 Ok((terminal, text))
             }
             Command::MutateWatch { mutation } => {
@@ -323,8 +308,7 @@ impl Engine {
                     id,
                     TaskEventKind::WatchChanged,
                     TaskEventPayload::WatchChange { change },
-                )
-                .map_err(AppError::storage)?;
+                )?;
                 Ok((TaskEventKind::Completed, String::new()))
             }
             Command::UpdateCredentials { update } => {
@@ -376,8 +360,7 @@ impl Engine {
                             message: String::new(),
                         },
                     },
-                )
-                .map_err(AppError::storage)?;
+                )?;
                 Ok((TaskEventKind::Completed, String::new()))
             }
             Command::ApproveOperation { plan_id, plan_hash } => {
@@ -415,8 +398,7 @@ impl Engine {
                     TaskEventPayload::Lifecycle {
                         text: String::new(),
                     },
-                )
-                .map_err(AppError::storage)?;
+                )?;
                 let task_cancel = cancel.clone();
                 let context = TaskContext::current()
                     .ok_or_else(|| AppError::internal("task context missing"))?;
@@ -441,8 +423,7 @@ impl Engine {
                     id,
                     TaskEventKind::OperationExecution,
                     TaskEventPayload::OperationExecution { result },
-                )
-                .map_err(AppError::storage)?;
+                )?;
                 Ok((kind, text))
             }
             Command::Chat { request } => {
@@ -472,8 +453,7 @@ impl Engine {
                         id,
                         TaskEventKind::TaskProposal,
                         TaskEventPayload::TaskProposal { proposal },
-                    )
-                    .map_err(AppError::storage)?;
+                    )?;
                     return Ok((TaskEventKind::AwaitingApproval, summary));
                 }
                 let agent = request.agent;

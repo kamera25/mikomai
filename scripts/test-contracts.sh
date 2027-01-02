@@ -41,11 +41,11 @@ if [ "$SKIP_BUILD" != "1" ]; then
 fi
 
 LANGUAGES="cli csharp"
-MIKOMAI_GRAPH_DB_PATH="$RESULTS/cli-db" "$ROOT/target/debug/mikomai-cli" contract contracts/fixtures/task-lifecycle.json > "$RESULTS/cli.json"
-MIKOMAI_GRAPH_DB_PATH="$RESULTS/csharp-db" "${MIKOMAI_DOTNET:-dotnet}" run --project contracts/csharp/Contracts.csproj -- contracts/fixtures/task-lifecycle.json > "$RESULTS/csharp.json"
+MIKOMAI_DB_PATH="$RESULTS/cli-db" "$ROOT/target/debug/mikomai-cli" contract contracts/fixtures/task-lifecycle.json > "$RESULTS/cli.json"
+MIKOMAI_DB_PATH="$RESULTS/csharp-db" "${MIKOMAI_DOTNET:-dotnet}" run --project contracts/csharp/Contracts.csproj -- contracts/fixtures/task-lifecycle.json > "$RESULTS/csharp.json"
 
 if [ "$OS" = "Darwin" ] || command -v swift >/dev/null 2>&1; then
-    MIKOMAI_GRAPH_DB_PATH="$RESULTS/swift-db" MIKOMAI_CONTRACT_RESULT_PATH="$RESULTS/swift.json" sh mikomai-desktop-mac/test-core.sh --filter TaskContractTests > "$RESULTS/swift.log" 2>&1
+    MIKOMAI_DB_PATH="$RESULTS/swift-db" MIKOMAI_CONTRACT_RESULT_PATH="$RESULTS/swift.json" sh mikomai-desktop-mac/test-core.sh --filter TaskContractTests > "$RESULTS/swift.log" 2>&1
     LANGUAGES="$LANGUAGES swift"
 fi
 

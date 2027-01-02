@@ -83,7 +83,7 @@ interface GigaEthernet/vlan-id/channel-groupのテンプレートはF220 Access 
 ログ: `/tmp/state-chat-basic-final.jsonl`, `/tmp/state-chat-basic-final.stderr`。
 
 変更対応chatは通常設定と同じローカルGGUFモデルを `MIKOMAI_MODEL_PATH` で指定し、
-テスト用一時DBを `MIKOMAI_GRAPH_DB_PATH` で指定して実行。
+テスト用一時DBを `MIKOMAI_DB_PATH` で指定して実行。
 query_stateでlatest/R1/interfaces、scope=all、filter=name:eth1、fields=name,status、limit=1を依頼した。
 29行を全行JSON解析し、Agent dispatch、モデルのOBSERVE決定、query_state観測1件、
 完全一致した引数、results=name:eth1/status:downのみ、実Snapshot ID、モデルのFINISH、

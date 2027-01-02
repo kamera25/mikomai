@@ -109,8 +109,7 @@ pub(crate) fn load_definitions(
     service: &crate::MikomaiService,
 ) -> Result<Vec<mikomai_core::watch::WatchDefinition>, crate::error::AppError> {
     let value = service
-        .load_document(STORE_DOC_KEY)
-        .map_err(crate::error::AppError::storage)?
+        .load_document(STORE_DOC_KEY)?
         .unwrap_or(serde_json::json!([]));
     let watches: Vec<mikomai_core::watch::WatchDefinition> = serde_json::from_value(value)
         .map_err(|e| crate::error::AppError::storage(e.to_string()))?;

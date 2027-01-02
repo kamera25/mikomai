@@ -119,7 +119,7 @@ pub(crate) fn start(engine: &Arc<Engine>) -> AppResult<()> {
                 .upgrade()
                 .ok_or_else(|| AppError::invalid_state("Task service has been released"))?
                 .save_internal(STORE_DOC_KEY, &value)
-                .map_err(AppError::storage)
+                
         }),
     )?);
     let runtime = Arc::new(WatchRuntime {

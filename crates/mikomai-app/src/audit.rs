@@ -29,13 +29,12 @@ impl CanonicalAudit {
                     );
                 Ok(())
             })
-            .map_err(AppError::storage)
+            
     }
     pub(super) fn list(&self, limit: usize) -> AppResult<Vec<mikomai_core::audit::AuditRecord>> {
         let value = self
             .service
-            .load_document("audit")
-            .map_err(AppError::storage)?
+            .load_document("audit")?
             .unwrap_or(serde_json::json!([]));
         let records: Vec<mikomai_core::audit::AuditRecord> =
             serde_json::from_value(value).map_err(|e| AppError::storage(e.to_string()))?;
@@ -288,8 +287,7 @@ pub(crate) fn agent_task_summaries(
 pub(super) fn list_agent_audits_for(
     service: &crate::MikomaiService,
 ) -> AppResult<Vec<PersistedAgentAudit>> {
-    let mut audits: Vec<PersistedAgentAudit> = agent_records(service)
-        .map_err(AppError::storage)?
+    let mut audits: Vec<PersistedAgentAudit> = agent_records(service)?
         .into_values()
         .map(serde_json::from_value)
         .collect::<Result<_, _>>()
@@ -302,8 +300,7 @@ pub(super) fn resume_saved_agent_task_for(
     service: &crate::MikomaiService,
     task_id: uuid::Uuid,
 ) -> AppResult<TaskSnapshot> {
-    let mut snapshot = read_agent_audit_for(service, task_id)
-        .map_err(AppError::storage)?
+    let mut snapshot = read_agent_audit_for(service, task_id)?
         .ok_or_else(|| AppError::not_found("agent task audit was not found"))?
         .snapshot;
     snapshot.task.id = uuid::Uuid::new_v4();
@@ -341,8 +338,7 @@ pub(crate) fn agent_history(
     use crate::error::{AppError, ErrorCode};
     let id = uuid::Uuid::parse_str(task_id)
         .map_err(|_| AppError::new(ErrorCode::InvalidInput, false, "invalid agent task id"))?;
-    let audit = read_agent_audit_for(service, id)
-        .map_err(AppError::storage)?
+    let audit = read_agent_audit_for(service, id)?
         .ok_or_else(|| AppError::not_found("agent task audit was not found"))?;
     Ok(crate::history::make_history(
         summarize_agent_audit(&audit),

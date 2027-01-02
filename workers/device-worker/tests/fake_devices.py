@@ -115,7 +115,7 @@ def main():
     serial_thread.start()
     with tempfile.TemporaryDirectory(prefix='mikomai-fake-devices-') as directory:
         worker_path = os.environ.get('MIKOMAI_DEVICE_WORKER', str(ROOT / 'target/debug' / _default_worker_name()))
-        env = dict(os.environ, MIKOMAI_GRAPH_DB_PATH=directory+'/db', MIKOMAI_DATA_DIR=directory+'/data', MIKOMAI_DEVICE_WORKER=worker_path)
+        env = dict(os.environ, MIKOMAI_DB_PATH=directory+'/db', MIKOMAI_DATA_DIR=directory+'/data', MIKOMAI_DEVICE_WORKER=worker_path)
         def cli(*args, stdin=None):
             result = subprocess.run([str(CLI), *args], input=stdin, text=True, capture_output=True, env=env, timeout=120)
             assert result.returncode == 0, (args, result.stderr, result.stdout)
