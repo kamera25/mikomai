@@ -74,6 +74,67 @@ pub(super) fn missing_config_target_before_ask_human(
     })
 }
 
+/// When `graph_impact` reports `missing_resources` containing `arp` for a registered device,
+/// deterministically follow up with read-only `get_state(resource="arp")` and `get_state(resource="ndp")`
+/// so the final answer includes live connected IPv4/IPv6 endpoints instead of giving up early.
+pub(super) fn missing_graph_impact_arp_or_ndp_target(
+    task: &TaskSnapshot,
+    inventory: &[RegisteredDevice],
+    planning_tools: &[String],
+) -> Option<(String, &'static str)> {
+    if !planning_tools.iter().any(|tool| tool == "get_state") {
+        return None;
+    }
+    let mut missing_device: Option<String> = None;
+    for item in &task.evidence {
+        if item.source.tool.as_deref() != Some("graph_impact") || !observation_succeeded(item) {
+            continue;
+        }
+        let Some(Ok(parsed)) = serde_json::Deserializer::from_str(item.content.trim_start())
+            .into_iter::<serde_json::Value>()
+            .next()
+        else {
+            continue;
+        };
+        let Some(arr) = parsed.get("missing_resources").and_then(|v| v.as_array()) else {
+            continue;
+        };
+        for m in arr {
+            if m.get("resource").and_then(|v| v.as_str()) == Some("arp") {
+                if let Some(dev) = m.get("device").and_then(|v| v.as_str()) {
+                    if let Some(reg) = inventory.iter().find(|d| {
+                        d.hostname.eq_ignore_ascii_case(dev)
+                            || d.id
+                                .as_deref()
+                                .is_some_and(|id| id.eq_ignore_ascii_case(dev))
+                    }) {
+                        missing_device = Some(reg.hostname.clone());
+                        break;
+                    }
+                }
+            }
+        }
+        if missing_device.is_some() {
+            break;
+        }
+    }
+    let device = missing_device?;
+    for resource in ["arp", "ndp"] {
+        let already_tried = task.evidence.iter().any(|item| {
+            item.source.tool.as_deref() == Some("get_state")
+                && item.source.request.as_deref().is_some_and(|raw| {
+                    serde_json::from_str::<serde_json::Value>(raw)
+                        .ok()
+                        .is_some_and(|v| v["resource"].as_str() == Some(resource))
+                })
+        });
+        if !already_tried {
+            return Some((device, resource));
+        }
+    }
+    None
+}
+
 pub(super) fn missing_arp_or_ndp_target(
     task: &TaskSnapshot,
     inventory: &[RegisteredDevice],
@@ -734,6 +795,18 @@ pub(super) fn deterministic_missing_observation_fallback(
         !observed_request(task, tool, target.as_deref(), args, inventory)
             .is_some_and(observation_succeeded)
     };
+    if let Some((target_device, missing_resource)) =
+        missing_graph_impact_arp_or_ndp_target(task, inventory, planning_tools)
+    {
+        let candidate = PlanDecision::Observe {
+            tool: "get_state".into(),
+            target: Some(target_device.clone()),
+            args: serde_json::json!({"device": target_device, "resource": missing_resource}),
+        };
+        if not_already_observed(&candidate) {
+            return Some(candidate);
+        }
+    }
     if let Some((target_device, missing_resource)) =
         missing_arp_or_ndp_target(task, inventory, planning_tools)
     {

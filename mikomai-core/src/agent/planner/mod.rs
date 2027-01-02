@@ -19,9 +19,9 @@ use guards::{
     goal_asks_physical_port_status, invalid_yamaha_network_show_reason, is_cli_error_output,
     is_multi_section_compound_goal, matching_registered_devices, missing_arp_or_ndp_target,
     missing_compound_readonly_target, missing_config_target_before_ask_human,
-    missing_ipv6_routing_target, missing_latency_investigation_observation,
-    missing_system_state_after_network_show_error, missing_tunnel_endpoint_config_target,
-    unique_evidence_target,
+    missing_graph_impact_arp_or_ndp_target, missing_ipv6_routing_target,
+    missing_latency_investigation_observation, missing_system_state_after_network_show_error,
+    missing_tunnel_endpoint_config_target, unique_evidence_target,
 };
 #[cfg(test)]
 pub(super) use prompt::compact_observation_for_planner;
@@ -467,6 +467,19 @@ impl AgentPlanner<'_> {
             .is_some_and(observation_succeeded);
 
         if let Some((target_device, missing_resource)) =
+            missing_graph_impact_arp_or_ndp_target(task, self.inventory, planning_tools)
+        {
+            if matches!(
+                proposed.action,
+                crate::ActionType::Finish | crate::ActionType::AskHuman
+            ) || is_duplicate_observe
+            {
+                return Some(format!(
+                    "\nThe graph_impact result reported missing `{missing_resource}` data on {target_device}. Do not finish, ask the user, or repeat graph_impact. Call tool=\"get_state\", target=\"{target_device}\", parameters={{\"device\":\"{target_device}\",\"resource\":\"{missing_resource}\"}} to observe live connected endpoints."
+                ));
+            }
+        }
+        if let Some((target_device, missing_resource)) =
             missing_arp_or_ndp_target(task, self.inventory, planning_tools)
         {
             if matches!(
@@ -865,6 +878,7 @@ fn can_finish_from_evidence_on_duplicate(
         || missing_compound_readonly_target(task, inventory, planning_tools).is_some()
         || missing_ipv6_routing_target(task, inventory, planning_tools).is_some()
         || missing_system_state_after_network_show_error(task, inventory, planning_tools).is_some()
+        || missing_graph_impact_arp_or_ndp_target(task, inventory, planning_tools).is_some()
         || missing_arp_or_ndp_target(task, inventory, planning_tools).is_some()
         || missing_tunnel_endpoint_config_target(task, inventory, planning_tools).is_some()
         || missing_latency_investigation_observation(task, history, inventory, planning_tools)
