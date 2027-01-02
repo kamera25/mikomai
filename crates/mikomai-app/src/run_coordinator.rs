@@ -344,7 +344,7 @@ impl RunCoordinator<'_> {
     }
 }
 
-fn save_episodic_card(
+pub(crate) fn save_episodic_card(
     store: &dyn FactIntentPort,
     run_id: &str,
     user_prompt: &str,

@@ -608,7 +608,7 @@ fn run_agent_chat_inner(
                 service: app_service.clone(),
                 inventory: registered_devices.clone(),
                 devices,
-                tools,
+                tools: tools.clone(),
                 fact_cards,
                 history,
                 attachments: attachments.to_string(),
@@ -622,7 +622,7 @@ fn run_agent_chat_inner(
                 service: app_service.clone(),
                 registry,
                 transport,
-                graph,
+                graph: graph.clone(),
                 rag,
                 rag_sources: vec![documents.clone(), knowledge.clone()],
                 canonical_inference: llm_runtime::infer_constrained_for,
@@ -631,6 +631,32 @@ fn run_agent_chat_inner(
                 ))),
                 allow_refresh: crate::agent_executor::is_explicit_refresh_request(&goal),
             };
+            if std::env::var("MIKOMAI_CARD_PLANNER").ok().as_deref() == Some("1") {
+                if let Some(store) = graph.fact_intent() {
+                    let card_executor = Arc::new(AgentExecutor {
+                        service: app_service.clone(),
+                        registry: executor.registry.clone(),
+                        transport: executor.transport.clone(),
+                        graph: executor.graph.clone(),
+                        rag: executor.rag.clone(),
+                        rag_sources: executor.rag_sources.clone(),
+                        canonical_inference: executor.canonical_inference,
+                        decision_port: executor.decision_port.clone(),
+                        allow_refresh: executor.allow_refresh,
+                    });
+                    if let Some(answer) = try_run_with_card_planner(
+                        &app_service,
+                        store,
+                        card_executor,
+                        &registered_devices,
+                        &tools,
+                        &goal,
+                        listener.clone(),
+                    )? {
+                        return Ok(answer);
+                    }
+                }
+            }
             let task_snapshots = Arc::new(Mutex::new(HashMap::new()));
             let reporter = AgentReporter {
                 service: app_service.clone(),
@@ -815,8 +841,191 @@ fn run_agent_chat_inner(
             Err(_) => mikomai_core::domain::fact_intent::RunStatusKind::Failed,
         };
         app_service.record_run_finish(&run_id, final_status);
+        if final_status == mikomai_core::domain::fact_intent::RunStatusKind::Completed {
+            if let Ok(ref answer) = result {
+                if !answer.trim().is_empty() {
+                    if let Ok(graph) = crate::runtime_support::portable_graph_for(&app_service) {
+                        if let Some(port) = graph.fact_intent() {
+                            let devices: Vec<String> = request
+                                .devices
+                                .iter()
+                                .map(|d| d.hostname.clone())
+                                .filter(|s| !s.trim().is_empty())
+                                .collect();
+                            let _ = crate::run_coordinator::save_episodic_card(
+                                port.as_ref(),
+                                &run_id,
+                                &incoming_for_run,
+                                answer,
+                                &devices,
+                                &chrono::Utc::now().to_rfc3339(),
+                            );
+                        }
+                    }
+                }
+            }
+        }
         result
     })
+}
+
+struct ExecutorIntentRunner {
+    executor: Arc<AgentExecutor>,
+}
+
+impl crate::intent_dispatcher::IntentRunner for ExecutorIntentRunner {
+    fn run_intent<'a>(
+        &'a self,
+        intent: &'a mikomai_core::domain::fact_intent::IntentRecord,
+    ) -> crate::intent_dispatcher::IntentFuture<'a, AppResult<crate::intent_dispatcher::IntentRunOutput>>
+    {
+        Box::pin(async move {
+            let args: serde_json::Value =
+                serde_json::from_str(&intent.params_json).unwrap_or_else(|_| serde_json::json!({}));
+            let task_id = uuid::Uuid::new_v4();
+            let result = mikomai_core::port::ToolExecutorPort::execute(
+                self.executor.as_ref(),
+                task_id,
+                &intent.tool_kind,
+                intent.device_id.as_deref(),
+                &args,
+            )
+            .await
+            .map_err(|e| AppError::internal(e.message))?;
+            if !result.success {
+                return Err(AppError::internal(result.output));
+            }
+            let fact_ids = crate::agent_executor::record_fact_observation_best_effort(
+                self.executor.graph.as_ref(),
+                &intent.tool_kind,
+                intent.device_id.as_deref(),
+                None,
+                &result.output,
+            );
+            Ok(crate::intent_dispatcher::IntentRunOutput {
+                payload_json: result.output,
+                raw_command: None,
+                produced_fact_ids: fact_ids,
+                cards: Vec::new(),
+            })
+        })
+    }
+}
+
+struct ServiceInferenceAdapter {
+    service: Arc<crate::MikomaiService>,
+}
+
+impl mikomai_core::port::InferencePort for ServiceInferenceAdapter {
+    fn complete<'a>(
+        &'a self,
+        prompt: &'a str,
+    ) -> mikomai_core::port::PortFuture<'a, String> {
+        let prompt = prompt.to_owned();
+        Box::pin(async move {
+            llm_runtime::infer_for(&self.service, &prompt)
+                .map_err(|e| mikomai_core::error::CoreError::internal(e.to_string()))
+        })
+    }
+}
+
+fn try_run_with_card_planner(
+    service: &Arc<crate::MikomaiService>,
+    store: Arc<dyn mikomai_core::domain::fact_intent::FactIntentPort>,
+    executor: Arc<AgentExecutor>,
+    inventory: &[mikomai_core::agent::inventory::RegisteredDevice],
+    available_tools: &[String],
+    goal: &str,
+    listener: Option<Arc<dyn ChatListener>>,
+) -> AppResult<Option<String>> {
+    let lock_root = service
+        .database_path()
+        .ok()
+        .and_then(|p| p.parent().map(|dir| dir.join("locks")))
+        .unwrap_or_else(|| std::env::temp_dir().join("mikomai-locks"));
+    let dispatcher = crate::intent_dispatcher::IntentDispatcher::new(
+        store.clone(),
+        Arc::new(ExecutorIntentRunner { executor }),
+        service.device_locks.get_or_init(Default::default).clone(),
+        lock_root,
+    );
+    let inference = ServiceInferenceAdapter {
+        service: service.clone(),
+    };
+    let stream_sink = listener.clone().map(|l| {
+        Arc::new(move |chunk: &str| {
+            l.stream(chunk, false);
+        }) as crate::run_coordinator::StreamSink
+    });
+    let coordinator = crate::run_coordinator::RunCoordinator {
+        store,
+        dispatcher: &dispatcher,
+        inference: &inference,
+        inventory,
+        available_tools,
+        max_steps: crate::run_coordinator::DEFAULT_MAX_STEPS,
+        stream_sink,
+    };
+    let outcome = service
+        .run(coordinator.execute_run("chat", goal))
+        .map_err(AppError::internal)??;
+    match outcome {
+        crate::run_coordinator::RunOutcome::Completed { answer, .. } => {
+            if let Some(l) = &listener {
+                l.stream("", true);
+            }
+            Ok(Some(answer))
+        }
+        crate::run_coordinator::RunOutcome::WaitingChoice { run_id, choice } => {
+            let mut display = format!("### ❓ 確認要求\n{}", choice.prompt);
+            if !choice.options.is_empty() {
+                display.push_str("\n\n");
+                display.push_str(
+                    &choice
+                        .options
+                        .iter()
+                        .enumerate()
+                        .map(|(i, opt)| format!("{}. {opt}", i + 1))
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                );
+            }
+            if let Some(l) = &listener {
+                l.emit_typed(
+                    crate::event_kind::TaskEventKind::AwaitingUser,
+                    crate::event_payload::TaskEventPayload::Choice {
+                        prompt: crate::event_payload::ChoicePrompt {
+                            task_id: run_id,
+                            text: display.clone(),
+                            options: choice.options,
+                        },
+                    },
+                );
+                l.stream("", true);
+            }
+            Ok(Some(display))
+        }
+        crate::run_coordinator::RunOutcome::WaitingApproval { plan, message, .. } => {
+            if let (Some(plan), Some(l)) = (plan, &listener) {
+                let typed = crate::event_payload::TaskEventPayload::Approval {
+                    request: crate::event_payload::ApprovalRequest {
+                        id: plan.id.to_string(),
+                        plan_hash: plan.plan_hash.clone(),
+                        tool_id: plan.tool_id.clone(),
+                        target: plan.target.clone(),
+                        rationale: plan.rationale.clone(),
+                        status: plan.status,
+                        args: plan.args.clone().into(),
+                        message: message.clone(),
+                    },
+                };
+                l.emit_typed(crate::event_kind::TaskEventKind::OperationPlan, typed);
+                l.stream("", true);
+            }
+            Ok(Some(message))
+        }
+        crate::run_coordinator::RunOutcome::Failed { message, .. } => Err(AppError::internal(message)),
+    }
 }
 
 pub(crate) fn build_matched_fact_cards_context(
