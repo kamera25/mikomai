@@ -644,15 +644,9 @@ fn run_agent_chat_inner(
                         decision_port: executor.decision_port.clone(),
                         allow_refresh: executor.allow_refresh,
                     });
-                    if let Some(answer) = try_run_with_card_planner(
-                        &app_service,
-                        store,
-                        card_executor,
-                        &registered_devices,
-                        &tools,
-                        &goal,
-                        listener.clone(),
-                    )? {
+                    if let Some(answer) =
+                        try_run_with_card_planner(store, card_executor, &planner, &goal)?
+                    {
                         return Ok(answer);
                     }
                 }
@@ -930,14 +924,18 @@ impl mikomai_core::port::InferencePort for ServiceInferenceAdapter {
 }
 
 fn try_run_with_card_planner(
-    service: &Arc<crate::MikomaiService>,
     store: Arc<dyn mikomai_core::domain::fact_intent::FactIntentPort>,
     executor: Arc<AgentExecutor>,
-    inventory: &[mikomai_core::agent::inventory::RegisteredDevice],
-    available_tools: &[String],
+    planner: &FfiAgentPlanner,
     goal: &str,
-    listener: Option<Arc<dyn ChatListener>>,
 ) -> AppResult<Option<String>> {
+    let service = &planner.service;
+    let inventory = &planner.inventory;
+    let available_tools = &planner.tools;
+    let history = &planner.history;
+    let attachments = &planner.attachments;
+    let reference_material = &planner.reference_material;
+    let listener = &planner.stream_listener;
     let lock_root = service
         .database_path()
         .ok()
@@ -963,6 +961,9 @@ fn try_run_with_card_planner(
         inference: &inference,
         inventory,
         available_tools,
+        history,
+        attachments,
+        reference_material,
         max_steps: crate::run_coordinator::DEFAULT_MAX_STEPS,
         stream_sink,
     };
@@ -971,7 +972,7 @@ fn try_run_with_card_planner(
         ??;
     match outcome {
         crate::run_coordinator::RunOutcome::Completed { answer, .. } => {
-            if let Some(l) = &listener {
+            if let Some(l) = listener {
                 l.stream("", true);
             }
             Ok(Some(answer))
@@ -990,7 +991,7 @@ fn try_run_with_card_planner(
                         .join("\n"),
                 );
             }
-            if let Some(l) = &listener {
+            if let Some(l) = listener {
                 l.emit_typed(
                     crate::event_kind::TaskEventKind::AwaitingUser,
                     crate::event_payload::TaskEventPayload::Choice {
@@ -1006,7 +1007,7 @@ fn try_run_with_card_planner(
             Ok(Some(display))
         }
         crate::run_coordinator::RunOutcome::WaitingApproval { plan, message, .. } => {
-            if let (Some(plan), Some(l)) = (plan, &listener) {
+            if let (Some(plan), Some(l)) = (plan, listener) {
                 let typed = crate::event_payload::TaskEventPayload::Approval {
                     request: crate::event_payload::ApprovalRequest {
                         id: plan.id.to_string(),

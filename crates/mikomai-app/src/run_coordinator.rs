@@ -56,6 +56,9 @@ pub struct RunCoordinator<'a> {
     pub inference: &'a dyn InferencePort,
     pub inventory: &'a [RegisteredDevice],
     pub available_tools: &'a [String],
+    pub history: &'a str,
+    pub attachments: &'a str,
+    pub reference_material: &'a str,
     pub max_steps: i64,
     pub stream_sink: Option<StreamSink>,
 }
@@ -212,6 +215,9 @@ impl RunCoordinator<'_> {
             let coverage = collect_coverage(self.store.as_ref(), self.inventory);
             let ctx = HotColdPromptContext {
                 goal: user_prompt,
+                history: self.history,
+                attachments: self.attachments,
+                reference_material: self.reference_material,
                 hot_cards: &hot_cards,
                 cold_cards: &cold_cards,
                 intent_summaries: &intent_summaries,
@@ -575,6 +581,9 @@ mod tests {
             inference: &inference,
             inventory: &inventory,
             available_tools: &tools,
+            history: "",
+            attachments: "",
+            reference_material: "",
             max_steps: DEFAULT_MAX_STEPS,
             stream_sink: Some(Arc::new(move |chunk| {
                 streamed_clone.lock().unwrap().push_str(chunk);
@@ -634,6 +643,9 @@ mod tests {
             inference: &ask_inf,
             inventory: &inventory,
             available_tools: &tools,
+            history: "",
+            attachments: "",
+            reference_material: "",
             max_steps: DEFAULT_MAX_STEPS,
             stream_sink: None,
         };
@@ -661,6 +673,9 @@ mod tests {
             inference: &write_inf,
             inventory: &inventory,
             available_tools: &tools,
+            history: "",
+            attachments: "",
+            reference_material: "",
             max_steps: DEFAULT_MAX_STEPS,
             stream_sink: None,
         };

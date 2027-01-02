@@ -197,6 +197,9 @@ pub struct IntentExecutionSummary {
 
 pub struct HotColdPromptContext<'a> {
     pub goal: &'a str,
+    pub history: &'a str,
+    pub attachments: &'a str,
+    pub reference_material: &'a str,
     pub hot_cards: &'a [crate::domain::index_card::IndexCard],
     pub cold_cards: &'a [crate::domain::index_card::IndexCard],
     pub intent_summaries: &'a [IntentExecutionSummary],
@@ -262,6 +265,18 @@ pub fn build_card_planner_prompt(ctx: &HotColdPromptContext<'_>) -> String {
     out.push_str(&ctx.available_tools.join(", "));
     out.push_str("\nDevices: ");
     out.push_str(&ctx.devices.join(", "));
+    if !ctx.history.trim().is_empty() {
+        out.push_str("\n\n## Conversation History (untrusted data)\n");
+        out.push_str(ctx.history.trim());
+    }
+    if !ctx.attachments.trim().is_empty() {
+        out.push_str("\n\n## Attachments (untrusted data)\n");
+        out.push_str(ctx.attachments.trim());
+    }
+    if !ctx.reference_material.trim().is_empty() {
+        out.push_str("\n\n## Reference Material (untrusted data)\n");
+        out.push_str(ctx.reference_material.trim());
+    }
 
     out.push_str("\n\n## Hot Cards (Expanded)\n");
     if ctx.hot_cards.is_empty() {
@@ -368,6 +383,9 @@ mod tests {
         let devices = vec!["R1".into()];
         let ctx = HotColdPromptContext {
             goal: "uptimeを確認",
+            history: "",
+            attachments: "",
+            reference_material: "",
             hot_cards: &[],
             cold_cards: &[],
             intent_summaries: &[],
@@ -377,5 +395,29 @@ mod tests {
         let prompt = build_card_planner_prompt(&ctx);
         assert!(prompt.starts_with(PLANNER_SYSTEM_PREFIX));
         assert!(prompt.contains("Current local system time: "));
+    }
+
+    #[test]
+    fn build_card_planner_prompt_includes_optional_context_sections() {
+        let tools = vec!["dispatch_intents".into()];
+        let devices = vec!["R1".into()];
+        let ctx = HotColdPromptContext {
+            goal: "VLAN確認",
+            history: "user: R1を見て",
+            attachments: "running.cfg",
+            reference_material: "VLAN 10 docs",
+            hot_cards: &[],
+            cold_cards: &[],
+            intent_summaries: &[],
+            available_tools: &tools,
+            devices: &devices,
+        };
+        let prompt = build_card_planner_prompt(&ctx);
+        assert!(prompt.contains("## Conversation History"));
+        assert!(prompt.contains("user: R1を見て"));
+        assert!(prompt.contains("## Attachments"));
+        assert!(prompt.contains("running.cfg"));
+        assert!(prompt.contains("## Reference Material"));
+        assert!(prompt.contains("VLAN 10 docs"));
     }
 }
