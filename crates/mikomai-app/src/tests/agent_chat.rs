@@ -39,7 +39,8 @@ fn choice_resume_keeps_agent_task_and_continues_to_the_next_tool() {
         attachments: String::new(),
         reference_material: String::new(),
         proposal: None,
-
+        stream_listener: None,
+        answer_streamed: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
     };
     let decision = crate::runtime_support::portable_runtime_for(&test_engine.service)
         .unwrap()
@@ -180,6 +181,7 @@ fn agent_reporter_streams_structured_phases_separately_from_answer() {
             service: test_engine.service.clone(),
             listener: Some(listener),
             snapshots: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            answer_streamed: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
         let task_id = uuid::Uuid::new_v4();
         reporter.report(ReportEvent::TaskStarted { task_id });
@@ -200,6 +202,27 @@ fn agent_reporter_streams_structured_phases_separately_from_answer() {
         assert_eq!(start["phase"], "開始");
         assert_eq!(executing["detail"], "get_state · sw1");
         assert_eq!(chunks[2].0, "診断完了");
+    })
+}
+
+#[test]
+fn agent_reporter_skips_duplicate_completed_chunk_when_answer_was_streamed() {
+    let test_engine = crate::api::test_engine();
+    test_engine.with_scope(|| {
+        use mikomai_core::port::{ReportEvent, ReporterPort};
+        let (listener, chunks) = capture_listener();
+        let reporter = crate::agent_reporter::AgentReporter {
+            service: test_engine.service.clone(),
+            listener: Some(listener),
+            snapshots: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            answer_streamed: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        };
+        let task_id = uuid::Uuid::new_v4();
+        reporter.report(ReportEvent::Completed {
+            task_id,
+            answer: "すでにストリーミング済み".into(),
+        });
+        assert!(chunks.lock().unwrap().is_empty());
     })
 }
 
@@ -582,6 +605,8 @@ fn agent_planner_stops_before_planning_another_tool() {
             attachments: String::new(),
             reference_material: String::new(),
             proposal: None,
+            stream_listener: None,
+            answer_streamed: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
         let task = mikomai_core::TaskSnapshot::new("router-01 のARPを確認");
         let decision = crate::runtime_support::portable_runtime_for(&test_engine.service)

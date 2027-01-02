@@ -550,6 +550,7 @@ fn run_agent_chat_inner(
                 .collect::<Vec<_>>();
             let reference_material =
                 llm_runtime::selected_references_for_model(&app_service, &reference_material)?;
+            let answer_streamed = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let planner = FfiAgentPlanner {
                 service: app_service.clone(),
                 inventory: registered_devices.clone(),
@@ -560,6 +561,8 @@ fn run_agent_chat_inner(
                 attachments: attachments.to_string(),
                 reference_material,
                 proposal,
+                stream_listener: listener.clone(),
+                answer_streamed: answer_streamed.clone(),
             };
             let rag = app_service.rag()?;
             let executor = AgentExecutor {
@@ -580,6 +583,7 @@ fn run_agent_chat_inner(
                 service: app_service.clone(),
                 listener: listener.clone(),
                 snapshots: task_snapshots.clone(),
+                answer_streamed,
             };
             let repository = InMemoryTaskRepository::default();
             let manager = TaskManager::new(repository.clone());

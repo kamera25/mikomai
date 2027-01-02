@@ -497,7 +497,8 @@ fn local_arp_mac_planner_reads_native_observation_without_llm() {
         attachments: String::new(),
         reference_material: String::new(),
         proposal: None,
-
+        stream_listener: None,
+        answer_streamed: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
     };
     let mut task = TaskSnapshot::new("localhost のARPテーブルにea:f1:92:50:7b:c3は存在する？");
     let decision = crate::runtime_support::portable_runtime_for(&test_engine.service)

@@ -5,12 +5,14 @@ use crate::debug_trace;
 use mikomai_core::port::{ReportEvent, ReporterPort};
 use mikomai_core::TaskSnapshot;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub(super) struct AgentReporter {
     pub(super) service: Arc<crate::MikomaiService>,
     pub(super) listener: Option<Arc<dyn ChatListener>>,
     pub(super) snapshots: Arc<Mutex<HashMap<uuid::Uuid, TaskSnapshot>>>,
+    pub(super) answer_streamed: Arc<AtomicBool>,
 }
 
 impl ReporterPort for AgentReporter {
@@ -175,7 +177,9 @@ impl ReporterPort for AgentReporter {
                 listener.stream(&format!("__MIKOMAI_AGENT_PROGRESS__{status}"), false);
             }
             ReportEvent::Completed { answer, .. } => {
-                listener.stream(&answer, false);
+                if !self.answer_streamed.load(Ordering::Relaxed) {
+                    listener.stream(&answer, false);
+                }
             }
         }
     }

@@ -11,7 +11,9 @@ use super::inventory::{
 use crate::domain::observation_analytics::ObservationAnalyticsPort;
 use crate::error::CoreError;
 use crate::planner::PlannerDecision;
-use crate::port::{InferencePort, OperationProposalPort, PlanDecision, PortFuture};
+use crate::port::{
+    InferencePort, OperationProposalPort, PlanDecision, PortFuture, StreamingInferencePort,
+};
 use crate::TaskSnapshot;
 
 use guards::{
@@ -57,6 +59,19 @@ impl AgentPlanner<'_> {
         task: &'a TaskSnapshot,
         cancelled: bool,
         analytics: Option<&'a dyn ObservationAnalyticsPort>,
+    ) -> PortFuture<'a, PlanDecision> {
+        self.plan_with_cancellation_and_analytics_streaming(task, cancelled, analytics, None)
+    }
+
+    pub fn plan_with_cancellation_and_analytics_streaming<'a>(
+        &'a self,
+        task: &'a TaskSnapshot,
+        cancelled: bool,
+        analytics: Option<&'a dyn ObservationAnalyticsPort>,
+        answer_streaming: Option<(
+            &'a dyn StreamingInferencePort,
+            &'a (dyn Fn(&str, bool) + Send + Sync),
+        )>,
     ) -> PortFuture<'a, PlanDecision> {
         Box::pin(async move {
             if cancelled {
@@ -124,6 +139,7 @@ impl AgentPlanner<'_> {
                         analytics,
                         &planning_tools,
                         statistics_host.is_some(),
+                        answer_streaming,
                     )
                     .await
                 }
@@ -627,11 +643,15 @@ impl AgentPlanner<'_> {
         analytics: Option<&dyn ObservationAnalyticsPort>,
         planning_tools: &[String],
         has_statistics_host: bool,
+        answer_streaming: Option<(
+            &dyn StreamingInferencePort,
+            &(dyn Fn(&str, bool) + Send + Sync),
+        )>,
     ) -> Result<PlanDecision, CoreError> {
         match decision.action {
             crate::ActionType::Finish => {
                 let factual_brief = decision.final_answer.unwrap_or(decision.objective);
-                let answer = crate::response::present_completion_with_analytics(
+                let answer = crate::response::present_completion_with_analytics_streaming(
                     task,
                     &factual_brief,
                     self.history,
@@ -639,6 +659,7 @@ impl AgentPlanner<'_> {
                     self.attachments,
                     self.inference,
                     analytics,
+                    answer_streaming,
                 )
                 .await;
                 Ok(PlanDecision::Complete { brief: answer })
@@ -677,16 +698,18 @@ impl AgentPlanner<'_> {
                             let factual_brief = finish_decision
                                 .final_answer
                                 .unwrap_or(finish_decision.objective);
-                            let answer = crate::response::present_completion_with_analytics(
-                                task,
-                                &factual_brief,
-                                self.history,
-                                self.reference_material,
-                                self.attachments,
-                                self.inference,
-                                analytics,
-                            )
-                            .await;
+                            let answer =
+                                crate::response::present_completion_with_analytics_streaming(
+                                    task,
+                                    &factual_brief,
+                                    self.history,
+                                    self.reference_material,
+                                    self.attachments,
+                                    self.inference,
+                                    analytics,
+                                    answer_streaming,
+                                )
+                                .await;
                             return Ok(PlanDecision::Complete { brief: answer });
                         }
                         None => {
