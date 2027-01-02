@@ -7,8 +7,8 @@ use crate::intent_dispatcher::IntentDispatcher;
 use chrono::Utc;
 use mikomai_core::agent::inventory::RegisteredDevice;
 use mikomai_core::agent::planner::{
-    select_hot_and_cold_cards, try_build_shortcut_intents, CardPlanner, HotColdPromptContext,
-    IntentExecutionSummary, MAX_COLD_CARDS,
+    select_hot_and_cold_cards, try_build_shortcut_choice, try_build_shortcut_intents, CardPlanner,
+    HotColdPromptContext, IntentExecutionSummary, MAX_COLD_CARDS,
 };
 use mikomai_core::domain::fact_intent::{
     EpisodicCardRecord, FactIntentPort, FactProvenanceKind, FactRecord, FactTierKind, IntentRecord,
@@ -132,6 +132,19 @@ impl RunCoordinator<'_> {
         let mut current_run_fact_ids: Vec<String> = Vec::new();
         let mut opened_card_ids: Vec<String> = Vec::new();
         let mut step: i64 = 0;
+
+        // Deterministic missing/ambiguous target prompts bypass LLM planning.
+        if let Some(choice) = try_build_shortcut_choice(user_prompt, self.inventory) {
+            self.store
+                .update_run_status(
+                    &run_id,
+                    RunStatusKind::WaitingChoice,
+                    0,
+                    &Utc::now().to_rfc3339(),
+                )
+                .map_err(|e| AppError::internal(e.message))?;
+            return Ok(RunOutcome::WaitingChoice { run_id, choice });
+        }
 
         // Fast-path deterministic shortcuts bypass LLM planning for the initial dispatch.
         if let Some(shortcut_intents) = try_build_shortcut_intents(user_prompt, self.inventory) {

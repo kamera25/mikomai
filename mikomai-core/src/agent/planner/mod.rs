@@ -969,7 +969,7 @@ pub use prompt::{
     build_card_planner_prompt, select_hot_and_cold_cards, HotColdPromptContext,
     IntentExecutionSummary, MAX_COLD_CARDS, PLANNER_SYSTEM_PREFIX,
 };
-pub use shortcuts::try_build_shortcut_intents;
+pub use shortcuts::{try_build_shortcut_choice, try_build_shortcut_intents};
 
 /// Extracts and parses a `PlannerAction` JSON object from raw LLM output
 /// (tolerating optional markdown code fences).

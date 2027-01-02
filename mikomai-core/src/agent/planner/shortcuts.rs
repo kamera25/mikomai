@@ -564,6 +564,38 @@ pub(super) async fn try_handle_deterministic_routes(
     Ok(None)
 }
 
+/// Returns a deterministic operator clarification prompt for ARP lookups when
+/// no matching registered device exists or multiple candidates are ambiguous,
+/// so `RunCoordinator` can respond without calling the LLM.
+pub fn try_build_shortcut_choice(
+    goal: &str,
+    inventory: &[super::super::inventory::RegisteredDevice],
+) -> Option<crate::domain::planner_action::ChoiceSpec> {
+    use crate::domain::planner_action::ChoiceSpec;
+    if let Some(mac) = crate::dispatch::arp_mac_target(goal) {
+        if crate::dispatch::local_arp_mac_target(goal).is_none() {
+            let matching = matching_registered_devices(goal, inventory);
+            if matching.len() > 1 {
+                return Some(ChoiceSpec {
+                    prompt: "ARP照会対象が複数あります。機器名を1台指定してください。".into(),
+                    options: matching.iter().map(|d| d.hostname.clone()).collect(),
+                    reason: Some("ambiguous_arp_target".into()),
+                });
+            }
+            if matching.is_empty() {
+                return Some(ChoiceSpec {
+                    prompt: format!(
+                        "MAC {mac} のARP照会対象となる登録機器がありません。対象機器を登録してください。"
+                    ),
+                    options: Vec::new(),
+                    reason: Some("missing_arp_target".into()),
+                });
+            }
+        }
+    }
+    None
+}
+
 /// Bypasses the LLM planner for deterministic read-only queries by directly
 /// building a batch of `IntentSpec` records to enqueue and run on the 3-lane worker.
 pub fn try_build_shortcut_intents(
