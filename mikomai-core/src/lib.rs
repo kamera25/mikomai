@@ -4,7 +4,6 @@ pub mod application;
 pub mod attachment_policy;
 pub mod attachment_transfer;
 pub mod audit;
-pub mod config_snmp;
 pub mod device;
 pub mod dispatch;
 pub mod domain;

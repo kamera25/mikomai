@@ -613,6 +613,25 @@ pub fn normalize_brand(raw: &str) -> Option<&'static str> {
     }
 }
 
+/// Detect whether `text` looks like a network device configuration.
+pub fn looks_like_device_config(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    let markers = [
+        "interface ",
+        "hostname ",
+        "snmp-server ",
+        "snmp host ",
+        "snmp community ",
+        "ip route ",
+        "vlan ",
+        "version ",
+        "set system ",
+        "ip lan",
+    ];
+    let hits = markers.iter().filter(|m| lower.contains(*m)).count();
+    hits >= 2 || lower.contains("snmp-server community") || lower.contains("snmp community read")
+}
+
 /// Extract SNMP configuration hints by checking every vendor driver.
 pub fn extract_snmp_hints(config_text: &str) -> Option<SnmpHintFragment> {
     let mut merged = SnmpHintFragment::default();

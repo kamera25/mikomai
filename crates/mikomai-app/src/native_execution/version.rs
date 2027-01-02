@@ -206,6 +206,8 @@ pub fn ingest_show_version_for(
         .to_owned();
 
     let graph = crate::runtime_support::portable_graph_for(service)?;
+    let canonical = parsed.to_canonical_json();
+    let device_name_for_fact = device_name.clone();
     let input = GraphIngestInput {
         source_id: format!("{source}:{}", uuid::Uuid::new_v4()),
         collected_at: chrono::Utc::now(),
@@ -213,7 +215,7 @@ pub fn ingest_show_version_for(
         kind: GraphDataKind::System,
         raw: redacted,
         normalized: None,
-        canonical: Some(parsed.to_canonical_json()),
+        canonical: Some(canonical.clone()),
         evidence: Some(json!({
             "command": "show version",
             "source": source,
@@ -225,6 +227,13 @@ pub fn ingest_show_version_for(
         .run(graph.ingest(input))
         .map_err(AppError::internal)?
         .map_err(AppError::internal)?;
+    let _ = crate::agent_executor::record_fact_observation_best_effort(
+        graph.as_ref(),
+        "system",
+        Some(&device_name_for_fact),
+        Some("show version"),
+        &canonical.to_string(),
+    );
     Ok(parsed)
 }
 

@@ -25,6 +25,7 @@ pub struct MikomaiService {
     model_configuration_lane: OnceLock<std::sync::Arc<tokio::sync::Semaphore>>,
     host_network: OnceLock<std::sync::Arc<dyn mikomai_core::host_network::HostNetworkPort>>,
     secrets: OnceLock<std::sync::Arc<dyn mikomai_core::port::SecretPort>>,
+    snmp_transport: OnceLock<std::sync::Arc<dyn mikomai_core::port::SnmpTransportPort>>,
     doc_ingest: OnceLock<std::sync::Arc<dyn mikomai_core::port::DocIngestPort>>,
     transfer: OnceLock<std::sync::Arc<dyn mikomai_core::port::TransferPort>>,
     canonicalizer: OnceLock<std::sync::Arc<dyn mikomai_core::port::CanonicalizerPort>>,
@@ -65,6 +66,7 @@ impl Default for MikomaiService {
             model_configuration_lane: OnceLock::new(),
             host_network: OnceLock::new(),
             secrets: OnceLock::new(),
+            snmp_transport: OnceLock::new(),
             doc_ingest: OnceLock::new(),
             transfer: OnceLock::new(),
             canonicalizer: OnceLock::new(),
@@ -186,6 +188,14 @@ impl MikomaiService {
         let _ = self.secrets.set(port);
         self
     }
+    /// Inject a concrete `SnmpTransportPort` implementation from a composition root.
+    pub fn with_snmp_transport(
+        self,
+        port: std::sync::Arc<dyn mikomai_core::port::SnmpTransportPort>,
+    ) -> Self {
+        let _ = self.snmp_transport.set(port);
+        self
+    }
     /// Inject a concrete `DocIngestPort` implementation from a composition root.
     pub fn with_doc_ingest(
         self,
@@ -245,6 +255,14 @@ impl MikomaiService {
             .get()
             .cloned()
             .expect("SecretPort must be wired by the composition root")
+    }
+    pub(crate) fn snmp_transport(
+        &self,
+    ) -> std::sync::Arc<dyn mikomai_core::port::SnmpTransportPort> {
+        self.snmp_transport
+            .get()
+            .cloned()
+            .expect("SnmpTransportPort must be wired by the composition root")
     }
     pub(crate) fn doc_ingest(&self) -> std::sync::Arc<dyn mikomai_core::port::DocIngestPort> {
         self.doc_ingest

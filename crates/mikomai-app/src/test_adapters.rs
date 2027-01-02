@@ -423,6 +423,7 @@ pub(crate) fn wire(service: MikomaiService) -> MikomaiService {
     let service = service
         .with_host_network_instance(Arc::new(mikomai_adapters::host_network::SystemHostNetwork))
         .with_secrets(Arc::new(mikomai_adapters::ports::OsSecretPort))
+        .with_snmp_transport(Arc::new(mikomai_adapters::ports::UdpSnmpTransport))
         .with_doc_ingest(Arc::new(mikomai_adapters::ports::DefaultDocIngestPort))
         .with_transfer(Arc::new(mikomai_adapters::ports::DefaultTransferPort))
         .with_canonicalizer(Arc::new(mikomai_adapters::ports::DefaultCanonicalizerPort))

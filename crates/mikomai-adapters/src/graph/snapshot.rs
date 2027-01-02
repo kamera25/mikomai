@@ -92,13 +92,59 @@ impl PortableGraph {
         let mut snap = NetworkGraphSnapshot::default();
         let mut id_to_name: HashMap<String, String> = HashMap::new();
 
+        let mut device_switchports: HashMap<String, BTreeMap<String, SwitchportConfig>> =
+            HashMap::new();
+
         for (id, name, obs_id, observed_at) in self.store.all_devices()? {
             id_to_name.insert(id.clone(), name.clone());
+            let mut vendor = None;
+            if let Ok(sys_rows) = self
+                .store
+                .latest_observations(&name, "system", None, None, 1)
+            {
+                if let Some(sys) = sys_rows.first() {
+                    vendor = sys
+                        .canonical
+                        .as_ref()
+                        .and_then(|c| {
+                            c.get("vendor")
+                                .and_then(Value::as_str)
+                                .or_else(|| {
+                                    c.get("metadata")
+                                        .and_then(|m| m.get("os_type"))
+                                        .and_then(Value::as_str)
+                                })
+                        })
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned);
+                }
+            }
+            // Populate switchport VLAN configs from latest config observation for UC5.
+            if let Ok(cfg_rows) = self
+                .store
+                .latest_observations(&name, "config", None, None, 1)
+            {
+                if let Some(cfg) = cfg_rows.first() {
+                    let mut parsed =
+                        mikomai_core::network::switchport::parse_switchport_config(&cfg.raw);
+                    for (k, v) in mikomai_core::network::switchport::parse_cisco_switchport(&cfg.raw)
+                    {
+                        parsed.entry(k).or_insert(v);
+                    }
+                    for (k, v) in mikomai_core::network::switchport::parse_cisco_trunk(&cfg.raw) {
+                        parsed.entry(k).or_insert(v);
+                    }
+                    if !parsed.is_empty() {
+                        device_switchports.insert(name.clone(), parsed);
+                    }
+                }
+            }
             let fresh = is_fresh(observed_at.as_deref());
             snap.devices.push(DeviceNode {
                 id,
                 name,
-                vendor: None,
+                vendor,
                 observation_id: obs_id,
                 observed_at: observed_at.clone(),
                 fresh,
@@ -171,7 +217,19 @@ impl PortableGraph {
                 .unwrap_or("default")
                 .to_owned();
             let status = LinkStatus::from_label(data.get("status").and_then(Value::as_str));
-            let switchport = parse_switchport(data);
+            let switchport = parse_switchport(data).or_else(|| {
+                device_switchports
+                    .get(&device)
+                    .and_then(|map| {
+                        map.get(name).or_else(|| {
+                            let target = name.to_ascii_lowercase();
+                            map.iter()
+                                .find(|(k, _)| k.to_ascii_lowercase() == target)
+                                .map(|(_, v)| v)
+                        })
+                    })
+                    .cloned()
+            });
             let fresh = is_fresh(observed_at.as_deref());
 
             snap.interfaces.push(InterfaceNode {

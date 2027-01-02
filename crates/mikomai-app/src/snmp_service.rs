@@ -7,8 +7,8 @@ use mikomai_core::mib::{
     parse_mib_text, resolve_symbol_to_oid, translate_oid, MibModuleRecord, MibObjectRecord,
 };
 use mikomai_core::snmp::{
-    snmp_get, snmp_walk, SnmpAuthProtocol, SnmpPrivProtocol, SnmpSecurityLevel, SnmpTarget,
-    SnmpVarBind, SnmpVersion,
+    resolve_addr, snmp_get_with, snmp_walk_with, SnmpAuthProtocol, SnmpPrivProtocol,
+    SnmpSecurityLevel, SnmpTarget, SnmpVarBind, SnmpVersion,
 };
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -198,11 +198,19 @@ pub fn execute_snmp_tool(
         .or_else(|| args["symbol"].as_str())
         .unwrap_or("1.3.6.1.2.1.1");
     let resolved = resolve_oid(service, raw_oid)?;
+    let remote = resolve_addr(&target.host, target.port)?;
+    let transport = service.snmp_transport();
     let vbs = match tool {
-        "snmp_get" => snmp_get(&target, &[resolved.as_str()])?,
+        "snmp_get" => snmp_get_with(transport.as_ref(), remote, &target, &[resolved.as_str()])?,
         "snmp_walk" => {
             let max_items = args["max_items"].as_u64().unwrap_or(200).clamp(1, 2000) as usize;
-            snmp_walk(&target, resolved.as_str(), max_items)?
+            snmp_walk_with(
+                transport.as_ref(),
+                remote,
+                &target,
+                resolved.as_str(),
+                max_items,
+            )?
         }
         _ => {
             return Err(AppError::invalid_input(format!(
@@ -251,7 +259,12 @@ pub fn test_snmp_connection(
         Ok(t) => t,
         Err(e) => return (false, e.user_message),
     };
-    match snmp_get(&target, &["1.3.6.1.2.1.1.5.0"]) {
+    let remote = match resolve_addr(&target.host, target.port) {
+        Ok(addr) => addr,
+        Err(e) => return (false, e.message),
+    };
+    let transport = service.snmp_transport();
+    match snmp_get_with(transport.as_ref(), remote, &target, &["1.3.6.1.2.1.1.5.0"]) {
         Ok(vbs) => {
             let sys_name = vbs.first().map(|v| v.value.as_str()).unwrap_or("(empty)");
             (

@@ -97,11 +97,71 @@ pub(crate) fn execute_task_step(
     if step.tool == domain::TaskTool::GetState {
         if let (Some(device), Some(resource)) = (step.device.as_deref(), step.resource.as_deref()) {
             if let Some(canonical) = try_canonicalize_watch_state(service, device, resource, &raw) {
+                if watch_run {
+                    record_watch_fact_best_effort(service, step, &canonical);
+                }
                 return Ok(canonical);
             }
         }
     }
+    if watch_run {
+        record_watch_fact_best_effort(service, step, &raw);
+    }
     Ok(raw)
+}
+
+/// Persist Watch step observations into shared L0/L1 Fact-Intent store (no episodic_cards).
+fn record_watch_fact_best_effort(
+    service: &crate::MikomaiService,
+    step: &domain::TaskStep,
+    payload: &str,
+) {
+    let tool_kind = match step.tool {
+        domain::TaskTool::GetState => step.resource.as_deref().unwrap_or("get_state"),
+        other => other.wire_name(),
+    };
+    let device_id = step
+        .device
+        .as_deref()
+        .or(step.host.as_deref())
+        .or(Some("localhost"));
+    let raw_cmd = step.display_command();
+    let payload_owned = if matches!(tool_kind, "self_network_ping" | "ping") {
+        crate::agent_executor::ping_fact_payload(device_id, true, payload)
+    } else {
+        payload.to_owned()
+    };
+    if let Ok(graph) = crate::runtime_support::portable_graph_for(service) {
+        if let Some(port) = graph.fact_intent() {
+            let now = chrono::Utc::now().to_rfc3339();
+            let watch_run_id = format!(
+                "watch-run-{}",
+                &uuid::Uuid::new_v4().simple().to_string()[..12]
+            );
+            let _ = port.create_run(&mikomai_core::domain::fact_intent::RunRecord {
+                run_id: watch_run_id.clone(),
+                session_id: format!("watch:{}", step.tool.wire_name()),
+                user_prompt: format!("[watch] {raw_cmd}"),
+                status: mikomai_core::domain::fact_intent::RunStatusKind::Running,
+                step_count: 1,
+                created_at: now.clone(),
+                updated_at: now.clone(),
+            });
+            let _ = crate::agent_executor::record_fact_observation_best_effort(
+                graph.as_ref(),
+                tool_kind,
+                device_id,
+                Some(&raw_cmd),
+                &payload_owned,
+            );
+            let _ = port.update_run_status(
+                &watch_run_id,
+                mikomai_core::domain::fact_intent::RunStatusKind::Completed,
+                1,
+                &now,
+            );
+        }
+    }
 }
 
 fn try_canonicalize_watch_state(

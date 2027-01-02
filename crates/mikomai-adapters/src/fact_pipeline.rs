@@ -521,13 +521,13 @@ fn ingest_tool_observation(
     observed_at: &str,
 ) -> CoreResult<Vec<IndexCard>> {
     match tool_kind {
-        "fetch_routing" | "routing" | "routes" => {
+        "fetch_routing" | "routing" | "routes" | "self_network_route" => {
             ingest_routing_observation(store, device_id, raw_command, payload_json, observed_at)
         }
         "mac_table" | "mac_entry" => {
             ingest_mac_observation(store, device_id, raw_command, payload_json, observed_at)
         }
-        "arp" | "fetch_arp" => ingest_neighbor_observation(
+        "arp" | "fetch_arp" | "self_network_arp" => ingest_neighbor_observation(
             store,
             "arp",
             "arp_table",
@@ -606,6 +606,10 @@ fn ingest_tool_observation(
         | "syslog_server"
         | "aaa_server"
         | "snmp"
+        | "snmp_get"
+        | "snmp_walk"
+        | "self_network_dns"
+        | "self_network_traceroute"
         | "telemetry_subscription"
         | "platform_component"
         | "ipsec_connection"

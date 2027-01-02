@@ -862,7 +862,7 @@ fn decode_v3_packet(target: &SnmpTarget, packet: &[u8]) -> CoreResult<DecodedV3P
 // UDP transport & Public API
 // ---------------------------------------------------------------------------
 
-fn resolve_addr(host: &str, port: u16) -> CoreResult<SocketAddr> {
+pub fn resolve_addr(host: &str, port: u16) -> CoreResult<SocketAddr> {
     (host, port)
         .to_socket_addrs()
         .map_err(|e| {
@@ -1010,31 +1010,6 @@ fn execute_pdu_with_transport(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn execute_pdu(
-    sock: &UdpSocket,
-    remote: SocketAddr,
-    target: &SnmpTarget,
-    v3_state: &mut Option<V3EngineState>,
-    req_id: i32,
-    pdu_tag: u8,
-    err_status: i64,
-    err_index: i64,
-    oids: &[Vec<u32>],
-) -> CoreResult<Vec<SnmpVarBind>> {
-    execute_pdu_with_transport(
-        &SocketTransport(sock),
-        remote,
-        target,
-        v3_state,
-        req_id,
-        pdu_tag,
-        err_status,
-        err_index,
-        oids,
-    )
-}
-
 /// Transport-injectable SNMP GET for unit testing and adapter-owned UDP sockets.
 pub fn snmp_get_with(
     transport: &dyn crate::port::SnmpTransportPort,
@@ -1053,26 +1028,25 @@ pub fn snmp_get_with(
 }
 
 pub fn snmp_get(target: &SnmpTarget, oids: &[&str]) -> CoreResult<Vec<SnmpVarBind>> {
-    let parsed: Vec<Vec<u32>> = oids
-        .iter()
-        .map(|s| parse_oid(s))
-        .collect::<CoreResult<_>>()?;
     let remote = resolve_addr(&target.host, target.port)?;
     let sock = bind_for(&remote)?;
-    let mut v3 = None;
-    execute_pdu(&sock, remote, target, &mut v3, 1, PDU_GET, 0, 0, &parsed)
+    snmp_get_with(&SocketTransport(&sock), remote, target, oids)
 }
 
-pub fn snmp_get_next(target: &SnmpTarget, oids: &[&str]) -> CoreResult<Vec<SnmpVarBind>> {
+/// Transport-injectable SNMP GETNEXT for unit testing and adapter-owned UDP sockets.
+pub fn snmp_get_next_with(
+    transport: &dyn crate::port::SnmpTransportPort,
+    remote: SocketAddr,
+    target: &SnmpTarget,
+    oids: &[&str],
+) -> CoreResult<Vec<SnmpVarBind>> {
     let parsed: Vec<Vec<u32>> = oids
         .iter()
         .map(|s| parse_oid(s))
         .collect::<CoreResult<_>>()?;
-    let remote = resolve_addr(&target.host, target.port)?;
-    let sock = bind_for(&remote)?;
     let mut v3 = None;
-    execute_pdu(
-        &sock,
+    execute_pdu_with_transport(
+        transport,
         remote,
         target,
         &mut v3,
@@ -1084,7 +1058,16 @@ pub fn snmp_get_next(target: &SnmpTarget, oids: &[&str]) -> CoreResult<Vec<SnmpV
     )
 }
 
-pub fn snmp_get_bulk(
+pub fn snmp_get_next(target: &SnmpTarget, oids: &[&str]) -> CoreResult<Vec<SnmpVarBind>> {
+    let remote = resolve_addr(&target.host, target.port)?;
+    let sock = bind_for(&remote)?;
+    snmp_get_next_with(&SocketTransport(&sock), remote, target, oids)
+}
+
+/// Transport-injectable SNMP GETBULK for unit testing and adapter-owned UDP sockets.
+pub fn snmp_get_bulk_with(
+    transport: &dyn crate::port::SnmpTransportPort,
+    remote: SocketAddr,
     target: &SnmpTarget,
     oids: &[&str],
     max_repetitions: u32,
@@ -1098,11 +1081,9 @@ pub fn snmp_get_bulk(
         .iter()
         .map(|s| parse_oid(s))
         .collect::<CoreResult<_>>()?;
-    let remote = resolve_addr(&target.host, target.port)?;
-    let sock = bind_for(&remote)?;
     let mut v3 = None;
-    execute_pdu(
-        &sock,
+    execute_pdu_with_transport(
+        transport,
         remote,
         target,
         &mut v3,
@@ -1114,14 +1095,25 @@ pub fn snmp_get_bulk(
     )
 }
 
-pub fn snmp_walk(
+pub fn snmp_get_bulk(
+    target: &SnmpTarget,
+    oids: &[&str],
+    max_repetitions: u32,
+) -> CoreResult<Vec<SnmpVarBind>> {
+    let remote = resolve_addr(&target.host, target.port)?;
+    let sock = bind_for(&remote)?;
+    snmp_get_bulk_with(&SocketTransport(&sock), remote, target, oids, max_repetitions)
+}
+
+/// Transport-injectable SNMP WALK for unit testing and adapter-owned UDP sockets.
+pub fn snmp_walk_with(
+    transport: &dyn crate::port::SnmpTransportPort,
+    remote: SocketAddr,
     target: &SnmpTarget,
     root_oid: &str,
     max_varbinds: usize,
 ) -> CoreResult<Vec<SnmpVarBind>> {
     let root = parse_oid(root_oid)?;
-    let remote = resolve_addr(&target.host, target.port)?;
-    let sock = bind_for(&remote)?;
     let mut v3 = None;
     let mut current = root.clone();
     let mut results = Vec::new();
@@ -1136,8 +1128,8 @@ pub fn snmp_walk(
         } else {
             0
         };
-        let batch = match execute_pdu(
-            &sock,
+        let batch = match execute_pdu_with_transport(
+            transport,
             remote,
             target,
             &mut v3,
@@ -1187,6 +1179,22 @@ pub fn snmp_walk(
         }
     }
     Ok(results)
+}
+
+pub fn snmp_walk(
+    target: &SnmpTarget,
+    root_oid: &str,
+    max_varbinds: usize,
+) -> CoreResult<Vec<SnmpVarBind>> {
+    let remote = resolve_addr(&target.host, target.port)?;
+    let sock = bind_for(&remote)?;
+    snmp_walk_with(
+        &SocketTransport(&sock),
+        remote,
+        target,
+        root_oid,
+        max_varbinds,
+    )
 }
 
 #[cfg(test)]

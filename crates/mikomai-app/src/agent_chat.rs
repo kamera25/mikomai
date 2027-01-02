@@ -244,27 +244,80 @@ fn run_agent_chat_inner(
                         output: error.to_string(),
                     });
                 let mut fast_fact_ids = Vec::new();
-                if outcome.success && shortcut.tool.as_deref() == Some("self_network_ping") {
+                if outcome.success {
                     if let Ok(graph) = crate::runtime_support::portable_graph_for(&app_service) {
-                        let ping_host = shortcut
-                            .args
-                            .get("host")
-                            .and_then(serde_json::Value::as_str)
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                            .or(shortcut.target.as_deref());
-                        let payload = crate::agent_executor::ping_fact_payload(
-                            ping_host,
-                            true,
-                            &outcome.output,
-                        );
-                        fast_fact_ids = crate::agent_executor::record_fact_observation_best_effort(
-                            graph.as_ref(),
-                            "self_network_ping",
-                            ping_host,
-                            Some("ping"),
-                            &payload,
-                        );
+                        let tool_name = shortcut.tool.as_deref().unwrap_or("");
+                        match tool_name {
+                            "self_network_ping" => {
+                                let ping_host = shortcut
+                                    .args
+                                    .get("host")
+                                    .and_then(serde_json::Value::as_str)
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty())
+                                    .or(shortcut.target.as_deref());
+                                let payload = crate::agent_executor::ping_fact_payload(
+                                    ping_host,
+                                    true,
+                                    &outcome.output,
+                                );
+                                fast_fact_ids =
+                                    crate::agent_executor::record_fact_observation_best_effort(
+                                        graph.as_ref(),
+                                        "self_network_ping",
+                                        ping_host,
+                                        Some("ping"),
+                                        &payload,
+                                    );
+                            }
+                            "get_state" => {
+                                if let Some(resource) = shortcut
+                                    .args
+                                    .get("resource")
+                                    .and_then(serde_json::Value::as_str)
+                                    .filter(|s| !s.trim().is_empty())
+                                {
+                                    let target_dev = shortcut
+                                        .target
+                                        .as_deref()
+                                        .or_else(|| shortcut.args["device"].as_str())
+                                        .unwrap_or("localhost");
+                                    fast_fact_ids =
+                                        crate::agent_executor::record_fact_observation_best_effort(
+                                            graph.as_ref(),
+                                            resource,
+                                            Some(target_dev),
+                                            None,
+                                            &outcome.output,
+                                        );
+                                }
+                            }
+                            "self_network_test_connection"
+                            | "self_network_test_net_connection"
+                            | "self_network_route"
+                            | "self_network_arp"
+                            | "self_network_dns"
+                            | "self_network_traceroute" => {
+                                let target_host = shortcut
+                                    .args
+                                    .get("host")
+                                    .or_else(|| shortcut.args.get("destination"))
+                                    .and_then(serde_json::Value::as_str)
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty())
+                                    .or(shortcut.target.as_deref())
+                                    .unwrap_or("localhost");
+                                fast_fact_ids =
+                                    crate::agent_executor::record_fact_observation_best_effort(
+                                        graph.as_ref(),
+                                        tool_name,
+                                        Some(target_host),
+                                        None,
+                                        &outcome.output,
+                                    );
+                            }
+                            _ => {}
+                        }
                     }
                 }
                 if let Some(intent_id) = fast_intent_id {
