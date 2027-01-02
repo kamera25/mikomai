@@ -544,9 +544,8 @@ pub fn load_connections_on(conn: &Connection) -> StoreResult<Option<Value>> {
                     c.username, c.has_password, c.has_enable, c.snmp_json, c.snmp_prompted,
                     COALESCE(
                         c.last_connected_at,
-                        (SELECT MAX(o.collected_at) FROM observations o
-                         WHERE (c.source_id IS NOT NULL AND o.source_id = c.source_id)
-                            OR o.device_name = c.name)
+                        (SELECT MAX(s.observed_at) FROM canonical_snapshots s
+                         WHERE s.valid = 1 AND s.device_id = c.name)
                     ) AS last_connected_at
              FROM connections c ORDER BY c.rowid ASC",
         )

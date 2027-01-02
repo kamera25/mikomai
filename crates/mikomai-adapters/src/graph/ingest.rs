@@ -52,6 +52,9 @@ impl PortableGraph {
             input.source_id,
             collected_rfc3339
         ));
+        let raw_clone = input.raw.clone();
+        let source_id_clone = input.source_id.clone();
+        let canonical_clone = input.canonical.clone();
         self.store.upsert_observation(&ObservationRow {
             id: observation_id.clone(),
             source_id: input.source_id,
@@ -64,6 +67,40 @@ impl PortableGraph {
             evidence: input.evidence,
             normalizer_version: input.normalizer_version,
         })?;
+        // Keep L0 canonical_snapshots synchronized as the unified observation source of truth.
+        {
+            use mikomai_store::fact_intent::{CanonicalSnapshotRow, SnapshotStatus};
+            use sha2::{Digest, Sha256};
+            let payload_json = canonical_clone
+                .as_ref()
+                .map(ToString::to_string)
+                .unwrap_or_else(|| raw_clone.clone());
+            let status = if payload_json.trim().is_empty() {
+                SnapshotStatus::ObservedEmpty
+            } else {
+                SnapshotStatus::ObservedData
+            };
+            let digest = Sha256::digest(payload_json.as_bytes());
+            let mut content_hash = String::with_capacity(64);
+            for byte in digest {
+                use std::fmt::Write;
+                let _ = write!(&mut content_hash, "{byte:02x}");
+            }
+            let _ = self
+                .store
+                .append_or_dedup_canonical_snapshot(&CanonicalSnapshotRow {
+                    snapshot_id: format!("snap-obs-{observation_id}"),
+                    device_id: Some(input.device_name.clone()),
+                    source_kind: input.kind.as_str().to_owned(),
+                    status,
+                    content_hash,
+                    payload_json,
+                    raw_command: Some(source_id_clone),
+                    observed_at: collected_rfc3339.clone(),
+                    ttl_sec: 900,
+                    valid: true,
+                });
+        }
         if let Some(normalized) = input.normalized.as_ref() {
             self.store_normalized(
                 &input.device_name,
