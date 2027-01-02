@@ -4,10 +4,13 @@
 //! fast, zero-dependency, cross-platform SVG renderer that supports both
 //! `nwdiag { ... }` DSL input and programmatic Network Twin graphs.
 
+pub mod from_network_graph;
 pub mod layout;
 pub mod parser;
 pub mod port_diagram;
 pub mod svg;
+
+pub use from_network_graph::{render_network_graph_svg, topology_from_network_graph};
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -154,6 +157,18 @@ impl TopologyGraph {
 }
 
 use mikomai_core::error::{CoreError, CoreResult};
+
+/// Validate an `nwdiag { ... }` DSL string using the canonical `mikomai-topology` parser
+/// so validation and SVG rendering never drift apart.
+pub fn validate_nwdiag(schema: &str) -> CoreResult<()> {
+    let graph = parser::parse_nwdiag(schema)?;
+    if graph.nodes.is_empty() && graph.networks.is_empty() {
+        return Err(CoreError::validation(
+            "nwdiag schema defines no nodes or networks",
+        ));
+    }
+    Ok(())
+}
 
 /// Parse an `nwdiag { ... }` DSL string and render it directly to a standalone SVG.
 pub fn render_nwdiag_svg(schema: &str) -> CoreResult<String> {

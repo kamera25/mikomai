@@ -228,6 +228,22 @@ impl NetworkGraph {
         self.devices.values()
     }
 
+    pub fn interfaces(&self) -> impl Iterator<Item = &InterfaceNode> {
+        self.interfaces.values()
+    }
+
+    pub fn edges(&self) -> &[GraphEdge] {
+        &self.edges
+    }
+
+    pub fn arp_ndp(&self) -> &[ArpNdpEntry] {
+        &self.arp_ndp
+    }
+
+    pub fn mac_entries(&self) -> &[MacSighting] {
+        &self.mac_entries
+    }
+
     pub fn get_device(&self, name_or_id: &str) -> Option<&DeviceNode> {
         if let Some(d) = self.devices.get(name_or_id) {
             return Some(d);

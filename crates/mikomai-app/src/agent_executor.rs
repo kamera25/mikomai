@@ -356,10 +356,13 @@ impl ToolExecutorPort for AgentExecutor {
                     .or_else(|| args.get("nwdiag"))
                     .and_then(serde_json::Value::as_str)
                     .ok_or_else(|| AppError::invalid_input("nwdiag schema is required"))?;
-                if let Err(error) = mikomai_core::nwdiag::validate_nwdiag_schema(schema) {
+                if let Err(error) = mikomai_topology::validate_nwdiag(schema) {
                     return Ok(ToolResult {
                         success: false,
-                        output: error.to_llm_feedback_string(),
+                        output: format!(
+                            "nwdiag validation failed: {}\nPlease fix the syntax and call `self_network_nwdiag` again.",
+                            error.message
+                        ),
                     });
                 }
             }
