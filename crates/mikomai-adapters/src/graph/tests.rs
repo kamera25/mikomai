@@ -324,8 +324,8 @@ mod app_document_tests {
         db.store
             .with_conn(|conn| {
                 conn.execute(
-                    "INSERT INTO app_documents (collection, schema_version, payload, updated_at)
-                     VALUES ('settings', 999, '{}', '2026-01-01T00:00:00Z')",
+                    "INSERT INTO settings (id, schema_version, payload, updated_at)
+                     VALUES (1, 999, '{}', '2026-01-01T00:00:00Z')",
                     [],
                 )?;
                 Ok(())
@@ -435,21 +435,20 @@ mod app_document_tests {
         assert_eq!(counts["operations"], 1);
         assert_eq!(counts["approvals"], 1);
         assert_eq!(counts["audit_logs"], 1);
-        let app_doc_count: i64 = db
+        let app_doc_table_count: i64 = db
             .store
             .with_conn(|conn| {
                 conn.query_row(
-                    "SELECT COUNT(*) FROM app_documents WHERE collection IN ('connections','sessions','tasks','operations','approvals','audit')",
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'app_documents'",
                     [],
                     |r| r.get(0),
                 )
                 .map_err(Into::into)
-
             })
             .unwrap();
         assert_eq!(
-            app_doc_count, 0,
-            "normalized collections must not double-write to app_documents"
+            app_doc_table_count, 0,
+            "legacy app_documents table must be dropped after migration 0009"
         );
     }
 }

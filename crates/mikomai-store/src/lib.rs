@@ -34,6 +34,8 @@ const STRIP_LEGACY_SETTINGS_SQL: &str =
     include_str!("../migrations/0007_strip_legacy_settings_keys.sql");
 const DROP_LEGACY_GRAPH_TABLES_SQL: &str =
     include_str!("../migrations/0008_drop_legacy_graph_tables.sql");
+const SETTINGS_WATCHES_TABLES_SQL: &str =
+    include_str!("../migrations/0009_settings_watches_tables.sql");
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, INITIAL_SCHEMA_SQL),
     (2, NORMALIZED_APP_SQL),
@@ -43,6 +45,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (6, FACT_INTENT_STORE_SQL),
     (7, STRIP_LEGACY_SETTINGS_SQL),
     (8, DROP_LEGACY_GRAPH_TABLES_SQL),
+    (9, SETTINGS_WATCHES_TABLES_SQL),
 ];
 
 /// Thread-safe handle to a SQLite database opened in WAL mode.
@@ -184,21 +187,35 @@ impl SqliteStore {
     }
 }
 
+fn singleton_table_for(collection: &str) -> StoreResult<&'static str> {
+    match collection {
+        "settings" => Ok("settings"),
+        "scheduled_tasks" => Ok("scheduled_tasks"),
+        "claims" => Ok("operation_claims"),
+        _ => Err(StoreError::invalid_input(format!(
+            "unsupported application collection: {collection}"
+        ))),
+    }
+}
+
 pub fn save_document_on(conn: &Connection, collection: &str, value: &Value) -> StoreResult<()> {
     if app::is_normalized_only_collection(collection) {
         return app::sync_collection_on(conn, collection, value);
     }
+    let table = singleton_table_for(collection)?;
     let payload = serde_json::to_string(value)?;
     let now = Utc::now().to_rfc3339();
     let _ = load_document_on(conn, collection)?;
     conn.execute(
-        "INSERT INTO app_documents (collection, schema_version, payload, updated_at)
-         VALUES (?1, 1, ?2, ?3)
-         ON CONFLICT(collection) DO UPDATE SET
-             schema_version = 1,
-             payload = excluded.payload,
-             updated_at = excluded.updated_at",
-        params![collection, payload, now],
+        &format!(
+            "INSERT INTO {table} (id, schema_version, payload, updated_at)
+             VALUES (1, 1, ?1, ?2)
+             ON CONFLICT(id) DO UPDATE SET
+                 schema_version = 1,
+                 payload = excluded.payload,
+                 updated_at = excluded.updated_at"
+        ),
+        params![payload, now],
     )
     .map_err(|e| StoreError::sqlite(format!("Failed to save document '{collection}': {e}")))?;
     app::sync_collection_on(conn, collection, value)?;
@@ -217,10 +234,11 @@ pub fn load_document_on(conn: &Connection, collection: &str) -> StoreResult<Opti
     if app::is_normalized_only_collection(collection) {
         return app::load_normalized_collection_on(conn, collection);
     }
+    let table = singleton_table_for(collection)?;
     let row: Option<(i64, String)> = conn
         .query_row(
-            "SELECT schema_version, payload FROM app_documents WHERE collection = ?1",
-            params![collection],
+            &format!("SELECT schema_version, payload FROM {table} WHERE id = 1"),
+            [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
@@ -344,7 +362,10 @@ mod tests {
     fn in_memory_store_roundtrips_documents_and_fts5() {
         let store = SqliteStore::in_memory().unwrap();
         let tables = store.table_names().unwrap();
-        assert!(tables.iter().any(|t| t == "app_documents"));
+        assert!(tables.iter().any(|t| t == "settings"));
+        assert!(tables.iter().any(|t| t == "scheduled_tasks"));
+        assert!(tables.iter().any(|t| t == "operation_claims"));
+        assert!(!tables.iter().any(|t| t == "app_documents"));
         assert!(tables.iter().any(|t| t == "rag_chunks_fts"));
 
         store
