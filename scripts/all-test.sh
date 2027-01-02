@@ -333,6 +333,45 @@ print(f"Verified F220 baseline response ({len(records)} JSONL records).")
 PY
 }
 
+run_improved_prompt_cli() {
+  local id="$1"
+  local prompt="$2"
+  local jsonl="/tmp/mikomai-all-test-prompt-${id}.jsonl"
+  local stderr="/tmp/mikomai-all-test-prompt-${id}.stderr"
+  printf 'Prompt: %s\n' "$prompt"
+  printf 'Logs: %s (stderr: %s)\n' "$jsonl" "$stderr"
+  npm run --silent cli -- chat "$prompt" --debug-jsonl > "$jsonl" 2> "$stderr"
+}
+
+# Prompts accumulated during prior agent/planner/response improvements.
+# Executed as-is without response evaluation for now.
+IMPROVED_PROMPTS=(
+  "ipv6_config|NakaokuGW に設定されているIPv6アドレスとIPv6関連インターフェース設定を読み取り専用で確認し、インターフェースごとに報告してください。設定変更はしないでください。"
+  "routing_v4_v6|NakaokuGW の現在のルーティングテーブル（IPv4/IPv6）とデフォルトルートの状態を確認してください。"
+  "default_routes|NakaokuGW のIPv4とIPv6のデフォルトルートを読み取り専用で確認し、ゲートウェイまたは経路先を報告してください。"
+  "arp_ndp_summary|NakaokuGW のARPテーブルおよびIPv6近隣探索（NDP）エントリの状態を確認して要約してください。"
+  "arp_ndp_neighbors|NakaokuGW の ARP / NDP テーブルを確認し、現在認識されている隣接デバイス（IPアドレス、MACアドレス、インターフェース、状態）の一覧を教えてください。"
+  "arp_ndp_dual_stack|ARP テーブルと NDP ネイバーテーブルを実機から取得し、同一の MAC アドレスが IPv4 と IPv6 の両方で観測されている端末を比較して"
+  "system_resources|NakaokuGW のバージョン情報、稼働時間（uptime）、CPU・メモリ等のリソース状況を確認してください。"
+  "uptime|NakaokuGW のuptimeを教えて"
+  "vlan_config|NakaokuGW の現在のVLAN設定と、VLANが割り当てられているLANインターフェースを読み取り専用で確認してください。設定変更はしないでください。"
+  "ipv6_ra_dhcpv6|NakaokuGW のLAN1におけるIPv6 Router Advertisement（RA）とDHCPv6サーバーの現在の設定を読み取り専用で確認してください。設定変更はしないでください。"
+  "ipv6_filter_order|NakaokuGWのLAN2に適用されているIPv6受信・送信フィルターIDを読み取り専用で確認し、順番も含めて報告してください。"
+  "ipip_tunnel|NakaokuGW のIPIPトンネル1の現在の稼働状態と対向エンドポイントを読み取り専用で確認してください。"
+  "lan1_port_status|NakaokuGW のLAN1ポート1〜4の現在の物理リンク状態と、リンクアップしているポートの速度・デュプレックスを読み取り専用で確認してください。"
+  "port_diagram|NakaokuGW のポート収容図を書いて"
+  "port_diagram_with_ip|NakaokuGW のポート収容図に今のIPアドレスを追加して書いて"
+  "port_diagram_lan1|NakaokuGW のLAN1ポート1〜4の現在の物理リンク状態と、リンクアップしているポートの速度・デュプレックスをまとめてポート収容図を作ってください"
+  "mac_diagram_with_ip|NakaokuGW のMACアドレステーブルを元に、接続されている端末のIPアドレスを追記したネットワーク図を書いて"
+  "mac_arp_correlate|NakaokuGW の MAC アドレステーブルと ARP テーブルを実機から取得し、LAN1 の各収容ポートに接続されている端末を MAC アドレス・IP アドレス・VLAN の対応表にまとめて、両テーブル間で一致しないエントリがないか確認して"
+  "env_and_counters|NakaokuGW の環境情報（CPU 使用率・メモリ使用率・起動時刻・シリアル番号）と LAN1/LAN2 の送受信パケット数およびエラー・オーバーフローカウンタを実機から取得し、現在の負荷や運用上の異常の有無を実測値に基づいて評価して"
+  "dhcp_arp_range|NakaokuGW の現在の設定から DHCP サーバーの配布アドレス範囲と LAN1 の IP アドレスを読み取り、実機の ARP テーブルに載っている 192.0.2.0/24 の端末がその配布範囲内に収まっているか、範囲外のアドレスがないか実測値で確認して"
+  "routing_arp_ndp_check|NakaokuGW のルーティングテーブルと IPv6 設定を実機から取得し、デフォルトゲートウェイおよび各宛先ネットワークの出力インターフェースとネクストホップを整理したうえで、ARP および NDP の実測エントリと整合しているか確認して"
+  "health_check|NakaokuGW の現在の運用健全性を総合点検してください。実機から (1) 機種・OS/ファームウェアバージョン・稼働時間およびCPU/メモリリソース状況、(2) 全物理・論理インターフェースのリンク状態・エラーカウンタとIPv4/IPv6アドレス割り当て、(3) IPv4/IPv6ルーティングテーブルとデフォルトゲートウェイ、および (4) ARP/NDPテーブルによる近隣機器の到達状況 を確認し、設定と実稼働状態の整合性や異常兆候の有無を整理して報告してください。設定変更は絶対に行わないでください。"
+  "tcp_port_compare|NakaokuGW の22/tcpと443/tcpをチェックし結果を比較して"
+  "external_ping_stats|8.8.8.8への疎通を調べて、送信数と受信数、損失率を教えてください"
+)
+
 # 1. Deterministic Rust unit tests
 run_case "Vendor driver & Yamaha interface command policy" \
   cargo test -p mikomai-vendors
@@ -362,11 +401,20 @@ if [ "$skip_live" -eq 1 ]; then
   skip_case "Live CLI MAC table network diagram (--debug-jsonl)" "--skip-live specified"
   skip_case "Live CLI Up interfaces (--debug-jsonl)" "--skip-live specified"
   skip_case "Live CLI F220 baseline (--debug-jsonl)" "--skip-live specified"
+  for entry in "${IMPROVED_PROMPTS[@]}"; do
+    id="${entry%%|*}"
+    skip_case "Live CLI prompt: ${id} (no evaluation)" "--skip-live specified"
+  done
 else
   run_case "Live CLI MAC table (--debug-jsonl)" verify_mac_table_cli
   run_case "Live CLI MAC table network diagram (--debug-jsonl)" verify_mac_table_diagram_cli
   run_case "Live CLI Up interfaces (--debug-jsonl)" verify_up_interfaces_cli
   run_case "Live CLI F220 baseline (--debug-jsonl)" verify_baseline_f220_cli
+  for entry in "${IMPROVED_PROMPTS[@]}"; do
+    id="${entry%%|*}"
+    prompt="${entry#*|}"
+    run_case "Live CLI prompt: ${id} (no evaluation)" run_improved_prompt_cli "$id" "$prompt"
+  done
 fi
 
 # 4. Optional full workspace regression suite
