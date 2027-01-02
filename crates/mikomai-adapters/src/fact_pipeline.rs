@@ -200,9 +200,13 @@ impl FactIntentPort for SqliteFactIntentPort {
             "mac_table_summary" => Some("get_state(resource=mac_entry)".into()),
             "rag_reference" => Some("query_rag".into()),
             "config_state" => Some("fetch_config".into()),
-            "graph_neighbors" | "graph_path" | "graph_impact" | "locate_endpoint" => {
-                Some(fact_row.fact_type.clone())
-            }
+            "graph_neighbors"
+            | "graph_path"
+            | "graph_impact"
+            | "graph_route_impact"
+            | "graph_common_transit"
+            | "graph_vlan_continuity"
+            | "locate_endpoint" => Some(fact_row.fact_type.clone()),
             ft if ft.ends_with("_state") => {
                 let res = ft.trim_end_matches("_state");
                 Some(format!("get_state(resource={res})"))
@@ -578,16 +582,20 @@ fn ingest_tool_observation(
             payload_json,
             observed_at,
         ),
-        "graph_neighbors" | "locate_endpoint" | "graph_path" | "graph_impact" => {
-            ingest_graph_observation(
-                store,
-                tool_kind,
-                device_id,
-                raw_command,
-                payload_json,
-                observed_at,
-            )
-        }
+        "graph_neighbors"
+        | "locate_endpoint"
+        | "graph_path"
+        | "graph_impact"
+        | "graph_route_impact"
+        | "graph_common_transit"
+        | "graph_vlan_continuity" => ingest_graph_observation(
+            store,
+            tool_kind,
+            device_id,
+            raw_command,
+            payload_json,
+            observed_at,
+        ),
         "self_network_ping" | "ping" => {
             ingest_ping_observation(store, device_id, raw_command, payload_json, observed_at)
         }
@@ -1054,11 +1062,41 @@ struct GraphPayload {
     #[serde(default)]
     affected_devices: Vec<serde::de::IgnoredAny>,
     #[serde(default)]
+    affected_subnets: Vec<serde::de::IgnoredAny>,
+    #[serde(default)]
+    invalidated_routes: Vec<serde::de::IgnoredAny>,
+    #[serde(default)]
+    affected_endpoints: Vec<serde::de::IgnoredAny>,
+    #[serde(default)]
+    isolated_devices: Vec<serde::de::IgnoredAny>,
+    #[serde(default)]
+    edge_ports: Vec<serde::de::IgnoredAny>,
+    #[serde(default)]
+    sightings: Vec<serde::de::IgnoredAny>,
+    #[serde(default)]
+    blackholed_scopes: Vec<serde::de::IgnoredAny>,
+    #[serde(default)]
+    fallback_scopes: Vec<serde::de::IgnoredAny>,
+    #[serde(default)]
+    loop_risk_scopes: Vec<serde::de::IgnoredAny>,
+    #[serde(default)]
+    dominators: Vec<serde::de::IgnoredAny>,
+    #[serde(default)]
+    partial_overlaps: Vec<serde::de::IgnoredAny>,
+    #[serde(default)]
+    islands: Vec<serde::de::IgnoredAny>,
+    #[serde(default)]
+    breaks: Vec<serde::de::IgnoredAny>,
+    #[serde(default)]
     unresolved_peers: Vec<serde::de::IgnoredAny>,
     #[serde(default)]
     missing_hops: Vec<serde::de::IgnoredAny>,
     #[serde(default)]
+    missing_resources: Vec<serde::de::IgnoredAny>,
+    #[serde(default)]
     stale_nodes: Vec<serde::de::IgnoredAny>,
+    #[serde(default)]
+    certainty: Option<String>,
 }
 
 fn ingest_graph_observation(
@@ -1074,7 +1112,20 @@ fn ingest_graph_observation(
     let count = parsed.neighbors.len()
         + parsed.matches.len()
         + parsed.hops.len()
-        + parsed.affected_devices.len();
+        + parsed.affected_devices.len()
+        + parsed.affected_subnets.len()
+        + parsed.invalidated_routes.len()
+        + parsed.affected_endpoints.len()
+        + parsed.isolated_devices.len()
+        + parsed.edge_ports.len()
+        + parsed.sightings.len()
+        + parsed.blackholed_scopes.len()
+        + parsed.fallback_scopes.len()
+        + parsed.loop_risk_scopes.len()
+        + parsed.dominators.len()
+        + parsed.partial_overlaps.len()
+        + parsed.islands.len()
+        + parsed.breaks.len();
     let status = if count == 0 {
         SnapshotStatus::ObservedEmpty
     } else {
@@ -1102,6 +1153,12 @@ fn ingest_graph_observation(
     }
     if !parsed.missing_hops.is_empty() {
         anomaly_flags.push("missing_hop".into());
+    }
+    if !parsed.missing_resources.is_empty() {
+        anomaly_flags.push("missing_resources".into());
+    }
+    if parsed.certainty.as_deref() == Some("unknown") {
+        anomaly_flags.push("uncertain".into());
     }
     if !parsed.stale_nodes.is_empty() {
         anomaly_flags.push("stale_nodes".into());

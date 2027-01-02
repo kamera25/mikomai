@@ -1012,9 +1012,9 @@ mod traversal_tests {
         assert_eq!(vc["src_dst_reachable"], false);
         assert_eq!(vc["breaks"][0]["reason"], "trunk_vlan_not_allowed");
 
-        // UC1 v2: Impact analysis
+        // UC1: Impact analysis
         let imp = graph
-            .graph_impact_v2(mikomai_core::network::graph::ImpactRequest {
+            .graph_impact(ImpactRequest {
                 device: "CORE".into(),
                 interface: None,
                 include_stale: true,
