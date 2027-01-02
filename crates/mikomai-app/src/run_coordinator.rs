@@ -211,7 +211,7 @@ impl RunCoordinator<'_> {
                             })
                             .to_string(),
                         };
-                        let records = build_intent_records(&run_id, vec![spec]);
+                        let records = build_intent_records(&run_id, vec![spec], self.inventory);
                         let batch = self
                             .dispatcher
                             .dispatch_batch(&run_id, step, records)
@@ -269,7 +269,7 @@ impl RunCoordinator<'_> {
                         device_id: Some(target.clone()),
                         params_json: args.to_string(),
                     };
-                    let records = build_intent_records(&run_id, vec![spec]);
+                    let records = build_intent_records(&run_id, vec![spec], self.inventory);
                     let batch = self
                         .dispatcher
                         .dispatch_batch(&run_id, step, records)
@@ -333,7 +333,7 @@ impl RunCoordinator<'_> {
             step += 1;
             let summary = format_intent_specs_summary(&shortcut_intents);
             self.emit_progress("実行", "定型観測を実行", summary);
-            let records = build_intent_records(&run_id, shortcut_intents);
+            let records = build_intent_records(&run_id, shortcut_intents, self.inventory);
             let batch = self
                 .dispatcher
                 .dispatch_batch(&run_id, step, records)
@@ -488,7 +488,7 @@ impl RunCoordinator<'_> {
                 PlannerAction::DispatchIntents { intents } => {
                     let dispatch_summary = format_intent_specs_summary(&intents);
                     self.emit_progress("実行", "観測・調査を実行", dispatch_summary);
-                    let records = build_intent_records(&run_id, intents);
+                    let records = build_intent_records(&run_id, intents, self.inventory);
                     let batch = self
                         .dispatcher
                         .dispatch_batch(&run_id, step, records)
@@ -646,7 +646,70 @@ fn collect_coverage(
     out
 }
 
-fn build_intent_records(run_id: &str, specs: Vec<IntentSpec>) -> Vec<IntentRecord> {
+fn normalize_intent_params(
+    tool_kind: &str,
+    device_id: Option<&str>,
+    params_json: &str,
+    inventory: &[RegisteredDevice],
+) -> String {
+    let mut obj = match serde_json::from_str::<serde_json::Value>(params_json) {
+        Ok(serde_json::Value::Object(map)) => map,
+        _ => serde_json::Map::new(),
+    };
+    let dev_name = device_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let resolve_registered_ip = |candidate: &str| -> Option<String> {
+        inventory
+            .iter()
+            .find(|d| d.hostname.eq_ignore_ascii_case(candidate))
+            .and_then(|d| d.ip.as_deref())
+            .map(str::trim)
+            .filter(|ip| !ip.is_empty())
+            .map(str::to_owned)
+    };
+    match tool_kind {
+        "self_network_ping" | "self_network_traceroute" | "self_network_test_connection" => {
+            let existing_host = obj
+                .get("host")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            let resolved_host = match existing_host {
+                Some(h) => resolve_registered_ip(&h).unwrap_or(h),
+                None => dev_name
+                    .map(|d| resolve_registered_ip(d).unwrap_or_else(|| d.to_owned()))
+                    .unwrap_or_default(),
+            };
+            if !resolved_host.is_empty() {
+                obj.insert("host".into(), serde_json::Value::String(resolved_host));
+            }
+        }
+        "fetch_config" | "fetch_routing" | "fetch_arp" | "get_state" => {
+            let has_device = obj
+                .get("device")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|s| !s.trim().is_empty());
+            if !has_device {
+                if let Some(d) = dev_name {
+                    obj.insert("device".into(), serde_json::Value::String(d.to_owned()));
+                }
+            }
+            if tool_kind == "fetch_routing" && !obj.contains_key("family") {
+                obj.insert("family".into(), serde_json::Value::String("both".into()));
+            }
+        }
+        _ => {}
+    }
+    serde_json::Value::Object(obj).to_string()
+}
+
+fn build_intent_records(
+    run_id: &str,
+    specs: Vec<IntentSpec>,
+    inventory: &[RegisteredDevice],
+) -> Vec<IntentRecord> {
     let now = Utc::now().to_rfc3339();
     specs
         .into_iter()
@@ -657,13 +720,19 @@ fn build_intent_records(run_id: &str, specs: Vec<IntentSpec>) -> Vec<IntentRecor
             } else {
                 crate::intent_dispatcher::classify_tool_lane(&spec.tool_kind)
             };
+            let params_json = normalize_intent_params(
+                &spec.tool_kind,
+                spec.device_id.as_deref(),
+                &spec.params_json,
+                inventory,
+            );
             IntentRecord {
                 intent_id: format!("int-{}", short_id()),
                 run_id: run_id.into(),
                 lane,
                 tool_kind: spec.tool_kind,
                 device_id: spec.device_id,
-                params_json: spec.params_json,
+                params_json,
                 status: IntentStatusKind::Queued,
                 result_fact_ids: Vec::new(),
                 error_summary: None,

@@ -32,13 +32,18 @@ where
     }
 }
 
+fn default_empty_json_object() -> String {
+    "{}".into()
+}
+
 fn deserialize_json_string_or_value<'de, D>(deserializer: D) -> Result<String, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
     let value = serde_json::Value::deserialize(deserializer)?;
     match value {
-        serde_json::Value::String(s) => Ok(s),
+        serde_json::Value::Null => Ok("{}".into()),
+        serde_json::Value::String(s) => Ok(if s.trim().is_empty() { "{}".into() } else { s }),
         other => serde_json::to_string(&other).map_err(serde::de::Error::custom),
     }
 }
@@ -50,7 +55,12 @@ pub struct IntentSpec {
     pub tool_kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_id: Option<String>,
-    #[serde(deserialize_with = "deserialize_json_string_or_value")]
+    #[serde(
+        default = "default_empty_json_object",
+        alias = "params",
+        alias = "args",
+        deserialize_with = "deserialize_json_string_or_value"
+    )]
     pub params_json: String,
 }
 
@@ -68,7 +78,11 @@ pub struct OperationPlanSpec {
     pub tool_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
-    #[serde(deserialize_with = "deserialize_json_string_or_value")]
+    #[serde(
+        default = "default_empty_json_object",
+        alias = "args",
+        deserialize_with = "deserialize_json_string_or_value"
+    )]
     pub args_json: String,
     pub rationale: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -381,6 +395,21 @@ mod tests {
             PlannerAction::ProposeWrite { plan } => {
                 let parsed: serde_json::Value = serde_json::from_str(&plan.args_json).unwrap();
                 assert_eq!(parsed["commands"][0], "show version");
+            }
+            other => panic!("unexpected action: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn planner_action_defaults_missing_params_json_to_empty_object() {
+        let raw = r#"{"action":"dispatch_intents","intents":[{"lane":"stateless_io","tool_kind":"self_network_ping","device_id":"R1"},{"lane":"session_io","tool_kind":"fetch_config","device_id":"R1"}]}"#;
+        let action: PlannerAction = serde_json::from_str(raw).unwrap();
+        action.validate().unwrap();
+        match action {
+            PlannerAction::DispatchIntents { intents } => {
+                assert_eq!(intents.len(), 2);
+                assert_eq!(intents[0].params_json, "{}");
+                assert_eq!(intents[1].params_json, "{}");
             }
             other => panic!("unexpected action: {other:?}"),
         }
