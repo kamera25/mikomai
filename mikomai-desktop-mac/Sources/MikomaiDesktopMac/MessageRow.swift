@@ -2,12 +2,39 @@ import SwiftUI
 import MikomaiBindings
 import MikomaiDesktopCore
 
+private struct StreamingMarkdownContent: View {
+    @ObservedObject var state: StreamingMessageState
+    let messageID: UUID
+    let onSelectConfig: (String) -> Void
+
+    var body: some View {
+        let isActive = state.messageID == messageID
+        let blocks = isActive ? state.renderedBlocks : []
+        let rawText = isActive ? state.text : ""
+        if !blocks.isEmpty {
+            MarkdownMessage(blocks: blocks, onSelectConfig: onSelectConfig)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .keyboardReadable(
+                    "AIの発言",
+                    text: rawText,
+                    preservesChildren: true
+                )
+        } else if !rawText.isEmpty {
+            Text(rawText)
+                .font(.system(size: 15))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
 struct MessageRow: View {
     let message: ChatMessage
     var isRunning = false
     var taskID: String? = nil
     var feedbackRating: MessageFeedbackRating? = nil
     var preparsedBlocks: [ChatMarkdownBlock]? = nil
+    var streamingState: StreamingMessageState? = nil
     var citedFacts: [FactGraphFactRecord] = []
     var onSelectConfig: (String) -> Void = { _ in }
     var onShowTraceResults: () -> Void = {}
@@ -68,7 +95,13 @@ struct MessageRow: View {
                     if !message.hasProbeResults, let entries = message.agentProgress, !entries.isEmpty {
                         AgentProgressView(goal: message.agentGoal ?? "", entries: entries, isRunning: isRunning)
                     }
-                    if !conversationText.isEmpty {
+                    if let streamingState, isRunning {
+                        StreamingMarkdownContent(
+                            state: streamingState,
+                            messageID: message.id,
+                            onSelectConfig: onSelectConfig
+                        )
+                    } else if !conversationText.isEmpty {
                         MarkdownMessage(blocks: markdownBlocks, onSelectConfig: onSelectConfig)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .keyboardReadable(

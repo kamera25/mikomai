@@ -4,6 +4,77 @@ import Foundation
 import MikomaiBindings
 import MikomaiDesktopCore
 
+// MARK: - StreamingMessageState
+
+/// Holds in-flight assistant output outside `SessionStore.sessions` so
+/// incoming token chunks only re-render the single active streaming row
+/// instead of invalidating the entire chat workspace and all past messages.
+@MainActor
+final class StreamingMessageState: ObservableObject {
+    @Published private(set) var messageID: UUID?
+    @Published private(set) var text: String = ""
+    @Published private(set) var renderedBlocks: [ChatMarkdownBlock] = []
+    @Published private(set) var version: Int = 0
+
+    private var lastParseTime: ContinuousClock.Instant = .now
+    private var pendingParseTask: Task<Void, Never>?
+    private static let parseInterval: Duration = .milliseconds(120)
+
+    func start(messageID: UUID) {
+        pendingParseTask?.cancel()
+        pendingParseTask = nil
+        self.messageID = messageID
+        self.text = ""
+        self.renderedBlocks = []
+        self.lastParseTime = .now
+        self.version &+= 1
+    }
+
+    func append(_ chunk: String, for messageID: UUID) {
+        guard self.messageID == messageID, !chunk.isEmpty else { return }
+        text += chunk
+        version &+= 1
+        let now = ContinuousClock.now
+        if renderedBlocks.isEmpty || now - lastParseTime >= Self.parseInterval {
+            parseNow(now: now)
+        } else if pendingParseTask == nil {
+            let delay = Self.parseInterval - (now - lastParseTime)
+            pendingParseTask = Task { [weak self] in
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled, let self else { return }
+                self.pendingParseTask = nil
+                self.parseNow(now: .now)
+            }
+        }
+    }
+
+    func finish(for messageID: UUID) -> String? {
+        guard self.messageID == messageID else { return nil }
+        pendingParseTask?.cancel()
+        pendingParseTask = nil
+        let streamed = text
+        self.messageID = nil
+        self.text = ""
+        self.renderedBlocks = []
+        self.version &+= 1
+        return streamed
+    }
+
+    func reset() {
+        pendingParseTask?.cancel()
+        pendingParseTask = nil
+        messageID = nil
+        text = ""
+        renderedBlocks = []
+        version &+= 1
+    }
+
+    private func parseNow(now: ContinuousClock.Instant) {
+        lastParseTime = now
+        renderedBlocks = ChatMarkdownParser.parse(text)
+    }
+}
+
 // MARK: - DesktopModel (Coordinator over Domain Stores)
 
 @MainActor
@@ -15,6 +86,9 @@ final class DesktopModel: ObservableObject {
     let agentTaskStore: AgentTaskStore
     let watchStore: WatchStore
     let factIntentGraphStore: FactIntentGraphStore
+    /// Intentionally NOT forwarded to `DesktopModel.objectWillChange` so
+    /// streaming token updates only invalidate the active streaming view.
+    let streamingMessageState = StreamingMessageState()
 
     private var storeCancellables: Set<AnyCancellable> = []
 

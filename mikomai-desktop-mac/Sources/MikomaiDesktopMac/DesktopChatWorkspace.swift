@@ -73,12 +73,14 @@ struct DesktopChatWorkspace: View {
         }()
         let taskID = model.messageTaskIDs[message.id]
         let citedFacts = message.role == .assistant ? model.citedFacts(for: taskID) : []
+        let isLastRunning = model.isWorkingInActiveSession && session.messages.last?.id == message.id
         return MessageRow(
             message: message,
-            isRunning: model.isWorkingInActiveSession && session.messages.last?.id == message.id,
+            isRunning: isLastRunning,
             taskID: taskID,
             feedbackRating: model.messageFeedbackRatings[message.id],
             preparsedBlocks: cachedBlocks,
+            streamingState: isLastRunning ? model.streamingMessageState : nil,
             citedFacts: citedFacts,
             onSelectConfig: onSelectConfig,
             onShowTraceResults: {
@@ -208,6 +210,14 @@ struct DesktopChatWorkspace: View {
                     }
                     .onAppear {
                         loadActiveSession()
+                    }
+                    .onReceive(
+                        model.streamingMessageState.$version
+                            .throttle(for: .milliseconds(100), scheduler: DispatchQueue.main, latest: true)
+                    ) { _ in
+                        if !isSessionLoading && chatScrollFollow.followsOutput && model.streamingMessageState.messageID != nil {
+                            proxy.scrollTo("chatBottom", anchor: .bottom)
+                        }
                     }
                     .onChange(of: model.activeSession?.messages.last?.text ?? "") { _ in
                         if !isSessionLoading && chatScrollFollow.followsOutput { proxy.scrollTo("chatBottom", anchor: .bottom) }

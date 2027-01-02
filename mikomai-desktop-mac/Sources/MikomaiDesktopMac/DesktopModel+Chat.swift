@@ -53,6 +53,7 @@ extension DesktopModel {
     func submit(_ submission: QueuedChatSubmission) {
         guard let prepared = prepareChatSubmission(submission) else { return }
         guard let requestID = chatResponse.begin(sessionID: prepared.sessionID) else { return }
+        streamingMessageState.start(messageID: prepared.assistantID)
         let service = self.service
 
         if prepared.showsAgentProgress,
@@ -281,6 +282,7 @@ extension DesktopModel {
                         self.sessionStore.persist()
                     }
                     self.activeRustTaskID = nil
+                    self.streamingMessageState.reset()
                     self.chatResponse.finish(requestID)
                     self.startNextQueuedSubmission()
                 }
@@ -299,6 +301,7 @@ extension DesktopModel {
                     self.sessionStore.sessions[sIdx].messages[mIdx].text = "生成を停止しました。"
                     self.sessionStore.persist()
                 }
+                self.streamingMessageState.reset()
                 self.chatResponse.finish(requestID)
                 self.startNextQueuedSubmission()
                 return false
@@ -384,10 +387,8 @@ extension DesktopModel {
         assistantID: UUID
     ) {
         guard chatResponse.acceptsChunk(for: requestID),
-              let sIdx = sessionStore.sessions.firstIndex(where: { $0.id == sessionID }),
-              let mIdx = sessionStore.sessions[sIdx].messages.firstIndex(where: { $0.id == assistantID }) else { return }
-        sessionStore.sessions[sIdx].messages[mIdx].text += chunk
-        sessionStore.sessions[sIdx].updatedAt = Date()
+              sessionStore.sessions.contains(where: { $0.id == sessionID }) else { return }
+        streamingMessageState.append(chunk, for: assistantID)
     }
 
     private func finalizeChatResponse(
@@ -397,6 +398,7 @@ extension DesktopModel {
         finalAnswer: String
     ) {
         guard chatResponse.requestID == requestID else { return }
+        let streamedText = streamingMessageState.finish(for: assistantID)
         defer {
             chatResponse.finish(requestID)
             startNextQueuedSubmission()
@@ -428,7 +430,7 @@ extension DesktopModel {
         // The FFI result is authoritative. Reporter status and queued
         // chunks must never remain in the saved final answer.
         sessionStore.sessions[sIdx].messages[mIdx].text = chatResponse.finalText(
-            streamed: sessionStore.sessions[sIdx].messages[mIdx].text,
+            streamed: streamedText ?? sessionStore.sessions[sIdx].messages[mIdx].text,
             answer: displayAnswer
         )
         sessionStore.sessions[sIdx].updatedAt = Date()
