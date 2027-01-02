@@ -351,6 +351,21 @@ impl ToolExecutorPort for AgentExecutor {
                 }
             }
             if tool == "self_network_nwdiag" {
+                let use_graph = args["source"].as_str() == Some("network_graph")
+                    || args["from_graph"].as_bool() == Some(true);
+                if use_graph {
+                    let title = args["title"].as_str();
+                    if let Some(svg) = self.graph.render_topology_svg(title)? {
+                        return Ok(ToolResult {
+                            success: true,
+                            output: svg,
+                        });
+                    }
+                    return Ok(ToolResult {
+                        success: false,
+                        output: "NetworkGraph に描画可能なデバイス・インターフェース情報がありません。".into(),
+                    });
+                }
                 let schema = args
                     .get("schema")
                     .or_else(|| args.get("nwdiag"))

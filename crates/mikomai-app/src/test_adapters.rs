@@ -243,6 +243,15 @@ impl GraphPort for TestGraphAdapter {
             serde_json::to_value(out).map_err(|e| AppError::internal(e.to_string()))
         })
     }
+    fn render_topology_svg(&self, title: Option<&str>) -> AppResult<Option<String>> {
+        let net = self.0.build_network_graph()?;
+        if net.devices().next().is_none() && net.interfaces().next().is_none() {
+            return Ok(None);
+        }
+        let svg = mikomai_topology::render_network_graph_svg(&net, title.map(str::to_owned))
+            .map_err(|e| AppError::internal(e.message))?;
+        Ok(Some(svg))
+    }
     fn locate_endpoint<'a>(&'a self, request_json: Value) -> GraphFuture<'a, AppResult<Value>> {
         Box::pin(async move {
             let req: mikomai_adapters::graph::LocateEndpointRequest =

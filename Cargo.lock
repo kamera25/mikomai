@@ -1278,6 +1278,7 @@ dependencies = [
  "mikomai-core",
  "mikomai-llm",
  "mikomai-llm-llamacpp",
+ "mikomai-topology",
  "serde_json",
  "tokio",
  "uniffi",

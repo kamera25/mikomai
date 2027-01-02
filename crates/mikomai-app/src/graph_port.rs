@@ -156,6 +156,11 @@ pub trait GraphPort: Send + Sync {
         })
     }
     fn locate_endpoint<'a>(&'a self, request_json: Value) -> GraphFuture<'a, AppResult<Value>>;
+    /// Project the live `NetworkGraph` directly into a standalone SVG topology diagram
+    /// without going through intermediate `nwdiag` DSL text scraping.
+    fn render_topology_svg(&self, _title: Option<&str>) -> AppResult<Option<String>> {
+        Ok(None)
+    }
     fn find_endpoint<'a>(
         &'a self,
         lookup: &'a str,
