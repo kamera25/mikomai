@@ -500,14 +500,14 @@ pub(super) async fn device_locked(
     Ok(result)
 }
 
-/// Extracts combined command output from a worker payload, preferring the
-/// raw `outputs` array (joined in Rust) and falling back to legacy `output`.
+/// Extracts combined command output from a worker payload `outputs` array.
 pub(super) fn extract_worker_output(payload: &Value) -> String {
-    if let Some(items) = payload.get("outputs").and_then(Value::as_array) {
-        let refs: Vec<&str> = items.iter().filter_map(Value::as_str).collect();
-        return mikomai_core::network::worker_policy::join_command_outputs(&refs);
-    }
-    payload["output"].as_str().unwrap_or("").to_owned()
+    let refs: Vec<&str> = payload
+        .get("outputs")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    mikomai_core::network::worker_policy::join_command_outputs(&refs)
 }
 
 /// Resolve the serial device path for a Console/Serial connection.

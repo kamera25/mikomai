@@ -96,11 +96,11 @@ for line in sys.stdin:
         if mode=='storage_failed':
             import time
             while not (root/'continue').exists(): time.sleep(0.005)
-        result['payload']={'output':'% Unknown command\n' if mode=='cli_error_after_send' else '設定を投入しました'}
+        result['payload']={'outputs':['% Unknown command\n' if mode=='cli_error_after_send' else '設定を投入しました']}
         if mode=='send_failed': result.update(status='failed',payload={'error':'送信後の接続が失われました'})
     elif op=='show':
         changed=(root/'changed').exists()
-        result['payload']={'output':'hostname fixture\n' if changed else 'hostname old\n'}
+        result['payload']={'outputs':['hostname fixture\n' if changed else 'hostname old\n']}
         if changed and mode=='readback_failed': result.update(status='failed',payload={'error':'読戻し失敗'})
     print(json.dumps(result,ensure_ascii=False),flush=True)
 "#.replace("__ROOT__", &serde_json::to_string(&root.to_string_lossy()).unwrap()).replace("__MODE__", &serde_json::to_string(mode).unwrap());

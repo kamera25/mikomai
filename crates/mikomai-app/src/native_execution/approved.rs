@@ -225,7 +225,7 @@ pub fn execute_approved_with_cancel(
             ))?
             .map(|output| WorkerResult {
                 status: "completed".into(),
-                payload: json!({"output":output}),
+                payload: json!({"outputs":[output],"output":output}),
             })
     };
     if plan.tool_id == "network_config" {
@@ -246,7 +246,7 @@ pub fn execute_approved_with_cancel(
                 match after {
                     Ok(after) if after.status == "completed" && !rejected => {
                         let text = super::extract_worker_output(&after.payload);
-                        result.payload = json!({"output":output,"before_config":before,"after_config":text,"verification":"configuration_read_back","diff":line_diff(&before,&text)});
+                        result.payload = json!({"outputs":[output],"output":output,"before_config":before,"after_config":text,"verification":"configuration_read_back","diff":line_diff(&before,&text)});
                     }
                     _ => {
                         result.status = "unknown".into();

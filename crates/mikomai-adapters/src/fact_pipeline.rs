@@ -717,7 +717,160 @@ fn ingest_neighbor_observation(
             }],
         )
         .map_err(store_err)?;
-    Ok(vec![IndexCard {
+    let l1_fact_id = outcome_fact_id(outcome);
+    let mut cards = vec![IndexCard {
+        card_id: l1_fact_id,
+        kind: CardKind::LiveFact,
+        subject_id: subject.into(),
+        title,
+        anomaly_flags: Vec::new(),
+        body: Some(body),
+        age_label: "0s ago".into(),
+    }];
+    // Derive persistent L2 ARP×NDP dual-stack correlation fact when both L1 facts exist.
+    if matches!(source_kind, "arp" | "ndp") {
+        if let Ok(Some(l2_card)) =
+            derive_arp_ndp_dual_stack_l2_fact(store, subject, observed_at)
+        {
+            cards.push(l2_card);
+        }
+    }
+    Ok(cards)
+}
+
+/// Persists an L2 derived `arp_ndp_dual_stack` fact referencing both the live
+/// `arp` and `ndp` L1 facts via `fact_refs` so updating either automatically
+/// propagates `stale = 1` to the correlation fact.
+fn derive_arp_ndp_dual_stack_l2_fact(
+    store: &SqliteStore,
+    subject: &str,
+    observed_at: &str,
+) -> CoreResult<Option<IndexCard>> {
+    let live = store
+        .list_live_facts(Some(subject), 50)
+        .map_err(store_err)?;
+    let arp_fact = live.iter().find(|f| f.fact_type == "arp_table_summary");
+    let ndp_fact = live.iter().find(|f| f.fact_type == "ndp_table_summary");
+    let (Some(arp_f), Some(ndp_f)) = (arp_fact, ndp_fact) else {
+        return Ok(None);
+    };
+    let snaps = store
+        .list_canonical_snapshots(false, 100)
+        .map_err(store_err)?;
+    let arp_s = snaps
+        .iter()
+        .find(|s| s.device_id.as_deref() == Some(subject) && s.source_kind == "arp");
+    let ndp_s = snaps
+        .iter()
+        .find(|s| s.device_id.as_deref() == Some(subject) && s.source_kind == "ndp");
+    let (Some(arp_s), Some(ndp_s)) = (arp_s, ndp_s) else {
+        return Ok(None);
+    };
+    if arp_s.status != SnapshotStatus::ObservedData
+        || ndp_s.status != SnapshotStatus::ObservedData
+    {
+        return Ok(None);
+    }
+    let mut arp_by_mac = std::collections::BTreeMap::<String, Vec<String>>::new();
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&arp_s.payload_json) {
+        for entry in val
+            .get("arp_table")
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if let (Some(ip), Some(mac)) = (
+                entry.get("ip_address").and_then(serde_json::Value::as_str),
+                entry
+                    .get("mac_address")
+                    .and_then(serde_json::Value::as_str)
+                    .map(normalize_mac_address)
+                    .filter(|m| !m.is_empty()),
+            ) {
+                arp_by_mac.entry(mac).or_default().push(ip.to_owned());
+            }
+        }
+    }
+    let mut dual_stack = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&ndp_s.payload_json) {
+        for entry in val
+            .get("ndp")
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if let (Some(ip), Some(mac)) = (
+                entry.get("ip_address").and_then(serde_json::Value::as_str),
+                entry
+                    .get("link_layer_address")
+                    .and_then(serde_json::Value::as_str)
+                    .map(normalize_mac_address)
+                    .filter(|m| !m.is_empty()),
+            ) {
+                if let Some(v4_ips) = arp_by_mac.get(&mac) {
+                    if seen.insert(mac.clone()) {
+                        dual_stack.push(serde_json::json!({
+                            "mac": mac,
+                            "ipv4": v4_ips,
+                            "ipv6_sample": ip,
+                        }));
+                    }
+                }
+            }
+        }
+    }
+    let count = dual_stack.len();
+    let fact_id = format!("F-{}", short_id());
+    let metric = format!("dual-stack MAC: {count}件");
+    let title = format_live_fact_title(
+        &fact_id,
+        subject,
+        "arp_ndp_dual_stack",
+        &metric,
+        &[],
+        "0s ago",
+    );
+    let body = serde_json::json!({
+        "resource": "arp_ndp_dual_stack",
+        "dual_stack_mac_count": count,
+        "entries": dual_stack,
+    })
+    .to_string();
+    let arp_hash = sha256_hex(&arp_f.body_json);
+    let ndp_hash = sha256_hex(&ndp_f.body_json);
+    let outcome = store
+        .upsert_fact(
+            &NewFactInput {
+                fact_id: fact_id.clone(),
+                tier: FactTier::L2,
+                provenance: FactProvenance::Deterministic,
+                fact_type: "arp_ndp_dual_stack".into(),
+                subject_id: subject.into(),
+                dedup_key: "arp_ndp_dual_stack".into(),
+                title: title.clone(),
+                body_json: body.clone(),
+                anomaly_flags: Vec::new(),
+                observed_at: observed_at.into(),
+                fts_keywords: format!("{subject} arp ndp dual_stack mac"),
+            },
+            &[
+                FactRefRow {
+                    parent_fact_id: fact_id.clone(),
+                    ref_kind: FactRefKind::Fact,
+                    ref_id: arp_f.fact_id.clone(),
+                    ref_hash: arp_hash,
+                },
+                FactRefRow {
+                    parent_fact_id: fact_id,
+                    ref_kind: FactRefKind::Fact,
+                    ref_id: ndp_f.fact_id.clone(),
+                    ref_hash: ndp_hash,
+                },
+            ],
+        )
+        .map_err(store_err)?;
+    Ok(Some(IndexCard {
         card_id: outcome_fact_id(outcome),
         kind: CardKind::LiveFact,
         subject_id: subject.into(),
@@ -725,7 +878,7 @@ fn ingest_neighbor_observation(
         anomaly_flags: Vec::new(),
         body: Some(body),
         age_label: "0s ago".into(),
-    }])
+    }))
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -2523,6 +2676,20 @@ mod tests {
                 .unwrap(),
             ObservationState::ObservedEmpty { .. }
         ));
+
+        // Non-empty NDP sharing a MAC with ARP must derive an L2 `arp_ndp_dual_stack` fact.
+        let dual_cards = port
+            .record_tool_observation(
+                "ndp",
+                Some("NakaokuGW"),
+                Some("show ipv6 neighbor"),
+                r#"{"ndp":[{"ip_address":"2001:db8::10","link_layer_address":"00:00:5e:00:53:10","interface":"lan1"}]}"#,
+                "2026-12-30T10:02:00Z",
+            )
+            .unwrap();
+        assert!(dual_cards
+            .iter()
+            .any(|c| c.title.contains("arp_ndp_dual_stack")));
     }
 
     #[test]
