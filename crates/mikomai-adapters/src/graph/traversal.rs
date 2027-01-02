@@ -433,7 +433,8 @@ impl PortableGraph {
         }))
     }
 
-    /// Estimate devices and endpoints impacted if `request.device` (or a specific interface) fails.
+    /// Estimate devices, connected subnets, routes, and endpoints impacted if `request.device`
+    /// (or a specific interface) fails, delegated to `mikomai-core`'s multi-layer graph engine.
     pub async fn graph_impact(&self, request: ImpactRequest) -> AdapterResult<Value> {
         let target = request.device.trim();
         if target.is_empty() {
@@ -441,167 +442,13 @@ impl PortableGraph {
                 "graph_impact requires a non-empty device name",
             ));
         }
-        let device_map = self.device_name_map()?;
-        let target_id = record_key(target);
-        if !device_map.contains_key(&target_id) {
-            return Ok(json!({
-                "device": target,
-                "found": false,
-                "directly_adjacent": [],
-                "isolated_devices": [],
-                "affected_endpoints": [],
-                "is_single_point_of_failure": false,
-                "fresh": false,
-                "stale_nodes": [],
-                "missing": [target],
-                "citations": [],
-            }));
-        }
-
-        let kinds: Vec<String> = DEFAULT_PEER_RELATIONS
-            .iter()
-            .map(|s| (*s).to_owned())
-            .collect();
-        let edges = self.store.all_edges_of_kinds(&kinds, false)?;
-        let mut adj: HashMap<String, BTreeSet<String>> = HashMap::new();
-        for e in &edges {
-            if !device_map.contains_key(&e.from_id) || !device_map.contains_key(&e.to_id) {
-                continue;
-            }
-            if !request.include_stale && !is_fresh(Some(e.updated_at.as_str())) {
-                continue;
-            }
-            if let Some(intf_filter) = request.interface.as_deref() {
-                let from_if = e
-                    .data
-                    .as_ref()
-                    .and_then(|d| d.get("from_interface"))
-                    .and_then(Value::as_str);
-                let to_if = e
-                    .data
-                    .as_ref()
-                    .and_then(|d| d.get("to_interface"))
-                    .and_then(Value::as_str);
-                if (e.from_id == target_id && from_if != Some(intf_filter))
-                    && (e.to_id == target_id && to_if != Some(intf_filter))
-                {
-                    // Keep unrelated edges intact when simulating a single interface failure.
-                } else if e.from_id == target_id || e.to_id == target_id {
-                    continue;
-                }
-            }
-            adj.entry(e.from_id.clone())
-                .or_default()
-                .insert(e.to_id.clone());
-            adj.entry(e.to_id.clone())
-                .or_default()
-                .insert(e.from_id.clone());
-        }
-
-        let directly_adjacent: Vec<String> = adj
-            .get(&target_id)
-            .map(|s| {
-                s.iter()
-                    .filter_map(|id| device_map.get(id).map(|(n, _, _)| n.clone()))
-                    .collect()
-            })
-            .unwrap_or_default();
-
-        // Check connected components after removing target_id (when whole device fails).
-        let remaining_nodes: Vec<String> = if request.interface.is_none() {
-            device_map
-                .keys()
-                .filter(|id| *id != &target_id)
-                .cloned()
-                .collect()
-        } else {
-            device_map.keys().cloned().collect()
-        };
-
-        let mut components: Vec<Vec<String>> = Vec::new();
-        let mut seen: HashSet<String> = HashSet::new();
-        for start in &remaining_nodes {
-            if !seen.insert(start.clone()) {
-                continue;
-            }
-            let mut comp = Vec::new();
-            let mut q = VecDeque::new();
-            q.push_back(start.clone());
-            while let Some(curr) = q.pop_front() {
-                comp.push(device_map[&curr].0.clone());
-                if let Some(nbs) = adj.get(&curr) {
-                    for nb in nbs {
-                        if request.interface.is_none() && nb == &target_id {
-                            continue;
-                        }
-                        if seen.insert(nb.clone()) {
-                            q.push_back(nb.clone());
-                        }
-                    }
-                }
-            }
-            comp.sort();
-            components.push(comp);
-        }
-        components.sort_by_key(|c| std::cmp::Reverse(c.len()));
-        let is_spof = components.len() > 1;
-        let isolated_devices: Vec<String> = if components.len() > 1 {
-            components.iter().skip(1).flatten().cloned().collect()
-        } else {
-            vec![]
-        };
-
-        // Find endpoints seen on target device or isolated devices.
-        let mut affected_set: BTreeSet<String> = isolated_devices.iter().cloned().collect();
-        affected_set.insert(target.to_owned());
-        let ep_edges = self
-            .store
-            .all_edges_of_kinds(&["endpoint_seen_on".into()], false)?;
-        let mut affected_endpoints = Vec::new();
-        for e in ep_edges {
-            if let Some(data) = &e.data {
-                if let Some(dev) = data.get("device_name").and_then(Value::as_str) {
-                    if affected_set.contains(dev) {
-                        affected_endpoints.push(json!({
-                            "mac_address": data.get("mac_address"),
-                            "ip_addresses": data.get("ip_addresses"),
-                            "device_name": dev,
-                            "interface": data.get("interface"),
-                            "vlan": data.get("vlan"),
-                        }));
-                    }
-                }
-            }
-        }
-
-        let mut stale_nodes = BTreeSet::new();
-        let mut citations = Vec::new();
-        for (name, obs, ts) in device_map.values() {
-            if !is_fresh(ts.as_deref()) {
-                stale_nodes.insert(name.clone());
-            }
-            citations.push(json!({
-                "device_name": name,
-                "observation_id": obs,
-                "collected_at": ts,
-            }));
-        }
-        let stale_list: Vec<String> = stale_nodes.into_iter().collect();
-
-        Ok(json!({
-            "device": target,
-            "interface": request.interface,
-            "found": true,
-            "directly_adjacent": directly_adjacent,
-            "component_count_after_failure": components.len(),
-            "is_single_point_of_failure": is_spof,
-            "isolated_devices": isolated_devices,
-            "affected_endpoints": affected_endpoints,
-            "fresh": stale_list.is_empty(),
-            "stale_nodes": stale_list,
-            "missing": [],
-            "citations": citations,
-        }))
+        let graph = self.build_network_graph()?;
+        let envelope = graph.analyze_impact(&mikomai_core::network::graph::ImpactRequest {
+            device: target.to_owned(),
+            interface: request.interface,
+            include_stale: request.include_stale,
+        });
+        serde_json::to_value(envelope).map_err(|e| AdapterError::internal(e.to_string()))
     }
 
     /// Locate the edge access port(s) where an endpoint (IP or MAC) is connected

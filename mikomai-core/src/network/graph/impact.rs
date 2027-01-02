@@ -91,6 +91,7 @@ pub struct ImpactResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lag_impact: Option<LagImpact>,
     pub lost_peers: Vec<LostPeer>,
+    pub affected_subnets: Vec<String>,
     pub affected_vlans: Vec<u16>,
     pub invalidated_routes: Vec<RouteImpactEntry>,
     pub vrrp_failover: Vec<VrrpFailoverInfo>,
@@ -148,6 +149,7 @@ impl NetworkGraph {
                     directly_adjacent: Vec::new(),
                     lag_impact: None,
                     lost_peers: Vec::new(),
+                    affected_subnets: Vec::new(),
                     affected_vlans: Vec::new(),
                     invalidated_routes: Vec::new(),
                     vrrp_failover: Vec::new(),
@@ -165,14 +167,25 @@ impl NetworkGraph {
         let mut lag_impact: Option<LagImpact> = None;
 
         if let Some(intf) = target_if {
-            down_interfaces.insert(intf.to_string());
-            if let Some(agg_name) = self.member_to_lag.get(&(target.clone(), intf.to_string())) {
+            let canonical_if = self
+                .interfaces_by_device
+                .get(target)
+                .and_then(|list| list.iter().find(|n| n.eq_ignore_ascii_case(intf)))
+                .cloned()
+                .unwrap_or_else(|| intf.to_string());
+            down_interfaces.insert(canonical_if.clone());
+            if let Some(agg_name) = self
+                .member_to_lag
+                .get(&(target.clone(), canonical_if.clone()))
+            {
                 if let Some(lag) = self.lags.get(&(target.clone(), agg_name.clone())) {
                     let active_before = lag.members.iter().filter(|m| m.active).count();
                     let active_after = lag
                         .members
                         .iter()
-                        .filter(|m| m.active && m.member_interface != intf)
+                        .filter(|m| {
+                            m.active && !m.member_interface.eq_ignore_ascii_case(&canonical_if)
+                        })
                         .count();
                     let threshold = lag.min_links.unwrap_or(1);
                     let agg_down = active_after < threshold;
@@ -195,10 +208,16 @@ impl NetworkGraph {
             }
         }
 
-        // Determine affected VLANs from downed access/trunk ports & SVIs.
+        // Determine affected connected subnets and VLANs from downed access/trunk ports & SVIs.
+        let mut affected_prefixes = Vec::new();
+        let mut affected_subnets_set = BTreeSet::new();
         let mut affected_vlans = BTreeSet::new();
         for intf_name in &down_interfaces {
             if let Some(iface) = self.interfaces.get(&(target.clone(), intf_name.clone())) {
+                for pfx in iface.ipv4_addrs.iter().chain(iface.ipv6_addrs.iter()) {
+                    affected_prefixes.push(*pfx);
+                    affected_subnets_set.insert(pfx.to_string());
+                }
                 if let Some(vid) = iface.vlan_id {
                     affected_vlans.insert(vid);
                 }
@@ -350,16 +369,22 @@ impl NetworkGraph {
         };
 
         // Evaluate invalidated RIB routes on target and check LPM fallback.
+        // Match either explicit out_interface OR connected-subnet/next-hop match (when out_interface is empty).
         let mut invalidated_routes = Vec::new();
         let mut excluded_indices = BTreeSet::new();
         for (idx, r) in self.routes.iter().enumerate() {
             if &r.device != target || (!req.include_stale && !r.fresh) {
                 continue;
             }
-            let hit = target_if.is_none()
-                || r.out_interface
-                    .as_deref()
-                    .is_some_and(|i| down_interfaces.contains(i));
+            let by_if = r
+                .out_interface
+                .as_deref()
+                .is_some_and(|i| down_interfaces.iter().any(|d| d.eq_ignore_ascii_case(i)));
+            let by_subnet = r.out_interface.is_none()
+                && affected_prefixes.iter().any(|ap| {
+                    ap.covers(&r.prefix) || r.next_hop_ip.is_some_and(|nh| ap.contains_ip(nh))
+                });
+            let hit = target_if.is_none() || by_if || by_subnet;
             if hit {
                 excluded_indices.insert(idx);
             }
@@ -432,7 +457,9 @@ impl NetworkGraph {
             let dev_hit = affected_dev_set.contains(&mac.device);
             let port_hit = target_if.is_some()
                 && mac.device == *target
-                && down_interfaces.contains(&mac.interface);
+                && down_interfaces
+                    .iter()
+                    .any(|d| d.eq_ignore_ascii_case(&mac.interface));
             if !dev_hit && !port_hit {
                 continue;
             }
@@ -458,23 +485,106 @@ impl NetworkGraph {
                 vlan: mac.vlan_id,
             });
         }
+        // Also include ARP/NDP endpoints observed directly on downed interfaces or affected subnets.
+        for arp in &self.arp_ndp {
+            if !req.include_stale && !arp.fresh {
+                continue;
+            }
+            if arp.device != *target && !affected_dev_set.contains(&arp.device) {
+                continue;
+            }
+            let if_match = arp
+                .interface
+                .as_deref()
+                .is_some_and(|i| down_interfaces.iter().any(|d| d.eq_ignore_ascii_case(i)));
+            let subnet_match = affected_prefixes.iter().any(|ap| ap.contains_ip(arp.ip));
+            if target_if.is_some()
+                && !if_match
+                && !subnet_match
+                && !affected_dev_set.contains(&arp.device)
+            {
+                continue;
+            }
+            let iface_label = arp
+                .interface
+                .clone()
+                .unwrap_or_else(|| target_if.unwrap_or("unknown").to_string());
+            if !seen_ep.insert((arp.device.clone(), iface_label.clone(), arp.mac.clone())) {
+                continue;
+            }
+            affected_endpoints.push(AffectedEndpoint {
+                mac_address: arp.mac.clone(),
+                ip_addresses: vec![arp.ip.to_string()],
+                device_name: arp.device.clone(),
+                interface: iface_label,
+                vlan: None,
+            });
+        }
+
+        // Report missing observation layers so callers never mistake missing data for "no impact".
+        let has_arp = self.arp_ndp.iter().any(|e| e.device == *target);
+        let has_mac = self.mac_entries.iter().any(|e| e.device == *target);
+        let has_lldp = self.adj_by_device.get(target).is_some_and(|idxs| {
+            idxs.iter()
+                .any(|&i| self.edges[i].kind == EdgeKind::LldpLink)
+        });
+        if !has_arp {
+            missing.insert(MissingResource {
+                device: target.clone(),
+                resource: "arp".to_string(),
+                detail: Some(
+                    "ARP/NDP table not collected; connected IP endpoints on this interface are unverified"
+                        .to_string(),
+                ),
+            });
+            certainty = Certainty::Unknown;
+        }
+        if !has_mac {
+            missing.insert(MissingResource {
+                device: target.clone(),
+                resource: "mac_entry".to_string(),
+                detail: Some(
+                    "MAC/FDB table not collected; L2 downstream endpoints are unverified"
+                        .to_string(),
+                ),
+            });
+            certainty = Certainty::Unknown;
+        }
+        if !has_lldp && self.devices.len() <= 1 {
+            missing.insert(MissingResource {
+                device: target.clone(),
+                resource: "lldp".to_string(),
+                detail: Some(
+                    "LLDP/neighbor topology not collected; downstream switches or peers are unverified"
+                        .to_string(),
+                ),
+            });
+            certainty = Certainty::Unknown;
+        }
 
         // Overall severity classification.
         let has_blackhole = invalidated_routes.iter().any(|r| r.blackholed);
         let has_vrrp_loss = vrrp_failover.iter().any(|v| !v.failover_available);
-        let severity =
-            if is_spof || has_blackhole || has_vrrp_loss || !affected_endpoints.is_empty() {
-                ImpactSeverity::Outage
-            } else if lag_survived
-                || !invalidated_routes.is_empty()
-                || !vrrp_failover.is_empty()
-                || !lost_peers.is_empty()
-                || !affected_vlans.is_empty()
-            {
-                ImpactSeverity::Degraded
-            } else {
-                ImpactSeverity::None
-            };
+        let has_unbacked_subnet =
+            !affected_subnets_set.is_empty() && !vrrp_failover.iter().any(|v| v.failover_available);
+        let severity = if is_spof
+            || has_blackhole
+            || has_vrrp_loss
+            || has_unbacked_subnet
+            || !affected_endpoints.is_empty()
+        {
+            ImpactSeverity::Outage
+        } else if lag_survived
+            || !invalidated_routes.is_empty()
+            || !vrrp_failover.is_empty()
+            || !lost_peers.is_empty()
+            || !affected_vlans.is_empty()
+            || !affected_subnets_set.is_empty()
+        {
+            ImpactSeverity::Degraded
+        } else {
+            ImpactSeverity::None
+        };
 
         for dev in self.devices.values() {
             if !dev.fresh {
@@ -497,6 +607,7 @@ impl NetworkGraph {
                 directly_adjacent: directly_adjacent.into_iter().collect(),
                 lag_impact,
                 lost_peers,
+                affected_subnets: affected_subnets_set.into_iter().collect(),
                 affected_vlans: affected_vlans.into_iter().collect(),
                 invalidated_routes,
                 vrrp_failover,

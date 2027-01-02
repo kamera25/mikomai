@@ -426,4 +426,49 @@ mod tests {
             VlanBreakReason::TrunkVlanNotAllowed
         );
     }
+
+    #[test]
+    fn uc1_single_gateway_lan_shutdown_reports_subnets_routes_and_missing_layers() {
+        let mut snap = NetworkGraphSnapshot::default();
+        snap.devices.push(dev("GW1", true));
+        let mut lan1 = iface("GW1", "LAN1", LinkStatus::Up);
+        lan1.ipv4_addrs
+            .push(IpPrefix::parse_cidr("192.0.2.1/24").unwrap());
+        snap.interfaces.push(lan1);
+        // Route without explicit out_interface (e.g. Yamaha/Fitelnet style connected route).
+        snap.routes.push(RouteEntry {
+            device: "GW1".to_string(),
+            vrf: "default".to_string(),
+            prefix: IpPrefix::parse_cidr("192.0.2.0/24").unwrap(),
+            next_hop_ip: None,
+            out_interface: None,
+            protocol: "connected".to_string(),
+            metric: None,
+            admin_distance: None,
+            active: true,
+            is_blackhole: false,
+            observation_id: None,
+            observed_at: None,
+            fresh: true,
+        });
+
+        let g = NetworkGraph::from_snapshot(snap);
+        let res = g.analyze_impact(&ImpactRequest {
+            device: "GW1".to_string(),
+            interface: Some("lan1".to_string()), // case-insensitive match
+            include_stale: true,
+        });
+        assert!(res.result.found);
+        assert_eq!(res.result.severity, ImpactSeverity::Outage);
+        assert_eq!(res.result.affected_subnets, vec!["192.0.2.0/24"]);
+        assert_eq!(res.result.invalidated_routes.len(), 1);
+        assert!(res.result.invalidated_routes[0].blackholed);
+        assert_eq!(res.certainty, Certainty::Unknown);
+        assert!(res.missing_resources.iter().any(|m| m.resource == "arp"));
+        assert!(res
+            .missing_resources
+            .iter()
+            .any(|m| m.resource == "mac_entry"));
+        assert!(res.missing_resources.iter().any(|m| m.resource == "lldp"));
+    }
 }
