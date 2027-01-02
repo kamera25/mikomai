@@ -56,6 +56,10 @@ pub struct InterfaceEntry {
     pub ipv4_addresses: Vec<String>,
     pub prefix_len: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duplex: Option<InterfaceDuplex>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub switchport: Option<crate::network::graph::SwitchportConfig>,
 }
 
@@ -75,6 +79,11 @@ impl InterfaceEntry {
                 return Err(CoreError::internal("prefix_len: must be between 0 and 32"));
             }
         }
+        if let Some(speed) = &self.speed {
+            if speed.trim().is_empty() {
+                return Err(CoreError::internal("speed: must not be empty"));
+            }
+        }
         Ok(())
     }
 }
@@ -84,5 +93,14 @@ impl InterfaceEntry {
 pub enum InterfaceStatus {
     Up,
     Down,
+    Unknown,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum InterfaceDuplex {
+    Full,
+    Half,
+    Auto,
     Unknown,
 }

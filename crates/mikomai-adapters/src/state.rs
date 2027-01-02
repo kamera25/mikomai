@@ -11,7 +11,14 @@ pub fn resource_shape(resource: &str) -> AdapterResult<ResourceShape> {
         "interfaces" => (
             "interfaces",
             vec!["name"],
-            vec!["name", "status", "ipv4_addresses", "prefix_len"],
+            vec![
+                "name",
+                "status",
+                "ipv4_addresses",
+                "prefix_len",
+                "speed",
+                "duplex",
+            ],
             vec!["ipv4_addresses"],
         ),
         "arp" => (

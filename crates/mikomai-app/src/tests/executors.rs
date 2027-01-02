@@ -248,7 +248,7 @@ fn interface_executor_canonicalizes_with_llm_and_reads_saved_graph_state() {
         allow_refresh: true,
         canonical_inference: |_, prompt, grammar| {
             assert!(prompt.contains("PORT1") && grammar.contains("name ::="));
-            Ok(r#"{"entries":[{"line_idx":0,"name_idx":0,"status":"up","ip_idxs":[],"prefix_len":null}]}"#.into())
+            Ok(r#"{"entries":[{"line_idx":0,"name_idx":0,"status":"up","ip_idxs":[],"prefix_len":null,"speed_idx":0,"duplex":"full"}]}"#.into())
         },
     };
     let args = serde_json::json!({"device":"gw","resource":"interfaces","interface":"lan1"});
@@ -258,11 +258,16 @@ fn interface_executor_canonicalizes_with_llm_and_reads_saved_graph_state() {
     assert!(result.success, "{}", result.output);
     let value: serde_json::Value = serde_json::from_str(&result.output).unwrap();
     assert_eq!(value["interfaces"][0]["status"], "up");
+    assert_eq!(value["interfaces"][0]["speed"], "1000BASE-T");
+    assert_eq!(value["interfaces"][0]["duplex"], "full");
     let saved = runtime
         .block_on(graph.latest_interface_observation("gw", "lan1"))
         .unwrap()
         .unwrap();
-    assert_eq!(saved.canonical.unwrap()["interfaces"][0]["status"], "up");
+    let saved_canonical = saved.canonical.unwrap();
+    assert_eq!(saved_canonical["interfaces"][0]["status"], "up");
+    assert_eq!(saved_canonical["interfaces"][0]["speed"], "1000BASE-T");
+    assert_eq!(saved_canonical["interfaces"][0]["duplex"], "full");
     let subgraph = runtime
         .block_on(
             graph.get_subgraph(mikomai_adapters::graph::SubgraphRequest {
