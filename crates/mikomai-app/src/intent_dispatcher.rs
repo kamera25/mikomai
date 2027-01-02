@@ -216,14 +216,20 @@ impl IntentDispatcher {
         }
 
         let mut join_set: JoinSet<Vec<SingleIntentOutcome>> = JoinSet::new();
+        let parent_context = crate::api::TaskContext::current();
+        let parent_listener = crate::debug_trace::current_listener();
 
         // Lane 1: local_db (full parallelism).
         for intent in local_db {
             let store = self.store.clone();
             let runner = self.runner.clone();
             let sink = self.progress_sink.clone();
+            let ctx = parent_context.clone();
+            let listener = parent_listener.clone();
             join_set.spawn(async move {
-                vec![execute_single_intent(store, runner, sink, intent).await]
+                let fut = execute_single_intent(store, runner, sink, intent);
+                let out = run_with_parent_context(ctx, listener, fut).await;
+                vec![out]
             });
         }
 
@@ -234,9 +240,15 @@ impl IntentDispatcher {
             let store = self.store.clone();
             let runner = self.runner.clone();
             let sink = self.progress_sink.clone();
+            let ctx = parent_context.clone();
+            let listener = parent_listener.clone();
             join_set.spawn(async move {
-                let _permit = sem.acquire_owned().await.ok();
-                vec![execute_single_intent(store, runner, sink, intent).await]
+                let fut = async move {
+                    let _permit = sem.acquire_owned().await.ok();
+                    execute_single_intent(store, runner, sink, intent).await
+                };
+                let out = run_with_parent_context(ctx, listener, fut).await;
+                vec![out]
             });
         }
 
@@ -247,48 +259,53 @@ impl IntentDispatcher {
             let locks = self.device_locks.clone();
             let lock_root = self.lock_root.clone();
             let sink = self.progress_sink.clone();
+            let ctx = parent_context.clone();
+            let listener = parent_listener.clone();
             join_set.spawn(async move {
-                let (_tx, mut cancel_rx) = watch::channel(false);
-                let lease = locks
-                    .acquire(&device_key, false, true, false, lock_root, &mut cancel_rx)
-                    .await;
-                let mut outcomes = Vec::with_capacity(batch.len());
-                match lease {
-                    Ok(_guard) => {
-                        for intent in batch {
-                            outcomes.push(
-                                execute_single_intent(
-                                    store.clone(),
-                                    runner.clone(),
-                                    sink.clone(),
-                                    intent,
-                                )
-                                .await,
-                            );
+                let fut = async move {
+                    let (_tx, mut cancel_rx) = watch::channel(false);
+                    let lease = locks
+                        .acquire(&device_key, false, true, false, lock_root, &mut cancel_rx)
+                        .await;
+                    let mut outcomes = Vec::with_capacity(batch.len());
+                    match lease {
+                        Ok(_guard) => {
+                            for intent in batch {
+                                outcomes.push(
+                                    execute_single_intent(
+                                        store.clone(),
+                                        runner.clone(),
+                                        sink.clone(),
+                                        intent,
+                                    )
+                                    .await,
+                                );
+                            }
+                        }
+                        Err(err) => {
+                            let summary = sanitize_error_summary(&err.to_string());
+                            let finished_at = Utc::now().to_rfc3339();
+                            for intent in batch {
+                                let _ = store.update_intent_status(
+                                    &intent.intent_id,
+                                    IntentStatusKind::Failed,
+                                    &[],
+                                    Some(&summary),
+                                    Some(&finished_at),
+                                );
+                                outcomes.push(SingleIntentOutcome {
+                                    intent_id: intent.intent_id,
+                                    succeeded: false,
+                                    produced_fact_ids: Vec::new(),
+                                    cards: Vec::new(),
+                                    payload_json: None,
+                                });
+                            }
                         }
                     }
-                    Err(err) => {
-                        let summary = sanitize_error_summary(&err.to_string());
-                        let finished_at = Utc::now().to_rfc3339();
-                        for intent in batch {
-                            let _ = store.update_intent_status(
-                                &intent.intent_id,
-                                IntentStatusKind::Failed,
-                                &[],
-                                Some(&summary),
-                                Some(&finished_at),
-                            );
-                            outcomes.push(SingleIntentOutcome {
-                                intent_id: intent.intent_id,
-                                succeeded: false,
-                                produced_fact_ids: Vec::new(),
-                                cards: Vec::new(),
-                                payload_json: None,
-                            });
-                        }
-                    }
-                }
-                outcomes
+                    outcomes
+                };
+                run_with_parent_context(ctx, listener, fut).await
             });
         }
 
@@ -323,6 +340,22 @@ struct SingleIntentOutcome {
     payload_json: Option<String>,
 }
 
+async fn run_with_parent_context<F>(
+    ctx: Option<crate::api::TaskContext>,
+    listener: Option<std::sync::Arc<dyn crate::chat::ChatListener>>,
+    fut: F,
+) -> F::Output
+where
+    F: Future,
+{
+    let traced = crate::debug_trace::with_listener_async(listener, fut);
+    if let Some(ctx) = ctx {
+        ctx.scope(traced).await
+    } else {
+        traced.await
+    }
+}
+
 async fn execute_single_intent(
     store: Arc<dyn FactIntentPort>,
     runner: Arc<dyn IntentRunner>,
@@ -349,7 +382,7 @@ async fn execute_single_intent(
             let observed_at = Utc::now().to_rfc3339();
             let mut fact_ids = output.produced_fact_ids;
             let mut cards = output.cards;
-            if cards.is_empty() {
+            if cards.is_empty() && fact_ids.is_empty() {
                 if let Ok(derived) = store.record_tool_observation(
                     &intent.tool_kind,
                     intent.device_id.as_deref(),

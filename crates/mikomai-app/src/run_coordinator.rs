@@ -578,18 +578,26 @@ fn build_intent_records(run_id: &str, specs: Vec<IntentSpec>) -> Vec<IntentRecor
     let now = Utc::now().to_rfc3339();
     specs
         .into_iter()
-        .map(|spec| IntentRecord {
-            intent_id: format!("int-{}", short_id()),
-            run_id: run_id.into(),
-            lane: spec.lane,
-            tool_kind: spec.tool_kind,
-            device_id: spec.device_id,
-            params_json: spec.params_json,
-            status: IntentStatusKind::Queued,
-            result_fact_ids: Vec::new(),
-            error_summary: None,
-            created_at: now.clone(),
-            finished_at: None,
+        .map(|spec| {
+            let lane = if spec.lane == mikomai_core::domain::planner_action::IntentLaneSpec::WriteGate
+            {
+                spec.lane
+            } else {
+                crate::intent_dispatcher::classify_tool_lane(&spec.tool_kind)
+            };
+            IntentRecord {
+                intent_id: format!("int-{}", short_id()),
+                run_id: run_id.into(),
+                lane,
+                tool_kind: spec.tool_kind,
+                device_id: spec.device_id,
+                params_json: spec.params_json,
+                status: IntentStatusKind::Queued,
+                result_fact_ids: Vec::new(),
+                error_summary: None,
+                created_at: now.clone(),
+                finished_at: None,
+            }
         })
         .collect()
 }

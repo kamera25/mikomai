@@ -206,6 +206,18 @@ impl ToolExecutorPort for AgentExecutor {
                                 "requested_refresh": requested_refresh,
                             }),
                         );
+                        if let Ok(canonical) =
+                            serde_json::from_str::<serde_json::Value>(&snap.payload_json)
+                        {
+                            debug_trace::emit(
+                                "interface_graph_state",
+                                serde_json::json!({
+                                    "device": device.hostname,
+                                    "scope": args["interface"],
+                                    "canonical": canonical,
+                                }),
+                            );
+                        }
                         return Ok(ToolResult {
                             success: true,
                             output: snap.payload_json,
@@ -1393,6 +1405,9 @@ fn fresh_canonical_snapshot_hit(
         return None;
     }
     if snapshot.payload_json.trim().is_empty() {
+        return None;
+    }
+    if serde_json::from_str::<serde_json::Value>(&snapshot.payload_json).is_err() {
         return None;
     }
     if source_kind == "interfaces" {

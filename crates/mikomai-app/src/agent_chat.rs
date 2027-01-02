@@ -633,7 +633,7 @@ fn run_agent_chat_inner(
             };
             if resume_id.is_none()
                 && saved_resume_id.is_none()
-                && !mikomai_core::plotter::is_port_diagram_request(&goal)
+                && !mikomai_core::plotter::is_diagram_request(&goal)
             {
                 if let Some(store) = graph.fact_intent() {
                     let mut initial_intent_summaries = Vec::new();
@@ -909,16 +909,60 @@ impl crate::intent_dispatcher::IntentRunner for ExecutorIntentRunner {
             )
             .await
             .map_err(|e| AppError::internal(e.message))?;
+            debug_trace::emit(
+                "agent_event",
+                serde_json::json!({
+                    "event_type": "observation",
+                    "evidence": {
+                        "source": {
+                            "tool": intent.tool_kind,
+                            "target": intent.device_id,
+                            "request": intent.params_json,
+                            "success": result.success,
+                        },
+                        "content": result.output,
+                    }
+                }),
+            );
             if !result.success {
                 return Err(AppError::internal(result.output));
             }
-            let fact_ids = crate::agent_executor::record_fact_observation_best_effort(
+            let effective_tool_kind = if intent.tool_kind == "get_state" {
+                args.get("resource")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(intent.tool_kind.as_str())
+            } else {
+                intent.tool_kind.as_str()
+            };
+            let clean_output = result
+                .output
+                .split("\n\n[前回観測からの差分]")
+                .next()
+                .unwrap_or(&result.output);
+            let mut fact_ids = crate::agent_executor::record_fact_observation_best_effort(
                 self.executor.graph.as_ref(),
-                &intent.tool_kind,
+                effective_tool_kind,
                 intent.device_id.as_deref(),
                 None,
-                &result.output,
+                clean_output,
             );
+            if fact_ids.is_empty() && intent.tool_kind == "get_state" {
+                if let Some(port) = self.executor.graph.fact_intent() {
+                    if let Ok(live) = port.list_live_facts(intent.device_id.as_deref(), 40) {
+                        let key = effective_tool_kind.to_ascii_lowercase();
+                        for fact in live {
+                            if fact.dedup_key.eq_ignore_ascii_case(&key)
+                                || fact.fact_type.eq_ignore_ascii_case(&key)
+                                || fact.fact_type.to_ascii_lowercase().starts_with(&key)
+                            {
+                                fact_ids.push(fact.fact_id);
+                            }
+                        }
+                    }
+                }
+            }
             Ok(crate::intent_dispatcher::IntentRunOutput {
                 payload_json: result.output,
                 raw_command: None,
@@ -993,7 +1037,10 @@ fn try_run_with_card_planner(
         stream_sink,
     };
     let outcome = service
-        .run(coordinator.execute_run("chat", goal))
+        .run(debug_trace::with_listener_async(
+            listener.clone(),
+            coordinator.execute_run("chat", goal),
+        ))
         ??;
     match outcome {
         crate::run_coordinator::RunOutcome::Completed { answer, .. } => {

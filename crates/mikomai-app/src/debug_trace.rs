@@ -10,6 +10,20 @@ pub fn with_listener<T>(
     LISTENER.sync_scope(listener, job)
 }
 
+pub fn current_listener() -> Option<std::sync::Arc<dyn crate::chat::ChatListener>> {
+    LISTENER.try_with(Clone::clone).ok().flatten()
+}
+
+pub async fn with_listener_async<F>(
+    listener: Option<std::sync::Arc<dyn crate::chat::ChatListener>>,
+    fut: F,
+) -> F::Output
+where
+    F: std::future::Future,
+{
+    LISTENER.scope(listener, fut).await
+}
+
 pub fn emit(kind: &str, payload: serde_json::Value) {
     let _ = LISTENER.try_with(|listener| {
         if let Some(listener) = listener {

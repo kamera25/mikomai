@@ -643,9 +643,13 @@ pub fn try_build_shortcut_intents(
         if let Some(ref dev) = device {
             intents.push(IntentSpec {
                 lane: IntentLaneSpec::SessionIo,
-                tool_kind: "mac_table".into(),
+                tool_kind: "get_state".into(),
                 device_id: Some(dev.clone()),
-                params_json: "{}".into(),
+                params_json: serde_json::json!({
+                    "device": dev,
+                    "resource": "mac_entry",
+                })
+                .to_string(),
             });
         }
     }

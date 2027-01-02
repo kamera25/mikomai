@@ -1148,7 +1148,11 @@ mod card_planner_tests {
         assert_eq!(intents.len(), 2);
         assert_eq!(intents[0].lane, IntentLaneSpec::SessionIo);
         assert_eq!(intents[0].tool_kind, "fetch_routing");
-        assert_eq!(intents[1].tool_kind, "mac_table");
+        assert_eq!(intents[1].tool_kind, "get_state");
+        let mac_params: serde_json::Value =
+            serde_json::from_str(&intents[1].params_json).unwrap();
+        assert_eq!(mac_params["device"], "R1");
+        assert_eq!(mac_params["resource"], "mac_entry");
     }
 
     #[test]

@@ -261,7 +261,12 @@ fn nwdiag_from_mac_entry(task: &TaskSnapshot) -> Option<String> {
         if item.source.success == Some(false) {
             continue;
         }
-        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&item.content) {
+        let raw_content = item
+            .content
+            .split("\n\n[前回観測からの差分]")
+            .next()
+            .unwrap_or(&item.content);
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(raw_content) {
             if let Some(entries) = value.get("mac_entry").and_then(serde_json::Value::as_array) {
                 let source_device = value
                     .pointer("/metadata/source_device")

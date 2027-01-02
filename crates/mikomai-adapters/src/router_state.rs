@@ -68,7 +68,8 @@ impl GraphRouterState<'_> {
             let age = Utc::now() - o.collected_at;
             let fresh = age >= Duration::zero() && age <= Duration::minutes(GRAPH_TTL_MINUTES);
             let poisoned_cli_error = canonical::is_cli_error(&o.raw);
-            fresh && !poisoned_cli_error
+            let poisoned_empty = o.raw.trim().is_empty() && o.canonical.is_none();
+            fresh && !poisoned_cli_error && !poisoned_empty
         });
         let mut observation = match latest {
             Some(observation) => observation,
@@ -256,6 +257,21 @@ mod tests {
         let recovered = state.get_state("r", "dns_server", false).await.unwrap();
         assert_eq!(recovered["dns_server"][0]["address"], "192.0.2.53");
         assert_eq!(calls.load(Ordering::Relaxed), 5);
+
+        // An empty failed `get_state.*` row (e.g. from a transient error) must not poison cache.
+        let poisoned_empty = RouterObservation {
+            raw: String::new(),
+            canonical: None,
+            collected_at: Utc::now(),
+            source_id: "get_state.dns_server".into(),
+        };
+        state
+            .store("r", "dns_server", &poisoned_empty, None, None)
+            .await
+            .unwrap();
+        let recovered_empty = state.get_state("r", "dns_server", false).await.unwrap();
+        assert_eq!(recovered_empty["dns_server"][0]["address"], "192.0.2.53");
+        assert_eq!(calls.load(Ordering::Relaxed), 6);
 
         drop(graph);
         let _ = std::fs::remove_dir_all(path);

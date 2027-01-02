@@ -8,21 +8,49 @@ use std::collections::HashMap;
 
 pub const MAX_DISPATCH_INTENTS: usize = 4;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum IntentLaneSpec {
+    #[default]
     LocalDb,
     StatelessIo,
     SessionIo,
     WriteGate,
 }
 
+fn deserialize_lane_lenient<'de, D>(deserializer: D) -> Result<IntentLaneSpec, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    match value.as_str().map(str::trim) {
+        Some("local_db") => Ok(IntentLaneSpec::LocalDb),
+        Some("stateless_io") => Ok(IntentLaneSpec::StatelessIo),
+        Some("session_io") => Ok(IntentLaneSpec::SessionIo),
+        Some("write_gate") => Ok(IntentLaneSpec::WriteGate),
+        _ => Ok(IntentLaneSpec::SessionIo),
+    }
+}
+
+fn deserialize_json_string_or_value<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    match value {
+        serde_json::Value::String(s) => Ok(s),
+        other => serde_json::to_string(&other).map_err(serde::de::Error::custom),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IntentSpec {
+    #[serde(default, deserialize_with = "deserialize_lane_lenient")]
     pub lane: IntentLaneSpec,
     pub tool_kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_id: Option<String>,
+    #[serde(deserialize_with = "deserialize_json_string_or_value")]
     pub params_json: String,
 }
 
@@ -40,6 +68,7 @@ pub struct OperationPlanSpec {
     pub tool_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
+    #[serde(deserialize_with = "deserialize_json_string_or_value")]
     pub args_json: String,
     pub rationale: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -328,5 +357,32 @@ mod tests {
         assert!(validate_supporting_facts(&[], &cards, true).is_err());
         assert!(validate_supporting_facts(&["H-012".into()], &cards, true).is_err());
         assert!(validate_supporting_facts(&["F-999".into()], &cards, true).is_err());
+    }
+
+    #[test]
+    fn planner_action_accepts_object_for_params_json_and_args_json() {
+        let dispatch_raw = r#"{"action":"dispatch_intents","intents":[{"lane":"session_io","tool_kind":"get_state","device_id":"R1","params_json":{"device":"R1","resource":"interfaces"}}]}"#;
+        let dispatch: PlannerAction = serde_json::from_str(dispatch_raw).unwrap();
+        dispatch.validate().unwrap();
+        match dispatch {
+            PlannerAction::DispatchIntents { intents } => {
+                let parsed: serde_json::Value =
+                    serde_json::from_str(&intents[0].params_json).unwrap();
+                assert_eq!(parsed["device"], "R1");
+                assert_eq!(parsed["resource"], "interfaces");
+            }
+            other => panic!("unexpected action: {other:?}"),
+        }
+
+        let write_raw = r#"{"action":"propose_write","plan":{"tool_id":"network_config","target":"R1","args_json":{"commands":["show version"]},"rationale":"check","rollback_hint":[]}}"#;
+        let write: PlannerAction = serde_json::from_str(write_raw).unwrap();
+        write.validate().unwrap();
+        match write {
+            PlannerAction::ProposeWrite { plan } => {
+                let parsed: serde_json::Value = serde_json::from_str(&plan.args_json).unwrap();
+                assert_eq!(parsed["commands"][0], "show version");
+            }
+            other => panic!("unexpected action: {other:?}"),
+        }
     }
 }

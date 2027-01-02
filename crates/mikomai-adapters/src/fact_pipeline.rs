@@ -1080,16 +1080,22 @@ fn ingest_routing_observation(
 
 #[derive(Debug, Default, Deserialize)]
 struct MacTablePayload {
-    #[serde(default)]
+    #[serde(default, alias = "mac_entry")]
     entries: Vec<MacEntryItem>,
     #[serde(default)]
     truncated: bool,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, serde::Serialize)]
 struct MacEntryItem {
-    #[serde(default)]
+    #[serde(default, alias = "mac_address")]
     mac: Option<String>,
+    #[serde(default)]
+    interface: Option<String>,
+    #[serde(default)]
+    vlan: Option<u64>,
+    #[serde(default)]
+    entry_type: Option<String>,
 }
 
 fn ingest_mac_observation(
@@ -1138,7 +1144,13 @@ fn ingest_mac_observation(
         &anomaly_flags,
         "0s ago",
     );
-    let body = format!(r#"{{"count":{count},"truncated":{}}}"#, parsed.truncated);
+    let sample_entries: Vec<&MacEntryItem> = parsed.entries.iter().take(50).collect();
+    let body = serde_json::json!({
+        "count": count,
+        "truncated": parsed.truncated,
+        "entries": sample_entries,
+    })
+    .to_string();
     let outcome = store
         .upsert_fact(
             &NewFactInput {
