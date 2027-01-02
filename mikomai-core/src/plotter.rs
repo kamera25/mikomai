@@ -785,8 +785,8 @@ mod tests {
         let raw = "\
 LAN1 switching-hub dynamic MAC address cache
 port 1:2
-     00:2b:f5:3c:cc:7c
-     1c:7c:98:eb:49:f0
+     00:00:5e:00:53:01
+     00:00:5e:00:53:02
 port 2:0
 port 3:0
 port 4:0";
@@ -801,8 +801,8 @@ port 4:0";
         let schema = nwdiag_from_mac_entry(&task).expect("schema should be generated");
         assert!(schema.contains("network \"LAN1 port 1\""));
         assert!(schema.contains("NakaokuGW;"));
-        assert!(schema.contains("\"00:2b:f5:3c:cc:7c\";"));
-        assert!(schema.contains("\"1c:7c:98:eb:49:f0\";"));
+        assert!(schema.contains("\"00:00:5e:00:53:01\";"));
+        assert!(schema.contains("\"00:00:5e:00:53:02\";"));
         crate::nwdiag::validate_nwdiag_schema(&schema).expect("generated schema must validate");
     }
 
