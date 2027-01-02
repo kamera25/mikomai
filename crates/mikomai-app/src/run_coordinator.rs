@@ -146,6 +146,152 @@ impl RunCoordinator<'_> {
             return Ok(RunOutcome::WaitingChoice { run_id, choice });
         }
 
+        // Deterministic ARP / MAC lookup shortcut completes in 1 read without calling the LLM.
+        if let Some(mac) = mikomai_core::dispatch::arp_mac_target(user_prompt) {
+            if mikomai_core::dispatch::local_arp_mac_target(user_prompt).is_none() {
+                let lower = user_prompt.to_lowercase();
+                let matching: Vec<&RegisteredDevice> = self
+                    .inventory
+                    .iter()
+                    .filter(|d| {
+                        (!d.hostname.is_empty() && lower.contains(&d.hostname.to_lowercase()))
+                            || d.ip
+                                .as_deref()
+                                .is_some_and(|ip| !ip.is_empty() && lower.contains(&ip.to_lowercase()))
+                    })
+                    .collect();
+                if let Some(dev) = matching.first() {
+                    if matching.len() == 1 {
+                        let target = dev.hostname.clone();
+                        step += 1;
+                        let spec = IntentSpec {
+                            lane: mikomai_core::domain::planner_action::IntentLaneSpec::SessionIo,
+                            tool_kind: "get_state".into(),
+                            device_id: Some(target.clone()),
+                            params_json: serde_json::json!({
+                                "device": target,
+                                "resource": "arp",
+                                "mac": mac,
+                            })
+                            .to_string(),
+                        };
+                        let records = build_intent_records(&run_id, vec![spec]);
+                        let batch = self
+                            .dispatcher
+                            .dispatch_batch(&run_id, step, records)
+                            .await?;
+                        if let Some(raw) = batch.succeeded_payloads.values().next() {
+                            let answer = mikomai_core::network::arp::mac_lookup_answer(
+                                &target, &mac, raw,
+                            );
+                            self.stream(&answer);
+                            let completed_at = Utc::now().to_rfc3339();
+                            let devices: Vec<String> =
+                                self.inventory.iter().map(|d| d.hostname.clone()).collect();
+                            let episodic_card_id = save_episodic_card(
+                                self.store.as_ref(),
+                                &run_id,
+                                user_prompt,
+                                &answer,
+                                &devices,
+                                &completed_at,
+                            )?;
+                            self.store
+                                .update_run_status(
+                                    &run_id,
+                                    RunStatusKind::Completed,
+                                    step,
+                                    &completed_at,
+                                )
+                                .map_err(|e| AppError::internal(e.message))?;
+                            return Ok(RunOutcome::Completed {
+                                run_id,
+                                answer,
+                                supporting_fact_ids: batch.produced_fact_ids,
+                                episodic_card_id,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        {
+            let probe_task = mikomai_core::TaskSnapshot::new(user_prompt);
+            match mikomai_core::agent::inventory::registered_arp_decision(
+                &probe_task,
+                self.inventory,
+            ) {
+                Some(mikomai_core::PlanDecision::Observe {
+                    tool,
+                    target: Some(target),
+                    args,
+                }) => {
+                    step += 1;
+                    let spec = IntentSpec {
+                        lane: mikomai_core::domain::planner_action::IntentLaneSpec::SessionIo,
+                        tool_kind: tool,
+                        device_id: Some(target.clone()),
+                        params_json: args.to_string(),
+                    };
+                    let records = build_intent_records(&run_id, vec![spec]);
+                    let batch = self
+                        .dispatcher
+                        .dispatch_batch(&run_id, step, records)
+                        .await?;
+                    if let Some(raw) = batch.succeeded_payloads.values().next() {
+                        let answer = format!(
+                            "{target} のARP確認結果です。\n\n```text\n{raw}\n```"
+                        );
+                        self.stream(&answer);
+                        let completed_at = Utc::now().to_rfc3339();
+                        let devices: Vec<String> =
+                            self.inventory.iter().map(|d| d.hostname.clone()).collect();
+                        let episodic_card_id = save_episodic_card(
+                            self.store.as_ref(),
+                            &run_id,
+                            user_prompt,
+                            &answer,
+                            &devices,
+                            &completed_at,
+                        )?;
+                        self.store
+                            .update_run_status(
+                                &run_id,
+                                RunStatusKind::Completed,
+                                step,
+                                &completed_at,
+                            )
+                            .map_err(|e| AppError::internal(e.message))?;
+                        return Ok(RunOutcome::Completed {
+                            run_id,
+                            answer,
+                            supporting_fact_ids: batch.produced_fact_ids,
+                            episodic_card_id,
+                        });
+                    }
+                }
+                Some(mikomai_core::PlanDecision::AskUser { message }) => {
+                    self.store
+                        .update_run_status(
+                            &run_id,
+                            RunStatusKind::WaitingChoice,
+                            0,
+                            &Utc::now().to_rfc3339(),
+                        )
+                        .map_err(|e| AppError::internal(e.message))?;
+                    return Ok(RunOutcome::WaitingChoice {
+                        run_id,
+                        choice: ChoiceSpec {
+                            prompt: message,
+                            options: Vec::new(),
+                            reason: Some("registered_arp".into()),
+                        },
+                    });
+                }
+                _ => {}
+            }
+        }
+
         // Fast-path deterministic shortcuts bypass LLM planning for the initial dispatch.
         if let Some(shortcut_intents) = try_build_shortcut_intents(user_prompt, self.inventory) {
             step += 1;

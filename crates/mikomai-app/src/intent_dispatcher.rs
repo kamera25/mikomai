@@ -105,6 +105,7 @@ pub struct DispatchBatchResult {
     pub blocked_write_intents: Vec<IntentRecord>,
     pub emitted_cards: Vec<IndexCard>,
     pub produced_fact_ids: Vec<String>,
+    pub succeeded_payloads: BTreeMap<String, String>,
 }
 
 pub struct IntentDispatcher {
@@ -282,6 +283,7 @@ impl IntentDispatcher {
                                 succeeded: false,
                                 produced_fact_ids: Vec::new(),
                                 cards: Vec::new(),
+                                payload_json: None,
                             });
                         }
                     }
@@ -294,6 +296,9 @@ impl IntentDispatcher {
             if let Ok(outcomes) = joined {
                 for outcome in outcomes {
                     if outcome.succeeded {
+                        if let Some(payload) = outcome.payload_json {
+                            result.succeeded_payloads.insert(outcome.intent_id.clone(), payload);
+                        }
                         result.succeeded_intent_ids.push(outcome.intent_id);
                         result.produced_fact_ids.extend(outcome.produced_fact_ids);
                         result.emitted_cards.extend(outcome.cards);
@@ -315,6 +320,7 @@ struct SingleIntentOutcome {
     succeeded: bool,
     produced_fact_ids: Vec<String>,
     cards: Vec<IndexCard>,
+    payload_json: Option<String>,
 }
 
 async fn execute_single_intent(
@@ -371,6 +377,7 @@ async fn execute_single_intent(
                 succeeded: true,
                 produced_fact_ids: fact_ids,
                 cards,
+                payload_json: Some(output.payload_json),
             }
         }
         Err(error) => {
@@ -388,6 +395,7 @@ async fn execute_single_intent(
                 succeeded: false,
                 produced_fact_ids: Vec::new(),
                 cards: Vec::new(),
+                payload_json: None,
             }
         }
     }

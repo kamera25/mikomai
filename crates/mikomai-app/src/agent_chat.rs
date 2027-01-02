@@ -631,7 +631,11 @@ fn run_agent_chat_inner(
                 ))),
                 allow_refresh: crate::agent_executor::is_explicit_refresh_request(&goal),
             };
-            if std::env::var("MIKOMAI_CARD_PLANNER").ok().as_deref() == Some("1") {
+            if resume_id.is_none()
+                && saved_resume_id.is_none()
+                && fast_failure.is_none()
+                && !mikomai_core::plotter::is_port_diagram_request(&goal)
+            {
                 if let Some(store) = graph.fact_intent() {
                     let card_executor = Arc::new(AgentExecutor {
                         service: app_service.clone(),
