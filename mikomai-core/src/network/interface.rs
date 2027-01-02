@@ -276,6 +276,7 @@ fn reconstruct_selection(
             status: selected.status,
             ipv4_addresses,
             prefix_len: selected.prefix_len,
+            switchport: None,
         });
     }
     let table = UniversalInterfaceTable {

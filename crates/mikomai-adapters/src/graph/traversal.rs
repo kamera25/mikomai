@@ -803,6 +803,56 @@ impl PortableGraph {
             "citations": citations,
         }))
     }
+
+    /// UC3: Route disappearance what-if impact analysis delegated to `mikomai-core`.
+    pub async fn graph_route_impact(
+        &self,
+        request: mikomai_core::network::graph::RouteImpactRequest,
+    ) -> AdapterResult<Value> {
+        let graph = self.build_network_graph()?;
+        let envelope = graph.analyze_route_impact(&request);
+        serde_json::to_value(envelope).map_err(|e| AdapterError::internal(e.to_string()))
+    }
+
+    /// UC4: Common transit device / bottleneck analysis delegated to `mikomai-core`.
+    pub async fn graph_common_transit(
+        &self,
+        request: mikomai_core::network::graph::CommonTransitRequest,
+    ) -> AdapterResult<Value> {
+        let graph = self.build_network_graph()?;
+        let envelope = graph.analyze_common_transit(&request);
+        serde_json::to_value(envelope).map_err(|e| AdapterError::internal(e.to_string()))
+    }
+
+    /// UC5: L2 VLAN continuity and island detection delegated to `mikomai-core`.
+    pub async fn graph_vlan_continuity(
+        &self,
+        request: mikomai_core::network::graph::VlanContinuityRequest,
+    ) -> AdapterResult<Value> {
+        let graph = self.build_network_graph()?;
+        let envelope = graph.analyze_vlan_continuity(&request);
+        serde_json::to_value(envelope).map_err(|e| AdapterError::internal(e.to_string()))
+    }
+
+    /// Enhanced Core-backed UC1 impact analysis (typed envelope).
+    pub async fn graph_impact_v2(
+        &self,
+        request: mikomai_core::network::graph::ImpactRequest,
+    ) -> AdapterResult<Value> {
+        let graph = self.build_network_graph()?;
+        let envelope = graph.analyze_impact(&request);
+        serde_json::to_value(envelope).map_err(|e| AdapterError::internal(e.to_string()))
+    }
+
+    /// Enhanced Core-backed UC2 endpoint localization (typed envelope).
+    pub async fn locate_endpoint_v2(
+        &self,
+        request: mikomai_core::network::graph::LocateEndpointRequest,
+    ) -> AdapterResult<Value> {
+        let graph = self.build_network_graph()?;
+        let envelope = graph.locate_endpoint(&request);
+        serde_json::to_value(envelope).map_err(|e| AdapterError::internal(e.to_string()))
+    }
 }
 
 fn best_edge_confidence(edges: &[Value], device_name: &str) -> &'static str {

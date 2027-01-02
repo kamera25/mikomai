@@ -55,7 +55,11 @@ pub fn resolve_netmiko_driver(device_type: &str, transport: &str) -> String {
 }
 
 /// Classifies a Python/Netmiko exception class name into a stable reason code.
-pub fn classify_connection_error(error_code: &str, transport: &str, is_os_error: bool) -> &'static str {
+pub fn classify_connection_error(
+    error_code: &str,
+    transport: &str,
+    is_os_error: bool,
+) -> &'static str {
     match error_code {
         "NetmikoAuthenticationException" | "AuthenticationException" => "auth_failed",
         "NetmikoTimeoutException" | "ReadTimeout" | "TimeoutError" | "timeout" => "timeout",
@@ -103,10 +107,7 @@ mod tests {
             resolve_netmiko_driver("cisco_ios_ssh", "telnet"),
             "cisco_ios_telnet"
         );
-        assert_eq!(
-            resolve_netmiko_driver("yamaha", "serial"),
-            "yamaha_serial"
-        );
+        assert_eq!(resolve_netmiko_driver("yamaha", "serial"), "yamaha_serial");
         assert_eq!(
             resolve_netmiko_driver("cisco_ios_telnet", "telnet"),
             "cisco_ios_telnet"

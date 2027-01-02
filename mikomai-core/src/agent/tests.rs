@@ -3156,7 +3156,11 @@ fn elliptical_followup_stays_in_agent_and_reads_fact_instead_of_worker_rag() {
         device_type: Some("yamaha".into()),
     }];
     let devices = vec!["NakaokuGW".into()];
-    let tools = vec!["read_fact".into(), "get_state".into(), "fetch_config".into()];
+    let tools = vec![
+        "read_fact".into(),
+        "get_state".into(),
+        "fetch_config".into(),
+    ];
     let task = TaskSnapshot::new("ソースIPは？");
 
     let inference = Model {
@@ -3215,8 +3219,14 @@ fn elliptical_followup_falls_back_to_read_fact_if_planner_refuses_twice() {
     let inference = Model {
         replies: Mutex::new(
             vec![
-                Ok(r#"{"action_type":"FINISH","objective":"回答","final_answer":"不明です"}"#.into()),
-                Ok(r#"{"action_type":"FINISH","objective":"回答","final_answer":"不明です"}"#.into()),
+                Ok(
+                    r#"{"action_type":"FINISH","objective":"回答","final_answer":"不明です"}"#
+                        .into(),
+                ),
+                Ok(
+                    r#"{"action_type":"FINISH","objective":"回答","final_answer":"不明です"}"#
+                        .into(),
+                ),
             ]
             .into(),
         ),
@@ -3232,7 +3242,8 @@ fn elliptical_followup_falls_back_to_read_fact_if_planner_refuses_twice() {
         devices: &devices,
         tools: &tools,
         fact_cards: "- [F-00526676] NakaokuGW | tunnel | 1/4 up | 0s ago",
-        history: "直前のユーザー発話: NakaokuGW のIPIPトンネル1の現在の稼働状態を確認してください。",
+        history:
+            "直前のユーザー発話: NakaokuGW のIPIPトンネル1の現在の稼働状態を確認してください。",
         attachments: "",
         reference_material: "",
         inference: &inference,
@@ -3397,13 +3408,7 @@ fn l4_port_numbers_like_port22_and_port443_still_stop_on_duplicate() {
 
     let repeat_port22 = r#"{"action_type":"VERIFY","objective":"SSH確認","tool":"self_network_test_connection","target":"localhost","parameters":{"host":"192.0.2.1","port":22,"protocol":"tcp"}}"#;
     let inference = Model {
-        replies: Mutex::new(
-            vec![
-                Ok(repeat_port22.into()),
-                Ok(repeat_port22.into()),
-            ]
-            .into(),
-        ),
+        replies: Mutex::new(vec![Ok(repeat_port22.into()), Ok(repeat_port22.into())].into()),
         prompts: Mutex::new(vec![]),
     };
     let approval = Approval(Mutex::new(0));
@@ -3783,7 +3788,9 @@ fn latency_followup_does_not_finish_after_system_info_alone() {
     let PlanDecision::Observe { tool, args, .. } =
         crate::block_on(planner.plan_with_cancellation(&task, false)).unwrap()
     else {
-        panic!("expected latency investigation to require self_network_ping after system info alone")
+        panic!(
+            "expected latency investigation to require self_network_ping after system info alone"
+        )
     };
     assert_eq!(tool, "self_network_ping");
     assert_eq!(args["host"], "8.8.8.8");
@@ -3838,7 +3845,8 @@ fn latency_followup_does_not_finish_after_system_info_alone() {
         Some("NakaokuGW".into()),
         Some("get_state".into()),
     );
-    iface_ev.source.request = Some(r#"{"device":"NakaokuGW","resource":"interfaces","refresh":true}"#.into());
+    iface_ev.source.request =
+        Some(r#"{"device":"NakaokuGW","resource":"interfaces","refresh":true}"#.into());
     iface_ev.source.success = Some(true);
     task.evidence.push(iface_ev);
 

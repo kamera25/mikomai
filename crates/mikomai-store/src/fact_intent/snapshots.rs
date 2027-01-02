@@ -212,7 +212,8 @@ impl SqliteStore {
                  ORDER BY observed_at DESC, snapshot_id DESC
                  LIMIT ?4",
             )?;
-            let mut rows = stmt.query(params![device_id, source_kind, raw_command, limit as i64])?;
+            let mut rows =
+                stmt.query(params![device_id, source_kind, raw_command, limit as i64])?;
             let mut out = Vec::new();
             while let Some(row) = rows.next()? {
                 out.push(decode_snapshot_row(row)?);

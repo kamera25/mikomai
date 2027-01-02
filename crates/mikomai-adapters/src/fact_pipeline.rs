@@ -405,9 +405,7 @@ impl FactIntentPort for SqliteFactIntentPort {
             .collect();
         let mut out = Vec::with_capacity(rows.len());
         for (idx, fact) in rows.iter().enumerate() {
-            let diff_from_previous = rows
-                .get(idx + 1)
-                .map(|prev| compute_fact_diff(prev, fact));
+            let diff_from_previous = rows.get(idx + 1).map(|prev| compute_fact_diff(prev, fact));
             out.push(FactHistoryEntry {
                 fact: fact.clone(),
                 diff_from_previous,
@@ -711,14 +709,7 @@ fn ingest_neighbor_observation(
 
     let fact_id = format!("F-{}", short_id());
     let metric = format!("{total}件 (unique MAC: {})", unique_macs.len());
-    let title = format_live_fact_title(
-        &fact_id,
-        subject,
-        source_kind,
-        &metric,
-        &[],
-        "0s ago",
-    );
+    let title = format_live_fact_title(&fact_id, subject, source_kind, &metric, &[], "0s ago");
     let body = serde_json::json!({
         "table_key": table_key,
         "count": total,
@@ -1263,9 +1254,15 @@ fn parse_ping_text_into(text: &str, out: &mut ParsedPingSummary) {
 
         // Windows: "Minimum = 1ms, Maximum = 3ms, Average = 2ms"
         if lower.contains("minimum =") && lower.contains("average =") {
-            out.rtt_min_ms = out.rtt_min_ms.or_else(|| parse_number_after(&lower, "minimum ="));
-            out.rtt_max_ms = out.rtt_max_ms.or_else(|| parse_number_after(&lower, "maximum ="));
-            out.rtt_avg_ms = out.rtt_avg_ms.or_else(|| parse_number_after(&lower, "average ="));
+            out.rtt_min_ms = out
+                .rtt_min_ms
+                .or_else(|| parse_number_after(&lower, "minimum ="));
+            out.rtt_max_ms = out
+                .rtt_max_ms
+                .or_else(|| parse_number_after(&lower, "maximum ="));
+            out.rtt_avg_ms = out
+                .rtt_avg_ms
+                .or_else(|| parse_number_after(&lower, "average ="));
         }
     }
 }
@@ -1315,7 +1312,11 @@ fn ingest_ping_observation(
         .or(parsed.host.as_deref())
         .unwrap_or("unknown");
 
-    let success = match (parsed.explicit_success, parsed.received, parsed.packet_loss_pct) {
+    let success = match (
+        parsed.explicit_success,
+        parsed.received,
+        parsed.packet_loss_pct,
+    ) {
         (Some(false), _, _) => false,
         (_, Some(0), _) => false,
         (_, _, Some(loss)) if loss >= 100.0 => false,
@@ -1355,7 +1356,11 @@ fn ingest_ping_observation(
         }
     }
 
-    let mut parts = vec![if success { "OK".to_owned() } else { "FAIL".to_owned() }];
+    let mut parts = vec![if success {
+        "OK".to_owned()
+    } else {
+        "FAIL".to_owned()
+    }];
     if let (Some(recv), Some(tx)) = (parsed.received, parsed.transmitted) {
         parts.push(format!("{recv}/{tx}"));
     }
@@ -1372,14 +1377,8 @@ fn ingest_ping_observation(
     let metric = parts.join(" ");
 
     let fact_id = format!("F-{}", short_id());
-    let title = format_live_fact_title(
-        &fact_id,
-        subject,
-        "ping",
-        &metric,
-        &anomaly_flags,
-        "0s ago",
-    );
+    let title =
+        format_live_fact_title(&fact_id, subject, "ping", &metric, &anomaly_flags, "0s ago");
     let body = serde_json::json!({
         "host": subject,
         "success": success,
@@ -1515,9 +1514,15 @@ fn ingest_tcp_connection_observation(
         anomaly_flags.push("tcp_probe_failed".into());
     }
 
-    let port_label = port.map(|p| format!("{protocol}/{p}")).unwrap_or_else(|| protocol.clone());
+    let port_label = port
+        .map(|p| format!("{protocol}/{p}"))
+        .unwrap_or_else(|| protocol.clone());
     let mut parts = vec![
-        if success { "OK".to_owned() } else { "FAIL".to_owned() },
+        if success {
+            "OK".to_owned()
+        } else {
+            "FAIL".to_owned()
+        },
         port_label.clone(),
     ];
     if let Some(ms) = rtt_ms {
@@ -2473,7 +2478,11 @@ mod tests {
             )
             .unwrap();
         assert_eq!(arp_cards.len(), 1);
-        assert!(arp_cards[0].title.contains("3件 (unique MAC: 2)"), "{:?}", arp_cards[0]);
+        assert!(
+            arp_cards[0].title.contains("3件 (unique MAC: 2)"),
+            "{:?}",
+            arp_cards[0]
+        );
         assert!(matches!(
             port.check_observation_coverage(Some("NakaokuGW"), "arp")
                 .unwrap(),
@@ -2935,14 +2944,15 @@ Ping statistics for 203.0.113.1:
             "neighbor_state": "DELAY",
             "link_layer_address": "00:00:5e:00:53:10"
         }));
-        let mut table_task = mikomai_core::TaskSnapshot::new("NakaokuGWのNDP状態を確認してください");
+        let mut table_task =
+            mikomai_core::TaskSnapshot::new("NakaokuGWのNDP状態を確認してください");
         table_task.evidence.push(mikomai_core::Evidence::from_tool(
             serde_json::json!({"ndp": ndp_entries}).to_string(),
             Some("NakaokuGW".into()),
             Some("get_state".into()),
         ));
-        let table_out = mikomai_core::block_on(
-            mikomai_core::response::present_completion_with_analytics(
+        let table_out =
+            mikomai_core::block_on(mikomai_core::response::present_completion_with_analytics(
                 &table_task,
                 "draft",
                 "",
@@ -2950,8 +2960,7 @@ Ping statistics for 203.0.113.1:
                 "",
                 &MockInference("LAN1で20件のSTALEを確認しました。"),
                 Some(&analytics),
-            ),
-        );
+            ));
         assert!(table_out.contains("合計: 21件"), "{table_out}");
         assert!(table_out.contains("LAN1: 20件、LAN2: 1件"), "{table_out}");
 
@@ -2996,7 +3005,10 @@ Ping statistics for 203.0.113.1:
                 Some(&analytics),
             ),
         );
-        assert!(ds_out.contains("【観測実測照合補足 (ARP × NDP)】"), "{ds_out}");
+        assert!(
+            ds_out.contains("【観測実測照合補足 (ARP × NDP)】"),
+            "{ds_out}"
+        );
         assert!(ds_out.contains("`00:00:5e:00:53:01` | IPv4: 192.0.2.10 (LAN1(port1)) | NDP実測: 1件 (LAN1: 1件) | IPv6例: 2001:db8::10 (LAN1)"), "{ds_out}");
 
         // (c) Yamaha default route extraction & supplement
@@ -3016,8 +3028,8 @@ default                  fe80::200:5eff:fe00:5301
         );
         ev.source.success = Some(true);
         rt_task.evidence.push(ev);
-        let rt_out = mikomai_core::block_on(
-            mikomai_core::response::present_completion_with_analytics(
+        let rt_out =
+            mikomai_core::block_on(mikomai_core::response::present_completion_with_analytics(
                 &rt_task,
                 "draft",
                 "",
@@ -3025,8 +3037,7 @@ default                  fe80::200:5eff:fe00:5301
                 "",
                 &MockInference("IPv4デフォルトルートはゲートウェイ指定なしです。"),
                 Some(&analytics),
-            ),
-        );
+            ));
         assert!(rt_out.contains("【デフォルトルート観測詳細】"), "{rt_out}");
         assert!(rt_out.contains("`TUNNEL[1]`"), "{rt_out}");
         assert!(rt_out.contains("`LAN2(DHCP)`"), "{rt_out}");
@@ -3056,10 +3067,7 @@ default                  fe80::200:5eff:fe00:5301
         assert_eq!(cfg_detail.fact.tier, FactTierKind::L1);
         assert_eq!(cfg_detail.snapshots.len(), 1);
         assert_eq!(cfg_detail.snapshots[0].source_kind, "config");
-        assert_eq!(
-            cfg_detail.recommended_tool.as_deref(),
-            Some("fetch_config")
-        );
+        assert_eq!(cfg_detail.recommended_tool.as_deref(), Some("fetch_config"));
 
         let relay_cards = port
             .record_tool_observation(
@@ -3144,12 +3152,9 @@ default                  fe80::200:5eff:fe00:5301
         assert!(diff.title_changed);
         assert_eq!(diff.added_flags, vec!["asymmetric"]);
         assert_eq!(diff.removed_flags, vec!["flap"]);
-        assert!(diff
-            .field_diffs
-            .iter()
-            .any(|d| d.path == "next_hop"
-                && d.before.as_deref() == Some("198.51.100.1")
-                && d.after.as_deref() == Some("203.0.113.1")));
+        assert!(diff.field_diffs.iter().any(|d| d.path == "next_hop"
+            && d.before.as_deref() == Some("198.51.100.1")
+            && d.after.as_deref() == Some("203.0.113.1")));
         assert!(diff.line_diff.as_deref().unwrap_or("").contains("- line2"));
         assert!(diff.line_diff.as_deref().unwrap_or("").contains("+ line3"));
         assert!(diff.summary.contains("next_hop"));
@@ -3187,7 +3192,15 @@ default                  fe80::200:5eff:fe00:5301
         assert_eq!(snap_history.len(), 2);
         let snap_diff = snap_history[0].diff_from_previous.as_ref().unwrap();
         assert!(snap_diff.content_changed);
-        assert!(snap_diff.line_diff.as_deref().unwrap_or("").contains("- v1"));
-        assert!(snap_diff.line_diff.as_deref().unwrap_or("").contains("+ v2"));
+        assert!(snap_diff
+            .line_diff
+            .as_deref()
+            .unwrap_or("")
+            .contains("- v1"));
+        assert!(snap_diff
+            .line_diff
+            .as_deref()
+            .unwrap_or("")
+            .contains("+ v2"));
     }
 }

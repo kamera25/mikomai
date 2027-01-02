@@ -147,9 +147,8 @@ fn run_agent_chat_inner(
     request.validate()?;
     debug_trace::with_listener(listener.clone(), || {
         let incoming_for_run = request.message.clone();
-        let run_id = crate::api::current_task_id().unwrap_or_else(|| {
-            format!("run-{}", &uuid::Uuid::new_v4().simple().to_string()[..8])
-        });
+        let run_id = crate::api::current_task_id()
+            .unwrap_or_else(|| format!("run-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]));
         app_service.record_run_start(&run_id, "", &incoming_for_run);
         let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let incoming = request.message.clone();
@@ -451,8 +450,13 @@ fn run_agent_chat_inner(
                 && mikomai_core::reference_context::needs_selected_references(&rag_query);
             let reference_start = std::time::Instant::now();
             let reference_material = if fetch_references && documents.is_dir() {
-                chat_with_paths(&app_service, &rag_query, documents.clone(), knowledge.clone())
-                    .unwrap_or_default()
+                chat_with_paths(
+                    &app_service,
+                    &rag_query,
+                    documents.clone(),
+                    knowledge.clone(),
+                )
+                .unwrap_or_default()
             } else {
                 String::new()
             };
@@ -467,7 +471,8 @@ fn run_agent_chat_inner(
                         "output": excerpt,
                     })
                     .to_string();
-                    let intent_id = format!("int-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+                    let intent_id =
+                        format!("int-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
                     app_service.record_intent_start(
                         &intent_id,
                         &run_id,
@@ -521,6 +526,9 @@ fn run_agent_chat_inner(
                     "graph_neighbors".to_string(),
                     "graph_path".to_string(),
                     "graph_impact".to_string(),
+                    "graph_route_impact".to_string(),
+                    "graph_common_transit".to_string(),
+                    "graph_vlan_continuity".to_string(),
                     "locate_endpoint".to_string(),
                     "read_fact".to_string(),
                     "search_facts".to_string(),
@@ -744,9 +752,7 @@ fn run_agent_chat_inner(
                 mikomai_core::domain::fact_intent::RunStatusKind::WaitingChoice
             }
             Ok(_) => mikomai_core::domain::fact_intent::RunStatusKind::Completed,
-            Err(err)
-                if err.to_string().contains("停止") || err.to_string().contains("cancel") =>
-            {
+            Err(err) if err.to_string().contains("停止") || err.to_string().contains("cancel") => {
                 mikomai_core::domain::fact_intent::RunStatusKind::Cancelled
             }
             Err(_) => mikomai_core::domain::fact_intent::RunStatusKind::Failed,
@@ -790,7 +796,10 @@ pub(crate) fn build_matched_fact_cards_context(
             let lower = candidate.to_ascii_lowercase();
             matched_subjects.insert(lower.clone());
             for dev in devices {
-                if dev.ip.as_deref().is_some_and(|ip| ip.eq_ignore_ascii_case(&candidate))
+                if dev
+                    .ip
+                    .as_deref()
+                    .is_some_and(|ip| ip.eq_ignore_ascii_case(&candidate))
                     && !dev.hostname.trim().is_empty()
                 {
                     matched_subjects.insert(dev.hostname.to_ascii_lowercase());
@@ -821,7 +830,8 @@ pub(crate) fn build_matched_fact_cards_context(
                     continue;
                 }
                 let subj = fact.subject_id.to_ascii_lowercase();
-                if matched_subjects.contains(&subj) && candidate_fact_ids.insert(fact.fact_id.clone())
+                if matched_subjects.contains(&subj)
+                    && candidate_fact_ids.insert(fact.fact_id.clone())
                 {
                     ordered_ids.push(fact.fact_id.clone());
                 }

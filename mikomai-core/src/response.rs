@@ -391,8 +391,7 @@ pub async fn present_completion_with_analytics(
         .as_ref()
         .map(crate::time_calc::format_uptime_milestone_prompt_hint)
         .or_else(|| {
-            crate::time_calc::extract_relative_date_hint(&task.task.goal)
-                .map(|h| format!("\n{h}"))
+            crate::time_calc::extract_relative_date_hint(&task.task.goal).map(|h| format!("\n{h}"))
         })
         .unwrap_or_default();
     let effective_brief = if uptime_summary
@@ -423,11 +422,8 @@ pub async fn present_completion_with_analytics(
         .filter(|answer| !answer.trim().is_empty())
         .unwrap_or_else(|| brief.to_string());
     if let Some(summary) = uptime_summary.as_ref() {
-        answer = crate::time_calc::apply_uptime_milestone_postprocess(
-            answer,
-            summary,
-            &task.task.goal,
-        );
+        answer =
+            crate::time_calc::apply_uptime_milestone_postprocess(answer, summary, &task.task.goal);
     }
     if let Some(summary) = vlan_summary.as_ref() {
         let has_non_config_evidence = task
@@ -720,7 +716,10 @@ fn deterministic_large_table_supplement(answer: &str, tables: &[TableAggregate])
         }
         if let Some(field) = table.state_field.as_deref() {
             if !table.by_state.is_empty() {
-                lines.push(format!("- {field}別: {}", format_count_map(&table.by_state)));
+                lines.push(format!(
+                    "- {field}別: {}",
+                    format_count_map(&table.by_state)
+                ));
             }
             if let Some((max_state, max_count)) = majority_contradiction {
                 lines.push(format!(
@@ -1298,7 +1297,11 @@ fn format_arp_ndp_prompt_hint(summary: &ArpNdpDualStackSummary) -> String {
 fn extract_ipv6_literals(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     for raw in text.split(|c: char| {
-        c.is_whitespace() || matches!(c, '`' | ',' | ';' | '(' | ')' | '[' | ']' | '|' | '"' | '\'')
+        c.is_whitespace()
+            || matches!(
+                c,
+                '`' | ',' | ';' | '(' | ')' | '[' | ']' | '|' | '"' | '\''
+            )
     }) {
         let candidate = raw.trim_end_matches('.');
         if !candidate.contains(':') || candidate.len() < 3 {
@@ -1306,12 +1309,14 @@ fn extract_ipv6_literals(text: &str) -> Vec<String> {
         }
         // Reject MAC addresses (six 2-hex-digit groups separated by ':').
         let parts: Vec<&str> = candidate.split(':').collect();
-        if parts.len() == 6 && parts.iter().all(|p| p.len() == 2 && p.chars().all(|c| c.is_ascii_hexdigit())) {
+        if parts.len() == 6
+            && parts
+                .iter()
+                .all(|p| p.len() == 2 && p.chars().all(|c| c.is_ascii_hexdigit()))
+        {
             continue;
         }
-        if candidate
-            .chars()
-            .all(|c| c.is_ascii_hexdigit() || c == ':')
+        if candidate.chars().all(|c| c.is_ascii_hexdigit() || c == ':')
             && candidate.chars().any(|c| c.is_ascii_hexdigit())
             && parts.len() >= 3
         {
@@ -1353,7 +1358,9 @@ fn deterministic_arp_ndp_supplement(
         || goal_lower.contains("同一のmac")
         || goal_lower.contains("同一の mac")
         || goal_lower.contains("同一mac")
-        || (goal_lower.contains("ipv4") && goal_lower.contains("ipv6") && goal_lower.contains("mac"));
+        || (goal_lower.contains("ipv4")
+            && goal_lower.contains("ipv6")
+            && goal_lower.contains("mac"));
     let answer_lower = answer.to_ascii_lowercase();
     let missing_dual_stack_mac = summary
         .dual_stack_macs
@@ -1445,8 +1452,8 @@ fn unfold_yamaha_filter_lines(raw: &str) -> Vec<String> {
                 if !is_digit_continuation {
                     break;
                 }
-                let mid_token_wrap = prev_len >= 78
-                    && joined.chars().last().is_some_and(|c| c.is_ascii_digit());
+                let mid_token_wrap =
+                    prev_len >= 78 && joined.chars().last().is_some_and(|c| c.is_ascii_digit());
                 if mid_token_wrap {
                     joined.push_str(next_trimmed);
                 } else {
@@ -1491,8 +1498,7 @@ fn extract_secure_filter_summary(
             if asks_ipv6 && !lower.starts_with("ipv6 ") {
                 continue;
             }
-            if !target_ifaces.is_empty()
-                && !target_ifaces.iter().any(|iface| lower.contains(iface))
+            if !target_ifaces.is_empty() && !target_ifaces.iter().any(|iface| lower.contains(iface))
             {
                 continue;
             }
@@ -2200,7 +2206,10 @@ dhcp scope 1 192.0.2.2-192.0.2.191/24";
             ),
             Some(&analytics),
         ));
-        assert!(wrong.contains("【観測実測照合補足 (ARP × NDP)】"), "{wrong}");
+        assert!(
+            wrong.contains("【観測実測照合補足 (ARP × NDP)】"),
+            "{wrong}"
+        );
         assert!(wrong.contains("`00:00:5e:00:53:01` | IPv4: 192.0.2.10 (LAN1(port1)) | NDP実測: 1件 (LAN1: 1件) | IPv6例: 2001:db8::10 (LAN1)"), "{wrong}");
     }
 
@@ -2220,11 +2229,8 @@ ipv6 lan2 dhcp service client";
         let mut task = TaskSnapshot::new(
             "NakaokuGWのLAN2に適用されているIPv6受信・送信フィルターIDを読み取り専用で確認し、順番も含めて報告してください。",
         );
-        let mut ev = crate::Evidence::from_tool(
-            cfg,
-            Some("NakaokuGW".into()),
-            Some("fetch_config".into()),
-        );
+        let mut ev =
+            crate::Evidence::from_tool(cfg, Some("NakaokuGW".into()), Some("fetch_config".into()));
         ev.source.success = Some(true);
         task.evidence.push(ev);
 
@@ -2236,7 +2242,10 @@ ipv6 lan2 dhcp service client";
             "",
             &MockInference("LAN2に適用されているIPv6受信フィルターIDは `200030`, `200031`, `200038`, `200039` です。"),
         ));
-        assert!(partial.contains("【観測実測補足 (secure filter)】"), "{partial}");
+        assert!(
+            partial.contains("【観測実測補足 (secure filter)】"),
+            "{partial}"
+        );
         assert!(
             partial.contains("ipv6 lan2 secure filter out 200099 dynamic 200080 200081 200082 200083 200084 200098 200099"),
             "{partial}"
@@ -2317,7 +2326,10 @@ ipv6 lan2 dhcp service client";
         let prompt = inf.captured_prompt.lock().unwrap().clone();
         assert!(prompt.contains("2027年4月8日 15:01:16"), "{prompt}");
         assert!(prompt.contains("97日 20時間30分22秒"), "{prompt}");
-        assert!(!prompt.contains("2027年5月15日"), "conflicting planner brief should be suppressed: {prompt}");
+        assert!(
+            !prompt.contains("2027年5月15日"),
+            "conflicting planner brief should be suppressed: {prompt}"
+        );
         assert!(out.contains("2027年4月8日 15:01:16"), "{out}");
         assert!(out.contains("97日 20時間30分22秒"), "{out}");
         assert!(!out.contains("2027年5月15日"), "{out}");

@@ -529,7 +529,8 @@ fn parse_ir_annotates_columns_and_parses_llm_json_with_fences() {
 
 #[test]
 fn parse_ir_resolves_bracket_array_json_paths() {
-    let output = r#"{"system":[{"name":"edge-gw","uptime":"603日 08:58:54"}],"matrix":[[1,2],[3,4]]}"#;
+    let output =
+        r#"{"system":[{"name":"edge-gw","uptime":"603日 08:58:54"}],"matrix":[[1,2],[3,4]]}"#;
     let make_extractor = |path: &str| OutputExtractor {
         name: "val".into(),
         step_id: "step-1".into(),
@@ -574,7 +575,10 @@ fn parse_ir_rewrites_request_echo_answer_template() {
     let valid_ids: std::collections::HashSet<String> = ["step-1".to_owned()].into_iter().collect();
     let raw = r#"{"extractors":[{"name":"uptime","stepId":"step-1","label":"Uptime","ops":[{"op":"json_field","path":"system[0].uptime"}],"defaultValue":"取得できませんでした","joinAll":false}],"answerTemplate":"{{uptime}} を教えて"}"#;
     let parsed = parse_generated_parse_ir(raw, &valid_ids).unwrap();
-    assert_eq!(parsed.answer_template.as_deref(), Some("Uptime: {{uptime}}"));
+    assert_eq!(
+        parsed.answer_template.as_deref(),
+        Some("Uptime: {{uptime}}")
+    );
 
     // Existing saved IR with echoed request phrasing is also normalized during evaluation.
     let mut ir = sample_ir();
@@ -608,7 +612,10 @@ fn parse_ir_rewrites_duplicate_placeholder_answer_template() {
     let valid_ids: std::collections::HashSet<String> = ["step-1".to_owned()].into_iter().collect();
     let raw = r#"{"extractors":[{"name":"uptime","stepId":"step-1","label":"Uptime","ops":[{"op":"json_field","path":"system.0.uptime"}],"defaultValue":"取得できませんでした","joinAll":false}],"answerTemplate":"{{uptime}} は {{uptime}} です。"}"#;
     let parsed = parse_generated_parse_ir(raw, &valid_ids).unwrap();
-    assert_eq!(parsed.answer_template.as_deref(), Some("Uptime: {{uptime}}"));
+    assert_eq!(
+        parsed.answer_template.as_deref(),
+        Some("Uptime: {{uptime}}")
+    );
 
     let mut ir = sample_ir();
     ir.extractors = parsed.extractors;

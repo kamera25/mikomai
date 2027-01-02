@@ -784,10 +784,7 @@ pub fn extract_json_object(raw: &str) -> Option<&str> {
 /// Rewrites degenerate templates produced by small SLMs:
 /// 1) Request-echo templates: `"{{uptime}} を教えて"` -> `"Uptime: {{uptime}}"`
 /// 2) Duplicate-placeholder tautologies: `"{{uptime}} は {{uptime}} です。"` -> `"Uptime: {{uptime}}"`
-fn sanitize_answer_template(
-    template: &str,
-    labels: &[(&str, Option<&str>)],
-) -> Option<String> {
+fn sanitize_answer_template(template: &str, labels: &[(&str, Option<&str>)]) -> Option<String> {
     let trimmed = template.trim();
     let after_open = trimmed.strip_prefix("{{")?;
     let close = after_open.find("}}")?;

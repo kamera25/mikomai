@@ -550,6 +550,49 @@ impl ToolExecutorPort for AgentExecutor {
                     output: rendered,
                 });
             }
+            if tool == "graph_route_impact" {
+                let output = self.graph.graph_route_impact(args.clone()).await?;
+                let rendered = serde_json::to_string(&output)
+                    .map_err(|e| AppError::internal(e.to_string()))?;
+                record_fact(
+                    tool,
+                    args.get("device")
+                        .or_else(|| args.get("prefix"))
+                        .and_then(|v| v.as_str())
+                        .or(target),
+                    None,
+                    &rendered,
+                );
+                return Ok(ToolResult {
+                    success: true,
+                    output: rendered,
+                });
+            }
+            if tool == "graph_common_transit" {
+                let output = self.graph.graph_common_transit(args.clone()).await?;
+                let rendered = serde_json::to_string(&output)
+                    .map_err(|e| AppError::internal(e.to_string()))?;
+                record_fact(tool, target, None, &rendered);
+                return Ok(ToolResult {
+                    success: true,
+                    output: rendered,
+                });
+            }
+            if tool == "graph_vlan_continuity" {
+                let output = self.graph.graph_vlan_continuity(args.clone()).await?;
+                let rendered = serde_json::to_string(&output)
+                    .map_err(|e| AppError::internal(e.to_string()))?;
+                record_fact(
+                    tool,
+                    args.get("src_device").and_then(|v| v.as_str()).or(target),
+                    None,
+                    &rendered,
+                );
+                return Ok(ToolResult {
+                    success: true,
+                    output: rendered,
+                });
+            }
             if tool == "locate_endpoint" {
                 let output = self.graph.locate_endpoint(args.clone()).await?;
                 let rendered = serde_json::to_string(&output)
@@ -966,10 +1009,8 @@ impl ToolExecutorPort for AgentExecutor {
                 if res.success && !cache_hit.load(std::sync::atomic::Ordering::Relaxed) {
                     let fact_ids = crate::sync::lock_recover(&produced_fact_ids).clone();
                     if !fact_ids.is_empty() {
-                        let diffs = collect_fact_diff_summaries_best_effort(
-                            self.graph.as_ref(),
-                            &fact_ids,
-                        );
+                        let diffs =
+                            collect_fact_diff_summaries_best_effort(self.graph.as_ref(), &fact_ids);
                         if !diffs.is_empty() {
                             res.output.push_str("\n\n[前回観測からの差分]\n");
                             for line in diffs {
@@ -1424,7 +1465,10 @@ pub(super) fn collect_fact_diff_summaries_best_effort(
             if latest.fact.fact_id == fact.fact_id {
                 if let Some(diff) = &latest.diff_from_previous {
                     if diff.summary != "内容変化なし" {
-                        summaries.push(format!("{} ({}): {}", fact.title, fact.subject_id, diff.summary));
+                        summaries.push(format!(
+                            "{} ({}): {}",
+                            fact.title, fact.subject_id, diff.summary
+                        ));
                     }
                 }
             }

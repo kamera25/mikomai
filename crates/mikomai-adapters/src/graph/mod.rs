@@ -10,6 +10,7 @@ mod mib;
 mod query;
 mod rag;
 mod resolver;
+mod snapshot;
 #[cfg(test)]
 mod tests;
 mod traversal;

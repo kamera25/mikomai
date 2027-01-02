@@ -604,7 +604,9 @@ pub fn is_elliptical_followup(message: &str) -> bool {
         let tok = token.trim_matches(|c: char| !c.is_ascii_alphanumeric() && !".:-".contains(c));
         tok.parse::<std::net::IpAddr>().is_ok()
             || (tok.contains('.')
-                && tok.chars().all(|c| c.is_ascii_alphanumeric() || ".-".contains(c))
+                && tok
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || ".-".contains(c))
                 && tok.split('.').all(|part| !part.is_empty()))
     });
     if has_explicit_ip_or_fqdn {
@@ -662,7 +664,8 @@ pub fn is_elliptical_followup(message: &str) -> bool {
 fn is_bare_elliptical_request(lower: &str) -> bool {
     let normalized = lower
         .trim_end_matches(|c: char| {
-            c.is_whitespace() || matches!(c, '。' | '．' | '.' | '！' | '!' | '？' | '?' | '、' | ',')
+            c.is_whitespace()
+                || matches!(c, '。' | '．' | '.' | '！' | '!' | '？' | '?' | '、' | ',')
         })
         .trim();
     matches!(
@@ -781,10 +784,7 @@ pub fn decide_needs_anaphora_context(
 pub fn format_minimal_anaphora_context(last_user: &str, last_assistant: Option<&str>) -> String {
     let mut lines = vec![format!("直前のユーザー発話: {}", last_user.trim())];
     if let Some(assistant) = last_assistant {
-        let compact = assistant
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
+        let compact = assistant.split_whitespace().collect::<Vec<_>>().join(" ");
         if !compact.is_empty() {
             let mut summary: String = compact.chars().take(200).collect();
             if compact.chars().count() > 200 {
@@ -966,9 +966,22 @@ mod tests {
             extracted: String::new(),
         };
 
-        assert!(decide_needs_anaphora_context(&make("yes", 0.90), &policy, "それにもう一回pingして").unwrap());
-        assert!(!decide_needs_anaphora_context(&make("yes", 0.50), &policy, "それにもう一回pingして").unwrap());
-        assert!(!decide_needs_anaphora_context(&make("no", 0.95), &policy, "192.0.2.1にpingして").unwrap());
+        assert!(decide_needs_anaphora_context(
+            &make("yes", 0.90),
+            &policy,
+            "それにもう一回pingして"
+        )
+        .unwrap());
+        assert!(!decide_needs_anaphora_context(
+            &make("yes", 0.50),
+            &policy,
+            "それにもう一回pingして"
+        )
+        .unwrap());
+        assert!(
+            !decide_needs_anaphora_context(&make("no", 0.95), &policy, "192.0.2.1にpingして")
+                .unwrap()
+        );
         assert!(!decide_needs_anaphora_context(&make("yes", 0.99), &policy, "   ").unwrap());
     }
 

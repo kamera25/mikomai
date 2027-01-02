@@ -511,9 +511,7 @@ pub(crate) fn evaluate(query: Query) -> Result<QueryResponse, AppError> {
             ))
         }
         Q::FactHistory { .. } => {
-            return Err(AppError::internal(
-                "fact history query requires its Engine",
-            ))
+            return Err(AppError::internal("fact history query requires its Engine"))
         }
         Q::SnapshotHistory { .. } => {
             return Err(AppError::internal(

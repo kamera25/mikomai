@@ -1,5 +1,7 @@
 //! Deterministic date, duration, and uptime milestone calculations for local SLMs.
-use chrono::{DateTime, Days, FixedOffset, Local, Months, NaiveDate, NaiveDateTime, Offset, TimeZone};
+use chrono::{
+    DateTime, Days, FixedOffset, Local, Months, NaiveDate, NaiveDateTime, Offset, TimeZone,
+};
 use regex::Regex;
 use std::sync::OnceLock;
 
@@ -160,15 +162,9 @@ fn parse_uptime_target(goal: &str, history: &str) -> Option<(i64, String)> {
     static TARGET_RE: OnceLock<Regex> = OnceLock::new();
     let goal_lower = goal.to_lowercase();
     let history_lower = history.to_lowercase();
-    let mentions_uptime = [
-        "uptime",
-        "稼働時間",
-        "連続稼働",
-        "起動時間",
-        "起動から",
-    ]
-    .iter()
-    .any(|kw| goal_lower.contains(kw) || history_lower.contains(kw));
+    let mentions_uptime = ["uptime", "稼働時間", "連続稼働", "起動時間", "起動から"]
+        .iter()
+        .any(|kw| goal_lower.contains(kw) || history_lower.contains(kw));
     let asks_milestone = [
         "になる",
         "となる",
@@ -622,8 +618,7 @@ pub(crate) fn apply_uptime_milestone_postprocess(
             && !date_matches_target(d, ref_date)
             && boot_date.is_none_or(|bd| !date_matches_target(d, bd))
     });
-    let has_wrong_remaining =
-        text_has_conflicting_remaining_hours(&answer, summary.remaining_secs);
+    let has_wrong_remaining = text_has_conflicting_remaining_hours(&answer, summary.remaining_secs);
 
     if has_target_date && !has_unexpected_date && !has_wrong_remaining {
         return answer;
@@ -751,19 +746,22 @@ mod tests {
         assert_eq!(summary.device.as_deref(), Some("NakaokuGW"));
         assert_eq!(summary.target_label, "700日");
         assert_eq!(
-            summary.target_datetime.format("%Y-%m-%d %H:%M:%S %:z").to_string(),
+            summary
+                .target_datetime
+                .format("%Y-%m-%d %H:%M:%S %:z")
+                .to_string(),
             "2027-04-08 15:01:16 +09:00"
         );
-        assert_eq!(format_duration_jp(summary.remaining_secs), "97日 20時間30分22秒");
+        assert_eq!(
+            format_duration_jp(summary.remaining_secs),
+            "97日 20時間30分22秒"
+        );
 
         let wrong_brief = "現在の稼働時間（602日 03:29:38）から、あと約97日と14時間が必要なため、2027年5月15日頃になります。";
         assert!(brief_conflicts_with_uptime_summary(wrong_brief, &summary));
 
-        let fixed = apply_uptime_milestone_postprocess(
-            wrong_brief.to_string(),
-            &summary,
-            &task.task.goal,
-        );
+        let fixed =
+            apply_uptime_milestone_postprocess(wrong_brief.to_string(), &summary, &task.task.goal);
         assert!(fixed.contains("2027年4月8日 15:01:16"), "{fixed}");
         assert!(fixed.contains("97日 20時間30分22秒"), "{fixed}");
         assert!(!fixed.contains("2027年5月15日"), "{fixed}");
@@ -778,9 +776,11 @@ mod tests {
             Some("NakaokuGW".into()),
             Some("get_state".into()),
         ));
-        let summary = extract_uptime_milestone_summary(&task.task.goal, "", &task.evidence).unwrap();
+        let summary =
+            extract_uptime_milestone_summary(&task.task.goal, "", &task.evidence).unwrap();
         let accurate = "NakaokuGWの稼働時間が700日に達するのは2027年4月8日 15:01:16（木曜日）です。残り97日 20時間30分22秒です。";
-        let out = apply_uptime_milestone_postprocess(accurate.to_string(), &summary, &task.task.goal);
+        let out =
+            apply_uptime_milestone_postprocess(accurate.to_string(), &summary, &task.task.goal);
         assert_eq!(out, accurate);
     }
 
@@ -801,11 +801,15 @@ mod tests {
             None,
             Some("read_fact".into()),
         ));
-        let summary = extract_uptime_milestone_summary(&task.task.goal, "", &task.evidence).unwrap();
+        let summary =
+            extract_uptime_milestone_summary(&task.task.goal, "", &task.evidence).unwrap();
         assert_eq!(summary.observed_uptime_secs, 367 * 86_400 + 12 * 3_600);
         assert_eq!(summary.remaining_secs, 32 * 86_400 + 12 * 3_600);
         assert_eq!(
-            summary.target_datetime.format("%Y-%m-%d %H:%M:%S %:z").to_string(),
+            summary
+                .target_datetime
+                .format("%Y-%m-%d %H:%M:%S %:z")
+                .to_string(),
             "2027-02-01 21:00:00 +09:00"
         );
     }
@@ -819,7 +823,10 @@ mod tests {
             Some("get_state".into()),
         ));
         assert!(extract_uptime_milestone_summary(&task.task.goal, "", &task.evidence).is_none());
-        assert!(extract_uptime_milestone_summary("過去7日間のuptime推移は？", "", &task.evidence).is_none());
+        assert!(
+            extract_uptime_milestone_summary("過去7日間のuptime推移は？", "", &task.evidence)
+                .is_none()
+        );
     }
 
     #[test]

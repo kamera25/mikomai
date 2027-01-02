@@ -513,8 +513,8 @@ mod tests {
     fn try_canonicalize_watch_state_extracts_yamaha_system_uptime() {
         let dir = std::env::temp_dir().join(format!("mikomai-watch-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
-        let service = crate::MikomaiService::at(dir.join("test.sqlite3"))
-            .with_data_dir(dir.clone());
+        let service =
+            crate::MikomaiService::at(dir.join("test.sqlite3")).with_data_dir(dir.clone());
         let raw = "\
 NVR510 BootROM Ver. 1.06
 NVR510 Rev.15.01.26 (Fri Aug 23 10:36:30 2024)
@@ -524,8 +524,8 @@ CPU:    3%(5sec)   0%(1min)   0%(5min)    メモリ: 20% used
 現在の時刻: 2027/01/02 00:00:10 +09:00
 起動からの経過時間: 603日 08:58:54
 ";
-        let canonical =
-            try_canonicalize_watch_state(&service, "edge-gw", "system", raw).expect("canonical json");
+        let canonical = try_canonicalize_watch_state(&service, "edge-gw", "system", raw)
+            .expect("canonical json");
         let extractor = domain::OutputExtractor {
             name: "uptime".into(),
             step_id: "step-1".into(),

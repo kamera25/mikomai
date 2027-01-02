@@ -87,8 +87,9 @@ pub fn execute_tool_for(
     if tool == "validate_cisco_config" {
         let config = args.get("config").and_then(Value::as_str).unwrap_or("");
         let result = mikomai_core::network::cisco_config::validate_cisco_config(config);
-        return serde_json::to_string(&result)
-            .map_err(|e| AppError::internal(format!("failed to serialize validation result: {e}")));
+        return serde_json::to_string(&result).map_err(|e| {
+            AppError::internal(format!("failed to serialize validation result: {e}"))
+        });
     }
     if matches!(tool, "query_state" | "diff_state") {
         return execute_stored_state_for(service, tool, args).map(|value| value.to_string());
@@ -394,10 +395,8 @@ pub(crate) fn extract_config_interface_sections(config: &str) -> String {
     for line in config.lines() {
         let trimmed = line.trim_start();
         let is_indented = line.starts_with(' ') || line.starts_with('\t');
-        let is_interface_header = !is_indented
-            && trimmed
-                .to_ascii_lowercase()
-                .starts_with("interface ");
+        let is_interface_header =
+            !is_indented && trimmed.to_ascii_lowercase().starts_with("interface ");
         if is_interface_header {
             in_section = true;
             extracted.push(line);

@@ -483,8 +483,12 @@ mod typed_history_tests {
         let engine = crate::api::test_engine();
         let snapshot = TaskSnapshot::new("CPU確認");
         let task_id = snapshot.task.id;
-        persist_agent_audit_for(&engine.service, &snapshot, serde_json::json!({"event": "started"}))
-            .unwrap();
+        persist_agent_audit_for(
+            &engine.service,
+            &snapshot,
+            serde_json::json!({"event": "started"}),
+        )
+        .unwrap();
 
         let initial = agent_task_summaries(&engine.service).unwrap();
         assert_eq!(initial.len(), 1);
@@ -500,20 +504,39 @@ mod typed_history_tests {
         .unwrap();
 
         let registered = agent_task_summaries(&engine.service).unwrap();
-        assert_eq!(registered[0].registered_watch_id.as_deref(), Some("watch-123"));
-        assert_eq!(registered[0].registered_watch_name.as_deref(), Some("定期CPU確認"));
+        assert_eq!(
+            registered[0].registered_watch_id.as_deref(),
+            Some("watch-123")
+        );
+        assert_eq!(
+            registered[0].registered_watch_name.as_deref(),
+            Some("定期CPU確認")
+        );
 
         // Clearing an unrelated watch keeps the registration.
         clear_registered_watch_for(&engine.service, "watch-other").unwrap();
         let still_registered = agent_task_summaries(&engine.service).unwrap();
-        assert_eq!(still_registered[0].registered_watch_id.as_deref(), Some("watch-123"));
+        assert_eq!(
+            still_registered[0].registered_watch_id.as_deref(),
+            Some("watch-123")
+        );
 
         // Subsequent audit events preserve registration metadata.
-        persist_agent_audit_for(&engine.service, &snapshot, serde_json::json!({"event": "done"}))
-            .unwrap();
+        persist_agent_audit_for(
+            &engine.service,
+            &snapshot,
+            serde_json::json!({"event": "done"}),
+        )
+        .unwrap();
         let after_event = agent_task_summaries(&engine.service).unwrap();
-        assert_eq!(after_event[0].registered_watch_id.as_deref(), Some("watch-123"));
-        assert_eq!(after_event[0].registered_watch_name.as_deref(), Some("定期CPU確認"));
+        assert_eq!(
+            after_event[0].registered_watch_id.as_deref(),
+            Some("watch-123")
+        );
+        assert_eq!(
+            after_event[0].registered_watch_name.as_deref(),
+            Some("定期CPU確認")
+        );
 
         clear_registered_watch_for(&engine.service, "watch-123").unwrap();
         let cleared = agent_task_summaries(&engine.service).unwrap();

@@ -597,8 +597,7 @@ impl AgentPlanner<'_> {
                     resolved = unique_evidence_target(task, self.inventory, |_| true);
                 }
                 if resolved.is_none() && !self.history.trim().is_empty() {
-                    let history_matches =
-                        matching_registered_devices(self.history, self.inventory);
+                    let history_matches = matching_registered_devices(self.history, self.inventory);
                     if history_matches.len() == 1 {
                         resolved = Some(history_matches[0].hostname.clone());
                     }

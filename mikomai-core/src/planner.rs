@@ -777,8 +777,25 @@ pub fn build_goal_decision_schema(devices: &[String], tools: &[String], goal: &s
             || lower.contains("neighbors")
             || lower.contains("neighbour")
             || lower.contains("adjacent");
+        let is_route_impact = (lower.contains("経路が消失")
+            || lower.contains("経路消失")
+            || lower.contains("ルートが消")
+            || lower.contains("route disappear")
+            || lower.contains("route impact"))
+            && !lower.contains("traceroute");
+        let is_common_transit = lower.contains("共通する経由")
+            || lower.contains("共通経由")
+            || lower.contains("共通の経由")
+            || lower.contains("common transit")
+            || lower.contains("bottleneck");
+        let is_vlan_continuity = lower.contains("途中") && lower.contains("vlan")
+            || lower.contains("vlan")
+                && (lower.contains("途切れ")
+                    || lower.contains("連続")
+                    || lower.contains("continuity"));
         let is_impact = lower.contains("影響範囲")
             || lower.contains("止めると影響")
+            || lower.contains("shutdown")
             || lower.contains("落ちたら")
             || lower.contains("単一障害点")
             || lower.contains("spof")
@@ -791,6 +808,16 @@ pub fn build_goal_decision_schema(devices: &[String], tools: &[String], goal: &s
                 "locate_endpoint",
                 "find_ip_by_mac",
                 "find_interface_by_mac",
+                "get_state",
+            ])
+        } else if is_route_impact {
+            Some(vec!["graph_route_impact", "graph_impact", "get_state"])
+        } else if is_common_transit {
+            Some(vec!["graph_common_transit", "graph_path", "get_state"])
+        } else if is_vlan_continuity {
+            Some(vec![
+                "graph_vlan_continuity",
+                "graph_neighbors",
                 "get_state",
             ])
         } else if is_impact {

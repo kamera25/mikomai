@@ -100,7 +100,9 @@ pub fn normalize_mac_address(raw: &str) -> String {
 
 /// Runs SQL-based aggregation, ARP x NDP dual-stack join, and default-route
 /// extraction across `inputs` using a fresh in-memory SQLite connection.
-pub fn analyze_observations(inputs: &[ObservationInput]) -> StoreResult<ObservationAnalyticsOutput> {
+pub fn analyze_observations(
+    inputs: &[ObservationInput],
+) -> StoreResult<ObservationAnalyticsOutput> {
     let mut conn = Connection::open_in_memory().map_err(|e| {
         StoreError::sqlite(format!(
             "Failed to open in-memory SQLite analytics database: {e}"
@@ -176,9 +178,10 @@ fn load_observations(conn: &mut Connection, inputs: &[ObservationInput]) -> Stor
                     } else {
                         2
                     };
-                    let Some(arr) = value.as_array().filter(|a| {
-                        a.len() >= min_len && a.first().is_some_and(Value::is_object)
-                    }) else {
+                    let Some(arr) = value
+                        .as_array()
+                        .filter(|a| a.len() >= min_len && a.first().is_some_and(Value::is_object))
+                    else {
                         continue;
                     };
                     for entry in arr {
@@ -260,9 +263,13 @@ fn query_table_aggregates(conn: &Connection) -> StoreResult<Vec<TableAggregateRo
                  HAVING COUNT(*) >= 2
                  ORDER BY MIN(row_idx)",
             )
-            .map_err(|e| StoreError::sqlite(format!("Failed to prepare table totals query: {e}")))?;
+            .map_err(|e| {
+                StoreError::sqlite(format!("Failed to prepare table totals query: {e}"))
+            })?;
         let rows = stmt
-            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? as usize)))
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? as usize))
+            })
             .map_err(|e| StoreError::sqlite(format!("Failed to run table totals query: {e}")))?;
         for r in rows {
             table_keys.push(r.map_err(|e| StoreError::sqlite(e.to_string()))?);
@@ -349,7 +356,10 @@ fn query_table_aggregates(conn: &Connection) -> StoreResult<Vec<TableAggregateRo
                     .map_err(|e| StoreError::sqlite(e.to_string()))?;
                 for r in rows {
                     let (iface, state, count) = r.map_err(|e| StoreError::sqlite(e.to_string()))?;
-                    by_iface_state.entry(iface).or_default().insert(state, count);
+                    by_iface_state
+                        .entry(iface)
+                        .or_default()
+                        .insert(state, count);
                 }
             }
         }
@@ -461,8 +471,8 @@ fn query_arp_ndp_dual_stack(conn: &Connection) -> StoreResult<Option<ArpNdpDualS
     for mac in joined_macs {
         let ipv4_entries = query_mac_ip_iface_pairs(conn, "arp_table", &mac)?;
         let ipv6_entries = query_mac_ip_iface_pairs(conn, "ndp", &mac)?;
-        let ndp_total_count: usize = conn
-            .query_row(
+        let ndp_total_count: usize =
+            conn.query_row(
                 "SELECT COUNT(*)
                  FROM obs_table_rows
                  WHERE table_key = 'ndp' AND ip_address IS NOT NULL AND mac_address = ?1",
@@ -532,7 +542,9 @@ fn query_iface_counts(
          ORDER BY iface"
     };
     let mut map = BTreeMap::new();
-    let mut stmt = conn.prepare(sql).map_err(|e| StoreError::sqlite(e.to_string()))?;
+    let mut stmt = conn
+        .prepare(sql)
+        .map_err(|e| StoreError::sqlite(e.to_string()))?;
     let rows = stmt
         .query_map(params![table_key], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? as usize))
@@ -807,9 +819,15 @@ mod tests {
 
     #[test]
     fn normalizes_mac_formats_consistently() {
-        assert_eq!(normalize_mac_address("00-00-5E-00-53-01"), "00:00:5e:00:53:01");
+        assert_eq!(
+            normalize_mac_address("00-00-5E-00-53-01"),
+            "00:00:5e:00:53:01"
+        );
         assert_eq!(normalize_mac_address("0000.5e00.530a"), "00:00:5e:00:53:0a");
-        assert_eq!(normalize_mac_address(" 00:00:5E:00:53:FF "), "00:00:5e:00:53:ff");
+        assert_eq!(
+            normalize_mac_address(" 00:00:5E:00:53:FF "),
+            "00:00:5e:00:53:ff"
+        );
     }
 
     #[test]

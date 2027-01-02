@@ -67,14 +67,14 @@ fn read_only_commands_reject_redirection_controls_and_writes() {
             "juniper_junos"
         )
         .is_err());
-        assert!(validate_show_for_device(
-            &json!(["show version | no-more"]),
-            "cisco_ios"
-        )
-        .is_err());
+        assert!(validate_show_for_device(&json!(["show version | no-more"]), "cisco_ios").is_err());
         assert_eq!(
-            resource_command("dhcp_relay", &json!({"deviceType": "cisco_ios"}), &json!({}))
-                .unwrap(),
+            resource_command(
+                "dhcp_relay",
+                &json!({"deviceType": "cisco_ios"}),
+                &json!({})
+            )
+            .unwrap(),
             "show running-config"
         );
         let cfg = "\
@@ -112,9 +112,9 @@ fn validate_cisco_config_runs_natively_without_device_worker() {
     assert_eq!(parsed["success"], true);
     assert_eq!(parsed["errors"], json!([]));
     let warnings = parsed["warnings"].as_array().unwrap();
-    assert!(warnings
-        .iter()
-        .any(|w| w.as_str().is_some_and(|s| s.contains("service password-encryption"))));
+    assert!(warnings.iter().any(|w| w
+        .as_str()
+        .is_some_and(|s| s.contains("service password-encryption"))));
     assert!(warnings
         .iter()
         .any(|w| w.as_str().is_some_and(|s| s.contains("GigabitEthernet0/1"))));

@@ -16,6 +16,9 @@ pub enum ToolKind {
     GraphNeighbors,
     GraphPath,
     GraphImpact,
+    GraphRouteImpact,
+    GraphCommonTransit,
+    GraphVlanContinuity,
     LocateEndpoint,
     ReadFact,
     SearchFacts,
@@ -66,6 +69,9 @@ impl ToolKind {
             Self::GraphNeighbors => "graph_neighbors",
             Self::GraphPath => "graph_path",
             Self::GraphImpact => "graph_impact",
+            Self::GraphRouteImpact => "graph_route_impact",
+            Self::GraphCommonTransit => "graph_common_transit",
+            Self::GraphVlanContinuity => "graph_vlan_continuity",
             Self::LocateEndpoint => "locate_endpoint",
             Self::ReadFact => "read_fact",
             Self::SearchFacts => "search_facts",
@@ -115,6 +121,9 @@ impl ToolKind {
             Self::GraphNeighbors => "隣接機器探索",
             Self::GraphPath => "経路探索",
             Self::GraphImpact => "影響範囲分析",
+            Self::GraphRouteImpact => "経路消失影響分析",
+            Self::GraphCommonTransit => "共通経由機器分析",
+            Self::GraphVlanContinuity => "VLAN連続性検証",
             Self::LocateEndpoint => "端末位置特定",
             Self::ReadFact => "Fact詳細参照",
             Self::SearchFacts => "Factカード検索",
@@ -177,6 +186,9 @@ impl ToolKind {
                 | Self::GraphNeighbors
                 | Self::GraphPath
                 | Self::GraphImpact
+                | Self::GraphRouteImpact
+                | Self::GraphCommonTransit
+                | Self::GraphVlanContinuity
                 | Self::LocateEndpoint
                 | Self::ReadFact
                 | Self::SearchFacts
@@ -222,6 +234,9 @@ impl std::str::FromStr for ToolKind {
             "graph_neighbors" => Ok(Self::GraphNeighbors),
             "graph_path" => Ok(Self::GraphPath),
             "graph_impact" => Ok(Self::GraphImpact),
+            "graph_route_impact" => Ok(Self::GraphRouteImpact),
+            "graph_common_transit" => Ok(Self::GraphCommonTransit),
+            "graph_vlan_continuity" => Ok(Self::GraphVlanContinuity),
             "locate_endpoint" => Ok(Self::LocateEndpoint),
             "read_fact" => Ok(Self::ReadFact),
             "search_facts" => Ok(Self::SearchFacts),

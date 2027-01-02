@@ -20,7 +20,11 @@ impl SqliteStore {
         retention_sec: i64,
         keep_snapshots_per_key: usize,
     ) -> StoreResult<PruneFactIntentResult> {
-        self.prune_fact_intent_at(&Utc::now().to_rfc3339(), retention_sec, keep_snapshots_per_key)
+        self.prune_fact_intent_at(
+            &Utc::now().to_rfc3339(),
+            retention_sec,
+            keep_snapshots_per_key,
+        )
     }
 
     /// Deterministic pruning entrypoint accepting an explicit RFC3339 `now` timestamp.

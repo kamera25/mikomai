@@ -506,16 +506,12 @@ fn format_field_diff_summary(field_diffs: &[FieldDiffEntry]) -> String {
     let mut parts = Vec::new();
     for entry in field_diffs.iter().take(4) {
         let part = match entry.kind {
-            FieldDiffKind::Added => format!(
-                "+{}: {}",
-                entry.path,
-                entry.after.as_deref().unwrap_or("")
-            ),
-            FieldDiffKind::Removed => format!(
-                "-{}: {}",
-                entry.path,
-                entry.before.as_deref().unwrap_or("")
-            ),
+            FieldDiffKind::Added => {
+                format!("+{}: {}", entry.path, entry.after.as_deref().unwrap_or(""))
+            }
+            FieldDiffKind::Removed => {
+                format!("-{}: {}", entry.path, entry.before.as_deref().unwrap_or(""))
+            }
             FieldDiffKind::Changed => format!(
                 "{}: {} -> {}",
                 entry.path,

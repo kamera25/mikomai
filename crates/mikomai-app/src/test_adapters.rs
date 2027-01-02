@@ -210,6 +210,39 @@ impl GraphPort for TestGraphAdapter {
             serde_json::to_value(out).map_err(|e| AppError::internal(e.to_string()))
         })
     }
+    fn graph_route_impact<'a>(&'a self, request_json: Value) -> GraphFuture<'a, AppResult<Value>> {
+        Box::pin(async move {
+            let req: mikomai_core::network::graph::RouteImpactRequest =
+                serde_json::from_value(request_json)
+                    .map_err(|e| AppError::invalid_input(e.to_string()))?;
+            let out = self.0.graph_route_impact(req).await?;
+            serde_json::to_value(out).map_err(|e| AppError::internal(e.to_string()))
+        })
+    }
+    fn graph_common_transit<'a>(
+        &'a self,
+        request_json: Value,
+    ) -> GraphFuture<'a, AppResult<Value>> {
+        Box::pin(async move {
+            let req: mikomai_core::network::graph::CommonTransitRequest =
+                serde_json::from_value(request_json)
+                    .map_err(|e| AppError::invalid_input(e.to_string()))?;
+            let out = self.0.graph_common_transit(req).await?;
+            serde_json::to_value(out).map_err(|e| AppError::internal(e.to_string()))
+        })
+    }
+    fn graph_vlan_continuity<'a>(
+        &'a self,
+        request_json: Value,
+    ) -> GraphFuture<'a, AppResult<Value>> {
+        Box::pin(async move {
+            let req: mikomai_core::network::graph::VlanContinuityRequest =
+                serde_json::from_value(request_json)
+                    .map_err(|e| AppError::invalid_input(e.to_string()))?;
+            let out = self.0.graph_vlan_continuity(req).await?;
+            serde_json::to_value(out).map_err(|e| AppError::internal(e.to_string()))
+        })
+    }
     fn locate_endpoint<'a>(&'a self, request_json: Value) -> GraphFuture<'a, AppResult<Value>> {
         Box::pin(async move {
             let req: mikomai_adapters::graph::LocateEndpointRequest =
@@ -363,7 +396,8 @@ impl GraphPort for TestGraphAdapter {
     }
     fn observation_analytics_port(
         &self,
-    ) -> Option<Arc<dyn mikomai_core::domain::observation_analytics::ObservationAnalyticsPort>> {
+    ) -> Option<Arc<dyn mikomai_core::domain::observation_analytics::ObservationAnalyticsPort>>
+    {
         Some(self.0.observation_analytics_port())
     }
 }

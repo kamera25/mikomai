@@ -665,9 +665,8 @@ pub(super) fn missing_latency_investigation_observation(
             if hist_matches.len() == 1 {
                 Some(hist_matches[0].hostname.clone())
             } else {
-                unique_evidence_target(task, inventory, |_| true).or_else(|| {
-                    (inventory.len() == 1).then(|| inventory[0].hostname.clone())
-                })
+                unique_evidence_target(task, inventory, |_| true)
+                    .or_else(|| (inventory.len() == 1).then(|| inventory[0].hostname.clone()))
             }
         }
     };
@@ -883,9 +882,14 @@ pub(super) fn missing_compound_readonly_target(
         && is_yamaha
         && has_tool("network_show")
         && !is_multi_section_compound_goal(&task.task.goal)
-        && !["全インターフェース", "all interface", "ipアドレス", "ip address"]
-            .iter()
-            .any(|kw| goal_lower.contains(kw));
+        && ![
+            "全インターフェース",
+            "all interface",
+            "ipアドレス",
+            "ip address",
+        ]
+        .iter()
+        .any(|kw| goal_lower.contains(kw));
 
     let asks_interfaces = [
         "インターフェース",
@@ -1382,6 +1386,9 @@ pub fn guard_planner_action(
                     "locate_endpoint" => Some("locate_endpoint"),
                     "graph_path" => Some("graph_path"),
                     "graph_impact" => Some("graph_impact"),
+                    "graph_route_impact" => Some("graph_route_impact"),
+                    "graph_common_transit" => Some("graph_common_transit"),
+                    "graph_vlan_continuity" => Some("graph_vlan_continuity"),
                     _ => None,
                 };
                 if let Some(src) = expected_source {

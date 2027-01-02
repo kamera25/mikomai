@@ -634,8 +634,11 @@ fn known_model_from_evidence(task: &TaskSnapshot) -> Option<String> {
         let model = parsed
             .get("system")
             .and_then(|sys| {
-                sys.get("model")
-                    .or_else(|| sys.as_array().and_then(|arr| arr.first()).and_then(|first| first.get("model")))
+                sys.get("model").or_else(|| {
+                    sys.as_array()
+                        .and_then(|arr| arr.first())
+                        .and_then(|first| first.get("model"))
+                })
             })
             .and_then(serde_json::Value::as_str)
             .map(str::trim)

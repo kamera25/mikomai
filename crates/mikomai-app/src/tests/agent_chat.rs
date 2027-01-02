@@ -709,7 +709,9 @@ fn last_mentioned_registered_device_scans_older_turns_for_elliptical_followup() 
     let last_turn = request.last_turn_anaphora_hint().unwrap();
     assert!(!request.mentions_registered_device(&last_turn));
     assert_eq!(
-        request.last_mentioned_registered_device(&devices).as_deref(),
+        request
+            .last_mentioned_registered_device(&devices)
+            .as_deref(),
         Some("NakaokuGW")
     );
 }

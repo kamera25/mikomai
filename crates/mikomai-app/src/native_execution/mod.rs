@@ -524,7 +524,11 @@ pub(super) fn resolve_serial_host(
         .load_document("settings")
         .ok()
         .flatten()
-        .and_then(|v| v.get("consolePort").and_then(Value::as_str).map(str::to_string))
+        .and_then(|v| {
+            v.get("consolePort")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
     global.ok_or_else(|| {

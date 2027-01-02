@@ -631,6 +631,27 @@ fn run_scoped(
             ?
             .to_string())
         }
+        Some("graph-route-impact" | "graph-common-transit" | "graph-vlan-continuity") => {
+            if args.len() != 2 {
+                return Err(AppError::invalid_input(
+                    "graph-route-impact/graph-common-transit/graph-vlan-continuity requires one JSON argument",
+                ));
+            }
+            let input: serde_json::Value =
+                serde_json::from_str(&args[1]).map_err(|e| AppError::invalid_input(e.to_string()))?;
+            let tool = match args[0].as_str() {
+                "graph-route-impact" => "graph_route_impact",
+                "graph-common-transit" => "graph_common_transit",
+                _ => "graph_vlan_continuity",
+            };
+            let output = mikomai_app::native_execution::execute_tool_for(
+                engine.service(),
+                tool,
+                &serde_json::json!({}),
+                &input,
+            )?;
+            Ok(output)
+        }
         Some("get-state") => {
             let device = args.get(1).ok_or_else(|| AppError::invalid_input("get-state device is required"))?;
             let resource = args.get(2).ok_or_else(|| AppError::invalid_input("get-state resource is required"))?;

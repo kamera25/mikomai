@@ -857,4 +857,171 @@ mod traversal_tests {
             .filter(|e| e.kind == "peer_lldp")
             .all(|e| e.to_id != mikomai_core::graph_identity::record_key("BranchSW")));
     }
+
+    #[tokio::test]
+    async fn core_network_graph_snapshot_supports_all_five_analyses() {
+        let graph = PortableGraph::in_memory().await.unwrap();
+        let now = Utc::now();
+
+        for dev in ["SW1", "SW2", "CORE"] {
+            graph
+                .upsert(
+                    "device",
+                    &mikomai_core::graph_identity::record_key(dev),
+                    json!({
+                        "name": dev,
+                        "observation_id": format!("obs-{dev}"),
+                        "observed_at": now.to_rfc3339(),
+                    }),
+                )
+                .await
+                .unwrap();
+        }
+        // VLAN 10 defined on SW1, SW2, CORE
+        for dev in ["SW1", "SW2", "CORE"] {
+            let vid_key = format!("{dev}:10");
+            graph
+                .upsert(
+                    "vlan",
+                    &mikomai_core::graph_identity::record_key(&vid_key),
+                    json!({
+                        "key": 10,
+                        "device_name": dev,
+                        "data": {"id": 10, "name": "CORP", "status": "up"},
+                        "observation_id": format!("obs-{dev}"),
+                        "observed_at": now.to_rfc3339(),
+                    }),
+                )
+                .await
+                .unwrap();
+        }
+        // Interfaces with switchport metadata (SW2 missing VLAN 10 on trunk to CORE)
+        for (dev, name, allowed) in [
+            ("SW1", "Gi0/1", "1,10"),
+            ("CORE", "Gi0/1", "1,10"),
+            ("CORE", "Gi0/2", "1,10"),
+            ("SW2", "Gi0/1", "1,20"),
+        ] {
+            let if_key = format!("{dev}:{name}");
+            graph
+                .upsert(
+                    "interface",
+                    &mikomai_core::graph_identity::record_key(&if_key),
+                    json!({
+                        "key": name,
+                        "name": name,
+                        "device_name": dev,
+                        "data": {
+                            "name": name,
+                            "status": "up",
+                            "switchport": {
+                                "mode": "trunk",
+                                "native_vlan": 1,
+                                "trunk_allowed_vlans": allowed,
+                            }
+                        },
+                        "observation_id": format!("obs-{dev}"),
+                        "observed_at": now.to_rfc3339(),
+                    }),
+                )
+                .await
+                .unwrap();
+        }
+        // LLDP peer edges
+        graph
+            .edge_with_data(
+                "peer_lldp",
+                &mikomai_core::graph_identity::record_key("SW1"),
+                &mikomai_core::graph_identity::record_key("CORE"),
+                Some("obs-SW1"),
+                json!({"from_interface": "Gi0/1", "to_interface": "Gi0/1", "confidence": "observed_lldp"}),
+            )
+            .unwrap();
+        graph
+            .edge_with_data(
+                "peer_lldp",
+                &mikomai_core::graph_identity::record_key("CORE"),
+                &mikomai_core::graph_identity::record_key("SW2"),
+                Some("obs-CORE"),
+                json!({"from_interface": "Gi0/2", "to_interface": "Gi0/1", "confidence": "observed_lldp"}),
+            )
+            .unwrap();
+
+        // Route on CORE for RFC 5737 prefix (no default -> blackhole on removal)
+        graph
+            .upsert(
+                "route",
+                &mikomai_core::graph_identity::record_key("CORE:203.0.113.0/24"),
+                json!({
+                    "key": "203.0.113.0/24",
+                    "device_name": "CORE",
+                    "data": {"destination": "203.0.113.0/24", "gateway": "192.0.2.1", "interface": "Gi0/3", "protocol": "static"},
+                    "observation_id": "obs-CORE",
+                    "observed_at": now.to_rfc3339(),
+                }),
+            )
+            .await
+            .unwrap();
+
+        // UC3: Route impact
+        let r_imp = graph
+            .graph_route_impact(mikomai_core::network::graph::RouteImpactRequest {
+                prefix: "203.0.113.0/24".into(),
+                device: None,
+                vrf: None,
+                next_hop: None,
+                include_stale: true,
+            })
+            .await
+            .unwrap();
+        assert_eq!(r_imp["removed_count"], 1);
+        assert_eq!(r_imp["blackholed_scopes"].as_array().unwrap().len(), 1);
+
+        // UC4: Common transit
+        let ct = graph
+            .graph_common_transit(mikomai_core::network::graph::CommonTransitRequest {
+                flows: vec![mikomai_core::network::graph::FlowSpec {
+                    src: "SW1".into(),
+                    dst: "SW2".into(),
+                    vrf: None,
+                }],
+                targets: Vec::new(),
+                anchor_src: None,
+                include_stale: true,
+            })
+            .await
+            .unwrap();
+        assert!(ct["dominators"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["device"] == "CORE"));
+
+        // UC5: VLAN continuity detects SW2 trunk mismatch
+        let vc = graph
+            .graph_vlan_continuity(mikomai_core::network::graph::VlanContinuityRequest {
+                vlan_id: 10,
+                devices: Vec::new(),
+                src_device: Some("SW1".into()),
+                dst_device: Some("SW2".into()),
+                include_stale: true,
+            })
+            .await
+            .unwrap();
+        assert_eq!(vc["is_continuous"], false);
+        assert_eq!(vc["src_dst_reachable"], false);
+        assert_eq!(vc["breaks"][0]["reason"], "trunk_vlan_not_allowed");
+
+        // UC1 v2: Impact analysis
+        let imp = graph
+            .graph_impact_v2(mikomai_core::network::graph::ImpactRequest {
+                device: "CORE".into(),
+                interface: None,
+                include_stale: true,
+            })
+            .await
+            .unwrap();
+        assert_eq!(imp["is_single_point_of_failure"], true);
+        assert_eq!(imp["severity"], "outage");
+    }
 }

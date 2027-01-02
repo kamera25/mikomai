@@ -701,8 +701,8 @@ fn get_state_reuses_fresh_canonical_snapshot_even_when_planner_sets_refresh() {
 #[test]
 fn router_state_cache_hit_links_existing_l1_fact_without_bumping_seen_count() {
     use mikomai_core::domain::fact_intent::{
-        CanonicalSnapshotRecord, FactProvenanceKind, FactRefKindSpec, FactRefRecord,
-        FactTierKind, NewFactRecord, SnapshotStatusKind,
+        CanonicalSnapshotRecord, FactProvenanceKind, FactRefKindSpec, FactRefRecord, FactTierKind,
+        NewFactRecord, SnapshotStatusKind,
     };
     use mikomai_core::port::ToolExecutorPort;
 
@@ -769,8 +769,10 @@ fn router_state_cache_hit_links_existing_l1_fact_without_bumping_seen_count() {
             .unwrap();
 
         let wrapped = crate::test_adapters::wrap_graph(graph.clone());
-        let linked =
-            crate::agent_executor::link_cached_snapshot_facts_best_effort(wrapped.as_ref(), "snap-st-link01");
+        let linked = crate::agent_executor::link_cached_snapshot_facts_best_effort(
+            wrapped.as_ref(),
+            "snap-st-link01",
+        );
         assert_eq!(linked, vec!["F-link01".to_owned()]);
 
         let executor = crate::agent_executor::AgentExecutor {

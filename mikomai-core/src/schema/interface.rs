@@ -55,6 +55,8 @@ pub struct InterfaceEntry {
     pub status: InterfaceStatus,
     pub ipv4_addresses: Vec<String>,
     pub prefix_len: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switchport: Option<crate::network::graph::SwitchportConfig>,
 }
 
 impl InterfaceEntry {

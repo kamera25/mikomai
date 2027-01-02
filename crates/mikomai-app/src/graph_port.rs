@@ -128,6 +128,33 @@ pub trait GraphPort: Send + Sync {
     fn graph_neighbors<'a>(&'a self, request_json: Value) -> GraphFuture<'a, AppResult<Value>>;
     fn graph_path<'a>(&'a self, request_json: Value) -> GraphFuture<'a, AppResult<Value>>;
     fn graph_impact<'a>(&'a self, request_json: Value) -> GraphFuture<'a, AppResult<Value>>;
+    fn graph_route_impact<'a>(&'a self, _request_json: Value) -> GraphFuture<'a, AppResult<Value>> {
+        Box::pin(async move {
+            Err(crate::error::AppError::invalid_input(
+                "graph_route_impact is not supported by this graph backend",
+            ))
+        })
+    }
+    fn graph_common_transit<'a>(
+        &'a self,
+        _request_json: Value,
+    ) -> GraphFuture<'a, AppResult<Value>> {
+        Box::pin(async move {
+            Err(crate::error::AppError::invalid_input(
+                "graph_common_transit is not supported by this graph backend",
+            ))
+        })
+    }
+    fn graph_vlan_continuity<'a>(
+        &'a self,
+        _request_json: Value,
+    ) -> GraphFuture<'a, AppResult<Value>> {
+        Box::pin(async move {
+            Err(crate::error::AppError::invalid_input(
+                "graph_vlan_continuity is not supported by this graph backend",
+            ))
+        })
+    }
     fn locate_endpoint<'a>(&'a self, request_json: Value) -> GraphFuture<'a, AppResult<Value>>;
     fn find_endpoint<'a>(
         &'a self,
@@ -195,7 +222,8 @@ pub trait GraphPort: Send + Sync {
     // ARP x NDP joins, and default-route extraction
     fn observation_analytics_port(
         &self,
-    ) -> Option<Arc<dyn mikomai_core::domain::observation_analytics::ObservationAnalyticsPort>> {
+    ) -> Option<Arc<dyn mikomai_core::domain::observation_analytics::ObservationAnalyticsPort>>
+    {
         None
     }
 }
