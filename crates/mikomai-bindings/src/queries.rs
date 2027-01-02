@@ -448,6 +448,7 @@ pub enum Query {
         raw_command: Option<String>,
         limit: u32,
     },
+    ListMibs,
 }
 impl From<Query> for mikomai_app::queries::Query {
     fn from(v: Query) -> Self {
@@ -568,6 +569,7 @@ impl From<Query> for mikomai_app::queries::Query {
                 raw_command,
                 limit,
             },
+            V::ListMibs => Self::ListMibs,
         }
     }
 }
@@ -964,6 +966,25 @@ impl From<mikomai_core::domain::fact_intent::SnapshotHistoryEntry> for SnapshotH
         }
     }
 }
+#[derive(uniffi::Record)]
+pub struct MibModuleRecord {
+    pub name: String,
+    pub vendor: String,
+    pub source: String,
+    pub license: String,
+    pub object_count: u64,
+}
+impl From<mikomai_core::mib::MibModuleRecord> for MibModuleRecord {
+    fn from(v: mikomai_core::mib::MibModuleRecord) -> Self {
+        Self {
+            name: v.name,
+            vendor: v.vendor,
+            source: v.source,
+            license: v.license,
+            object_count: v.object_count as u64,
+        }
+    }
+}
 #[derive(uniffi::Enum)]
 pub enum QueryResponse {
     Watches { definitions: Vec<WatchDefinition> },
@@ -992,6 +1013,7 @@ pub enum QueryResponse {
     FactIntentGraph { graph: FactIntentGraphSnapshot },
     FactHistory { entries: Vec<FactHistoryEntryRecord> },
     SnapshotHistory { entries: Vec<SnapshotHistoryEntryRecord> },
+    Mibs { modules: Vec<MibModuleRecord> },
 }
 impl From<mikomai_app::queries::QueryResponse> for QueryResponse {
     fn from(v: mikomai_app::queries::QueryResponse) -> Self {
@@ -1064,6 +1086,9 @@ impl From<mikomai_app::queries::QueryResponse> for QueryResponse {
             },
             V::SnapshotHistory { entries } => Self::SnapshotHistory {
                 entries: entries.into_iter().map(Into::into).collect(),
+            },
+            V::Mibs { modules } => Self::Mibs {
+                modules: modules.into_iter().map(Into::into).collect(),
             },
         }
     }

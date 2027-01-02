@@ -1,6 +1,8 @@
 import SwiftUI
 import AppKit
 import Foundation
+import MikomaiBindings
+import MikomaiDesktopCore
 
 // MARK: Category 3: Knowledge Base RAG
 
@@ -52,17 +54,8 @@ struct SettingsKnowledgeSection: View {
     }
 }
 
-private struct MibModuleSummary: Identifiable, Decodable {
-    let name: String
-    let vendor: String
-    let source: String
-    let license: String
-    let objectCount: Int
-    var id: String { name }
-}
-
 private struct MibManagementSection: View {
-    @State private var modules: [MibModuleSummary] = []
+    @State private var modules: [MibModuleRecord] = []
     @State private var statusMessage: String = ""
     @State private var isDropTargeted = false
 
@@ -110,7 +103,7 @@ private struct MibManagementSection: View {
 
             if !modules.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
-                    ForEach(modules) { mod in
+                    ForEach(modules, id: \.name) { mod in
                         HStack {
                             Text(mod.name).font(.system(size: 12, design: .monospaced))
                             Text(mod.source == "built-in" ? "Built-in" : "拡張")
@@ -142,41 +135,44 @@ private struct MibManagementSection: View {
         .onAppear { refreshMibs() }
     }
 
-    private nonisolated func runCli(_ args: [String]) -> (Int32, String) {
-        let proc = Process()
-        let out = Pipe()
-        let err = Pipe()
-        proc.standardOutput = out
-        proc.standardError = err
-        if let bundled = Bundle.main.url(forAuxiliaryExecutable: "mikomai-cli") {
-            proc.executableURL = bundled
-            proc.arguments = args
-        } else {
-            proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-            proc.arguments = ["mikomai-cli"] + args
-        }
+    private nonisolated static func awaitCommand(_ command: Command) -> (Bool, String) {
         do {
-            try proc.run()
-            proc.waitUntilExit()
-            let data = out.fileHandleForReading.readDataToEndOfFile()
-            let errData = err.fileHandleForReading.readDataToEndOfFile()
-            let text = String(data: data.isEmpty ? errData : data, encoding: .utf8) ?? ""
-            return (proc.terminationStatus, text.trimmingCharacters(in: .whitespacesAndNewlines))
+            let taskID = try desktopService.submit(command: command)
+            while true {
+                let snapshot = try desktopService.taskSnapshot(taskId: taskID)
+                switch snapshot.state {
+                case .completed:
+                    return (true, snapshot.result)
+                case .failed:
+                    return (false, snapshot.result)
+                case .cancelled:
+                    return (false, "操作がキャンセルされました。")
+                case .unknown:
+                    return (false, "操作結果を確認できませんでした。")
+                default:
+                    Thread.sleep(forTimeInterval: 0.05)
+                }
+            }
         } catch {
-            return (1, error.localizedDescription)
+            return (false, error.localizedDescription)
         }
     }
 
     private func refreshMibs() {
         Task.detached {
-            let (code, output) = runCli(["mib-list", "--json"])
-            struct Resp: Decodable { let modules: [MibModuleSummary] }
-            await MainActor.run {
-                if code == 0, let data = output.data(using: .utf8),
-                   let resp = try? JSONDecoder().decode(Resp.self, from: data) {
-                    modules = resp.modules
-                } else {
-                    statusMessage = output.isEmpty ? "MIB 一覧を取得できませんでした。" : output
+            do {
+                let response = try desktopService.query(query: .listMibs)
+                await MainActor.run {
+                    if case let .mibs(loaded) = response {
+                        modules = loaded
+                    } else {
+                        statusMessage = "MIB 一覧を取得できませんでした。"
+                    }
+                }
+            } catch {
+                let msg = error.localizedDescription
+                await MainActor.run {
+                    statusMessage = msg.isEmpty ? "MIB 一覧を取得できませんでした。" : msg
                 }
             }
         }
@@ -186,8 +182,8 @@ private struct MibManagementSection: View {
         Task.detached {
             var msgs: [String] = []
             for url in urls {
-                let (code, output) = runCli(["mib-install", url.path, "custom"])
-                msgs.append(code == 0 ? output : "エラー (\(url.lastPathComponent)): \(output)")
+                let (ok, output) = Self.awaitCommand(.installMib(path: url.path, vendor: "custom"))
+                msgs.append(ok ? "\(url.lastPathComponent) をインストールしました。" : "エラー (\(url.lastPathComponent)): \(output)")
             }
             await MainActor.run {
                 statusMessage = msgs.joined(separator: "\n")
@@ -198,9 +194,9 @@ private struct MibManagementSection: View {
 
     private func deleteMib(_ name: String) {
         Task.detached {
-            let (code, output) = runCli(["mib-delete", name])
+            let (ok, output) = Self.awaitCommand(.deleteMib(name: name))
             await MainActor.run {
-                statusMessage = code == 0 ? "\(name) を削除しました。" : output
+                statusMessage = ok ? "\(name) を削除しました。" : output
                 refreshMibs()
             }
         }

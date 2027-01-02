@@ -41,6 +41,13 @@ pub enum Command {
         retention_sec: i64,
         keep_snapshots_per_key: u32,
     },
+    InstallMib {
+        path: String,
+        vendor: String,
+    },
+    DeleteMib {
+        name: String,
+    },
     RerunAgentTaskDeterministic {
         task_id: String,
     },

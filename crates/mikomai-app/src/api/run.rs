@@ -51,6 +51,33 @@ impl Engine {
                     .map_err(|e| AppError::internal(e.to_string()))?;
                 Ok((TaskEventKind::Completed, json))
             }
+            Command::InstallMib { path, vendor } => {
+                let p = std::path::Path::new(&path);
+                let name = p
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or_else(|| AppError::invalid_input("MIB file path has no valid name"))?;
+                let bytes = std::fs::read(p)
+                    .map_err(|e| AppError::invalid_input(format!("Failed to read MIB file: {e}")))?;
+                let vendor = if vendor.trim().is_empty() {
+                    "custom"
+                } else {
+                    vendor.trim()
+                };
+                let module =
+                    crate::snmp_service::install_mib_bytes(&self.service, name, &bytes, vendor)?;
+                let json = serde_json::to_string(&module)
+                    .map_err(|e| AppError::internal(e.to_string()))?;
+                Ok((TaskEventKind::Completed, json))
+            }
+            Command::DeleteMib { name } => {
+                if name.trim().is_empty() {
+                    return Err(AppError::invalid_input("MIB module name is required"));
+                }
+                crate::snmp_service::delete_mib_module(&self.service, name.trim())?;
+                Ok((TaskEventKind::Completed, name.trim().to_owned()))
+            }
             Command::RerunAgentTaskDeterministic { task_id } => {
                 let parsed = uuid::Uuid::parse_str(&task_id)
                     .map_err(|e| AppError::invalid_input(e.to_string()))?;

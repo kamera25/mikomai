@@ -36,6 +36,13 @@ pub enum Command {
         retention_sec: i64,
         keep_snapshots_per_key: u32,
     },
+    InstallMib {
+        path: String,
+        vendor: String,
+    },
+    DeleteMib {
+        name: String,
+    },
     RerunAgentTaskDeterministic {
         task_id: String,
     },
@@ -148,6 +155,8 @@ impl MikomaiService {
                 retention_sec,
                 keep_snapshots_per_key,
             },
+            Command::InstallMib { path, vendor } => C::InstallMib { path, vendor },
+            Command::DeleteMib { name } => C::DeleteMib { name },
             Command::RerunAgentTaskDeterministic { task_id } => {
                 C::RerunAgentTaskDeterministic { task_id }
             }

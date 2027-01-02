@@ -2896,6 +2896,72 @@ public func FfiConverterTypeHostSuggestionEntry_lower(_ value: HostSuggestionEnt
 }
 
 
+public struct MibModuleRecord: Equatable, Hashable {
+    public var name: String
+    public var vendor: String
+    public var source: String
+    public var license: String
+    public var objectCount: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(name: String, vendor: String, source: String, license: String, objectCount: UInt64) {
+        self.name = name
+        self.vendor = vendor
+        self.source = source
+        self.license = license
+        self.objectCount = objectCount
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension MibModuleRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMibModuleRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MibModuleRecord {
+        return
+            try MibModuleRecord(
+                name: FfiConverterString.read(from: &buf),
+                vendor: FfiConverterString.read(from: &buf),
+                source: FfiConverterString.read(from: &buf),
+                license: FfiConverterString.read(from: &buf),
+                objectCount: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MibModuleRecord, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.vendor, into: &buf)
+        FfiConverterString.write(value.source, into: &buf)
+        FfiConverterString.write(value.license, into: &buf)
+        FfiConverterUInt64.write(value.objectCount, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMibModuleRecord_lift(_ buf: RustBuffer) throws -> MibModuleRecord {
+    return try FfiConverterTypeMibModuleRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMibModuleRecord_lower(_ value: MibModuleRecord) -> RustBuffer {
+    return FfiConverterTypeMibModuleRecord.lower(value)
+}
+
+
 public struct ModelConfiguration: Equatable, Hashable {
     public var backend: RuntimeLlmBackend
     public var modelPath: String?
@@ -5791,6 +5857,10 @@ public enum Command: Equatable, Hashable {
     case deleteAllAgentTasks
     case pruneFactIntent(retentionSec: Int64, keepSnapshotsPerKey: UInt32
     )
+    case installMib(path: String, vendor: String
+    )
+    case deleteMib(name: String
+    )
     case rerunAgentTaskDeterministic(taskId: String
     )
     case registerTaskFromAgentHistory(taskId: String, scheduleText: String
@@ -5869,40 +5939,46 @@ public struct FfiConverterTypeCommand: FfiConverterRustBuffer {
         case 12: return .pruneFactIntent(retentionSec: try FfiConverterInt64.read(from: &buf), keepSnapshotsPerKey: try FfiConverterUInt32.read(from: &buf)
         )
 
-        case 13: return .rerunAgentTaskDeterministic(taskId: try FfiConverterString.read(from: &buf)
+        case 13: return .installMib(path: try FfiConverterString.read(from: &buf), vendor: try FfiConverterString.read(from: &buf)
         )
 
-        case 14: return .registerTaskFromAgentHistory(taskId: try FfiConverterString.read(from: &buf), scheduleText: try FfiConverterString.read(from: &buf)
+        case 14: return .deleteMib(name: try FfiConverterString.read(from: &buf)
         )
 
-        case 15: return .configureModel(configuration: try FfiConverterTypeModelConfiguration.read(from: &buf)
+        case 15: return .rerunAgentTaskDeterministic(taskId: try FfiConverterString.read(from: &buf)
         )
 
-        case 16: return .saveSettings(settings: try FfiConverterTypeSettingsRecord.read(from: &buf)
+        case 16: return .registerTaskFromAgentHistory(taskId: try FfiConverterString.read(from: &buf), scheduleText: try FfiConverterString.read(from: &buf)
         )
 
-        case 17: return .saveSessions(state: try FfiConverterTypeSessionStateRecord.read(from: &buf)
+        case 17: return .configureModel(configuration: try FfiConverterTypeModelConfiguration.read(from: &buf)
         )
 
-        case 18: return .saveConnections(connections: try FfiConverterSequenceTypeConnectionRecord.read(from: &buf)
+        case 18: return .saveSettings(settings: try FfiConverterTypeSettingsRecord.read(from: &buf)
         )
 
-        case 19: return .chat(request: try FfiConverterTypeChatRequest.read(from: &buf)
+        case 19: return .saveSessions(state: try FfiConverterTypeSessionStateRecord.read(from: &buf)
         )
 
-        case 20: return .resumeTask(request: try FfiConverterTypeChatRequest.read(from: &buf), taskId: try FfiConverterString.read(from: &buf), saved: try FfiConverterBool.read(from: &buf)
+        case 20: return .saveConnections(connections: try FfiConverterSequenceTypeConnectionRecord.read(from: &buf)
         )
 
-        case 21: return .readDevice(target: try FfiConverterString.read(from: &buf), commands: try FfiConverterSequenceString.read(from: &buf), timeoutSeconds: try FfiConverterUInt32.read(from: &buf)
+        case 21: return .chat(request: try FfiConverterTypeChatRequest.read(from: &buf)
         )
 
-        case 22: return .testConnection(request: try FfiConverterTypeConnectionTestRequest.read(from: &buf)
+        case 22: return .resumeTask(request: try FfiConverterTypeChatRequest.read(from: &buf), taskId: try FfiConverterString.read(from: &buf), saved: try FfiConverterBool.read(from: &buf)
         )
 
-        case 23: return .executeApproved(planId: try FfiConverterString.read(from: &buf), planHash: try FfiConverterString.read(from: &buf)
+        case 23: return .readDevice(target: try FfiConverterString.read(from: &buf), commands: try FfiConverterSequenceString.read(from: &buf), timeoutSeconds: try FfiConverterUInt32.read(from: &buf)
         )
 
-        case 24: return .contract(fixtureJson: try FfiConverterString.read(from: &buf)
+        case 24: return .testConnection(request: try FfiConverterTypeConnectionTestRequest.read(from: &buf)
+        )
+
+        case 25: return .executeApproved(planId: try FfiConverterString.read(from: &buf), planHash: try FfiConverterString.read(from: &buf)
+        )
+
+        case 26: return .contract(fixtureJson: try FfiConverterString.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -5975,69 +6051,80 @@ public struct FfiConverterTypeCommand: FfiConverterRustBuffer {
             FfiConverterUInt32.write(keepSnapshotsPerKey, into: &buf)
 
 
-        case let .rerunAgentTaskDeterministic(taskId):
+        case let .installMib(path,vendor):
             writeInt(&buf, Int32(13))
+            FfiConverterString.write(path, into: &buf)
+            FfiConverterString.write(vendor, into: &buf)
+
+
+        case let .deleteMib(name):
+            writeInt(&buf, Int32(14))
+            FfiConverterString.write(name, into: &buf)
+
+
+        case let .rerunAgentTaskDeterministic(taskId):
+            writeInt(&buf, Int32(15))
             FfiConverterString.write(taskId, into: &buf)
 
 
         case let .registerTaskFromAgentHistory(taskId,scheduleText):
-            writeInt(&buf, Int32(14))
+            writeInt(&buf, Int32(16))
             FfiConverterString.write(taskId, into: &buf)
             FfiConverterString.write(scheduleText, into: &buf)
 
 
         case let .configureModel(configuration):
-            writeInt(&buf, Int32(15))
+            writeInt(&buf, Int32(17))
             FfiConverterTypeModelConfiguration.write(configuration, into: &buf)
 
 
         case let .saveSettings(settings):
-            writeInt(&buf, Int32(16))
+            writeInt(&buf, Int32(18))
             FfiConverterTypeSettingsRecord.write(settings, into: &buf)
 
 
         case let .saveSessions(state):
-            writeInt(&buf, Int32(17))
+            writeInt(&buf, Int32(19))
             FfiConverterTypeSessionStateRecord.write(state, into: &buf)
 
 
         case let .saveConnections(connections):
-            writeInt(&buf, Int32(18))
+            writeInt(&buf, Int32(20))
             FfiConverterSequenceTypeConnectionRecord.write(connections, into: &buf)
 
 
         case let .chat(request):
-            writeInt(&buf, Int32(19))
+            writeInt(&buf, Int32(21))
             FfiConverterTypeChatRequest.write(request, into: &buf)
 
 
         case let .resumeTask(request,taskId,saved):
-            writeInt(&buf, Int32(20))
+            writeInt(&buf, Int32(22))
             FfiConverterTypeChatRequest.write(request, into: &buf)
             FfiConverterString.write(taskId, into: &buf)
             FfiConverterBool.write(saved, into: &buf)
 
 
         case let .readDevice(target,commands,timeoutSeconds):
-            writeInt(&buf, Int32(21))
+            writeInt(&buf, Int32(23))
             FfiConverterString.write(target, into: &buf)
             FfiConverterSequenceString.write(commands, into: &buf)
             FfiConverterUInt32.write(timeoutSeconds, into: &buf)
 
 
         case let .testConnection(request):
-            writeInt(&buf, Int32(22))
+            writeInt(&buf, Int32(24))
             FfiConverterTypeConnectionTestRequest.write(request, into: &buf)
 
 
         case let .executeApproved(planId,planHash):
-            writeInt(&buf, Int32(23))
+            writeInt(&buf, Int32(25))
             FfiConverterString.write(planId, into: &buf)
             FfiConverterString.write(planHash, into: &buf)
 
 
         case let .contract(fixtureJson):
-            writeInt(&buf, Int32(24))
+            writeInt(&buf, Int32(26))
             FfiConverterString.write(fixtureJson, into: &buf)
 
         }
@@ -6982,6 +7069,7 @@ public enum Query: Equatable, Hashable {
     )
     case snapshotHistory(deviceId: String?, sourceKind: String, rawCommand: String?, limit: UInt32
     )
+    case listMibs
 
 
 
@@ -7083,6 +7171,8 @@ public struct FfiConverterTypeQuery: FfiConverterRustBuffer {
 
         case 30: return .snapshotHistory(deviceId: try FfiConverterOptionString.read(from: &buf), sourceKind: try FfiConverterString.read(from: &buf), rawCommand: try FfiConverterOptionString.read(from: &buf), limit: try FfiConverterUInt32.read(from: &buf)
         )
+
+        case 31: return .listMibs
 
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -7255,6 +7345,10 @@ public struct FfiConverterTypeQuery: FfiConverterRustBuffer {
             FfiConverterOptionString.write(rawCommand, into: &buf)
             FfiConverterUInt32.write(limit, into: &buf)
 
+
+        case .listMibs:
+            writeInt(&buf, Int32(31))
+
         }
     }
 }
@@ -7330,6 +7424,8 @@ public enum QueryResponse: Equatable, Hashable {
     case factHistory(entries: [FactHistoryEntryRecord]
     )
     case snapshotHistory(entries: [SnapshotHistoryEntryRecord]
+    )
+    case mibs(modules: [MibModuleRecord]
     )
 
 
@@ -7428,6 +7524,9 @@ public struct FfiConverterTypeQueryResponse: FfiConverterRustBuffer {
         )
 
         case 26: return .snapshotHistory(entries: try FfiConverterSequenceTypeSnapshotHistoryEntryRecord.read(from: &buf)
+        )
+
+        case 27: return .mibs(modules: try FfiConverterSequenceTypeMibModuleRecord.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -7566,6 +7665,11 @@ public struct FfiConverterTypeQueryResponse: FfiConverterRustBuffer {
         case let .snapshotHistory(entries):
             writeInt(&buf, Int32(26))
             FfiConverterSequenceTypeSnapshotHistoryEntryRecord.write(entries, into: &buf)
+
+
+        case let .mibs(modules):
+            writeInt(&buf, Int32(27))
+            FfiConverterSequenceTypeMibModuleRecord.write(modules, into: &buf)
 
         }
     }
@@ -10492,6 +10596,31 @@ fileprivate struct FfiConverterSequenceTypeHostSuggestionEntry: FfiConverterRust
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeHostSuggestionEntry.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeMibModuleRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [MibModuleRecord]
+
+    public static func write(_ value: [MibModuleRecord], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeMibModuleRecord.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [MibModuleRecord] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [MibModuleRecord]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeMibModuleRecord.read(from: &buf))
         }
         return seq
     }

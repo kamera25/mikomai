@@ -147,6 +147,7 @@ pub enum Query {
         raw_command: Option<String>,
         limit: u32,
     },
+    ListMibs,
 }
 pub enum QueryResponse {
     Watches {
@@ -226,6 +227,9 @@ pub enum QueryResponse {
     },
     SnapshotHistory {
         entries: Vec<mikomai_core::domain::fact_intent::SnapshotHistoryEntry>,
+    },
+    Mibs {
+        modules: Vec<mikomai_core::mib::MibModuleRecord>,
     },
 }
 pub(crate) fn evaluate(query: Query) -> Result<QueryResponse, AppError> {
@@ -389,6 +393,7 @@ pub(crate) fn evaluate(query: Query) -> Result<QueryResponse, AppError> {
                 "snapshot history query requires its Engine",
             ))
         }
+        Q::ListMibs => return Err(AppError::internal("MIB list query requires its Engine")),
     })
 }
 pub use mikomai_core::ui_policy::{HistoryTurnInput, HostSuggestionEntry};

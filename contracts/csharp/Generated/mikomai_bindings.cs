@@ -3489,6 +3489,48 @@ class FfiConverterTypeHostSuggestionEntry: FfiConverterRustBuffer<HostSuggestion
 
 
 
+internal record MibModuleRecord (
+    string Name,
+    string Vendor,
+    string Source,
+    string License,
+    ulong ObjectCount
+) {
+}
+
+class FfiConverterTypeMibModuleRecord: FfiConverterRustBuffer<MibModuleRecord> {
+    public static FfiConverterTypeMibModuleRecord INSTANCE = new FfiConverterTypeMibModuleRecord();
+
+    public override MibModuleRecord Read(BigEndianStream stream) {
+        return new MibModuleRecord(
+            Name: FfiConverterString.INSTANCE.Read(stream),
+            Vendor: FfiConverterString.INSTANCE.Read(stream),
+            Source: FfiConverterString.INSTANCE.Read(stream),
+            License: FfiConverterString.INSTANCE.Read(stream),
+            ObjectCount: FfiConverterUInt64.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(MibModuleRecord value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.Name)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Vendor)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Source)
+            + FfiConverterString.INSTANCE.AllocationSize(value.License)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.ObjectCount);
+    }
+
+    public override void Write(MibModuleRecord value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.Name, stream);
+            FfiConverterString.INSTANCE.Write(value.Vendor, stream);
+            FfiConverterString.INSTANCE.Write(value.Source, stream);
+            FfiConverterString.INSTANCE.Write(value.License, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.ObjectCount, stream);
+    }
+}
+
+
+
 internal record ModelConfiguration (
     RuntimeLlmBackend Backend,
     string? ModelPath,
@@ -5644,6 +5686,15 @@ internal record Command {
         uint KeepSnapshotsPerKey
     ) : Command {}
 
+    public record InstallMib (
+        string Path,
+        string Vendor
+    ) : Command {}
+
+    public record DeleteMib (
+        string Name
+    ) : Command {}
+
     public record RerunAgentTaskDeterministic (
         string TaskId
     ) : Command {}
@@ -5759,56 +5810,65 @@ class FfiConverterTypeCommand : FfiConverterRustBuffer<Command>{
                     FfiConverterUInt32.INSTANCE.Read(stream)
                 );
             case 13:
-                return new Command.RerunAgentTaskDeterministic(
+                return new Command.InstallMib(
+                    FfiConverterString.INSTANCE.Read(stream),
                     FfiConverterString.INSTANCE.Read(stream)
                 );
             case 14:
+                return new Command.DeleteMib(
+                    FfiConverterString.INSTANCE.Read(stream)
+                );
+            case 15:
+                return new Command.RerunAgentTaskDeterministic(
+                    FfiConverterString.INSTANCE.Read(stream)
+                );
+            case 16:
                 return new Command.RegisterTaskFromAgentHistory(
                     FfiConverterString.INSTANCE.Read(stream),
                     FfiConverterString.INSTANCE.Read(stream)
                 );
-            case 15:
+            case 17:
                 return new Command.ConfigureModel(
                     FfiConverterTypeModelConfiguration.INSTANCE.Read(stream)
                 );
-            case 16:
+            case 18:
                 return new Command.SaveSettings(
                     FfiConverterTypeSettingsRecord.INSTANCE.Read(stream)
                 );
-            case 17:
+            case 19:
                 return new Command.SaveSessions(
                     FfiConverterTypeSessionStateRecord.INSTANCE.Read(stream)
                 );
-            case 18:
+            case 20:
                 return new Command.SaveConnections(
                     FfiConverterSequenceTypeConnectionRecord.INSTANCE.Read(stream)
                 );
-            case 19:
+            case 21:
                 return new Command.Chat(
                     FfiConverterTypeChatRequest.INSTANCE.Read(stream)
                 );
-            case 20:
+            case 22:
                 return new Command.ResumeTask(
                     FfiConverterTypeChatRequest.INSTANCE.Read(stream),
                     FfiConverterString.INSTANCE.Read(stream),
                     FfiConverterBoolean.INSTANCE.Read(stream)
                 );
-            case 21:
+            case 23:
                 return new Command.ReadDevice(
                     FfiConverterString.INSTANCE.Read(stream),
                     FfiConverterSequenceString.INSTANCE.Read(stream),
                     FfiConverterUInt32.INSTANCE.Read(stream)
                 );
-            case 22:
+            case 24:
                 return new Command.TestConnection(
                     FfiConverterTypeConnectionTestRequest.INSTANCE.Read(stream)
                 );
-            case 23:
+            case 25:
                 return new Command.ExecuteApproved(
                     FfiConverterString.INSTANCE.Read(stream),
                     FfiConverterString.INSTANCE.Read(stream)
                 );
-            case 24:
+            case 26:
                 return new Command.Contract(
                     FfiConverterString.INSTANCE.Read(stream)
                 );
@@ -5857,6 +5917,13 @@ class FfiConverterTypeCommand : FfiConverterRustBuffer<Command>{
                 return 4
                     + FfiConverterInt64.INSTANCE.AllocationSize(variant_value.RetentionSec)
                     + FfiConverterUInt32.INSTANCE.AllocationSize(variant_value.KeepSnapshotsPerKey);
+            case Command.InstallMib variant_value:
+                return 4
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.Path)
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.Vendor);
+            case Command.DeleteMib variant_value:
+                return 4
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.Name);
             case Command.RerunAgentTaskDeterministic variant_value:
                 return 4
                     + FfiConverterString.INSTANCE.AllocationSize(variant_value.TaskId);
@@ -5956,58 +6023,67 @@ class FfiConverterTypeCommand : FfiConverterRustBuffer<Command>{
                 FfiConverterInt64.INSTANCE.Write(variant_value.RetentionSec, stream);
                 FfiConverterUInt32.INSTANCE.Write(variant_value.KeepSnapshotsPerKey, stream);
                 break;
-            case Command.RerunAgentTaskDeterministic variant_value:
+            case Command.InstallMib variant_value:
                 stream.WriteInt(13);
+                FfiConverterString.INSTANCE.Write(variant_value.Path, stream);
+                FfiConverterString.INSTANCE.Write(variant_value.Vendor, stream);
+                break;
+            case Command.DeleteMib variant_value:
+                stream.WriteInt(14);
+                FfiConverterString.INSTANCE.Write(variant_value.Name, stream);
+                break;
+            case Command.RerunAgentTaskDeterministic variant_value:
+                stream.WriteInt(15);
                 FfiConverterString.INSTANCE.Write(variant_value.TaskId, stream);
                 break;
             case Command.RegisterTaskFromAgentHistory variant_value:
-                stream.WriteInt(14);
+                stream.WriteInt(16);
                 FfiConverterString.INSTANCE.Write(variant_value.TaskId, stream);
                 FfiConverterString.INSTANCE.Write(variant_value.ScheduleText, stream);
                 break;
             case Command.ConfigureModel variant_value:
-                stream.WriteInt(15);
+                stream.WriteInt(17);
                 FfiConverterTypeModelConfiguration.INSTANCE.Write(variant_value.Configuration, stream);
                 break;
             case Command.SaveSettings variant_value:
-                stream.WriteInt(16);
+                stream.WriteInt(18);
                 FfiConverterTypeSettingsRecord.INSTANCE.Write(variant_value.Settings, stream);
                 break;
             case Command.SaveSessions variant_value:
-                stream.WriteInt(17);
+                stream.WriteInt(19);
                 FfiConverterTypeSessionStateRecord.INSTANCE.Write(variant_value.State, stream);
                 break;
             case Command.SaveConnections variant_value:
-                stream.WriteInt(18);
+                stream.WriteInt(20);
                 FfiConverterSequenceTypeConnectionRecord.INSTANCE.Write(variant_value.Connections, stream);
                 break;
             case Command.Chat variant_value:
-                stream.WriteInt(19);
+                stream.WriteInt(21);
                 FfiConverterTypeChatRequest.INSTANCE.Write(variant_value.Request, stream);
                 break;
             case Command.ResumeTask variant_value:
-                stream.WriteInt(20);
+                stream.WriteInt(22);
                 FfiConverterTypeChatRequest.INSTANCE.Write(variant_value.Request, stream);
                 FfiConverterString.INSTANCE.Write(variant_value.TaskId, stream);
                 FfiConverterBoolean.INSTANCE.Write(variant_value.Saved, stream);
                 break;
             case Command.ReadDevice variant_value:
-                stream.WriteInt(21);
+                stream.WriteInt(23);
                 FfiConverterString.INSTANCE.Write(variant_value.Target, stream);
                 FfiConverterSequenceString.INSTANCE.Write(variant_value.Commands, stream);
                 FfiConverterUInt32.INSTANCE.Write(variant_value.TimeoutSeconds, stream);
                 break;
             case Command.TestConnection variant_value:
-                stream.WriteInt(22);
+                stream.WriteInt(24);
                 FfiConverterTypeConnectionTestRequest.INSTANCE.Write(variant_value.Request, stream);
                 break;
             case Command.ExecuteApproved variant_value:
-                stream.WriteInt(23);
+                stream.WriteInt(25);
                 FfiConverterString.INSTANCE.Write(variant_value.PlanId, stream);
                 FfiConverterString.INSTANCE.Write(variant_value.PlanHash, stream);
                 break;
             case Command.Contract variant_value:
-                stream.WriteInt(24);
+                stream.WriteInt(26);
                 FfiConverterString.INSTANCE.Write(variant_value.FixtureJson, stream);
                 break;
             default:
@@ -6712,6 +6788,9 @@ internal record Query {
         uint Limit
     ) : Query {}
 
+    public record ListMibs: Query {}
+
+
 
 
 }
@@ -6856,6 +6935,9 @@ class FfiConverterTypeQuery : FfiConverterRustBuffer<Query>{
                     FfiConverterOptionalString.INSTANCE.Read(stream),
                     FfiConverterUInt32.INSTANCE.Read(stream)
                 );
+            case 31:
+                return new Query.ListMibs(
+                );
             default:
                 throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeQuery.Read()", value));
         }
@@ -6967,6 +7049,8 @@ class FfiConverterTypeQuery : FfiConverterRustBuffer<Query>{
                     + FfiConverterString.INSTANCE.AllocationSize(variant_value.SourceKind)
                     + FfiConverterOptionalString.INSTANCE.AllocationSize(variant_value.RawCommand)
                     + FfiConverterUInt32.INSTANCE.AllocationSize(variant_value.Limit);
+            case Query.ListMibs variant_value:
+                return 4;
             default:
                 throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeQuery.AllocationSize()", value));
         }
@@ -7108,6 +7192,9 @@ class FfiConverterTypeQuery : FfiConverterRustBuffer<Query>{
                 FfiConverterOptionalString.INSTANCE.Write(variant_value.RawCommand, stream);
                 FfiConverterUInt32.INSTANCE.Write(variant_value.Limit, stream);
                 break;
+            case Query.ListMibs variant_value:
+                stream.WriteInt(31);
+                break;
             default:
                 throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeQuery.Write()", value));
         }
@@ -7226,6 +7313,10 @@ internal record QueryResponse {
         SnapshotHistoryEntryRecord[] Entries
     ) : QueryResponse {}
 
+    public record Mibs (
+        MibModuleRecord[] Modules
+    ) : QueryResponse {}
+
 
 
 }
@@ -7340,6 +7431,10 @@ class FfiConverterTypeQueryResponse : FfiConverterRustBuffer<QueryResponse>{
                 return new QueryResponse.SnapshotHistory(
                     FfiConverterSequenceTypeSnapshotHistoryEntryRecord.INSTANCE.Read(stream)
                 );
+            case 27:
+                return new QueryResponse.Mibs(
+                    FfiConverterSequenceTypeMibModuleRecord.INSTANCE.Read(stream)
+                );
             default:
                 throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeQueryResponse.Read()", value));
         }
@@ -7425,6 +7520,9 @@ class FfiConverterTypeQueryResponse : FfiConverterRustBuffer<QueryResponse>{
             case QueryResponse.SnapshotHistory variant_value:
                 return 4
                     + FfiConverterSequenceTypeSnapshotHistoryEntryRecord.INSTANCE.AllocationSize(variant_value.Entries);
+            case QueryResponse.Mibs variant_value:
+                return 4
+                    + FfiConverterSequenceTypeMibModuleRecord.INSTANCE.AllocationSize(variant_value.Modules);
             default:
                 throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeQueryResponse.AllocationSize()", value));
         }
@@ -7535,6 +7633,10 @@ class FfiConverterTypeQueryResponse : FfiConverterRustBuffer<QueryResponse>{
             case QueryResponse.SnapshotHistory variant_value:
                 stream.WriteInt(26);
                 FfiConverterSequenceTypeSnapshotHistoryEntryRecord.INSTANCE.Write(variant_value.Entries, stream);
+                break;
+            case QueryResponse.Mibs variant_value:
+                stream.WriteInt(27);
+                FfiConverterSequenceTypeMibModuleRecord.INSTANCE.Write(variant_value.Modules, stream);
                 break;
             default:
                 throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeQueryResponse.Write()", value));
@@ -10560,6 +10662,52 @@ class FfiConverterSequenceTypeHostSuggestionEntry: FfiConverterRustBuffer<HostSu
 
         stream.WriteInt(value.Length);
         var writerFn = FfiConverterTypeHostSuggestionEntry.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
+class FfiConverterSequenceTypeMibModuleRecord: FfiConverterRustBuffer<MibModuleRecord[]> {
+    public static FfiConverterSequenceTypeMibModuleRecord INSTANCE = new FfiConverterSequenceTypeMibModuleRecord();
+
+    public override MibModuleRecord[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new MibModuleRecord[length];
+        var readFn = FfiConverterTypeMibModuleRecord.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(MibModuleRecord[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypeMibModuleRecord.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(MibModuleRecord[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypeMibModuleRecord.INSTANCE.Write;
         value.ForEach(item => writerFn(item, stream));
     }
 }

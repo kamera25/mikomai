@@ -252,6 +252,10 @@ impl Engine {
                 };
                 Ok(crate::queries::QueryResponse::SnapshotHistory { entries })
             }
+            crate::queries::Query::ListMibs => {
+                let modules = crate::snmp_service::list_mib_modules(&self.service)?;
+                Ok(crate::queries::QueryResponse::Mibs { modules })
+            }
             query => crate::queries::evaluate(query),
         }
     }
