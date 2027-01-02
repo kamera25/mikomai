@@ -194,7 +194,7 @@ impl NetworkGraph {
         let blackholed_devs: BTreeSet<String> =
             blackholed_scopes.iter().map(|s| s.device.clone()).collect();
         if !blackholed_devs.is_empty() {
-            for ((dev, vrf), _) in &self.routes_by_device_vrf {
+            for (dev, vrf) in self.routes_by_device_vrf.keys() {
                 if evaluated_scopes.contains(&(dev.clone(), vrf.clone())) {
                     continue;
                 }

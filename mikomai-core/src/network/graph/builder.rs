@@ -262,12 +262,11 @@ impl NetworkGraph {
         // Fallback: check connected interface prefixes (only exact /32 or /128).
         for iface in self.interfaces.values() {
             for pfx in iface.ipv4_addrs.iter().chain(iface.ipv6_addrs.iter()) {
-                if (pfx.is_v4() && pfx.prefix_len() == 32)
-                    || (pfx.is_v6() && pfx.prefix_len() == 128)
+                if ((pfx.is_v4() && pfx.prefix_len() == 32)
+                    || (pfx.is_v6() && pfx.prefix_len() == 128))
+                    && pfx.network() == ip
                 {
-                    if pfx.network() == ip {
-                        return Some(iface.device.as_str());
-                    }
+                    return Some(iface.device.as_str());
                 }
             }
         }

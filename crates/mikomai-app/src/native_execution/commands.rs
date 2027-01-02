@@ -423,10 +423,6 @@ fn is_junos_device_type(device_type: &str) -> bool {
     normalized.contains("juniper") || normalized.contains("junos")
 }
 
-pub(super) fn validate_show(commands: &Value) -> AppResult<()> {
-    validate_show_for_device(commands, "")
-}
-
 pub(super) fn validate_show_for_device(commands: &Value, device_type: &str) -> AppResult<()> {
     let commands = commands
         .as_array()

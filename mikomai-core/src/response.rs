@@ -337,6 +337,11 @@ pub async fn present_completion_with_analytics(
     .await
 }
 
+pub type StreamingAnswerSink<'a> = (
+    &'a dyn StreamingInferencePort,
+    &'a (dyn Fn(&str, bool) + Send + Sync),
+);
+
 /// Same as `present_completion_with_analytics`, but optionally streams the
 /// model-generated answer token-by-token through `streaming` and emits any
 /// trailing deterministic supplement delta once post-processing finishes.
@@ -350,7 +355,7 @@ pub async fn present_completion_with_analytics_streaming(
     attachments: &str,
     inference: &dyn InferencePort,
     analytics: Option<&dyn ObservationAnalyticsPort>,
-    streaming: Option<(&dyn StreamingInferencePort, &(dyn Fn(&str, bool) + Send + Sync))>,
+    streaming: Option<StreamingAnswerSink<'_>>,
 ) -> String {
     let report = analytics
         .and_then(|port| port.analyze_evidence(&task.evidence).ok())

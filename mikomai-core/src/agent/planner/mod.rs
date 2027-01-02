@@ -11,9 +11,7 @@ use super::inventory::{
 use crate::domain::observation_analytics::ObservationAnalyticsPort;
 use crate::error::CoreError;
 use crate::planner::PlannerDecision;
-use crate::port::{
-    InferencePort, OperationProposalPort, PlanDecision, PortFuture, StreamingInferencePort,
-};
+use crate::port::{InferencePort, OperationProposalPort, PlanDecision, PortFuture};
 use crate::TaskSnapshot;
 
 use guards::{
@@ -68,10 +66,7 @@ impl AgentPlanner<'_> {
         task: &'a TaskSnapshot,
         cancelled: bool,
         analytics: Option<&'a dyn ObservationAnalyticsPort>,
-        answer_streaming: Option<(
-            &'a dyn StreamingInferencePort,
-            &'a (dyn Fn(&str, bool) + Send + Sync),
-        )>,
+        answer_streaming: Option<crate::response::StreamingAnswerSink<'a>>,
     ) -> PortFuture<'a, PlanDecision> {
         Box::pin(async move {
             if cancelled {
@@ -643,10 +638,7 @@ impl AgentPlanner<'_> {
         analytics: Option<&dyn ObservationAnalyticsPort>,
         planning_tools: &[String],
         has_statistics_host: bool,
-        answer_streaming: Option<(
-            &dyn StreamingInferencePort,
-            &(dyn Fn(&str, bool) + Send + Sync),
-        )>,
+        answer_streaming: Option<crate::response::StreamingAnswerSink<'_>>,
     ) -> Result<PlanDecision, CoreError> {
         match decision.action {
             crate::ActionType::Finish => {

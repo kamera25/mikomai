@@ -41,7 +41,8 @@ impl SqliteStore {
                  WHERE device_id IS ?1 AND source_kind = ?2 AND valid = 1
                  ORDER BY last_seen_at DESC, snapshot_id DESC",
             )?;
-            let existing: Vec<(String, Option<String>, String, String, String, i64, i64)> = stmt
+            type ExistingSnapshotRow = (String, Option<String>, String, String, String, i64, i64);
+            let existing: Vec<ExistingSnapshotRow> = stmt
                 .query_map(params![row.device_id, row.source_kind], |r| {
                     Ok((
                         r.get(0)?,

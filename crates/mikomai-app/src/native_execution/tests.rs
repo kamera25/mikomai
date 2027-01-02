@@ -1,6 +1,6 @@
 use super::approved::claim_operation;
 use super::commands::{
-    extract_config_interface_sections, resource_command, validate_show, validate_show_for_device,
+    extract_config_interface_sections, resource_command, validate_show_for_device,
 };
 use super::*;
 use mikomai_core::{domain::OperationGate, OperationStatus};
@@ -50,7 +50,10 @@ fn read_only_commands_reject_redirection_controls_and_writes() {
             "show version > bad",
             "configure terminal",
         ] {
-            assert!(validate_show(&json!([command])).is_err(), "{command}");
+            assert!(
+                validate_show_for_device(&json!([command]), "").is_err(),
+                "{command}"
+            );
         }
         assert!(validate_show_for_device(
             &json!(["show system processes extensive | no-more"]),

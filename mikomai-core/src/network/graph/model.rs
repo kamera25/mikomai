@@ -307,18 +307,6 @@ impl VlanSet {
         }
     }
 
-    pub fn from_iter(iter: impl IntoIterator<Item = u16>) -> Self {
-        let set: BTreeSet<u16> = iter
-            .into_iter()
-            .filter(|v| (1..=4094).contains(v))
-            .collect();
-        if set.is_empty() {
-            Self::None
-        } else {
-            Self::List(set)
-        }
-    }
-
     /// Compact range display string (e.g. `"1,10-12,20"`).
     pub fn to_range_string(&self) -> String {
         match self {
@@ -351,6 +339,20 @@ impl VlanSet {
                 }
                 parts.join(",")
             }
+        }
+    }
+}
+
+impl FromIterator<u16> for VlanSet {
+    fn from_iter<T: IntoIterator<Item = u16>>(iter: T) -> Self {
+        let set: BTreeSet<u16> = iter
+            .into_iter()
+            .filter(|v| (1..=4094).contains(v))
+            .collect();
+        if set.is_empty() {
+            Self::None
+        } else {
+            Self::List(set)
         }
     }
 }

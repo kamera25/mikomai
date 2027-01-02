@@ -256,9 +256,7 @@ impl NetworkGraph {
                 return Some(hops);
             }
             let routes = self.lpm_routes(&curr, vrf, dst_ip, &empty, include_stale);
-            let Some((_, best)) = routes.first() else {
-                return None;
-            };
+            let (_, best) = routes.first()?;
             let nh_ip = best.next_hop_ip?;
             let next_dev = self.device_for_ip(nh_ip)?.to_string();
             if !visited.insert(next_dev.clone()) {

@@ -237,7 +237,7 @@ impl NetworkGraph {
                                         }
                                     }
                                     VlanSet::All => {
-                                        for (&(ref d, vid), _) in &self.vlans {
+                                        for &(ref d, vid) in self.vlans.keys() {
                                             if d == target {
                                                 affected_vlans.insert(vid);
                                             }

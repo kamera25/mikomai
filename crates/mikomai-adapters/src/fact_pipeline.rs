@@ -1226,7 +1226,7 @@ struct ParsedPingSummary {
     explicit_success: Option<bool>,
 }
 
-fn parse_number_before<'a>(text: &'a str, marker: &str) -> Option<f64> {
+fn parse_number_before(text: &str, marker: &str) -> Option<f64> {
     let idx = text.find(marker)?;
     let prefix = text[..idx].trim_end();
     let token = prefix
@@ -1236,7 +1236,7 @@ fn parse_number_before<'a>(text: &'a str, marker: &str) -> Option<f64> {
     token.parse::<f64>().ok()
 }
 
-fn parse_number_after<'a>(text: &'a str, marker: &str) -> Option<f64> {
+fn parse_number_after(text: &str, marker: &str) -> Option<f64> {
     let idx = text.find(marker)?;
     let rest = text[idx + marker.len()..].trim_start();
     let token = rest
