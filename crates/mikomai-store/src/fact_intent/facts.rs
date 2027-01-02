@@ -378,16 +378,6 @@ impl SqliteStore {
             propagate_stale_from_ref_on(conn, FactRefKind::Fact, fact_id)
         })
     }
-
-    /// Reverse-traverses `fact_refs` starting at `(ref_kind, ref_id)` and marks all
-    /// reachable `valid = 1` dependent facts `stale = 1`.
-    pub fn propagate_stale_from_ref(
-        &self,
-        ref_kind: FactRefKind,
-        ref_id: &str,
-    ) -> StoreResult<Vec<String>> {
-        self.with_transaction(|conn| propagate_stale_from_ref_on(conn, ref_kind, ref_id))
-    }
 }
 
 fn validate_fact_refs_on(

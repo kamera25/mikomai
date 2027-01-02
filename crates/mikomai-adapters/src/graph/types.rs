@@ -343,9 +343,6 @@ pub struct LocateEndpointRequest {
     pub include_stale: bool,
 }
 
-/// Maximum number of devices to auto-refresh on stale/missing traversal hits.
-pub const MAX_AUTO_REFRESH_DEVICES: usize = 3;
-
 impl SubgraphRequest {
     pub(super) fn validate(&self) -> AdapterResult<()> {
         if self.roots.is_empty()

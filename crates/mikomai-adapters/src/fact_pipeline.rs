@@ -11,9 +11,7 @@ use mikomai_core::domain::fact_intent::{
     NewFactRecord, ObservationState, PruneFactIntentReport, RunRecord, RunStatusKind,
     SnapshotHistoryEntry, SnapshotStatusKind,
 };
-use mikomai_core::domain::index_card::{
-    format_age_label, format_live_fact_title, format_past_context_title, CardKind, IndexCard,
-};
+use mikomai_core::domain::index_card::{format_live_fact_title, CardKind, IndexCard};
 use mikomai_core::domain::observation_analytics::{
     ArpNdpDualStackSummary, DefaultRouteInfo, DualStackMacEntry, ObservationAnalyticsPort,
     ObservationAnalyticsReport, TableAggregate,
@@ -443,39 +441,6 @@ impl FactIntentPort for SqliteFactIntentPort {
             });
         }
         Ok(out)
-    }
-}
-
-/// Projects a live `FactRow` into a compact `IndexCard` for planner prompt rendering.
-pub fn project_fact_to_card(fact: &FactRow, now_rfc3339: &str) -> IndexCard {
-    let age_label = compute_age_label(&fact.last_seen_at, now_rfc3339);
-    IndexCard {
-        card_id: fact.fact_id.clone(),
-        kind: CardKind::LiveFact,
-        subject_id: fact.subject_id.clone(),
-        title: fact.title.clone(),
-        anomaly_flags: fact.anomaly_flags.clone(),
-        body: Some(fact.body_json.clone()),
-        age_label,
-    }
-}
-
-/// Projects an `EpisodicCardRow` into a `PastContext` `IndexCard` (hint-only).
-pub fn project_episodic_to_card(card: &EpisodicCardRow, now_rfc3339: &str) -> IndexCard {
-    let age_label = compute_age_label(&card.created_at, now_rfc3339);
-    let subject = card
-        .subject_entities
-        .first()
-        .cloned()
-        .unwrap_or_else(|| "global".into());
-    IndexCard {
-        card_id: card.card_id.clone(),
-        kind: CardKind::PastContext,
-        subject_id: subject.clone(),
-        title: format_past_context_title(&card.card_id, &subject, &card.summary, &age_label),
-        anomaly_flags: Vec::new(),
-        body: Some(card.summary.clone()),
-        age_label,
     }
 }
 
@@ -2104,15 +2069,6 @@ fn compute_elapsed_secs(ts_rfc3339: &str, now_rfc3339: &str) -> i64 {
     match (parsed_ts, parsed_now) {
         (Ok(ts), Ok(now)) => (now - ts).num_seconds().max(0),
         _ => 0,
-    }
-}
-
-fn compute_age_label(ts_rfc3339: &str, now_rfc3339: &str) -> String {
-    let parsed_ts = DateTime::parse_from_rfc3339(ts_rfc3339).map(|d| d.with_timezone(&Utc));
-    let parsed_now = DateTime::parse_from_rfc3339(now_rfc3339).map(|d| d.with_timezone(&Utc));
-    match (parsed_ts, parsed_now) {
-        (Ok(ts), Ok(now)) => format_age_label((now - ts).num_seconds()),
-        _ => "0s ago".into(),
     }
 }
 

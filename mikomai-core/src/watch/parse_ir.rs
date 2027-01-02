@@ -212,14 +212,6 @@ impl OutputExtractor {
         }
         Ok(())
     }
-
-    pub fn pipeline_summary(&self) -> String {
-        self.ops
-            .iter()
-            .map(ParseOp::summary)
-            .collect::<Vec<_>>()
-            .join(" -> ")
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

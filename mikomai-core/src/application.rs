@@ -261,20 +261,6 @@ fn dispatch_name(mode: DispatchMode) -> &'static str {
     }
 }
 
-pub struct DiagnoseService<'a, P, E, R> {
-    chat: ChatService<'a, P, E, R>,
-}
-impl<'a, P: PlannerPort, E: ToolExecutorPort, R: ReporterPort> DiagnoseService<'a, P, E, R> {
-    pub fn new(planner: &'a P, executor: &'a E, reporter: &'a R) -> Self {
-        Self {
-            chat: ChatService::new(planner, executor, reporter),
-        }
-    }
-    pub async fn diagnose(&self, task: TaskSnapshot) -> CoreResult<String> {
-        self.chat.answer(task).await
-    }
-}
-
 pub struct ChangeService<'a, E> {
     executor: &'a E,
 }

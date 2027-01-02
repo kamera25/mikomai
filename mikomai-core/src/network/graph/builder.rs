@@ -224,14 +224,6 @@ impl NetworkGraph {
         }
     }
 
-    pub fn device_count(&self) -> usize {
-        self.devices.len()
-    }
-
-    pub fn edge_count(&self) -> usize {
-        self.edges.len()
-    }
-
     pub fn devices(&self) -> impl Iterator<Item = &DeviceNode> {
         self.devices.values()
     }

@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 //! Scheduled task execution, schedule calculation, deterministic + Nev evaluation, and persistence.
 //!
 //! The host owns the Tokio runtime and supplies step execution and optional
@@ -68,19 +67,6 @@ impl PortableWatchService {
                 ..WatchStore::default()
             }),
         })
-    }
-
-    pub fn list(&self) -> AppResult<Vec<WatchDefinition>> {
-        Ok(self.lock()?.watches.clone())
-    }
-
-    pub fn get(&self, id: Uuid) -> AppResult<WatchDefinition> {
-        self.lock()?
-            .watches
-            .iter()
-            .find(|watch| watch.id == id)
-            .cloned()
-            .ok_or_else(|| AppError::not_found("Task was not found"))
     }
 
     pub fn create(&self, request: CreateWatchRequest) -> AppResult<WatchDefinition> {

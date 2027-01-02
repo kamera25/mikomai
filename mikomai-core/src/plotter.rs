@@ -179,16 +179,9 @@ pub fn extract_schema(text: &str) -> Option<&str> {
 }
 
 fn normalize_mac_key(mac: &str) -> String {
-    let hex: String = mac
-        .chars()
-        .filter(char::is_ascii_hexdigit)
-        .map(|c| c.to_ascii_lowercase())
-        .collect();
-    if hex.len() == 12 {
-        hex
-    } else {
-        mac.trim().to_ascii_lowercase()
-    }
+    crate::network::graph::normalize_mac(mac)
+        .map(|s| s.replace(':', ""))
+        .unwrap_or_else(|| mac.trim().to_ascii_lowercase())
 }
 
 fn collect_arp_ips_by_mac(

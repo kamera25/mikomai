@@ -1,8 +1,7 @@
 //! Concrete adapter implementations of `mikomai_core::port` infrastructure traits.
 use crate::error::{AdapterError, AdapterErrorKind};
 use mikomai_core::error::{CoreError, CoreResult};
-use mikomai_core::port::{SecretPort, SnmpTransportPort, StorePort};
-use mikomai_store::SqliteStore;
+use mikomai_core::port::{SecretPort, SnmpTransportPort};
 use std::net::{SocketAddr, UdpSocket};
 use std::time::Duration;
 
@@ -70,35 +69,6 @@ impl SecretPort for OsSecretPort {
 
     fn set_keyring_disabled(&self, disabled: bool) {
         crate::secrets::set_keyring_disabled(disabled);
-    }
-}
-
-/// SQLite WAL-backed implementation of `StorePort`.
-#[derive(Clone)]
-pub struct SqliteStorePort {
-    store: SqliteStore,
-}
-
-impl SqliteStorePort {
-    pub fn new(store: SqliteStore) -> Self {
-        Self { store }
-    }
-}
-
-impl StorePort for SqliteStorePort {
-    fn load_document_json(&self, collection: &str) -> CoreResult<Option<String>> {
-        self.store
-            .load_document(collection)
-            .map(|opt| opt.map(|v| v.to_string()))
-            .map_err(CoreError::internal)
-    }
-
-    fn save_document_json(&self, collection: &str, json: &str) -> CoreResult<()> {
-        let value = serde_json::from_str(json)
-            .map_err(|e| CoreError::invalid_input(format!("invalid JSON document: {e}")))?;
-        self.store
-            .save_document(collection, &value)
-            .map_err(CoreError::internal)
     }
 }
 

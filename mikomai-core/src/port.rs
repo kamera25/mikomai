@@ -77,13 +77,6 @@ pub trait TaskRepository: Send + Sync {
     fn save(&self, snapshot: &TaskSnapshot) -> Result<(), crate::ApplicationError>;
     fn load(&self, id: Uuid) -> Result<Option<TaskSnapshot>, crate::ApplicationError>;
 }
-pub trait OperationRepository: Send + Sync {
-    fn prepare(&self) -> Result<(), crate::ApplicationError> {
-        Ok(())
-    }
-    fn save(&self, plan: &OperationPlan) -> Result<(), crate::ApplicationError>;
-    fn load(&self, id: Uuid) -> Result<Option<OperationPlan>, crate::ApplicationError>;
-}
 pub trait HistoryRepository: Send + Sync {
     /// Preflight the durable write so a change is not executed when its audit
     /// record cannot be persisted.
@@ -172,20 +165,6 @@ pub trait StreamingInferencePort: Send + Sync {
 /// Receives actual image bytes, never a fabricated text substitute for vision.
 pub trait VisionPort: Send + Sync {
     fn analyze<'a>(&'a self, request: &'a crate::vision::VisionRequest) -> PortFuture<'a, String>;
-}
-
-/// Platform-specific application directory paths.
-pub trait PathsPort: Send + Sync {
-    fn data_dir(&self) -> crate::error::CoreResult<std::path::PathBuf>;
-    fn model_cache_dir(&self) -> crate::error::CoreResult<std::path::PathBuf>;
-    fn knowledge_dir(&self) -> crate::error::CoreResult<std::path::PathBuf>;
-}
-
-/// Host OS network inspection (ARP/NDP tables, routing table, serial ports).
-pub trait HostNetworkPort: Send + Sync {
-    fn arp_table(&self) -> crate::error::CoreResult<String>;
-    fn route_table(&self) -> crate::error::CoreResult<String>;
-    fn serial_ports(&self) -> crate::error::CoreResult<Vec<String>>;
 }
 
 /// Raw UDP request/response exchange for SNMP so `mikomai-core` PDU logic can
@@ -297,13 +276,6 @@ pub trait SecretPort: Send + Sync {
         false
     }
     fn set_keyring_disabled(&self, _disabled: bool) {}
-}
-
-/// Canonical document persistence port backed by SQLite WAL.
-/// Payloads are JSON-encoded strings to avoid leaking untyped JSON ASTs across port boundaries.
-pub trait StorePort: Send + Sync {
-    fn load_document_json(&self, collection: &str) -> crate::error::CoreResult<Option<String>>;
-    fn save_document_json(&self, collection: &str, json: &str) -> crate::error::CoreResult<()>;
 }
 
 /// Summary of a locally ingested document produced by `DocIngestPort`.

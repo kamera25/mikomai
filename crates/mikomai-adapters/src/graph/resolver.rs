@@ -6,18 +6,7 @@ use chrono::Utc;
 use mikomai_core::graph_identity::record_key;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-
-const RESOLVER_EDGE_KINDS: &[&str] = &[
-    "peer_lldp",
-    "l3_adjacent",
-    "peer_bgp",
-    "peer_ospf",
-    "peer_bfd",
-    "peer_tunnel",
-    "peer_ipsec",
-    "endpoint_seen_on",
-];
+use std::net::IpAddr;
 
 #[derive(Default)]
 struct AliasIndex {
@@ -104,44 +93,24 @@ struct SubnetMember {
 }
 
 fn parse_ipv4_subnet(raw: &str, default_prefix: Option<u32>) -> Option<(String, String)> {
-    let (base, inline) = raw
-        .split_once('/')
-        .map_or((raw.trim(), None), |(a, b)| (a.trim(), Some(b.trim())));
-    let ip = base.parse::<Ipv4Addr>().ok()?;
-    let bits = inline
-        .and_then(|s| s.parse::<u32>().ok())
-        .or(default_prefix)?;
-    if bits == 0 || bits > 32 {
+    let default = default_prefix.and_then(|p| u8::try_from(p).ok());
+    let (ip, pfx) = mikomai_core::network::graph::IpPrefix::parse_with_default(raw, default)?;
+    if !ip.is_ipv4() || pfx.prefix_len() == 0 {
         return None;
     }
-    let mask = if bits == 32 {
-        u32::MAX
-    } else {
-        u32::MAX << (32 - bits)
-    };
-    let net = Ipv4Addr::from(u32::from(ip) & mask);
-    Some((ip.to_string(), format!("{net}/{bits}")))
+    Some((ip.to_string(), pfx.to_string()))
 }
 
 fn parse_ipv6_subnet(raw: &str, default_prefix: Option<u32>) -> Option<(String, String)> {
-    let (base, inline) = raw
-        .split_once('/')
-        .map_or((raw.trim(), None), |(a, b)| (a.trim(), Some(b.trim())));
-    let ip = base.parse::<Ipv6Addr>().ok()?;
-    let bits = inline
-        .and_then(|s| s.parse::<u32>().ok())
-        .or(default_prefix)?;
-    if bits == 0 || bits > 128 || ip.is_loopback() || ip.is_unicast_link_local() {
+    let default = default_prefix.and_then(|p| u8::try_from(p).ok());
+    let (ip, pfx) = mikomai_core::network::graph::IpPrefix::parse_with_default(raw, default)?;
+    let std::net::IpAddr::V6(v6) = ip else {
+        return None;
+    };
+    if pfx.prefix_len() == 0 || v6.is_loopback() || v6.is_unicast_link_local() {
         return None;
     }
-    let raw_u128 = u128::from(ip);
-    let mask = if bits == 128 {
-        u128::MAX
-    } else {
-        u128::MAX << (128 - bits)
-    };
-    let net = Ipv6Addr::from(raw_u128 & mask);
-    Some((ip.to_string(), format!("{net}/{bits}")))
+    Some((v6.to_string(), pfx.to_string()))
 }
 
 fn extract_subnet_members(
@@ -838,9 +807,5 @@ impl PortableGraph {
             &data,
         )?;
         Ok(())
-    }
-
-    pub fn resolver_edge_kinds() -> &'static [&'static str] {
-        RESOLVER_EDGE_KINDS
     }
 }

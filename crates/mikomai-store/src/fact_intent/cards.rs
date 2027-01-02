@@ -4,7 +4,7 @@ use super::types::{CardFtsHit, EpisodicCardRow};
 use crate::error::{StoreError, StoreResult};
 use crate::rag::build_fts5_query;
 use crate::SqliteStore;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection};
 
 impl SqliteStore {
     pub fn insert_episodic_card(&self, card: &EpisodicCardRow, keywords: &str) -> StoreResult<()> {
@@ -38,20 +38,6 @@ impl SqliteStore {
                 params![card.card_id, subject_joined, card.title, fts_keywords],
             )?;
             Ok(())
-        })
-    }
-
-    pub fn get_episodic_card(&self, card_id: &str) -> StoreResult<Option<EpisodicCardRow>> {
-        self.with_conn(|conn| {
-            let row = conn
-                .query_row(
-                    "SELECT card_id, run_id, subject_entities_json, title, summary, created_at
-                     FROM episodic_cards WHERE card_id = ?1",
-                    params![card_id],
-                    |r| Ok(decode_episodic_card_row(r)),
-                )
-                .optional()?;
-            row.transpose()
         })
     }
 

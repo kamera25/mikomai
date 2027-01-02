@@ -121,9 +121,20 @@ impl IpPrefix {
         }
     }
 
-    /// Returns true if `self` and `other` share at least one address.
-    pub fn overlaps(&self, other: &IpPrefix) -> bool {
-        self.covers(other) || other.covers(self)
+    /// Parse an IPv4/IPv6 address with optional `/prefix` or a fallback prefix length,
+    /// returning both the original host IP and the masked canonical prefix.
+    pub fn parse_with_default(raw: &str, default_prefix: Option<u8>) -> Option<(IpAddr, Self)> {
+        let trimmed = raw.trim();
+        let (base, inline) = trimmed
+            .split_once('/')
+            .map_or((trimmed, None), |(a, b)| (a.trim(), Some(b.trim())));
+        let ip = base.parse::<IpAddr>().ok()?;
+        let bits = match inline {
+            Some(p) => p.parse::<u8>().ok()?,
+            None => default_prefix?,
+        };
+        let prefix = Self::new(ip, bits)?;
+        Some((ip, prefix))
     }
 
     /// Canonical representative host/network IP for prefix matching.
@@ -148,7 +159,31 @@ impl FromStr for IpPrefix {
 
 /// Normalize MAC address to lowercase colon-separated format (`aa:bb:cc:dd:ee:ff`).
 pub fn normalize_mac(raw: &str) -> Option<String> {
-    let hex: String = raw
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || !trimmed
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() || matches!(c, ':' | '-' | '.'))
+    {
+        return None;
+    }
+    if trimmed.contains(':') || trimmed.contains('-') {
+        let octets: Vec<&str> = trimmed.split([':', '-']).collect();
+        if octets.len() == 6
+            && octets
+                .iter()
+                .all(|o| (1..=2).contains(&o.len()) && o.chars().all(|c| c.is_ascii_hexdigit()))
+        {
+            return Some(
+                octets
+                    .iter()
+                    .map(|o| format!("{:0>2}", o.to_ascii_lowercase()))
+                    .collect::<Vec<_>>()
+                    .join(":"),
+            );
+        }
+    }
+    let hex: String = trimmed
         .chars()
         .filter(|c| c.is_ascii_hexdigit())
         .map(|c| c.to_ascii_lowercase())

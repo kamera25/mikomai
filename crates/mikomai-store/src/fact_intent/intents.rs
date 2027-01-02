@@ -3,7 +3,7 @@
 use super::types::{IntentLane, IntentRow, IntentStatus};
 use crate::error::{StoreError, StoreResult};
 use crate::SqliteStore;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection};
 
 impl SqliteStore {
     pub fn enqueue_intent(&self, row: &IntentRow) -> StoreResult<()> {
@@ -16,21 +16,6 @@ impl SqliteStore {
                 insert_intent_on(conn, row)?;
             }
             Ok(())
-        })
-    }
-
-    pub fn get_intent(&self, intent_id: &str) -> StoreResult<Option<IntentRow>> {
-        self.with_conn(|conn| {
-            let row = conn
-                .query_row(
-                    "SELECT intent_id, run_id, lane, tool_kind, device_id, params_json,
-                            status, result_fact_ids_json, error_summary, created_at, finished_at
-                     FROM intents WHERE intent_id = ?1",
-                    params![intent_id],
-                    |r| Ok(decode_intent_row(r)),
-                )
-                .optional()?;
-            row.transpose()
         })
     }
 

@@ -97,13 +97,6 @@ impl EdgeKind {
     pub fn is_physical_or_l2(self) -> bool {
         matches!(self, Self::LldpLink | Self::LagMember)
     }
-
-    pub fn is_l3_routing(self) -> bool {
-        matches!(
-            self,
-            Self::L3Adjacent | Self::BgpPeer | Self::OspfNeighbor | Self::BfdSession
-        )
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]

@@ -31,7 +31,7 @@ pub mod tool_kind;
 pub mod ui_policy;
 pub mod vision;
 pub use application::{ApplicationError, ApplicationResult, TaskManager};
-pub use application::{ChangeService, ChatService, DiagnoseService};
+pub use application::{ChangeService, ChatService};
 pub use dispatch::{select_dispatch_mode, DispatchMode};
 pub use domain::desired::{
     DesiredStatePatch, EntityRef, EntityType, Mutation, PatchError, PropertyChange, StateEntity,
@@ -43,7 +43,7 @@ pub use domain::{
 };
 pub use intent::is_configuration_change_request;
 pub use port::{
-    HistoryRepository, InferencePort, OperationRepository, PlanDecision, PlannerPort, PortFuture,
+    HistoryRepository, InferencePort, PlanDecision, PlannerPort, PortFuture,
     ReportEvent, ReporterPort, SearchHit, SearchPort, TaskRepository, ToolExecutorPort, ToolResult,
 };
 

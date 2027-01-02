@@ -52,13 +52,8 @@ fn mac_re() -> &'static Regex {
 }
 
 pub fn normalize_mac(value: &str) -> String {
-    let octets = value.split([':', '-']).collect::<Vec<_>>();
-    if octets.len() == 6 {
-        return octets
-            .iter()
-            .map(|octet| format!("{:0>2}", octet.to_ascii_lowercase()))
-            .collect::<Vec<_>>()
-            .join(":");
+    if let Some(norm) = super::graph::normalize_mac(value) {
+        return norm;
     }
     value
         .chars()

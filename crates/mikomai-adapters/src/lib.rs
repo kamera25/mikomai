@@ -16,7 +16,6 @@ pub mod router_canonicalization;
 pub mod router_schema;
 pub mod router_state;
 pub mod transfer;
-pub mod watch;
 
 pub mod attachments;
 

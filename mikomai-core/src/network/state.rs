@@ -413,21 +413,6 @@ pub fn input_schema(diff: bool) -> Value {
     json!({"type":"object","additionalProperties":false,"required":required,"properties":properties})
 }
 
-pub fn output_schema(diff: bool) -> Value {
-    let metadata = json!({"type":"object","required":["snapshot_id","device","resource","scope","collected_at","source_id","normalizer_version","model_version","complete"],"properties":{
-        "snapshot_id":{"type":"string"},"device":{"type":"string"},"resource":{"type":"string"},"scope":{"type":"string"},"collected_at":{"type":"string","format":"date-time"},"source_id":{"type":"string"},"normalizer_version":{"type":"string"},"model_version":{"type":["string","null"]},"complete":{"type":"boolean"}
-    }});
-    if diff {
-        json!({"type":"object","required":["before","after","changes","total_changes","truncated"],"properties":{
-            "before":metadata,"after":metadata,"changes":{"type":"array","maxItems":MAX_LIMIT,"items":{"type":"object","required":["operation","path"],"properties":{"operation":{"type":"string","enum":["add","remove","replace"]},"path":{"type":"string"},"before":{},"after":{}}}},"total_changes":{"type":"integer","minimum":0},"truncated":{"type":"boolean"}
-        }})
-    } else {
-        json!({"type":"object","required":["snapshot","availability","results","matched","truncated"],"properties":{
-            "snapshot":metadata,"availability":{"type":"string","enum":["complete","partial","unavailable"]},"results":{"type":"array","maxItems":MAX_LIMIT,"items":{"type":"object"}},"matched":{"type":"integer","minimum":0},"truncated":{"type":"boolean"}
-        }})
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

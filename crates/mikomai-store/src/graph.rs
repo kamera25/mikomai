@@ -65,9 +65,6 @@ impl EdgeRow {
 pub type DeviceRow = (String, String, Option<String>, Option<String>);
 /// `(id, entity_key, device_name, data)`.
 pub type EntityRow = (String, String, Option<String>, Value);
-/// `(id, entity_key, data, observation_id, observed_at)`.
-pub type DeviceEntityRow = (String, String, Value, Option<String>, Option<String>);
-
 impl SqliteStore {
     pub fn upsert_device(
         &self,
@@ -508,38 +505,6 @@ impl SqliteStore {
                 let (id, key, device, raw) = row?;
                 let val: Value = serde_json::from_str(&raw)?;
                 out.push((id, key, device, val));
-            }
-            Ok(out)
-        })
-    }
-
-    /// Remove stale entities for a table+device that do not match the given observation_id.
-    pub fn entities_for_device_raw(
-        &self,
-        entity_table: &str,
-        device_name: &str,
-    ) -> StoreResult<Vec<DeviceEntityRow>> {
-        self.with_conn(|conn| {
-            let mut stmt = conn.prepare(
-                "SELECT id, entity_key, data_json, observation_id, observed_at
-                 FROM graph_entities
-                 WHERE entity_table = ?1 AND device_name = ?2
-                 ORDER BY entity_key ASC",
-            )?;
-            let rows = stmt.query_map(params![entity_table, device_name], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, Option<String>>(3)?,
-                    r.get::<_, Option<String>>(4)?,
-                ))
-            })?;
-            let mut out = Vec::new();
-            for row in rows {
-                let (id, key, raw, obs, ts) = row?;
-                let val: Value = serde_json::from_str(&raw)?;
-                out.push((id, key, val, obs, ts));
             }
             Ok(out)
         })

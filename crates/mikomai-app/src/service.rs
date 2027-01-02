@@ -169,8 +169,8 @@ impl MikomaiService {
     pub fn with_host_network(
         port: std::sync::Arc<dyn mikomai_core::host_network::HostNetworkPort>,
     ) -> Self {
-        let service = Self::default();
-        let _ = service.host_network.set(port);
+        let mut service = Self::default();
+        service.host_network = OnceLock::from(port);
         service
     }
     /// Inject a concrete `HostNetworkPort` implementation from a composition root.
@@ -222,11 +222,6 @@ impl MikomaiService {
         pool: std::sync::Arc<dyn crate::worker_port::DeviceWorkerPoolPort>,
     ) -> Self {
         let _ = self.device_workers.set(Ok(pool));
-        self
-    }
-    /// Inject a concrete `RagPort` implementation from a composition root.
-    pub fn with_rag(self, port: std::sync::Arc<dyn mikomai_core::port::RagPort>) -> Self {
-        let _ = self.rag.set(port);
         self
     }
     /// Inject a concrete `GraphFactory` implementation from a composition root.

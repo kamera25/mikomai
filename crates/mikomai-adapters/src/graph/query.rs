@@ -3,27 +3,11 @@ use crate::error::{AdapterError, AdapterResult};
 use crate::router_schema::{self, ROUTER_RESOURCES};
 use chrono::{DateTime, Duration, Utc};
 use mikomai_core::graph_identity::record_key;
+pub(super) use mikomai_core::network::graph::normalize_mac;
+use mikomai_core::network::graph::IpPrefix;
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashSet};
-use std::net::Ipv4Addr;
-
-pub(super) fn normalize_mac(value: &str) -> Option<String> {
-    let digits: String = value.chars().filter(|c| c.is_ascii_hexdigit()).collect();
-    if digits.len() != 12
-        || !value
-            .chars()
-            .all(|c| c.is_ascii_hexdigit() || matches!(c, ':' | '-' | '.'))
-    {
-        return None;
-    }
-    let digits = digits.to_ascii_lowercase();
-    Some(
-        (0..6)
-            .map(|i| &digits[i * 2..i * 2 + 2])
-            .collect::<Vec<_>>()
-            .join(":"),
-    )
-}
+use std::net::{IpAddr, Ipv4Addr};
 
 pub(super) fn mac_table_ports(raw: &str, mac: &str) -> Vec<String> {
     let mut ports = vec![];
@@ -180,29 +164,16 @@ impl PortableGraph {
                     let Some(text) = address.as_str() else {
                         continue;
                     };
-                    let (base, inline) = text
-                        .split_once('/')
-                        .map_or((text, None), |(a, b)| (a, Some(b)));
-                    let Some(bits) = inline
-                        .and_then(|v| v.parse::<u32>().ok())
-                        .or(prefix.map(|p| p as u32))
-                        .filter(|p| *p <= 32)
+                    let Some((IpAddr::V4(base_ip), pfx)) =
+                        IpPrefix::parse_with_default(text, prefix.map(|p| p as u8))
                     else {
                         continue;
                     };
-                    let Ok(base_ip) = base.parse::<Ipv4Addr>() else {
-                        continue;
-                    };
-                    let mask = if bits == 0 {
-                        0
-                    } else {
-                        u32::MAX << (32 - bits)
-                    };
-                    if u32::from(target) & mask == u32::from(base_ip) & mask {
+                    if pfx.contains_ip(IpAddr::V4(target)) {
                         candidates.push(json!({
                             "device_name": record.device_name,
                             "interface": intf.get("name"),
-                            "subnet": format!("{base}/{bits}"),
+                            "subnet": format!("{base_ip}/{}", pfx.prefix_len()),
                             "collected_at": record.collected_at,
                         }));
                     }
