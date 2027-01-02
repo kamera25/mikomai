@@ -633,10 +633,25 @@ fn run_agent_chat_inner(
             };
             if resume_id.is_none()
                 && saved_resume_id.is_none()
-                && fast_failure.is_none()
                 && !mikomai_core::plotter::is_port_diagram_request(&goal)
             {
                 if let Some(store) = graph.fact_intent() {
+                    let mut initial_intent_summaries = Vec::new();
+                    if let Some(ref ev) = fast_failure {
+                        initial_intent_summaries.push(
+                            mikomai_core::agent::planner::IntentExecutionSummary {
+                                intent_id: "fast_failure".into(),
+                                tool_kind: ev
+                                    .source
+                                    .tool
+                                    .clone()
+                                    .unwrap_or_else(|| "fast_router".into()),
+                                device_id: ev.source.target.clone(),
+                                status: "failed".into(),
+                                error_summary: Some(ev.content.clone()),
+                            },
+                        );
+                    }
                     let card_executor = Arc::new(AgentExecutor {
                         service: app_service.clone(),
                         registry: executor.registry.clone(),
@@ -648,9 +663,13 @@ fn run_agent_chat_inner(
                         decision_port: executor.decision_port.clone(),
                         allow_refresh: executor.allow_refresh,
                     });
-                    if let Some(answer) =
-                        try_run_with_card_planner(store, card_executor, &planner, &goal)?
-                    {
+                    if let Some(answer) = try_run_with_card_planner(
+                        store,
+                        card_executor,
+                        &planner,
+                        &goal,
+                        initial_intent_summaries,
+                    )? {
                         return Ok(answer);
                     }
                 }
@@ -932,6 +951,7 @@ fn try_run_with_card_planner(
     executor: Arc<AgentExecutor>,
     planner: &FfiAgentPlanner,
     goal: &str,
+    initial_intent_summaries: Vec<mikomai_core::agent::planner::IntentExecutionSummary>,
 ) -> AppResult<Option<String>> {
     let service = &planner.service;
     let inventory = &planner.inventory;
@@ -968,6 +988,7 @@ fn try_run_with_card_planner(
         history,
         attachments,
         reference_material,
+        initial_intent_summaries,
         max_steps: crate::run_coordinator::DEFAULT_MAX_STEPS,
         stream_sink,
     };

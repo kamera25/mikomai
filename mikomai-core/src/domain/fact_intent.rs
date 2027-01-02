@@ -218,6 +218,93 @@ pub struct FactIntentGraphSnapshot {
     pub episodic_cards: Vec<EpisodicCardRecord>,
 }
 
+impl FactIntentGraphSnapshot {
+    /// Projects the graph snapshot down to a single `run_id` scope by computing
+    /// the transitive closure over `intents -> result_fact_ids -> fact_refs` (L2 -> L1 -> L0)
+    /// and retaining matching `episodic_cards` and `supersedes_edges`.
+    /// Shared projection logic for Mac (Swift) and Windows (C#) clients.
+    pub fn filter_by_run(&self, run_id: &str) -> Self {
+        use std::collections::HashSet;
+        if run_id.trim().is_empty() {
+            return self.clone();
+        }
+        let runs: Vec<RunRecord> = self
+            .runs
+            .iter()
+            .filter(|r| r.run_id == run_id)
+            .cloned()
+            .collect();
+        let intents: Vec<IntentRecord> = self
+            .intents
+            .iter()
+            .filter(|i| i.run_id == run_id)
+            .cloned()
+            .collect();
+        let mut fact_ids: HashSet<String> = intents
+            .iter()
+            .flat_map(|i| i.result_fact_ids.iter().cloned())
+            .collect();
+        // Expand L2 -> L1 fact references transitively.
+        let mut expanded = true;
+        while expanded {
+            expanded = false;
+            for r in &self.fact_refs {
+                if r.ref_kind == FactRefKindSpec::Fact
+                    && fact_ids.contains(&r.parent_fact_id)
+                    && fact_ids.insert(r.ref_id.clone())
+                {
+                    expanded = true;
+                }
+            }
+        }
+        let snapshot_ids: HashSet<String> = self
+            .fact_refs
+            .iter()
+            .filter(|r| r.ref_kind == FactRefKindSpec::Canonical && fact_ids.contains(&r.parent_fact_id))
+            .map(|r| r.ref_id.clone())
+            .collect();
+        let facts: Vec<FactRecord> = self
+            .facts
+            .iter()
+            .filter(|f| fact_ids.contains(&f.fact_id))
+            .cloned()
+            .collect();
+        let snapshots: Vec<CanonicalSnapshotRecord> = self
+            .snapshots
+            .iter()
+            .filter(|s| snapshot_ids.contains(&s.snapshot_id))
+            .cloned()
+            .collect();
+        let fact_refs: Vec<FactRefRecord> = self
+            .fact_refs
+            .iter()
+            .filter(|r| fact_ids.contains(&r.parent_fact_id))
+            .cloned()
+            .collect();
+        let supersedes_edges: Vec<FactSupersedesRecord> = self
+            .supersedes_edges
+            .iter()
+            .filter(|e| fact_ids.contains(&e.new_fact_id) || fact_ids.contains(&e.old_fact_id))
+            .cloned()
+            .collect();
+        let episodic_cards: Vec<EpisodicCardRecord> = self
+            .episodic_cards
+            .iter()
+            .filter(|c| c.run_id == run_id)
+            .cloned()
+            .collect();
+        Self {
+            runs,
+            intents,
+            snapshots,
+            facts,
+            fact_refs,
+            supersedes_edges,
+            episodic_cards,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PruneFactIntentReport {
     pub deleted_facts: u64,

@@ -59,6 +59,7 @@ pub struct RunCoordinator<'a> {
     pub history: &'a str,
     pub attachments: &'a str,
     pub reference_material: &'a str,
+    pub initial_intent_summaries: Vec<IntentExecutionSummary>,
     pub max_steps: i64,
     pub stream_sink: Option<StreamSink>,
 }
@@ -360,16 +361,15 @@ impl RunCoordinator<'_> {
                 .store
                 .list_intents_for_run(&run_id, None)
                 .map_err(|e| AppError::internal(e.message))?;
-            let intent_summaries: Vec<IntentExecutionSummary> = intent_rows
-                .iter()
-                .map(|row| IntentExecutionSummary {
-                    intent_id: row.intent_id.clone(),
-                    tool_kind: row.tool_kind.clone(),
-                    device_id: row.device_id.clone(),
-                    status: format!("{:?}", row.status).to_lowercase(),
-                    error_summary: row.error_summary.clone(),
-                })
-                .collect();
+            let mut intent_summaries: Vec<IntentExecutionSummary> =
+                self.initial_intent_summaries.clone();
+            intent_summaries.extend(intent_rows.iter().map(|row| IntentExecutionSummary {
+                intent_id: row.intent_id.clone(),
+                tool_kind: row.tool_kind.clone(),
+                device_id: row.device_id.clone(),
+                status: format!("{:?}", row.status).to_lowercase(),
+                error_summary: row.error_summary.clone(),
+            }));
 
             let coverage = collect_coverage(self.store.as_ref(), self.inventory);
             let ctx = HotColdPromptContext {
@@ -743,6 +743,7 @@ mod tests {
             history: "",
             attachments: "",
             reference_material: "",
+            initial_intent_summaries: Vec::new(),
             max_steps: DEFAULT_MAX_STEPS,
             stream_sink: Some(Arc::new(move |chunk| {
                 streamed_clone.lock().unwrap().push_str(chunk);
@@ -805,6 +806,7 @@ mod tests {
             history: "",
             attachments: "",
             reference_material: "",
+            initial_intent_summaries: Vec::new(),
             max_steps: DEFAULT_MAX_STEPS,
             stream_sink: None,
         };
@@ -835,6 +837,7 @@ mod tests {
             history: "",
             attachments: "",
             reference_material: "",
+            initial_intent_summaries: Vec::new(),
             max_steps: DEFAULT_MAX_STEPS,
             stream_sink: None,
         };
