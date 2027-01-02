@@ -195,6 +195,7 @@ impl Engine {
             crate::queries::Query::FactIntentGraph {
                 include_invalid,
                 limit,
+                run_filter_id,
             } => {
                 let effective_limit = if limit == 0 {
                     200
@@ -206,6 +207,10 @@ impl Engine {
                         .load_fact_intent_graph(include_invalid, effective_limit)
                         .map_err(|e| AppError::storage(e.message))?,
                     None => mikomai_core::domain::fact_intent::FactIntentGraphSnapshot::default(),
+                };
+                let graph = match run_filter_id.as_deref().map(str::trim) {
+                    Some(rid) if !rid.is_empty() => graph.filter_by_run(rid),
+                    _ => graph,
                 };
                 Ok(crate::queries::QueryResponse::FactIntentGraph { graph })
             }

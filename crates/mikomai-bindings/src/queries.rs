@@ -435,6 +435,7 @@ pub enum Query {
     FactIntentGraph {
         include_invalid: bool,
         limit: u32,
+        run_filter_id: Option<String>,
     },
     FactHistory {
         fact_type: String,
@@ -543,9 +544,11 @@ impl From<Query> for mikomai_app::queries::Query {
             V::FactIntentGraph {
                 include_invalid,
                 limit,
+                run_filter_id,
             } => Self::FactIntentGraph {
                 include_invalid,
                 limit,
+                run_filter_id,
             },
             V::FactHistory {
                 fact_type,

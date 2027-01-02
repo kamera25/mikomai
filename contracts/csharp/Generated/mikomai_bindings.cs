@@ -6771,7 +6771,8 @@ internal record Query {
 
     public record FactIntentGraph (
         bool IncludeInvalid,
-        uint Limit
+        uint Limit,
+        string? RunFilterId
     ) : Query {}
 
     public record FactHistory (
@@ -6919,7 +6920,8 @@ class FfiConverterTypeQuery : FfiConverterRustBuffer<Query>{
             case 28:
                 return new Query.FactIntentGraph(
                     FfiConverterBoolean.INSTANCE.Read(stream),
-                    FfiConverterUInt32.INSTANCE.Read(stream)
+                    FfiConverterUInt32.INSTANCE.Read(stream),
+                    FfiConverterOptionalString.INSTANCE.Read(stream)
                 );
             case 29:
                 return new Query.FactHistory(
@@ -7036,7 +7038,8 @@ class FfiConverterTypeQuery : FfiConverterRustBuffer<Query>{
             case Query.FactIntentGraph variant_value:
                 return 4
                     + FfiConverterBoolean.INSTANCE.AllocationSize(variant_value.IncludeInvalid)
-                    + FfiConverterUInt32.INSTANCE.AllocationSize(variant_value.Limit);
+                    + FfiConverterUInt32.INSTANCE.AllocationSize(variant_value.Limit)
+                    + FfiConverterOptionalString.INSTANCE.AllocationSize(variant_value.RunFilterId);
             case Query.FactHistory variant_value:
                 return 4
                     + FfiConverterString.INSTANCE.AllocationSize(variant_value.FactType)
@@ -7177,6 +7180,7 @@ class FfiConverterTypeQuery : FfiConverterRustBuffer<Query>{
                 stream.WriteInt(28);
                 FfiConverterBoolean.INSTANCE.Write(variant_value.IncludeInvalid, stream);
                 FfiConverterUInt32.INSTANCE.Write(variant_value.Limit, stream);
+                FfiConverterOptionalString.INSTANCE.Write(variant_value.RunFilterId, stream);
                 break;
             case Query.FactHistory variant_value:
                 stream.WriteInt(29);

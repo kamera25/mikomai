@@ -134,6 +134,7 @@ pub enum Query {
     FactIntentGraph {
         include_invalid: bool,
         limit: u32,
+        run_filter_id: Option<String>,
     },
     FactHistory {
         fact_type: String,

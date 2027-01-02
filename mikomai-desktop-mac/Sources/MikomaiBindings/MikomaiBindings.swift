@@ -7063,7 +7063,7 @@ public enum Query: Equatable, Hashable {
     )
     case extractRecentHosts(text: String
     )
-    case factIntentGraph(includeInvalid: Bool, limit: UInt32
+    case factIntentGraph(includeInvalid: Bool, limit: UInt32, runFilterId: String?
     )
     case factHistory(factType: String, subjectId: String, dedupKey: String, limit: UInt32
     )
@@ -7163,7 +7163,7 @@ public struct FfiConverterTypeQuery: FfiConverterRustBuffer {
         case 27: return .extractRecentHosts(text: try FfiConverterString.read(from: &buf)
         )
 
-        case 28: return .factIntentGraph(includeInvalid: try FfiConverterBool.read(from: &buf), limit: try FfiConverterUInt32.read(from: &buf)
+        case 28: return .factIntentGraph(includeInvalid: try FfiConverterBool.read(from: &buf), limit: try FfiConverterUInt32.read(from: &buf), runFilterId: try FfiConverterOptionString.read(from: &buf)
         )
 
         case 29: return .factHistory(factType: try FfiConverterString.read(from: &buf), subjectId: try FfiConverterString.read(from: &buf), dedupKey: try FfiConverterString.read(from: &buf), limit: try FfiConverterUInt32.read(from: &buf)
@@ -7324,10 +7324,11 @@ public struct FfiConverterTypeQuery: FfiConverterRustBuffer {
             FfiConverterString.write(text, into: &buf)
 
 
-        case let .factIntentGraph(includeInvalid,limit):
+        case let .factIntentGraph(includeInvalid,limit,runFilterId):
             writeInt(&buf, Int32(28))
             FfiConverterBool.write(includeInvalid, into: &buf)
             FfiConverterUInt32.write(limit, into: &buf)
+            FfiConverterOptionString.write(runFilterId, into: &buf)
 
 
         case let .factHistory(factType,subjectId,dedupKey,limit):

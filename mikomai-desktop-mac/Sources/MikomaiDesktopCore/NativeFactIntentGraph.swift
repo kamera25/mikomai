@@ -20,10 +20,15 @@ public enum NativeFactIntentGraph {
     public static func load(
         includeInvalid: Bool = true,
         limit: UInt32 = 200,
+        runFilterID: String? = nil,
         service: any MikomaiServiceProtocol = desktopService
     ) throws -> FactIntentGraphSnapshot {
         guard case let .factIntentGraph(graph) = try service.query(
-            query: .factIntentGraph(includeInvalid: includeInvalid, limit: limit)
+            query: .factIntentGraph(
+                includeInvalid: includeInvalid,
+                limit: limit,
+                runFilterId: runFilterID
+            )
         ) else {
             throw AppError.Failure(
                 code: .internal,

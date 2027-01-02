@@ -826,3 +826,172 @@ pub trait FactIntentPort: Send + Sync {
         Ok(Vec::new())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filter_by_run_expands_fact_refs_and_canonical_snapshots_transitively() {
+        let graph = FactIntentGraphSnapshot {
+            runs: vec![
+                RunRecord {
+                    run_id: "r1".into(),
+                    session_id: "s".into(),
+                    user_prompt: "q1".into(),
+                    status: RunStatusKind::Completed,
+                    step_count: 1,
+                    created_at: "t".into(),
+                    updated_at: "t".into(),
+                },
+                RunRecord {
+                    run_id: "r2".into(),
+                    session_id: "s".into(),
+                    user_prompt: "q2".into(),
+                    status: RunStatusKind::Completed,
+                    step_count: 1,
+                    created_at: "t".into(),
+                    updated_at: "t".into(),
+                },
+            ],
+            intents: vec![IntentRecord {
+                intent_id: "i1".into(),
+                run_id: "r1".into(),
+                lane: IntentLaneSpec::SessionIo,
+                tool_kind: "arp".into(),
+                device_id: Some("R1".into()),
+                params_json: "{}".into(),
+                status: IntentStatusKind::Succeeded,
+                result_fact_ids: vec!["f-l2".into()],
+                error_summary: None,
+                created_at: "t".into(),
+                finished_at: Some("t".into()),
+            }],
+            snapshots: vec![
+                CanonicalSnapshotRecord {
+                    snapshot_id: "snap-1".into(),
+                    device_id: Some("R1".into()),
+                    source_kind: "arp".into(),
+                    status: SnapshotStatusKind::ObservedData,
+                    content_hash: "h".into(),
+                    payload_json: "{}".into(),
+                    raw_command: None,
+                    observed_at: "t".into(),
+                    ttl_sec: 900,
+                    valid: true,
+                },
+                CanonicalSnapshotRecord {
+                    snapshot_id: "snap-other".into(),
+                    device_id: Some("R2".into()),
+                    source_kind: "arp".into(),
+                    status: SnapshotStatusKind::ObservedData,
+                    content_hash: "h".into(),
+                    payload_json: "{}".into(),
+                    raw_command: None,
+                    observed_at: "t".into(),
+                    ttl_sec: 900,
+                    valid: true,
+                },
+            ],
+            facts: vec![
+                FactRecord {
+                    fact_id: "f-l2".into(),
+                    tier: FactTierKind::L2,
+                    provenance: FactProvenanceKind::Deterministic,
+                    fact_type: "arp_ndp_dual_stack".into(),
+                    subject_id: "R1".into(),
+                    dedup_key: "k".into(),
+                    title: "L2".into(),
+                    body_json: "{}".into(),
+                    anomaly_flags: vec![],
+                    seen_count: 1,
+                    first_seen_at: "t".into(),
+                    last_seen_at: "t".into(),
+                    valid: true,
+                    stale: false,
+                },
+                FactRecord {
+                    fact_id: "f-l1".into(),
+                    tier: FactTierKind::L1,
+                    provenance: FactProvenanceKind::Deterministic,
+                    fact_type: "arp".into(),
+                    subject_id: "R1".into(),
+                    dedup_key: "k".into(),
+                    title: "L1".into(),
+                    body_json: "{}".into(),
+                    anomaly_flags: vec![],
+                    seen_count: 1,
+                    first_seen_at: "t".into(),
+                    last_seen_at: "t".into(),
+                    valid: true,
+                    stale: false,
+                },
+                FactRecord {
+                    fact_id: "f-other".into(),
+                    tier: FactTierKind::L1,
+                    provenance: FactProvenanceKind::Deterministic,
+                    fact_type: "arp".into(),
+                    subject_id: "R2".into(),
+                    dedup_key: "k".into(),
+                    title: "other".into(),
+                    body_json: "{}".into(),
+                    anomaly_flags: vec![],
+                    seen_count: 1,
+                    first_seen_at: "t".into(),
+                    last_seen_at: "t".into(),
+                    valid: true,
+                    stale: false,
+                },
+            ],
+            fact_refs: vec![
+                FactRefRecord {
+                    parent_fact_id: "f-l2".into(),
+                    ref_kind: FactRefKindSpec::Fact,
+                    ref_id: "f-l1".into(),
+                    ref_hash: "h".into(),
+                },
+                FactRefRecord {
+                    parent_fact_id: "f-l1".into(),
+                    ref_kind: FactRefKindSpec::Canonical,
+                    ref_id: "snap-1".into(),
+                    ref_hash: "h".into(),
+                },
+            ],
+            supersedes_edges: vec![FactSupersedesRecord {
+                new_fact_id: "f-l1".into(),
+                old_fact_id: "f-old".into(),
+                created_at: "t".into(),
+            }],
+            episodic_cards: vec![
+                EpisodicCardRecord {
+                    card_id: "c1".into(),
+                    run_id: "r1".into(),
+                    subject_entities: vec!["R1".into()],
+                    title: "c1".into(),
+                    summary: "s1".into(),
+                    created_at: "t".into(),
+                },
+                EpisodicCardRecord {
+                    card_id: "c2".into(),
+                    run_id: "r2".into(),
+                    subject_entities: vec!["R2".into()],
+                    title: "c2".into(),
+                    summary: "s2".into(),
+                    created_at: "t".into(),
+                },
+            ],
+        };
+
+        let filtered = graph.filter_by_run("r1");
+        assert_eq!(filtered.runs.len(), 1);
+        assert_eq!(filtered.runs[0].run_id, "r1");
+        assert_eq!(filtered.intents.len(), 1);
+        assert_eq!(filtered.facts.len(), 2);
+        assert_eq!(filtered.snapshots.len(), 1);
+        assert_eq!(filtered.snapshots[0].snapshot_id, "snap-1");
+        assert_eq!(filtered.fact_refs.len(), 2);
+        assert_eq!(filtered.supersedes_edges.len(), 1);
+        assert_eq!(filtered.episodic_cards.len(), 1);
+        assert_eq!(filtered.episodic_cards[0].card_id, "c1");
+    }
+}
