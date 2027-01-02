@@ -391,6 +391,7 @@ impl NetworkGraph {
         }
         for &idx in &excluded_indices {
             let r = &self.routes[idx];
+            let is_connected_subnet = affected_prefixes.iter().any(|ap| ap == &r.prefix);
             let fallbacks = self.lpm_routes(
                 target,
                 &r.vrf,
@@ -398,7 +399,12 @@ impl NetworkGraph {
                 &excluded_indices,
                 req.include_stale,
             );
-            let best_fb = fallbacks.first().map(|(_, fb)| *fb);
+            // A default route (0.0.0.0/0 or ::/0) is NOT a valid failover for a directly
+            // connected LAN subnet that just went down (traffic would be misrouted upstream).
+            let best_fb = fallbacks
+                .first()
+                .map(|(_, fb)| *fb)
+                .filter(|fb| !(is_connected_subnet && fb.prefix.is_default()));
             let blackholed = best_fb.is_none() || best_fb.is_some_and(|fb| fb.is_blackhole);
             invalidated_routes.push(RouteImpactEntry {
                 vrf: r.vrf.clone(),

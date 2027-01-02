@@ -452,6 +452,23 @@ mod tests {
             fresh: true,
         });
 
+        // Default route must NOT be treated as a valid fallback for a downed connected LAN subnet.
+        snap.routes.push(RouteEntry {
+            device: "GW1".to_string(),
+            vrf: "default".to_string(),
+            prefix: IpPrefix::parse_cidr("0.0.0.0/0").unwrap(),
+            next_hop_ip: Some("198.51.100.1".parse().unwrap()),
+            out_interface: Some("WAN1".to_string()),
+            protocol: "static".to_string(),
+            metric: None,
+            admin_distance: None,
+            active: true,
+            is_blackhole: false,
+            observation_id: None,
+            observed_at: None,
+            fresh: true,
+        });
+
         let g = NetworkGraph::from_snapshot(snap);
         let res = g.analyze_impact(&ImpactRequest {
             device: "GW1".to_string(),
@@ -463,6 +480,7 @@ mod tests {
         assert_eq!(res.result.affected_subnets, vec!["192.0.2.0/24"]);
         assert_eq!(res.result.invalidated_routes.len(), 1);
         assert!(res.result.invalidated_routes[0].blackholed);
+        assert_eq!(res.result.invalidated_routes[0].fallback_prefix, None);
         assert_eq!(res.certainty, Certainty::Unknown);
         assert!(res.missing_resources.iter().any(|m| m.resource == "arp"));
         assert!(res
