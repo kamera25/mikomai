@@ -1,7 +1,7 @@
 //! Deterministic indexed `NetworkGraph` builder and shared lookup helpers.
 
 use super::model::*;
-use super::prefix::normalize_mac;
+use super::prefix::{normalize_mac, IpPrefix};
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 
@@ -245,6 +245,66 @@ impl NetworkGraph {
             }
         }
         None
+    }
+
+    /// Return `(device, interface, matching_prefix, observed_at)` for every connected
+    /// IPv4/IPv6 interface subnet covering `ip` (deduplicated per device).
+    pub fn devices_for_ip(&self, ip: IpAddr) -> Vec<(&str, &str, IpPrefix, Option<&str>)> {
+        let mut seen = BTreeSet::new();
+        let mut out = Vec::new();
+        for iface in self.interfaces.values() {
+            for pfx in iface.ipv4_addrs.iter().chain(iface.ipv6_addrs.iter()) {
+                if pfx.contains_ip(ip) && seen.insert(iface.device.as_str()) {
+                    out.push((
+                        iface.device.as_str(),
+                        iface.name.as_str(),
+                        *pfx,
+                        iface.observed_at.as_deref(),
+                    ));
+                    break;
+                }
+            }
+        }
+        out
+    }
+
+    /// Return fresh `mac_entry` sightings matching normalized `mac` (optionally scoped to `device`).
+    pub fn mac_sightings_for(&self, mac: &str, device: Option<&str>) -> Vec<&MacSighting> {
+        let Some(norm) = normalize_mac(mac) else {
+            return Vec::new();
+        };
+        let Some(idxs) = self.mac_by_addr.get(&norm) else {
+            return Vec::new();
+        };
+        idxs.iter()
+            .filter_map(|&i| self.mac_entries.get(i))
+            .filter(|s| s.fresh && device.is_none_or(|d| d.eq_ignore_ascii_case(&s.device)))
+            .collect()
+    }
+
+    /// Return fresh ARP/NDP entries matching `ip` (optionally scoped to `device`).
+    pub fn arp_ndp_for_ip(&self, ip: IpAddr, device: Option<&str>) -> Vec<&ArpNdpEntry> {
+        let Some(idxs) = self.arp_by_ip.get(&ip) else {
+            return Vec::new();
+        };
+        idxs.iter()
+            .filter_map(|&i| self.arp_ndp.get(i))
+            .filter(|e| e.fresh && device.is_none_or(|d| d.eq_ignore_ascii_case(&e.device)))
+            .collect()
+    }
+
+    /// Return fresh ARP/NDP entries matching normalized `mac` (optionally scoped to `device`).
+    pub fn arp_ndp_for_mac(&self, mac: &str, device: Option<&str>) -> Vec<&ArpNdpEntry> {
+        let Some(norm) = normalize_mac(mac) else {
+            return Vec::new();
+        };
+        let Some(idxs) = self.arp_by_mac.get(&norm) else {
+            return Vec::new();
+        };
+        idxs.iter()
+            .filter_map(|&i| self.arp_ndp.get(i))
+            .filter(|e| e.fresh && device.is_none_or(|d| d.eq_ignore_ascii_case(&e.device)))
+            .collect()
     }
 
     pub fn device_for_ip(&self, ip: IpAddr) -> Option<&str> {

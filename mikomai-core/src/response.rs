@@ -938,6 +938,38 @@ fn asks_ipv6_config_only(goal: &str) -> bool {
         && !crate::dispatch::is_explanatory_request(&lower)
 }
 
+/// Extract deterministic L1 config sub-fact summaries (switchports, VLANs, IPv6, secure filters)
+/// from raw configuration text for persistent storage in `fact_pipeline`.
+pub fn extract_config_fact_summaries(raw_config: &str) -> serde_json::Value {
+    let synthetic = [crate::Evidence::from_tool(
+        raw_config.to_owned(),
+        None,
+        Some("fetch_config".into()),
+    )];
+    let switchports = crate::network::switchport::parse_switchport_config(raw_config);
+    let ipv6_lines = extract_ipv6_config_summary(&synthetic)
+        .map(|s| s.ipv6_lines)
+        .unwrap_or_default();
+    let vlan_summary = extract_vlan_config_summary(&synthetic).map(|s| {
+        serde_json::json!({
+            "vlan_ids": s.vlan_ids,
+            "vlan_interfaces": s.vlan_interfaces,
+            "line_count": s.vlan_lines.len(),
+        })
+    });
+    let filter_lines = extract_secure_filter_summary("filter", &synthetic)
+        .map(|s| s.lines)
+        .unwrap_or_default();
+    serde_json::json!({
+        "switchports": switchports,
+        "ipv6_line_count": ipv6_lines.len(),
+        "ipv6_lines": ipv6_lines.into_iter().take(40).collect::<Vec<_>>(),
+        "vlan_summary": vlan_summary,
+        "secure_filter_line_count": filter_lines.len(),
+        "secure_filter_lines": filter_lines.into_iter().take(40).collect::<Vec<_>>(),
+    })
+}
+
 fn extract_ipv6_config_summary(evidence: &[crate::Evidence]) -> Option<Ipv6ConfigSummary> {
     let config_items: Vec<&crate::Evidence> = evidence
         .iter()

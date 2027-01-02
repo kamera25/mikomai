@@ -47,8 +47,6 @@ pub struct MikomaiService {
     pub(crate) device_locks: OnceLock<std::sync::Arc<crate::scheduling::DeviceLockManager>>,
     pub(crate) inference_queue: std::sync::Arc<crate::scheduling::InferenceQueue>,
     pub(crate) watch_runtime: OnceLock<std::sync::Arc<Mutex<Option<WatchController>>>>,
-    pub(crate) recent_runs: Mutex<Vec<mikomai_core::domain::fact_intent::RunRecord>>,
-    pub(crate) recent_intents: Mutex<Vec<mikomai_core::domain::fact_intent::IntentRecord>>,
     pub(crate) apple_selected: AtomicBool,
     pub(crate) llama: std::sync::Arc<dyn mikomai_llm::LocalModelBackend>,
     #[cfg(target_os = "macos")]
@@ -84,8 +82,6 @@ impl Default for MikomaiService {
             device_locks: OnceLock::new(),
             inference_queue: std::sync::Arc::new(crate::scheduling::InferenceQueue::default()),
             watch_runtime: OnceLock::new(),
-            recent_runs: Mutex::new(Vec::new()),
-            recent_intents: Mutex::new(Vec::new()),
             apple_selected: AtomicBool::new(false),
             llama: default_local_backend(),
             #[cfg(target_os = "macos")]
@@ -451,20 +447,25 @@ impl MikomaiService {
             .as_ref()
             .map_err(Clone::clone)
     }
-    /// Records the start of a run in the non-persistent in-memory cache for Fact graph visibility.
+    /// Records the start of a run directly in the SQLite `runs` table via `FactIntentPort`.
     pub(crate) fn record_run_start(&self, run_id: &str, session_id: &str, user_prompt: &str) {
-        const MAX_CACHED_RUNS: usize = 50;
+        let Ok(graph) = self.graph() else {
+            return;
+        };
+        let Some(port) = graph.fact_intent() else {
+            return;
+        };
         let now = chrono::Utc::now().to_rfc3339();
-        let mut runs = crate::sync::lock_recover(&self.recent_runs);
-        if let Some(existing) = runs.iter_mut().find(|r| r.run_id == run_id) {
-            existing.status = mikomai_core::domain::fact_intent::RunStatusKind::Running;
-            existing.updated_at = now;
-            if !user_prompt.is_empty() {
-                existing.user_prompt = user_prompt.to_owned();
-            }
+        if let Ok(Some(existing)) = port.get_run(run_id) {
+            let _ = port.update_run_status(
+                run_id,
+                mikomai_core::domain::fact_intent::RunStatusKind::Running,
+                existing.step_count,
+                &now,
+            );
             return;
         }
-        runs.push(mikomai_core::domain::fact_intent::RunRecord {
+        let _ = port.create_run(&mikomai_core::domain::fact_intent::RunRecord {
             run_id: run_id.to_owned(),
             session_id: session_id.to_owned(),
             user_prompt: user_prompt.to_owned(),
@@ -473,55 +474,43 @@ impl MikomaiService {
             created_at: now.clone(),
             updated_at: now,
         });
-        if runs.len() > MAX_CACHED_RUNS {
-            // Preserve active runs; drop oldest finished entries first.
-            if let Some(idx) = runs.iter().position(|r| {
-                !matches!(
-                    r.status,
-                    mikomai_core::domain::fact_intent::RunStatusKind::Running
-                        | mikomai_core::domain::fact_intent::RunStatusKind::WaitingChoice
-                        | mikomai_core::domain::fact_intent::RunStatusKind::WaitingApproval
-                )
-            }) {
-                runs.remove(idx);
-            } else {
-                runs.remove(0);
-            }
-        }
     }
-    /// Increments the step counter for an active cached run.
+    /// Increments the step counter for an active run in SQLite.
     pub(crate) fn record_run_step(&self, run_id: &str) {
+        let Ok(graph) = self.graph() else {
+            return;
+        };
+        let Some(port) = graph.fact_intent() else {
+            return;
+        };
         let now = chrono::Utc::now().to_rfc3339();
-        let mut runs = crate::sync::lock_recover(&self.recent_runs);
-        if let Some(existing) = runs.iter_mut().find(|r| r.run_id == run_id) {
-            existing.step_count = existing.step_count.saturating_add(1);
-            existing.updated_at = now;
+        if let Ok(Some(existing)) = port.get_run(run_id) {
+            let _ = port.update_run_status(
+                run_id,
+                existing.status,
+                existing.step_count.saturating_add(1),
+                &now,
+            );
         }
     }
-    /// Updates the final status of a cached run.
+    /// Updates the final status of a run in SQLite.
     pub(crate) fn record_run_finish(
         &self,
         run_id: &str,
         status: mikomai_core::domain::fact_intent::RunStatusKind,
     ) {
+        let Ok(graph) = self.graph() else {
+            return;
+        };
+        let Some(port) = graph.fact_intent() else {
+            return;
+        };
         let now = chrono::Utc::now().to_rfc3339();
-        let mut runs = crate::sync::lock_recover(&self.recent_runs);
-        if let Some(existing) = runs.iter_mut().find(|r| r.run_id == run_id) {
-            existing.status = status;
-            existing.updated_at = now;
+        if let Ok(Some(existing)) = port.get_run(run_id) {
+            let _ = port.update_run_status(run_id, status, existing.step_count, &now);
         }
     }
-    /// Returns cached active and recent runs sorted newest-first.
-    pub(crate) fn cached_recent_runs(
-        &self,
-        limit: usize,
-    ) -> Vec<mikomai_core::domain::fact_intent::RunRecord> {
-        let mut runs = crate::sync::lock_recover(&self.recent_runs).clone();
-        runs.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-        runs.truncate(limit);
-        runs
-    }
-    /// Records the start of a tool intent in the non-persistent in-memory cache.
+    /// Records the start of a tool intent directly in SQLite `intents` via `FactIntentPort`.
     pub(crate) fn record_intent_start(
         &self,
         intent_id: &str,
@@ -531,10 +520,14 @@ impl MikomaiService {
         device_id: Option<&str>,
         params_json: &str,
     ) {
-        const MAX_CACHED_INTENTS: usize = 200;
+        let Ok(graph) = self.graph() else {
+            return;
+        };
+        let Some(port) = graph.fact_intent() else {
+            return;
+        };
         let now = chrono::Utc::now().to_rfc3339();
-        let mut intents = crate::sync::lock_recover(&self.recent_intents);
-        intents.push(mikomai_core::domain::fact_intent::IntentRecord {
+        let _ = port.enqueue_intents(&[mikomai_core::domain::fact_intent::IntentRecord {
             intent_id: intent_id.to_owned(),
             run_id: run_id.to_owned(),
             lane,
@@ -546,23 +539,9 @@ impl MikomaiService {
             error_summary: None,
             created_at: now,
             finished_at: None,
-        });
-        if intents.len() > MAX_CACHED_INTENTS {
-            if let Some(idx) = intents.iter().position(|i| {
-                !matches!(
-                    i.status,
-                    mikomai_core::domain::fact_intent::IntentStatusKind::Queued
-                        | mikomai_core::domain::fact_intent::IntentStatusKind::Running
-                        | mikomai_core::domain::fact_intent::IntentStatusKind::BlockedApproval
-                )
-            }) {
-                intents.remove(idx);
-            } else {
-                intents.remove(0);
-            }
-        }
+        }]);
     }
-    /// Updates the final status and produced/inspected Fact IDs of a cached intent.
+    /// Updates the final status and produced/inspected Fact IDs of an intent in SQLite.
     pub(crate) fn record_intent_finish(
         &self,
         intent_id: &str,
@@ -570,37 +549,34 @@ impl MikomaiService {
         result_fact_ids: &[String],
         error_summary: Option<&str>,
     ) {
+        let Ok(graph) = self.graph() else {
+            return;
+        };
+        let Some(port) = graph.fact_intent() else {
+            return;
+        };
         let now = chrono::Utc::now().to_rfc3339();
-        let mut intents = crate::sync::lock_recover(&self.recent_intents);
-        if let Some(existing) = intents.iter_mut().find(|i| i.intent_id == intent_id) {
-            existing.status = status;
-            let mut deduped = Vec::new();
-            for id in result_fact_ids {
-                if !deduped.contains(id) {
-                    deduped.push(id.clone());
-                }
+        let mut deduped = Vec::new();
+        for id in result_fact_ids {
+            if !deduped.contains(id) {
+                deduped.push(id.clone());
             }
-            existing.result_fact_ids = deduped;
-            existing.error_summary = error_summary.map(|msg| {
-                let compact = msg.trim();
-                let mut out: String = compact.chars().take(240).collect();
-                if compact.chars().count() > 240 {
-                    out.push('…');
-                }
-                out
-            });
-            existing.finished_at = Some(now);
         }
-    }
-    /// Returns cached active and recent intents sorted newest-first.
-    pub(crate) fn cached_recent_intents(
-        &self,
-        limit: usize,
-    ) -> Vec<mikomai_core::domain::fact_intent::IntentRecord> {
-        let mut intents = crate::sync::lock_recover(&self.recent_intents).clone();
-        intents.sort_by(|a, b| b.created_at.cmp(&a.created_at));
-        intents.truncate(limit);
-        intents
+        let compact_err = error_summary.map(|msg| {
+            let compact = msg.trim();
+            let mut out: String = compact.chars().take(240).collect();
+            if compact.chars().count() > 240 {
+                out.push('…');
+            }
+            out
+        });
+        let _ = port.update_intent_status(
+            intent_id,
+            status,
+            &deduped,
+            compact_err.as_deref(),
+            Some(&now),
+        );
     }
 }
 
@@ -837,51 +813,14 @@ mod tests {
     }
 
     #[test]
-    fn recent_runs_cache_tracks_active_and_recent_runs() {
-        use mikomai_core::domain::fact_intent::RunStatusKind;
-        let service = MikomaiService::default();
-
-        service.record_run_start("run-1", "", "first check");
-        service.record_run_step("run-1");
-        service.record_run_finish("run-1", RunStatusKind::Completed);
-
-        service.record_run_start("run-2", "", "active check");
-        service.record_run_step("run-2");
-
-        let runs = service.cached_recent_runs(10);
-        assert_eq!(runs.len(), 2);
-        assert_eq!(runs[0].run_id, "run-2");
-        assert_eq!(runs[0].status, RunStatusKind::Running);
-        assert_eq!(runs[0].step_count, 1);
-        assert_eq!(runs[1].run_id, "run-1");
-        assert_eq!(runs[1].status, RunStatusKind::Completed);
-        assert_eq!(runs[1].step_count, 1);
-
-        // Exceed cache capacity with finished runs; active run-2 must be preserved.
-        for i in 0..55 {
-            let id = format!("run-old-{i}");
-            service.record_run_start(&id, "", "history");
-            service.record_run_finish(&id, RunStatusKind::Completed);
-        }
-        let retained = service.cached_recent_runs(100);
-        assert_eq!(retained.len(), 50);
-        assert!(retained.iter().any(|r| r.run_id == "run-2"));
-    }
-
-    #[test]
-    fn recent_intents_cache_tracks_run_to_fact_lineage() {
-        use mikomai_core::domain::fact_intent::IntentStatusKind;
+    fn persistent_runs_and_intents_track_lineage_in_sqlite() {
+        use mikomai_core::domain::fact_intent::{IntentStatusKind, RunStatusKind};
         use mikomai_core::domain::planner_action::IntentLaneSpec;
-        let service = MikomaiService::default();
+        let temp = std::env::temp_dir().join(format!("mikomai-runs-{}", uuid::Uuid::new_v4()));
+        let service = MikomaiService::at(&temp);
 
-        service.record_intent_start(
-            "int-active",
-            "run-1",
-            IntentLaneSpec::StatelessIo,
-            "self_network_ping",
-            Some("192.0.2.1"),
-            r#"{"host":"192.0.2.1"}"#,
-        );
+        service.record_run_start("run-1", "chat", "first check");
+        service.record_run_step("run-1");
         service.record_intent_start(
             "int-done",
             "run-1",
@@ -896,28 +835,21 @@ mod tests {
             &["F-1".into(), "F-1".into(), "F-2".into()],
             None,
         );
+        service.record_run_finish("run-1", RunStatusKind::Completed);
 
-        let intents = service.cached_recent_intents(10);
-        let done = intents.iter().find(|i| i.intent_id == "int-done").unwrap();
+        let port = service.graph().unwrap().fact_intent().unwrap();
+        let snap = port.load_fact_intent_graph(false, 10).unwrap();
+        let run = snap.runs.iter().find(|r| r.run_id == "run-1").unwrap();
+        assert_eq!(run.status, RunStatusKind::Completed);
+        assert_eq!(run.step_count, 1);
+        let done = snap
+            .intents
+            .iter()
+            .find(|i| i.intent_id == "int-done")
+            .unwrap();
         assert_eq!(done.status, IntentStatusKind::Succeeded);
         assert_eq!(done.result_fact_ids, vec!["F-1", "F-2"]);
         assert!(done.finished_at.is_some());
-
-        // Exceed cache capacity (200) with finished intents; active int-active must stay.
-        for i in 0..205 {
-            let id = format!("int-old-{i}");
-            service.record_intent_start(
-                &id,
-                "run-old",
-                IntentLaneSpec::LocalDb,
-                "read_fact",
-                None,
-                "{}",
-            );
-            service.record_intent_finish(&id, IntentStatusKind::Failed, &[], Some("err"));
-        }
-        let retained = service.cached_recent_intents(300);
-        assert_eq!(retained.len(), 200);
-        assert!(retained.iter().any(|i| i.intent_id == "int-active"));
+        let _ = std::fs::remove_file(&temp);
     }
 }

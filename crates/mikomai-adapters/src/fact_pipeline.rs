@@ -1802,11 +1802,13 @@ fn ingest_config_observation(
     let fact_id = format!("F-{}", short_id());
     let title = format_live_fact_title(&fact_id, subject, "config", &metric, &[], "0s ago");
     let preview: String = payload_json.chars().take(4000).collect();
+    let structured_summaries = mikomai_core::response::extract_config_fact_summaries(payload_json);
     let body = serde_json::json!({
         "resource": "config",
         "line_count": line_count,
         "truncated": payload_json.chars().count() > 4000,
         "preview": preview,
+        "summaries": structured_summaries,
     })
     .to_string();
 

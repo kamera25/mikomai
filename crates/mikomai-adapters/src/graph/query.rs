@@ -4,10 +4,9 @@ use crate::router_schema::{self, ROUTER_RESOURCES};
 use chrono::{DateTime, Duration, Utc};
 use mikomai_core::graph_identity::record_key;
 pub(super) use mikomai_core::network::graph::normalize_mac;
-use mikomai_core::network::graph::IpPrefix;
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashSet};
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::IpAddr;
 
 pub(super) fn mac_table_ports(raw: &str, mac: &str) -> Vec<String> {
     let mut ports = vec![];
@@ -136,198 +135,143 @@ impl PortableGraph {
     }
 
     async fn devices_for_ip(&self, ip: &str) -> AdapterResult<Vec<Value>> {
-        let Ok(target) = ip.parse::<Ipv4Addr>() else {
+        let Ok(target) = ip.parse::<IpAddr>() else {
             return Ok(vec![]);
         };
-        let records = self.store.observations_by_kind("interfaces", 200)?;
-        let (mut seen, mut candidates) = (HashSet::new(), vec![]);
-        for record in records {
-            let Some(interfaces) = record
-                .canonical
-                .as_ref()
-                .and_then(|v| v.get("interfaces"))
-                .and_then(Value::as_array)
-            else {
-                continue;
-            };
-            if !seen.insert(record.device_name.clone()) {
-                continue;
-            }
-            for intf in interfaces {
-                let prefix = intf.get("prefix_len").and_then(Value::as_u64);
-                for address in intf
-                    .get("ipv4_addresses")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                {
-                    let Some(text) = address.as_str() else {
-                        continue;
-                    };
-                    let Some((IpAddr::V4(base_ip), pfx)) =
-                        IpPrefix::parse_with_default(text, prefix.map(|p| p as u8))
-                    else {
-                        continue;
-                    };
-                    if pfx.contains_ip(IpAddr::V4(target)) {
-                        candidates.push(json!({
-                            "device_name": record.device_name,
-                            "interface": intf.get("name"),
-                            "subnet": format!("{base_ip}/{}", pfx.prefix_len()),
-                            "collected_at": record.collected_at,
-                        }));
-                    }
-                }
-            }
-        }
-        Ok(candidates)
+        let graph = self.build_network_graph()?;
+        Ok(graph
+            .devices_for_ip(target)
+            .into_iter()
+            .map(|(dev, iface, pfx, observed_at)| {
+                json!({
+                    "device_name": dev,
+                    "interface": iface,
+                    "subnet": pfx.to_string(),
+                    "collected_at": observed_at,
+                })
+            })
+            .collect())
     }
 
-    /// Resolve IP/MAC/port matches only from recent committed observations.
+    /// Resolve IP/MAC/port matches via `NetworkGraph` (IPv4 ARP + IPv6 NDP + canonical FDB),
+    /// falling back to raw `mac_table` text scan only when no canonical `mac_entry` exists.
     pub async fn find_endpoint(
         &self,
         lookup: EndpointLookup,
         value: &str,
         device: Option<&str>,
     ) -> AdapterResult<Value> {
-        let needle = match lookup {
-            EndpointLookup::MacByIp => value
-                .parse::<std::net::IpAddr>()
-                .map_err(|_| AdapterError::internal("A valid IP address is required"))?
-                .to_string(),
-            _ => normalize_mac(value)
-                .ok_or_else(|| AdapterError::invalid_input("A valid MAC address is required"))?,
-        };
-        let kind = if lookup == EndpointLookup::InterfaceByMac {
-            "mac_table"
-        } else {
-            "arp"
-        };
+        let graph = self.build_network_graph()?;
         let mut matches = vec![];
-        if lookup == EndpointLookup::InterfaceByMac {
-            // Prefer canonical `mac_entry` entities before falling back to raw text scans.
-            for (_id, _key, ent_device, record) in self.store.all_entities_by_table("mac_entry")? {
-                let Some(name) = ent_device.as_deref() else {
-                    continue;
-                };
-                if device.is_some_and(|d| !d.eq_ignore_ascii_case(name)) {
-                    continue;
-                }
-                let Some(mac) = record
-                    .get("mac_address")
-                    .and_then(Value::as_str)
-                    .and_then(normalize_mac)
-                else {
-                    continue;
-                };
-                if mac != needle {
-                    continue;
-                }
-                let Some(observed_at) = record.get("observed_at").and_then(Value::as_str) else {
-                    continue;
-                };
-                let Ok(ts) = DateTime::parse_from_rfc3339(observed_at) else {
-                    continue;
-                };
-                if Utc::now() - ts.with_timezone(&Utc) > Duration::minutes(GRAPH_TTL_MINUTES) {
-                    continue;
-                }
-                if let Some(intf) = record.get("interface").and_then(Value::as_str) {
+        match lookup {
+            EndpointLookup::InterfaceByMac => {
+                let needle = normalize_mac(value).ok_or_else(|| {
+                    AdapterError::invalid_input("A valid MAC address is required")
+                })?;
+                for s in graph.mac_sightings_for(&needle, device) {
                     matches.push(json!({
-                        "device_name": name,
-                        "mac_address": mac,
-                        "interface": intf,
-                        "vlan": record.get("vlan"),
-                        "collected_at": observed_at,
-                        "source_id": record.get("observation_id"),
+                        "device_name": s.device,
+                        "mac_address": s.mac,
+                        "interface": s.interface,
+                        "vlan": s.vlan_id,
+                        "collected_at": s.observed_at,
+                        "source_id": s.observation_id,
                         "source": "mac_entry",
                     }));
                 }
-            }
-            if !matches.is_empty() {
-                return Ok(json!({
-                    "query": value,
-                    "matches": matches,
-                    "found": true,
-                    "resource": "mac_entry",
-                    "requires_refresh": false,
-                }));
-            }
-        }
-        let observations = self.store.observations_by_kind(kind, 200)?;
-        let mut seen = HashSet::new();
-        for row in observations {
-            let name = &row.device_name;
-            if device.is_some_and(|d| !d.eq_ignore_ascii_case(name)) {
-                continue;
-            }
-            if lookup != EndpointLookup::InterfaceByMac
-                && row
-                    .canonical
-                    .as_ref()
-                    .and_then(|v| v.get("arp_table"))
-                    .is_none()
-            {
-                continue;
-            }
-            if !seen.insert(name.clone()) {
-                continue;
-            }
-            let Ok(timestamp_parsed) = DateTime::parse_from_rfc3339(&row.collected_at) else {
-                continue;
-            };
-            if Utc::now() - timestamp_parsed.with_timezone(&Utc)
-                > Duration::minutes(GRAPH_TTL_MINUTES)
-            {
-                continue;
-            }
-            if lookup == EndpointLookup::InterfaceByMac {
-                for port in mac_table_ports(&row.raw, &needle) {
-                    matches.push(json!({
-                        "device_name": name,
-                        "mac_address": needle,
-                        "interface": port,
-                        "collected_at": row.collected_at,
-                        "source_id": row.source_id,
+                if !matches.is_empty() {
+                    return Ok(json!({
+                        "query": value,
+                        "matches": matches,
+                        "found": true,
+                        "resource": "mac_entry",
+                        "requires_refresh": false,
                     }));
                 }
-            } else if let Some(entries) = row
-                .canonical
-                .as_ref()
-                .and_then(|v| v.get("arp_table"))
-                .and_then(Value::as_array)
-            {
-                for entry in entries {
-                    let ip = entry.get("ip_address").and_then(Value::as_str);
-                    let mac = entry
-                        .get("mac_address")
-                        .and_then(Value::as_str)
-                        .and_then(normalize_mac);
-                    let matched = match lookup {
-                        EndpointLookup::MacByIp => ip == Some(&needle) && mac.is_some(),
-                        EndpointLookup::IpByMac => mac.as_deref() == Some(&needle),
-                        EndpointLookup::InterfaceByMac => false,
+                let observations = self.store.observations_by_kind("mac_table", 200)?;
+                let mut seen = HashSet::new();
+                for row in observations {
+                    let name = &row.device_name;
+                    if device.is_some_and(|d| !d.eq_ignore_ascii_case(name)) {
+                        continue;
+                    }
+                    if !seen.insert(name.clone()) {
+                        continue;
+                    }
+                    let Ok(timestamp_parsed) = DateTime::parse_from_rfc3339(&row.collected_at)
+                    else {
+                        continue;
                     };
-                    if matched {
+                    if Utc::now() - timestamp_parsed.with_timezone(&Utc)
+                        > Duration::minutes(GRAPH_TTL_MINUTES)
+                    {
+                        continue;
+                    }
+                    for port in mac_table_ports(&row.raw, &needle) {
                         matches.push(json!({
                             "device_name": name,
-                            "ip_address": ip,
-                            "mac_address": mac,
-                            "interface": entry.get("interface"),
+                            "mac_address": needle,
+                            "interface": port,
                             "collected_at": row.collected_at,
                             "source_id": row.source_id,
                         }));
                     }
                 }
+                Ok(json!({
+                    "query": value,
+                    "matches": matches,
+                    "found": !matches.is_empty(),
+                    "resource": "mac_table",
+                    "requires_refresh": matches.is_empty(),
+                }))
+            }
+            EndpointLookup::MacByIp => {
+                let ip = value
+                    .parse::<IpAddr>()
+                    .map_err(|_| AdapterError::internal("A valid IP address is required"))?;
+                for e in graph.arp_ndp_for_ip(ip, device) {
+                    matches.push(json!({
+                        "device_name": e.device,
+                        "ip_address": e.ip.to_string(),
+                        "mac_address": e.mac,
+                        "interface": e.interface,
+                        "collected_at": e.observed_at,
+                        "source_id": e.observation_id,
+                        "source": e.source_kind,
+                    }));
+                }
+                Ok(json!({
+                    "query": value,
+                    "matches": matches,
+                    "found": !matches.is_empty(),
+                    "resource": "arp",
+                    "requires_refresh": matches.is_empty(),
+                }))
+            }
+            EndpointLookup::IpByMac => {
+                let needle = normalize_mac(value).ok_or_else(|| {
+                    AdapterError::invalid_input("A valid MAC address is required")
+                })?;
+                for e in graph.arp_ndp_for_mac(&needle, device) {
+                    matches.push(json!({
+                        "device_name": e.device,
+                        "ip_address": e.ip.to_string(),
+                        "mac_address": e.mac,
+                        "interface": e.interface,
+                        "collected_at": e.observed_at,
+                        "source_id": e.observation_id,
+                        "source": e.source_kind,
+                    }));
+                }
+                Ok(json!({
+                    "query": value,
+                    "matches": matches,
+                    "found": !matches.is_empty(),
+                    "resource": "arp",
+                    "requires_refresh": matches.is_empty(),
+                }))
             }
         }
-        Ok(json!({
-            "query": value,
-            "matches": matches,
-            "found": !matches.is_empty(),
-            "resource": kind,
-            "requires_refresh": matches.is_empty(),
-        }))
     }
 
     pub async fn get_subgraph(&self, request: SubgraphRequest) -> AdapterResult<SubgraphResult> {
