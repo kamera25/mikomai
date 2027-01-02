@@ -144,6 +144,7 @@ impl SqliteStore {
                             payload_json, raw_command, observed_at, ttl_sec, valid
                      FROM canonical_snapshots
                      WHERE device_id IS ?1 AND source_kind = ?2 AND valid = 1
+                       AND snapshot_id NOT LIKE 'obs-%'
                      ORDER BY last_seen_at DESC, snapshot_id DESC
                      LIMIT 1",
                     params![device_id, source_kind],
@@ -181,6 +182,7 @@ impl SqliteStore {
                         payload_json, raw_command, observed_at, ttl_sec, valid
                  FROM canonical_snapshots
                  WHERE (?1 = 1 OR valid = 1)
+                   AND snapshot_id NOT LIKE 'obs-%'
                  ORDER BY last_seen_at DESC, snapshot_id DESC
                  LIMIT ?2",
             )?;
@@ -209,6 +211,7 @@ impl SqliteStore {
                         payload_json, raw_command, observed_at, ttl_sec, valid
                  FROM canonical_snapshots
                  WHERE device_id IS ?1 AND source_kind = ?2
+                   AND snapshot_id NOT LIKE 'obs-%'
                    AND (?3 IS NULL OR raw_command = ?3)
                  ORDER BY observed_at DESC, snapshot_id DESC
                  LIMIT ?4",

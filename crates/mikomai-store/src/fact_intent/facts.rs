@@ -192,6 +192,7 @@ impl SqliteStore {
                         valid, stale
                  FROM facts
                  WHERE valid = 1 AND stale = 0
+                   AND fact_type NOT LIKE '__graph:%'
                    AND (?1 IS NULL OR subject_id = ?1)
                    AND NOT EXISTS (
                        SELECT 1 FROM fact_supersedes fs WHERE fs.old_fact_id = facts.fact_id
@@ -293,6 +294,7 @@ impl SqliteStore {
                         valid, stale
                  FROM facts
                  WHERE (?1 = 1 OR valid = 1)
+                   AND fact_type NOT LIKE '__graph:%'
                  ORDER BY last_seen_at DESC, fact_id DESC
                  LIMIT ?2",
             )?;

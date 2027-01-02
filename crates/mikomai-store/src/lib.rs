@@ -32,6 +32,8 @@ const GRAPH_EDGE_METADATA_SQL: &str = include_str!("../migrations/0005_graph_edg
 const FACT_INTENT_STORE_SQL: &str = include_str!("../migrations/0006_fact_intent_store.sql");
 const STRIP_LEGACY_SETTINGS_SQL: &str =
     include_str!("../migrations/0007_strip_legacy_settings_keys.sql");
+const DROP_LEGACY_GRAPH_TABLES_SQL: &str =
+    include_str!("../migrations/0008_drop_legacy_graph_tables.sql");
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, INITIAL_SCHEMA_SQL),
     (2, NORMALIZED_APP_SQL),
@@ -40,6 +42,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (5, GRAPH_EDGE_METADATA_SQL),
     (6, FACT_INTENT_STORE_SQL),
     (7, STRIP_LEGACY_SETTINGS_SQL),
+    (8, DROP_LEGACY_GRAPH_TABLES_SQL),
 ];
 
 /// Thread-safe handle to a SQLite database opened in WAL mode.

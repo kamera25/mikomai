@@ -1,9 +1,18 @@
-//! Network observation, entity, and edge graph persistence in SQLite.
+//! Network observation, entity, and edge graph persistence backed by the
+//! unified Fact-Intent tables (`canonical_snapshots` for L0 observations and
+//! internal `__graph:*` rows in `facts` for projected devices, entities, and edges).
+//! Legacy SQLite tables (`devices`, `observations`, `graph_entities`, `graph_edges`)
+//! were dropped by migration 0008.
 
 use crate::error::{StoreError, StoreResult};
 use crate::SqliteStore;
-use rusqlite::{params, OptionalExtension};
-use serde_json::Value;
+use rusqlite::{params, Connection, OptionalExtension};
+use serde_json::{json, Value};
+
+const DEVICE_FACT_TYPE: &str = "__graph:device";
+const ENTITY_FACT_PREFIX: &str = "__graph:entity:";
+const EDGE_FACT_PREFIX: &str = "__graph:edge:";
+const OBS_SNAPSHOT_PREFIX: &str = "obs-";
 
 #[derive(Debug, Clone)]
 pub struct ObservationRow {
@@ -65,6 +74,108 @@ impl EdgeRow {
 pub type DeviceRow = (String, String, Option<String>, Option<String>);
 /// `(id, entity_key, device_name, data)`.
 pub type EntityRow = (String, String, Option<String>, Value);
+
+fn fnv1a_hex(s: &str) -> String {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in s.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{hash:016x}")
+}
+
+fn obs_snapshot_id(id: &str) -> String {
+    format!("{OBS_SNAPSHOT_PREFIX}{id}")
+}
+
+fn device_fact_id(id: &str) -> String {
+    format!("{DEVICE_FACT_TYPE}:{id}")
+}
+
+fn entity_fact_type(entity_table: &str) -> String {
+    format!("{ENTITY_FACT_PREFIX}{entity_table}")
+}
+
+fn entity_fact_id(entity_table: &str, id: &str) -> String {
+    format!("{ENTITY_FACT_PREFIX}{entity_table}:{id}")
+}
+
+fn edge_fact_type(kind: &str) -> String {
+    format!("{EDGE_FACT_PREFIX}{kind}")
+}
+
+fn edge_fact_id(edge_key: &str) -> String {
+    format!("{EDGE_FACT_PREFIX}{edge_key}")
+}
+
+struct GraphFactRow<'a> {
+    fact_id: &'a str,
+    fact_type: &'a str,
+    subject_id: &'a str,
+    dedup_key: &'a str,
+    title: &'a str,
+    body_json: &'a str,
+    ts: &'a str,
+    valid: bool,
+}
+
+fn upsert_graph_fact_on(conn: &Connection, row: GraphFactRow<'_>) -> StoreResult<()> {
+    conn.execute(
+        "INSERT INTO facts (
+            fact_id, tier, provenance, fact_type, subject_id, dedup_key, title,
+            body_json, anomaly_flags_json, seen_count, first_seen_at, last_seen_at,
+            valid, stale
+         ) VALUES (?1, 1, 'deterministic', ?2, ?3, ?4, ?5, ?6, '[]', 1, ?7, ?7, ?8, 0)
+         ON CONFLICT(fact_id) DO UPDATE SET
+            fact_type = excluded.fact_type,
+            subject_id = excluded.subject_id,
+            dedup_key = excluded.dedup_key,
+            title = excluded.title,
+            body_json = excluded.body_json,
+            last_seen_at = excluded.last_seen_at,
+            valid = excluded.valid,
+            stale = 0",
+        params![
+            row.fact_id,
+            row.fact_type,
+            row.subject_id,
+            row.dedup_key,
+            row.title,
+            row.body_json,
+            row.ts,
+            i64::from(row.valid)
+        ],
+    )
+    .map_err(|e| {
+        StoreError::sqlite(format!("Failed to upsert graph fact {}: {e}", row.fact_id))
+    })?;
+    Ok(())
+}
+
+fn upsert_edge_on(conn: &Connection, edge: &EdgeRow) -> StoreResult<()> {
+    let body = json!({
+        "from_id": edge.from_id,
+        "to_id": edge.to_id,
+        "observation_id": edge.observation_id,
+        "updated_at": edge.updated_at,
+        "data": edge.data,
+    });
+    let body_json = serde_json::to_string(&body)?;
+    upsert_graph_fact_on(
+        conn,
+        GraphFactRow {
+            fact_id: &edge_fact_id(&edge.key),
+            fact_type: &edge_fact_type(&edge.kind),
+            subject_id: &edge.key,
+            dedup_key: &edge.id,
+            title: &edge.from_id,
+            body_json: &body_json,
+            ts: &edge.updated_at,
+            valid: edge.valid,
+        },
+    )
+}
+
 impl SqliteStore {
     pub fn upsert_device(
         &self,
@@ -74,67 +185,73 @@ impl SqliteStore {
         observed_at: Option<&str>,
         data: &Value,
     ) -> StoreResult<()> {
-        let data_json = serde_json::to_string(data)?;
+        let ts = observed_at.unwrap_or("");
+        let body = json!({
+            "observation_id": observation_id,
+            "observed_at": observed_at,
+            "data": data,
+        });
+        let body_json = serde_json::to_string(&body)?;
         self.with_conn(|conn| {
-            conn.execute(
-                "INSERT INTO devices (id, name, observation_id, observed_at, data_json)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT(id) DO UPDATE SET
-                     name = excluded.name,
-                     observation_id = excluded.observation_id,
-                     observed_at = excluded.observed_at,
-                     data_json = excluded.data_json",
-                params![id, name, observation_id, observed_at, data_json],
+            upsert_graph_fact_on(
+                conn,
+                GraphFactRow {
+                    fact_id: &device_fact_id(id),
+                    fact_type: DEVICE_FACT_TYPE,
+                    subject_id: id,
+                    dedup_key: name,
+                    title: ts,
+                    body_json: &body_json,
+                    ts,
+                    valid: true,
+                },
             )
-            .map_err(|e| StoreError::sqlite(format!("Failed to upsert device: {e}")))?;
-            Ok(())
         })
     }
 
     pub fn upsert_observation(&self, row: &ObservationRow) -> StoreResult<()> {
-        let norm = row
-            .normalized
-            .as_ref()
-            .map(serde_json::to_string)
-            .transpose()?;
-        let canon = row
-            .canonical
-            .as_ref()
-            .map(serde_json::to_string)
-            .transpose()?;
-        let ev = row
-            .evidence
-            .as_ref()
-            .map(serde_json::to_string)
-            .transpose()?;
+        let envelope = json!({
+            "id": row.id,
+            "raw": row.raw,
+            "normalized": row.normalized,
+            "canonical": row.canonical,
+            "evidence": row.evidence,
+            "normalizer_version": row.normalizer_version,
+        });
+        let payload_json = serde_json::to_string(&envelope)?;
+        let content_hash = fnv1a_hex(&payload_json);
+        let status = if row.raw.trim().is_empty() && row.canonical.is_none() {
+            "observed_empty"
+        } else {
+            "observed_data"
+        };
+        let snap_id = obs_snapshot_id(&row.id);
         self.with_conn(|conn| {
             conn.execute(
-                "INSERT INTO observations (
-                    id, source_id, device_name, kind, collected_at, raw,
-                    normalized_json, canonical_json, evidence_json, normalizer_version, schema_version
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1)
-                 ON CONFLICT(id) DO UPDATE SET
-                    source_id = excluded.source_id,
-                    device_name = excluded.device_name,
-                    kind = excluded.kind,
-                    collected_at = excluded.collected_at,
-                    raw = excluded.raw,
-                    normalized_json = excluded.normalized_json,
-                    canonical_json = excluded.canonical_json,
-                    evidence_json = excluded.evidence_json,
-                    normalizer_version = excluded.normalizer_version,
-                    schema_version = 1",
+                "INSERT INTO canonical_snapshots (
+                    snapshot_id, device_id, source_kind, status, content_hash,
+                    payload_json, raw_command, observed_at, seen_count, last_seen_at,
+                    ttl_sec, valid
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?8, 900, 1)
+                 ON CONFLICT(snapshot_id) DO UPDATE SET
+                    device_id = excluded.device_id,
+                    source_kind = excluded.source_kind,
+                    status = excluded.status,
+                    content_hash = excluded.content_hash,
+                    payload_json = excluded.payload_json,
+                    raw_command = excluded.raw_command,
+                    observed_at = excluded.observed_at,
+                    last_seen_at = excluded.last_seen_at,
+                    valid = 1",
                 params![
-                    row.id,
-                    row.source_id,
+                    snap_id,
                     row.device_name,
                     row.kind,
+                    status,
+                    content_hash,
+                    payload_json,
+                    row.source_id,
                     row.collected_at,
-                    row.raw,
-                    norm,
-                    canon,
-                    ev,
-                    row.normalizer_version,
                 ],
             )
             .map_err(|e| StoreError::sqlite(format!("Failed to upsert observation: {e}")))?;
@@ -149,12 +266,11 @@ impl SqliteStore {
     ) -> StoreResult<Vec<ObservationRow>> {
         self.with_conn(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT id, source_id, device_name, kind, collected_at, raw,
-                            normalized_json, canonical_json, evidence_json, normalizer_version
-                     FROM observations
-                     WHERE device_name = ?1
-                     ORDER BY collected_at DESC, id ASC
-                     LIMIT ?2",
+                "SELECT snapshot_id, raw_command, device_id, source_kind, observed_at, payload_json
+                 FROM canonical_snapshots
+                 WHERE snapshot_id LIKE 'obs-%' AND device_id = ?1
+                 ORDER BY observed_at DESC, snapshot_id ASC
+                 LIMIT ?2",
             )?;
             let mut rows = stmt.query(params![device_name, limit as i64])?;
             decode_observations(&mut rows)
@@ -168,12 +284,11 @@ impl SqliteStore {
     ) -> StoreResult<Vec<ObservationRow>> {
         self.with_conn(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT id, source_id, device_name, kind, collected_at, raw,
-                            normalized_json, canonical_json, evidence_json, normalizer_version
-                     FROM observations
-                     WHERE kind = ?1
-                     ORDER BY collected_at DESC, id ASC
-                     LIMIT ?2",
+                "SELECT snapshot_id, raw_command, device_id, source_kind, observed_at, payload_json
+                 FROM canonical_snapshots
+                 WHERE snapshot_id LIKE 'obs-%' AND source_kind = ?1
+                 ORDER BY observed_at DESC, snapshot_id ASC
+                 LIMIT ?2",
             )?;
             let mut rows = stmt.query(params![kind, limit as i64])?;
             decode_observations(&mut rows)
@@ -188,23 +303,24 @@ impl SqliteStore {
         snapshot_id: Option<&str>,
         limit: usize,
     ) -> StoreResult<Vec<ObservationRow>> {
+        let prefixed_id = snapshot_id.map(obs_snapshot_id);
         self.with_conn(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT id, source_id, device_name, kind, collected_at, raw,
-                            normalized_json, canonical_json, evidence_json, normalizer_version
-                     FROM observations
-                     WHERE device_name = ?1
-                       AND kind = ?2
-                       AND (?3 IS NULL OR source_id = ?3)
-                       AND (?4 IS NULL OR id = ?4)
-                     ORDER BY collected_at DESC, id ASC
-                     LIMIT ?5",
+                "SELECT snapshot_id, raw_command, device_id, source_kind, observed_at, payload_json
+                 FROM canonical_snapshots
+                 WHERE snapshot_id LIKE 'obs-%'
+                   AND device_id = ?1
+                   AND source_kind = ?2
+                   AND (?3 IS NULL OR raw_command = ?3)
+                   AND (?4 IS NULL OR snapshot_id = ?4)
+                 ORDER BY observed_at DESC, snapshot_id ASC
+                 LIMIT ?5",
             )?;
             let mut rows = stmt.query(params![
                 device_name,
                 kind,
                 source_filter,
-                snapshot_id,
+                prefixed_id,
                 limit as i64
             ])?;
             decode_observations(&mut rows)
@@ -224,36 +340,30 @@ impl SqliteStore {
         observed_at: Option<&str>,
         data: &Value,
     ) -> StoreResult<()> {
-        let data_json = serde_json::to_string(data)?;
+        let body = json!({
+            "device_name": device_name,
+            "address": address,
+            "name": name,
+            "observation_id": observation_id,
+            "observed_at": observed_at,
+            "data": data,
+        });
+        let body_json = serde_json::to_string(&body)?;
+        let ts = observed_at.unwrap_or("");
         self.with_conn(|conn| {
-            conn.execute(
-                "INSERT INTO graph_entities (
-                    entity_table, id, entity_key, device_name, address, name,
-                    data_json, observation_id, observed_at, schema_version
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1)
-                 ON CONFLICT(entity_table, id) DO UPDATE SET
-                    entity_key = excluded.entity_key,
-                    device_name = excluded.device_name,
-                    address = excluded.address,
-                    name = excluded.name,
-                    data_json = excluded.data_json,
-                    observation_id = excluded.observation_id,
-                    observed_at = excluded.observed_at,
-                    schema_version = 1",
-                params![
-                    entity_table,
-                    id,
-                    entity_key,
-                    device_name,
-                    address,
-                    name,
-                    data_json,
-                    observation_id,
-                    observed_at,
-                ],
+            upsert_graph_fact_on(
+                conn,
+                GraphFactRow {
+                    fact_id: &entity_fact_id(entity_table, id),
+                    fact_type: &entity_fact_type(entity_table),
+                    subject_id: id,
+                    dedup_key: entity_key,
+                    title: device_name.unwrap_or(""),
+                    body_json: &body_json,
+                    ts,
+                    valid: true,
+                },
             )
-            .map_err(|e| StoreError::sqlite(format!("Failed to upsert {entity_table}: {e}")))?;
-            Ok(())
         })
     }
 
@@ -271,112 +381,53 @@ impl SqliteStore {
         data: &Value,
         edge: &EdgeRow,
     ) -> StoreResult<bool> {
-        let data_json = serde_json::to_string(data)?;
+        let fid = entity_fact_id(entity_table, id);
+        let body = json!({
+            "device_name": device_name,
+            "address": Value::Null,
+            "name": Value::Null,
+            "observation_id": observation_id,
+            "observed_at": observed_at,
+            "data": data,
+        });
+        let body_json = serde_json::to_string(&body)?;
         self.with_transaction(|conn| {
             let previous: Option<String> = conn
                 .query_row(
-                    "SELECT observed_at FROM graph_entities WHERE entity_table = ?1 AND id = ?2",
-                    params![entity_table, id],
+                    "SELECT body_json FROM facts WHERE fact_id = ?1",
+                    params![fid],
                     |r| r.get(0),
                 )
-                .optional()
-                ?;
-            if let Some(prev) = previous {
-                if prev.as_str() > observed_at {
-                    return Ok(false);
+                .optional()?;
+            if let Some(prev_raw) = previous {
+                if let Ok(prev_val) = serde_json::from_str::<Value>(&prev_raw) {
+                    if let Some(prev_ts) = prev_val.get("observed_at").and_then(Value::as_str) {
+                        if prev_ts > observed_at {
+                            return Ok(false);
+                        }
+                    }
                 }
             }
-            conn.execute(
-                "INSERT INTO graph_entities (
-                    entity_table, id, entity_key, device_name, address, name,
-                    data_json, observation_id, observed_at, schema_version
-                 ) VALUES (?1, ?2, ?3, ?4, NULL, NULL, ?5, ?6, ?7, 1)
-                 ON CONFLICT(entity_table, id) DO UPDATE SET
-                    entity_key = excluded.entity_key,
-                    device_name = excluded.device_name,
-                    data_json = excluded.data_json,
-                    observation_id = excluded.observation_id,
-                    observed_at = excluded.observed_at,
-                    schema_version = 1",
-                params![
-                    entity_table,
-                    id,
-                    entity_key,
-                    device_name,
-                    data_json,
-                    observation_id,
-                    observed_at,
-                ],
-            )
-            .map_err(|e| StoreError::sqlite(format!("Failed to store {entity_table}: {e}")))?;
-            let edge_data_json = edge
-                .data
-                .as_ref()
-                .map(serde_json::to_string)
-                .transpose()?;
-            let edge_valid = i64::from(edge.valid);
-            conn.execute(
-                "INSERT INTO graph_edges (edge_key, id, kind, from_id, to_id, observation_id, updated_at, schema_version, data_json, valid)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8, ?9)
-                 ON CONFLICT(edge_key) DO UPDATE SET
-                    id = excluded.id,
-                    kind = excluded.kind,
-                    from_id = excluded.from_id,
-                    to_id = excluded.to_id,
-                    observation_id = excluded.observation_id,
-                    updated_at = excluded.updated_at,
-                    schema_version = 1,
-                    data_json = excluded.data_json,
-                    valid = excluded.valid",
-                params![
-                    edge.key,
-                    edge.id,
-                    edge.kind,
-                    edge.from_id,
-                    edge.to_id,
-                    edge.observation_id,
-                    edge.updated_at,
-                    edge_data_json,
-                    edge_valid,
-                ],
-            )
-            .map_err(|e| StoreError::sqlite(format!("Failed to store graph edge: {e}")))?;
+            upsert_graph_fact_on(
+                conn,
+                GraphFactRow {
+                    fact_id: &fid,
+                    fact_type: &entity_fact_type(entity_table),
+                    subject_id: id,
+                    dedup_key: entity_key,
+                    title: device_name,
+                    body_json: &body_json,
+                    ts: observed_at,
+                    valid: true,
+                },
+            )?;
+            upsert_edge_on(conn, edge)?;
             Ok(true)
         })
     }
 
     pub fn upsert_edge(&self, edge: &EdgeRow) -> StoreResult<()> {
-        let data_json = edge.data.as_ref().map(serde_json::to_string).transpose()?;
-        let valid = i64::from(edge.valid);
-        self.with_conn(|conn| {
-            conn.execute(
-                "INSERT INTO graph_edges (edge_key, id, kind, from_id, to_id, observation_id, updated_at, schema_version, data_json, valid)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8, ?9)
-                 ON CONFLICT(edge_key) DO UPDATE SET
-                    id = excluded.id,
-                    kind = excluded.kind,
-                    from_id = excluded.from_id,
-                    to_id = excluded.to_id,
-                    observation_id = excluded.observation_id,
-                    updated_at = excluded.updated_at,
-                    schema_version = 1,
-                    data_json = excluded.data_json,
-                    valid = excluded.valid",
-                params![
-                    edge.key,
-                    edge.id,
-                    edge.kind,
-                    edge.from_id,
-                    edge.to_id,
-                    edge.observation_id,
-                    edge.updated_at,
-                    data_json,
-                    valid,
-                ],
-            )
-            .map_err(|e| StoreError::sqlite(format!("Failed to upsert edge: {e}")))?;
-            Ok(())
-        })
+        self.with_conn(|conn| upsert_edge_on(conn, edge))
     }
 
     /// Soft-invalidate valid edges of `kind` originating from `from_id` whose
@@ -388,14 +439,15 @@ impl SqliteStore {
         keep_keys: &[String],
         updated_at: &str,
     ) -> StoreResult<usize> {
+        let ftype = edge_fact_type(kind);
         self.with_conn(|conn| {
             if keep_keys.is_empty() {
                 return conn
                     .execute(
-                        "UPDATE graph_edges
-                         SET valid = 0, updated_at = ?1
-                         WHERE kind = ?2 AND from_id = ?3 AND valid = 1",
-                        params![updated_at, kind, from_id],
+                        "UPDATE facts
+                         SET valid = 0, last_seen_at = ?1
+                         WHERE fact_type = ?2 AND title = ?3 AND valid = 1",
+                        params![updated_at, ftype, from_id],
                     )
                     .map_err(|e| StoreError::sqlite(format!("Failed to invalidate edges: {e}")));
             }
@@ -403,13 +455,13 @@ impl SqliteStore {
                 .collect::<Vec<_>>()
                 .join(",");
             let sql = format!(
-                "UPDATE graph_edges
-                 SET valid = 0, updated_at = ?
-                 WHERE kind = ? AND from_id = ? AND valid = 1 AND edge_key NOT IN ({placeholders})"
+                "UPDATE facts
+                 SET valid = 0, last_seen_at = ?
+                 WHERE fact_type = ? AND title = ? AND valid = 1 AND subject_id NOT IN ({placeholders})"
             );
             let mut values: Vec<rusqlite::types::Value> = Vec::with_capacity(keep_keys.len() + 3);
             values.push(updated_at.to_owned().into());
-            values.push(kind.to_owned().into());
+            values.push(ftype.into());
             values.push(from_id.to_owned().into());
             for key in keep_keys {
                 values.push(key.clone().into());
@@ -428,36 +480,38 @@ impl SqliteStore {
         keep_keys: &[String],
         updated_at: &str,
     ) -> StoreResult<usize> {
-        self.with_conn(|conn| {
-            if keep_keys.is_empty() {
-                return conn
-                    .execute(
-                        "UPDATE graph_edges
-                         SET valid = 0, updated_at = ?1
-                         WHERE kind = ?2 AND (from_id = ?3 OR to_id = ?3) AND valid = 1",
-                        params![updated_at, kind, node_id],
-                    )
-                    .map_err(|e| StoreError::sqlite(format!("Failed to invalidate edges: {e}")));
+        let ftype = edge_fact_type(kind);
+        self.with_transaction(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT fact_id, subject_id, title, body_json
+                 FROM facts
+                 WHERE fact_type = ?1 AND valid = 1",
+            )?;
+            let mut rows = stmt.query(params![ftype])?;
+            let mut to_invalidate = Vec::new();
+            while let Some(row) = rows.next()? {
+                let fid: String = row.get(0)?;
+                let key: String = row.get(1)?;
+                let from_id: String = row.get(2)?;
+                let body_raw: String = row.get(3)?;
+                let to_id = serde_json::from_str::<Value>(&body_raw)
+                    .ok()
+                    .and_then(|v| v.get("to_id").and_then(Value::as_str).map(str::to_owned))
+                    .unwrap_or_default();
+                if (from_id == node_id || to_id == node_id) && !keep_keys.contains(&key) {
+                    to_invalidate.push(fid);
+                }
             }
-            let placeholders = std::iter::repeat_n("?", keep_keys.len())
-                .collect::<Vec<_>>()
-                .join(",");
-            let sql = format!(
-                "UPDATE graph_edges
-                 SET valid = 0, updated_at = ?
-                 WHERE kind = ? AND (from_id = ? OR to_id = ?) AND valid = 1
-                   AND edge_key NOT IN ({placeholders})"
-            );
-            let mut values: Vec<rusqlite::types::Value> = Vec::with_capacity(keep_keys.len() + 4);
-            values.push(updated_at.to_owned().into());
-            values.push(kind.to_owned().into());
-            values.push(node_id.to_owned().into());
-            values.push(node_id.to_owned().into());
-            for key in keep_keys {
-                values.push(key.clone().into());
+            drop(rows);
+            drop(stmt);
+            let mut changed = 0usize;
+            for fid in to_invalidate {
+                changed += conn.execute(
+                    "UPDATE facts SET valid = 0, last_seen_at = ?1 WHERE fact_id = ?2",
+                    params![updated_at, fid],
+                )?;
             }
-            conn.execute(&sql, rusqlite::params_from_iter(values))
-                .map_err(|e| StoreError::sqlite(format!("Failed to invalidate edges: {e}")))
+            Ok(changed)
         })
     }
 
@@ -465,19 +519,27 @@ impl SqliteStore {
     pub fn all_devices(&self) -> StoreResult<Vec<DeviceRow>> {
         self.with_conn(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT id, name, observation_id, observed_at FROM devices ORDER BY name ASC",
+                "SELECT subject_id, dedup_key, body_json
+                 FROM facts
+                 WHERE fact_type = ?1 AND valid = 1
+                 ORDER BY dedup_key ASC",
             )?;
-            let rows = stmt.query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, Option<String>>(2)?,
-                    r.get::<_, Option<String>>(3)?,
-                ))
-            })?;
+            let mut rows = stmt.query(params![DEVICE_FACT_TYPE])?;
             let mut out = Vec::new();
-            for row in rows {
-                out.push(row?);
+            while let Some(row) = rows.next()? {
+                let id: String = row.get(0)?;
+                let name: String = row.get(1)?;
+                let body_raw: String = row.get(2)?;
+                let body: Value = serde_json::from_str(&body_raw)?;
+                let obs_id = body
+                    .get("observation_id")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                let obs_at = body
+                    .get("observed_at")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                out.push((id, name, obs_id, obs_at));
             }
             Ok(out)
         })
@@ -485,26 +547,29 @@ impl SqliteStore {
 
     /// List all entities in a table: `(id, entity_key, device_name, data)`.
     pub fn all_entities_by_table(&self, entity_table: &str) -> StoreResult<Vec<EntityRow>> {
+        let ftype = entity_fact_type(entity_table);
         self.with_conn(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT id, entity_key, device_name, data_json
-                 FROM graph_entities
-                 WHERE entity_table = ?1
-                 ORDER BY entity_key ASC",
+                "SELECT subject_id, dedup_key, title, body_json
+                 FROM facts
+                 WHERE fact_type = ?1 AND valid = 1
+                 ORDER BY dedup_key ASC",
             )?;
-            let rows = stmt.query_map(params![entity_table], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, Option<String>>(2)?,
-                    r.get::<_, String>(3)?,
-                ))
-            })?;
+            let mut rows = stmt.query(params![ftype])?;
             let mut out = Vec::new();
-            for row in rows {
-                let (id, key, device, raw) = row?;
-                let val: Value = serde_json::from_str(&raw)?;
-                out.push((id, key, device, val));
+            while let Some(row) = rows.next()? {
+                let id: String = row.get(0)?;
+                let key: String = row.get(1)?;
+                let dev_title: String = row.get(2)?;
+                let body_raw: String = row.get(3)?;
+                let body: Value = serde_json::from_str(&body_raw)?;
+                let device = body
+                    .get("device_name")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .or_else(|| (!dev_title.is_empty()).then_some(dev_title));
+                let data = body.get("data").cloned().unwrap_or(Value::Null);
+                out.push((id, key, device, data));
             }
             Ok(out)
         })
@@ -512,19 +577,22 @@ impl SqliteStore {
 
     pub fn devices_by_name(&self, exact_name: &str) -> StoreResult<Vec<Value>> {
         self.with_conn(|conn| {
-            let mut stmt = conn.prepare("SELECT data_json FROM devices WHERE name = ?1")?;
-            let rows = stmt.query_map(params![exact_name], |r| r.get::<_, String>(0))?;
-            decode_json_rows(rows)
+            let mut stmt = conn.prepare(
+                "SELECT body_json FROM facts WHERE fact_type = ?1 AND valid = 1 AND dedup_key = ?2",
+            )?;
+            let mut rows = stmt.query(params![DEVICE_FACT_TYPE, exact_name])?;
+            decode_body_data_rows(&mut rows)
         })
     }
 
     pub fn devices_containing(&self, needle: &str) -> StoreResult<Vec<Value>> {
         let pattern = format!("%{}%", needle.to_lowercase());
         self.with_conn(|conn| {
-            let mut stmt =
-                conn.prepare("SELECT data_json FROM devices WHERE lower(name) LIKE ?1")?;
-            let rows = stmt.query_map(params![pattern], |r| r.get::<_, String>(0))?;
-            decode_json_rows(rows)
+            let mut stmt = conn.prepare(
+                "SELECT body_json FROM facts WHERE fact_type = ?1 AND valid = 1 AND lower(dedup_key) LIKE ?2",
+            )?;
+            let mut rows = stmt.query(params![DEVICE_FACT_TYPE, pattern])?;
+            decode_body_data_rows(&mut rows)
         })
     }
 
@@ -533,16 +601,15 @@ impl SqliteStore {
         entity_table: &str,
         device_name: &str,
     ) -> StoreResult<Vec<Value>> {
+        let ftype = entity_fact_type(entity_table);
         self.with_conn(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT data_json FROM graph_entities
-                     WHERE entity_table = ?1 AND device_name = ?2
-                     ORDER BY entity_key ASC",
+                "SELECT body_json FROM facts
+                 WHERE fact_type = ?1 AND valid = 1 AND title = ?2
+                 ORDER BY dedup_key ASC",
             )?;
-            let rows = stmt.query_map(params![entity_table, device_name], |r| {
-                r.get::<_, String>(0)
-            })?;
-            decode_json_rows(rows)
+            let mut rows = stmt.query(params![ftype, device_name])?;
+            decode_body_data_rows(&mut rows)
         })
     }
 
@@ -552,34 +619,43 @@ impl SqliteStore {
         column: &str,
         value: &str,
     ) -> StoreResult<Vec<Value>> {
-        let sql = match column {
-            "address" => {
-                "SELECT data_json FROM graph_entities WHERE entity_table = ?1 AND address = ?2"
-            }
-            "entity_key" => {
-                "SELECT data_json FROM graph_entities WHERE entity_table = ?1 AND entity_key = ?2"
-            }
-            "name" => "SELECT data_json FROM graph_entities WHERE entity_table = ?1 AND name = ?2",
-            _ => {
-                return Err(StoreError::invalid_input(format!(
-                    "Unsupported entity lookup column: {column}"
-                )))
-            }
-        };
+        let ftype = entity_fact_type(entity_table);
+        if !matches!(column, "address" | "entity_key" | "name") {
+            return Err(StoreError::invalid_input(format!(
+                "Unsupported entity lookup column: {column}"
+            )));
+        }
         self.with_conn(|conn| {
-            let mut stmt = conn.prepare(sql)?;
-            let rows = stmt.query_map(params![entity_table, value], |r| r.get::<_, String>(0))?;
-            decode_json_rows(rows)
+            let mut stmt = conn.prepare(
+                "SELECT dedup_key, body_json FROM facts WHERE fact_type = ?1 AND valid = 1",
+            )?;
+            let mut rows = stmt.query(params![ftype])?;
+            let mut out = Vec::new();
+            while let Some(row) = rows.next()? {
+                let entity_key: String = row.get(0)?;
+                let body_raw: String = row.get(1)?;
+                let body: Value = serde_json::from_str(&body_raw)?;
+                let matched = match column {
+                    "entity_key" => entity_key == value,
+                    "address" => body.get("address").and_then(Value::as_str) == Some(value),
+                    "name" => body.get("name").and_then(Value::as_str) == Some(value),
+                    _ => false,
+                };
+                if matched {
+                    out.push(body.get("data").cloned().unwrap_or(Value::Null));
+                }
+            }
+            Ok(out)
         })
     }
 
     pub fn edges_from(&self, from_id: &str) -> StoreResult<Vec<EdgeRow>> {
         self.with_conn(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT id, edge_key, kind, from_id, to_id, observation_id, updated_at, data_json, valid
-                     FROM graph_edges
-                     WHERE from_id = ?1 AND valid = 1
-                     ORDER BY edge_key ASC",
+                "SELECT fact_type, subject_id, dedup_key, title, body_json, valid
+                 FROM facts
+                 WHERE fact_type LIKE '__graph:edge:%' AND title = ?1 AND valid = 1
+                 ORDER BY subject_id ASC",
             )?;
             let mut rows = stmt.query(params![from_id])?;
             decode_edges(&mut rows)
@@ -589,10 +665,10 @@ impl SqliteStore {
     pub fn edges_from_including_invalid(&self, from_id: &str) -> StoreResult<Vec<EdgeRow>> {
         self.with_conn(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT id, edge_key, kind, from_id, to_id, observation_id, updated_at, data_json, valid
-                     FROM graph_edges
-                     WHERE from_id = ?1
-                     ORDER BY edge_key ASC",
+                "SELECT fact_type, subject_id, dedup_key, title, body_json, valid
+                 FROM facts
+                 WHERE fact_type LIKE '__graph:edge:%' AND title = ?1
+                 ORDER BY subject_id ASC",
             )?;
             let mut rows = stmt.query(params![from_id])?;
             decode_edges(&mut rows)
@@ -618,39 +694,13 @@ impl SqliteStore {
         if kinds.is_empty() || frontier.is_empty() {
             return Ok(Vec::new());
         }
-        let kind_placeholders = std::iter::repeat_n("?", kinds.len())
-            .collect::<Vec<_>>()
-            .join(",");
-        let frontier_placeholders = std::iter::repeat_n("?", frontier.len())
-            .collect::<Vec<_>>()
-            .join(",");
-        let valid_clause = if include_invalid { "" } else { "AND valid = 1" };
-        let sql = format!(
-            "SELECT id, edge_key, kind, from_id, to_id, observation_id, updated_at, data_json, valid
-             FROM graph_edges
-             WHERE kind IN ({kind_placeholders})
-               {valid_clause}
-               AND (from_id IN ({frontier_placeholders}) OR to_id IN ({frontier_placeholders}))
-             ORDER BY edge_key ASC
-             LIMIT ?"
-        );
-        self.with_conn(|conn| {
-            let mut values: Vec<rusqlite::types::Value> =
-                Vec::with_capacity(kinds.len() + frontier.len() * 2 + 1);
-            for k in kinds {
-                values.push(k.clone().into());
-            }
-            for f in frontier {
-                values.push(f.clone().into());
-            }
-            for f in frontier {
-                values.push(f.clone().into());
-            }
-            values.push((limit as i64).into());
-            let mut stmt = conn.prepare(&sql)?;
-            let mut rows = stmt.query(rusqlite::params_from_iter(values))?;
-            decode_edges(&mut rows)
-        })
+        let all = self.all_edges_of_kinds(kinds, include_invalid)?;
+        let out = all
+            .into_iter()
+            .filter(|e| frontier.contains(&e.from_id) || frontier.contains(&e.to_id))
+            .take(limit)
+            .collect();
+        Ok(out)
     }
 
     pub fn all_edges_of_kinds(
@@ -661,19 +711,20 @@ impl SqliteStore {
         if kinds.is_empty() {
             return Ok(Vec::new());
         }
-        let kind_placeholders = std::iter::repeat_n("?", kinds.len())
+        let ftypes: Vec<String> = kinds.iter().map(|k| edge_fact_type(k)).collect();
+        let placeholders = std::iter::repeat_n("?", ftypes.len())
             .collect::<Vec<_>>()
             .join(",");
         let valid_clause = if include_invalid { "" } else { "AND valid = 1" };
         let sql = format!(
-            "SELECT id, edge_key, kind, from_id, to_id, observation_id, updated_at, data_json, valid
-             FROM graph_edges
-             WHERE kind IN ({kind_placeholders}) {valid_clause}
-             ORDER BY edge_key ASC"
+            "SELECT fact_type, subject_id, dedup_key, title, body_json, valid
+             FROM facts
+             WHERE fact_type IN ({placeholders}) {valid_clause}
+             ORDER BY subject_id ASC"
         );
         self.with_conn(|conn| {
             let values: Vec<rusqlite::types::Value> =
-                kinds.iter().map(|k| k.clone().into()).collect();
+                ftypes.into_iter().map(Into::into).collect();
             let mut stmt = conn.prepare(&sql)?;
             let mut rows = stmt.query(rusqlite::params_from_iter(values))?;
             decode_edges(&mut rows)
@@ -693,44 +744,41 @@ impl SqliteStore {
             .join(",");
         let mut out = Vec::new();
         self.with_conn(|conn| {
-            // Device table
             let dev_sql = format!(
-                "SELECT id, data_json FROM devices WHERE id IN ({id_placeholders}) ORDER BY name ASC"
+                "SELECT subject_id, body_json FROM facts
+                 WHERE fact_type = '{DEVICE_FACT_TYPE}' AND valid = 1 AND subject_id IN ({id_placeholders})
+                 ORDER BY dedup_key ASC"
             );
             let mut stmt = conn.prepare(&dev_sql)?;
-            let mut rows = stmt
-                .query(rusqlite::params_from_iter(ids.iter().cloned()))
-                ?;
+            let mut rows = stmt.query(rusqlite::params_from_iter(ids.iter().cloned()))?;
             while let Some(row) = rows.next()? {
                 let id: String = row.get(0)?;
-                let json: String = row.get(1)?;
-                let val: Value = serde_json::from_str(&json)?;
-                out.push((id, "device".to_owned(), val));
+                let body_raw: String = row.get(1)?;
+                let body: Value = serde_json::from_str(&body_raw)?;
+                out.push((id, "device".to_owned(), body.get("data").cloned().unwrap_or(Value::Null)));
             }
-            // Graph entities
             for table in entity_tables {
                 if *table == "device" {
                     continue;
                 }
+                let ftype = entity_fact_type(table);
                 let ent_sql = format!(
-                    "SELECT id, data_json FROM graph_entities
-                     WHERE entity_table = ? AND id IN ({id_placeholders})
-                     ORDER BY entity_key ASC"
+                    "SELECT subject_id, body_json FROM facts
+                     WHERE fact_type = ? AND valid = 1 AND subject_id IN ({id_placeholders})
+                     ORDER BY dedup_key ASC"
                 );
                 let mut values: Vec<rusqlite::types::Value> = Vec::with_capacity(ids.len() + 1);
-                values.push((*table).to_owned().into());
+                values.push(ftype.into());
                 for id in ids {
                     values.push(id.clone().into());
                 }
                 let mut stmt = conn.prepare(&ent_sql)?;
-                let mut rows = stmt
-                    .query(rusqlite::params_from_iter(values))
-                    ?;
+                let mut rows = stmt.query(rusqlite::params_from_iter(values))?;
                 while let Some(row) = rows.next()? {
                     let id: String = row.get(0)?;
-                    let json: String = row.get(1)?;
-                    let val: Value = serde_json::from_str(&json)?;
-                    out.push((id, (*table).to_owned(), val));
+                    let body_raw: String = row.get(1)?;
+                    let body: Value = serde_json::from_str(&body_raw)?;
+                    out.push((id, (*table).to_owned(), body.get("data").cloned().unwrap_or(Value::Null)));
                 }
             }
             Ok(out)
@@ -738,14 +786,12 @@ impl SqliteStore {
     }
 }
 
-fn decode_json_rows(
-    rows: rusqlite::MappedRows<'_, impl FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<String>>,
-) -> StoreResult<Vec<Value>> {
+fn decode_body_data_rows(rows: &mut rusqlite::Rows<'_>) -> StoreResult<Vec<Value>> {
     let mut out = Vec::new();
-    for item in rows {
-        let raw = item?;
-        let val: Value = serde_json::from_str(&raw)?;
-        out.push(val);
+    while let Some(row) = rows.next()? {
+        let body_raw: String = row.get(0)?;
+        let body: Value = serde_json::from_str(&body_raw)?;
+        out.push(body.get("data").cloned().unwrap_or(Value::Null));
     }
     Ok(out)
 }
@@ -753,20 +799,42 @@ fn decode_json_rows(
 fn decode_observations(rows: &mut rusqlite::Rows<'_>) -> StoreResult<Vec<ObservationRow>> {
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
-        let norm: Option<String> = row.get(6)?;
-        let canon: Option<String> = row.get(7)?;
-        let ev: Option<String> = row.get(8)?;
+        let snap_id: String = row.get(0)?;
+        let raw_command: Option<String> = row.get(1)?;
+        let device_name: Option<String> = row.get(2)?;
+        let kind: String = row.get(3)?;
+        let collected_at: String = row.get(4)?;
+        let payload_json: String = row.get(5)?;
+        let env: Value = serde_json::from_str(&payload_json)?;
+        let id = env
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                snap_id
+                    .strip_prefix(OBS_SNAPSHOT_PREFIX)
+                    .unwrap_or(&snap_id)
+                    .to_owned()
+            });
         out.push(ObservationRow {
-            id: row.get(0)?,
-            source_id: row.get(1)?,
-            device_name: row.get(2)?,
-            kind: row.get(3)?,
-            collected_at: row.get(4)?,
-            raw: row.get(5)?,
-            normalized: norm.as_deref().map(serde_json::from_str).transpose()?,
-            canonical: canon.as_deref().map(serde_json::from_str).transpose()?,
-            evidence: ev.as_deref().map(serde_json::from_str).transpose()?,
-            normalizer_version: row.get(9)?,
+            id,
+            source_id: raw_command.unwrap_or_default(),
+            device_name: device_name.unwrap_or_default(),
+            kind,
+            collected_at,
+            raw: env
+                .get("raw")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            normalized: env.get("normalized").filter(|v| !v.is_null()).cloned(),
+            canonical: env.get("canonical").filter(|v| !v.is_null()).cloned(),
+            evidence: env.get("evidence").filter(|v| !v.is_null()).cloned(),
+            normalizer_version: env
+                .get("normalizer_version")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
         });
     }
     Ok(out)
@@ -775,17 +843,37 @@ fn decode_observations(rows: &mut rusqlite::Rows<'_>) -> StoreResult<Vec<Observa
 fn decode_edges(rows: &mut rusqlite::Rows<'_>) -> StoreResult<Vec<EdgeRow>> {
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
-        let data_raw: Option<String> = row.get(7)?;
-        let valid_int: i64 = row.get(8)?;
+        let ftype: String = row.get(0)?;
+        let key: String = row.get(1)?;
+        let id: String = row.get(2)?;
+        let from_id: String = row.get(3)?;
+        let body_raw: String = row.get(4)?;
+        let valid_int: i64 = row.get(5)?;
+        let body: Value = serde_json::from_str(&body_raw)?;
+        let kind = ftype
+            .strip_prefix(EDGE_FACT_PREFIX)
+            .unwrap_or(&ftype)
+            .to_owned();
         out.push(EdgeRow {
-            id: row.get(0)?,
-            key: row.get(1)?,
-            kind: row.get(2)?,
-            from_id: row.get(3)?,
-            to_id: row.get(4)?,
-            observation_id: row.get(5)?,
-            updated_at: row.get(6)?,
-            data: data_raw.as_deref().map(serde_json::from_str).transpose()?,
+            id,
+            key,
+            kind,
+            from_id,
+            to_id: body
+                .get("to_id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            observation_id: body
+                .get("observation_id")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            updated_at: body
+                .get("updated_at")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            data: body.get("data").filter(|v| !v.is_null()).cloned(),
             valid: valid_int != 0,
         });
     }
