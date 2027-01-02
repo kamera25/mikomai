@@ -181,21 +181,70 @@ Allowed actions:
 - {\"action\":\"propose_write\",\"plan\":{\"tool_id\":\"network_config\",\"target\":\"...\",\"args_json\":{\"commands\":[\"...\"]},\"rationale\":\"...\",\"rollback_hint\":[]}}
 - {\"action\":\"final_answer\",\"answer\":\"...\",\"supporting_fact_ids\":[\"F-...\"]}
 Valid lane values: \"local_db\", \"stateless_io\", \"session_io\".
+Common read-only intent examples:
+- get_state (session_io): {\"device\":\"R1\",\"resource\":\"interfaces|mac_entry|arp|ndp|system|tunnel\"} (do NOT use resource=\"routing\" or \"config\")
+- fetch_config (session_io): {\"device\":\"R1\"}
+- fetch_routing (session_io): {\"device\":\"R1\",\"family\":\"ipv4|ipv6|both\"}
+- self_network_ping (stateless_io): {\"host\":\"192.0.2.1\"} (or registered device hostname)
+- self_network_traceroute (stateless_io): {\"host\":\"192.0.2.1\"}
+- self_network_test_connection (stateless_io): {\"host\":\"192.0.2.1\",\"port\":443}
+- network_show (session_io): {\"device\":\"R1\",\"command\":\"show ...\"}
 Rules:
 1. Dispatch 1..=4 read-only intents per batch. Never put write operations in dispatch_intents; use propose_write.
 2. Only LiveFact IDs (F-*) may appear in supporting_fact_ids. PastContext IDs (H-*) are hints only.
-3. Never repeat a failed intent blindly; inspect error_summary and change strategy or ask the operator.
-4. Prefer get_state (resource: interfaces, mac_entry, arp, ndp, system, tunnel) over network_show or query_state for live device state.
+3. Never repeat an intent already listed as succeeded or failed in Executed / Failed Intents unless refresh=true is explicitly requested; inspect error_summary and switch tools or ask the operator.
+4. Use get_state only for resource in {interfaces, mac_entry, arp, ndp, system, tunnel}. Use fetch_config for device config, fetch_routing for routing tables, and self_network_ping for ping connectivity checks.
 5. Format tabular lists (MAC, ARP, NDP, routing, interfaces) as GFM Markdown tables using | header | and | --- | separator rows.
-6. Keep answers grounded strictly in Hot card bodies and concise.";
+6. Once all aspects of the Mission Goal are observed in Hot cards, return final_answer promptly grounded strictly in Hot card bodies.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IntentExecutionSummary {
     pub intent_id: String,
     pub tool_kind: String,
     pub device_id: Option<String>,
+    pub params_summary: Option<String>,
     pub status: String,
     pub error_summary: Option<String>,
+}
+
+/// Extracts a concise canonical parameter summary from `params_json` so both the
+/// planner prompt and duplicate-intent guards can distinguish tool invocations
+/// (e.g. `resource=interfaces` vs `resource=arp`, or `host=192.0.2.1`).
+pub fn summarize_intent_params(params_json: &str) -> Option<String> {
+    let parsed: serde_json::Value = serde_json::from_str(params_json).ok()?;
+    let obj = parsed.as_object()?;
+    const KEYS: &[&str] = &[
+        "resource",
+        "family",
+        "host",
+        "port",
+        "command",
+        "query",
+        "mac",
+        "ip",
+        "interface",
+        "refresh",
+    ];
+    let mut parts = Vec::new();
+    for key in KEYS {
+        let Some(val) = obj.get(*key) else { continue };
+        let rendered = match val {
+            serde_json::Value::String(s) if !s.trim().is_empty() => s.trim().to_owned(),
+            serde_json::Value::Number(n) => n.to_string(),
+            serde_json::Value::Bool(b) => b.to_string(),
+            _ => continue,
+        };
+        parts.push(format!("{key}={rendered}"));
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let joined = parts.join(", ");
+    Some(if joined.chars().count() > 100 {
+        format!("{}...", joined.chars().take(97).collect::<String>())
+    } else {
+        joined
+    })
 }
 
 pub struct HotColdPromptContext<'a> {
@@ -241,10 +290,15 @@ pub fn select_hot_and_cold_cards(
         }
     }
 
+    let mut seen_past_summaries: HashSet<(&str, &str)> = HashSet::new();
     for card in past_cards {
         if opened_set.contains(card.card_id.as_str()) {
             hot.push(card.clone());
         } else if cold.len() < max_cold {
+            let summary_key = card.body.as_deref().unwrap_or(&card.title).trim();
+            if !seen_past_summaries.insert((card.subject_id.as_str(), summary_key)) {
+                continue;
+            }
             let mut title_only = card.clone();
             title_only.body = None;
             cold.push(title_only);
@@ -317,6 +371,15 @@ pub fn build_card_planner_prompt(ctx: &HotColdPromptContext<'_>) -> String {
             out.push_str(&summary.tool_kind);
             out.push('(');
             out.push_str(dev);
+            if let Some(params) = summary
+                .params_summary
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                out.push_str(", ");
+                out.push_str(params);
+            }
             out.push_str("): ");
             out.push_str(&summary.status);
             if let Some(err) = &summary.error_summary {
@@ -422,5 +485,69 @@ mod tests {
         assert!(prompt.contains("running.cfg"));
         assert!(prompt.contains("## Reference Material"));
         assert!(prompt.contains("VLAN 10 docs"));
+    }
+
+    #[test]
+    fn summarize_intent_params_and_prompt_render_include_resource_and_host() {
+        assert_eq!(
+            summarize_intent_params(r#"{"device":"R1","resource":"interfaces"}"#).as_deref(),
+            Some("resource=interfaces")
+        );
+        assert_eq!(
+            summarize_intent_params(r#"{"host":"192.0.2.1","port":443}"#).as_deref(),
+            Some("host=192.0.2.1, port=443")
+        );
+        let tools = vec!["get_state".into(), "fetch_config".into(), "self_network_ping".into()];
+        let devices = vec!["R1".into()];
+        let summaries = vec![IntentExecutionSummary {
+            intent_id: "int-1".into(),
+            tool_kind: "get_state".into(),
+            device_id: Some("R1".into()),
+            params_summary: Some("resource=interfaces".into()),
+            status: "succeeded".into(),
+            error_summary: None,
+        }];
+        let ctx = HotColdPromptContext {
+            goal: "R1の接続性を確認",
+            history: "",
+            attachments: "",
+            reference_material: "",
+            hot_cards: &[],
+            cold_cards: &[],
+            intent_summaries: &summaries,
+            available_tools: &tools,
+            devices: &devices,
+        };
+        let prompt = build_card_planner_prompt(&ctx);
+        assert!(prompt.contains("- get_state(R1, resource=interfaces): succeeded"));
+        assert!(prompt.contains("fetch_config"));
+        assert!(prompt.contains("self_network_ping"));
+    }
+
+    #[test]
+    fn select_hot_and_cold_cards_deduplicates_identical_past_chat_summaries() {
+        let past = vec![
+            crate::domain::index_card::IndexCard {
+                card_id: "H-1".into(),
+                kind: crate::domain::index_card::CardKind::PastContext,
+                subject_id: "R1".into(),
+                title: "[H-1] PAST_CHAT | R1 | LAN1 is up | 1m ago".into(),
+                anomaly_flags: vec![],
+                body: Some("LAN1 is up".into()),
+                age_label: "1m ago".into(),
+            },
+            crate::domain::index_card::IndexCard {
+                card_id: "H-2".into(),
+                kind: crate::domain::index_card::CardKind::PastContext,
+                subject_id: "R1".into(),
+                title: "[H-2] PAST_CHAT | R1 | LAN1 is up | 2m ago".into(),
+                anomaly_flags: vec![],
+                body: Some("LAN1 is up".into()),
+                age_label: "2m ago".into(),
+            },
+        ];
+        let (_hot, cold) = select_hot_and_cold_cards(&[], &past, &[], &[], 10);
+        assert_eq!(cold.len(), 1);
+        assert_eq!(cold[0].card_id, "H-1");
     }
 }

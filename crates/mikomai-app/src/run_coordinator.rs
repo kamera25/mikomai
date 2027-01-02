@@ -7,8 +7,9 @@ use crate::intent_dispatcher::IntentDispatcher;
 use chrono::Utc;
 use mikomai_core::agent::inventory::RegisteredDevice;
 use mikomai_core::agent::planner::{
-    select_hot_and_cold_cards, try_build_shortcut_choice, try_build_shortcut_intents, CardPlanner,
-    HotColdPromptContext, IntentExecutionSummary, MAX_COLD_CARDS,
+    select_hot_and_cold_cards, summarize_intent_params, try_build_shortcut_choice,
+    try_build_shortcut_intents, CardPlanner, HotColdPromptContext, IntentExecutionSummary,
+    MAX_COLD_CARDS,
 };
 use mikomai_core::domain::fact_intent::{
     EpisodicCardRecord, FactIntentPort, FactProvenanceKind, FactRecord, FactTierKind, IntentRecord,
@@ -49,6 +50,7 @@ pub enum RunOutcome {
 }
 
 pub type StreamSink = Arc<dyn Fn(&str) + Send + Sync>;
+pub type AgentProgressSink = Arc<dyn Fn(crate::event_payload::AgentProgress) + Send + Sync>;
 
 pub struct RunCoordinator<'a> {
     pub store: Arc<dyn FactIntentPort>,
@@ -61,13 +63,25 @@ pub struct RunCoordinator<'a> {
     pub reference_material: &'a str,
     pub initial_intent_summaries: Vec<IntentExecutionSummary>,
     pub max_steps: i64,
+    pub existing_run_id: Option<String>,
     pub stream_sink: Option<StreamSink>,
+    pub progress_sink: Option<AgentProgressSink>,
 }
 
 impl RunCoordinator<'_> {
     fn stream(&self, text: &str) {
         if let Some(sink) = &self.stream_sink {
             sink(text);
+        }
+    }
+
+    fn emit_progress(&self, phase: &str, next_action: &str, detail: impl Into<String>) {
+        if let Some(sink) = &self.progress_sink {
+            sink(crate::event_payload::AgentProgress {
+                phase: phase.into(),
+                next_action: next_action.into(),
+                detail: detail.into(),
+            });
         }
     }
 
@@ -117,18 +131,39 @@ impl RunCoordinator<'_> {
     /// operator choice, or approval gate.
     pub async fn execute_run(&self, session_id: &str, user_prompt: &str) -> AppResult<RunOutcome> {
         let now = Utc::now().to_rfc3339();
-        let run_id = format!("run-{}", short_id());
-        self.store
-            .create_run(&RunRecord {
-                run_id: run_id.clone(),
-                session_id: session_id.into(),
-                user_prompt: user_prompt.into(),
-                status: RunStatusKind::Running,
-                step_count: 0,
-                created_at: now.clone(),
-                updated_at: now,
-            })
-            .map_err(|e| AppError::internal(e.message))?;
+        let run_id = self
+            .existing_run_id
+            .clone()
+            .filter(|id| !id.trim().is_empty())
+            .unwrap_or_else(|| format!("run-{}", short_id()));
+        if self
+            .store
+            .get_run(&run_id)
+            .map_err(|e| AppError::internal(e.message))?
+            .is_some()
+        {
+            self.store
+                .update_run_status(&run_id, RunStatusKind::Running, 0, &now)
+                .map_err(|e| AppError::internal(e.message))?;
+        } else {
+            self.store
+                .create_run(&RunRecord {
+                    run_id: run_id.clone(),
+                    session_id: session_id.into(),
+                    user_prompt: user_prompt.into(),
+                    status: RunStatusKind::Running,
+                    step_count: 0,
+                    created_at: now.clone(),
+                    updated_at: now,
+                })
+                .map_err(|e| AppError::internal(e.message))?;
+        }
+
+        self.emit_progress(
+            "開始",
+            "調査計画を作成",
+            "目的と対象を確認しています",
+        );
 
         let mut current_run_fact_ids: Vec<String> = Vec::new();
         let mut opened_card_ids: Vec<String> = Vec::new();
@@ -296,11 +331,18 @@ impl RunCoordinator<'_> {
         // Fast-path deterministic shortcuts bypass LLM planning for the initial dispatch.
         if let Some(shortcut_intents) = try_build_shortcut_intents(user_prompt, self.inventory) {
             step += 1;
+            let summary = format_intent_specs_summary(&shortcut_intents);
+            self.emit_progress("実行", "定型観測を実行", summary);
             let records = build_intent_records(&run_id, shortcut_intents);
             let batch = self
                 .dispatcher
                 .dispatch_batch(&run_id, step, records)
                 .await?;
+            self.emit_progress(
+                "結果整理",
+                "追加調査または回答を判断",
+                format_batch_outcome_summary(&batch),
+            );
             current_run_fact_ids.extend(batch.produced_fact_ids);
             if !batch.blocked_write_intents.is_empty() {
                 return Ok(RunOutcome::WaitingApproval {
@@ -367,6 +409,7 @@ impl RunCoordinator<'_> {
                 intent_id: row.intent_id.clone(),
                 tool_kind: row.tool_kind.clone(),
                 device_id: row.device_id.clone(),
+                params_summary: summarize_intent_params(&row.params_json),
                 status: format!("{:?}", row.status).to_lowercase(),
                 error_summary: row.error_summary.clone(),
             }));
@@ -383,6 +426,18 @@ impl RunCoordinator<'_> {
                 available_tools: self.available_tools,
                 devices: &devices,
             };
+
+            self.emit_progress(
+                "計画",
+                "次の操作を選択",
+                format!(
+                    "ステップ {}/{} を計画中（Hot Fact {}件・実行済み {}件）",
+                    step,
+                    self.max_steps,
+                    hot_cards.len(),
+                    intent_summaries.len()
+                ),
+            );
 
             let action = match planner
                 .plan_step(&ctx, &all_cards, &coverage, require_evidence)
@@ -405,6 +460,11 @@ impl RunCoordinator<'_> {
 
             match action {
                 PlannerAction::OpenCards { card_ids } => {
+                    self.emit_progress(
+                        "確認",
+                        "既存Factの内容を展開",
+                        format!("参照カード: {}", card_ids.join(", ")),
+                    );
                     for id in card_ids {
                         if !opened_card_ids.contains(&id) {
                             opened_card_ids.push(id);
@@ -412,6 +472,11 @@ impl RunCoordinator<'_> {
                     }
                 }
                 PlannerAction::SearchCards { query } => {
+                    self.emit_progress(
+                        "確認",
+                        "関連Factを検索",
+                        format!("検索クエリ: {query}"),
+                    );
                     if let Ok(hits) = self.store.search_cards_fts(&query, 10) {
                         for hit in hits {
                             if !opened_card_ids.contains(&hit.card_id) {
@@ -421,11 +486,18 @@ impl RunCoordinator<'_> {
                     }
                 }
                 PlannerAction::DispatchIntents { intents } => {
+                    let dispatch_summary = format_intent_specs_summary(&intents);
+                    self.emit_progress("実行", "観測・調査を実行", dispatch_summary);
                     let records = build_intent_records(&run_id, intents);
                     let batch = self
                         .dispatcher
                         .dispatch_batch(&run_id, step, records)
                         .await?;
+                    self.emit_progress(
+                        "結果整理",
+                        "追加調査または回答を判断",
+                        format_batch_outcome_summary(&batch),
+                    );
                     current_run_fact_ids.extend(batch.produced_fact_ids);
                     if !batch.blocked_write_intents.is_empty() {
                         return Ok(RunOutcome::WaitingApproval {
@@ -643,6 +715,38 @@ fn compute_age_label(ts_rfc3339: &str, now_rfc3339: &str) -> String {
     }
 }
 
+fn format_intent_specs_summary(specs: &[IntentSpec]) -> String {
+    specs
+        .iter()
+        .map(|spec| {
+            let dev = spec.device_id.as_deref().unwrap_or("local");
+            match summarize_intent_params(&spec.params_json) {
+                Some(params) => format!("{}({}, {})", spec.tool_kind, dev, params),
+                None => format!("{}({})", spec.tool_kind, dev),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" / ")
+}
+
+fn format_batch_outcome_summary(batch: &crate::intent_dispatcher::DispatchBatchResult) -> String {
+    let mut parts = Vec::new();
+    if !batch.succeeded_intent_ids.is_empty() {
+        parts.push(format!("成功 {}件", batch.succeeded_intent_ids.len()));
+    }
+    if !batch.failed_intent_ids.is_empty() {
+        parts.push(format!("失敗 {}件", batch.failed_intent_ids.len()));
+    }
+    if !batch.produced_fact_ids.is_empty() {
+        parts.push(format!("Fact: {}", batch.produced_fact_ids.join(", ")));
+    }
+    if parts.is_empty() {
+        "観測結果を整理しました".into()
+    } else {
+        parts.join(" / ")
+    }
+}
+
 fn short_id() -> String {
     let full = uuid::Uuid::new_v4().simple().to_string();
     full[..8].to_owned()
@@ -742,6 +846,8 @@ mod tests {
         let tools = vec!["fetch_routing".into(), "mac_table".into()];
         let streamed = Arc::new(Mutex::new(String::new()));
         let streamed_clone = streamed.clone();
+        let progress_events = Arc::new(Mutex::new(Vec::<crate::event_payload::AgentProgress>::new()));
+        let progress_clone = progress_events.clone();
         let coordinator = RunCoordinator {
             store: store.clone(),
             dispatcher: &dispatcher,
@@ -753,8 +859,12 @@ mod tests {
             reference_material: "",
             initial_intent_summaries: Vec::new(),
             max_steps: DEFAULT_MAX_STEPS,
+            existing_run_id: None,
             stream_sink: Some(Arc::new(move |chunk| {
                 streamed_clone.lock().unwrap().push_str(chunk);
+            })),
+            progress_sink: Some(Arc::new(move |progress| {
+                progress_clone.lock().unwrap().push(progress);
             })),
         };
 
@@ -779,7 +889,12 @@ mod tests {
                 let cards = store.list_recent_episodic_cards(5).unwrap();
                 assert_eq!(cards.len(), 1);
                 assert_eq!(cards[0].card_id, episodic_card_id);
-                assert!(!streamed.lock().unwrap().is_empty());
+                assert_eq!(*streamed.lock().unwrap(), answer);
+                let events = progress_events.lock().unwrap();
+                assert!(events.iter().any(|e| e.phase == "開始"));
+                assert!(events.iter().any(|e| e.phase == "計画"));
+                assert!(events.iter().any(|e| e.phase == "実行"));
+                assert!(events.iter().any(|e| e.phase == "結果整理"));
             }
             other => panic!("expected Completed, got {other:?}"),
         }
@@ -816,7 +931,9 @@ mod tests {
             reference_material: "",
             initial_intent_summaries: Vec::new(),
             max_steps: DEFAULT_MAX_STEPS,
+            existing_run_id: None,
             stream_sink: None,
+            progress_sink: None,
         };
         let RunOutcome::WaitingChoice { run_id, choice } = coord_ask
             .execute_run("sess-1", "対向機器を確認")
@@ -847,7 +964,9 @@ mod tests {
             reference_material: "",
             initial_intent_summaries: Vec::new(),
             max_steps: DEFAULT_MAX_STEPS,
+            existing_run_id: None,
             stream_sink: None,
+            progress_sink: None,
         };
         let RunOutcome::WaitingApproval { run_id, plan, .. } = coord_write
             .execute_run("sess-1", "R1 に VLAN 10 を設定して")

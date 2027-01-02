@@ -964,10 +964,10 @@ fn should_finish_from_evidence_on_planner_error(
 // DB-driven CardPlanner (1-serial local SLM planner over IndexCard views)
 // ---------------------------------------------------------------------------
 
-pub use guards::guard_planner_action;
+pub use guards::{guard_planner_action, guard_planner_action_with_history};
 pub use prompt::{
-    build_card_planner_prompt, select_hot_and_cold_cards, HotColdPromptContext,
-    IntentExecutionSummary, MAX_COLD_CARDS, PLANNER_SYSTEM_PREFIX,
+    build_card_planner_prompt, select_hot_and_cold_cards, summarize_intent_params,
+    HotColdPromptContext, IntentExecutionSummary, MAX_COLD_CARDS, PLANNER_SYSTEM_PREFIX,
 };
 pub use shortcuts::{try_build_shortcut_choice, try_build_shortcut_intents};
 
@@ -1018,10 +1018,11 @@ impl CardPlanner<'_> {
         for attempt in 0..2 {
             let raw = self.inference.complete(&prompt).await?;
             match parse_planner_action(&raw).and_then(|action| {
-                guard_planner_action(
+                guard_planner_action_with_history(
                     &action,
                     all_available_cards,
                     coverage,
+                    ctx.intent_summaries,
                     require_evidence,
                     ctx.goal,
                 )?;
@@ -1164,6 +1165,88 @@ mod card_planner_tests {
             PlannerAction::SearchCards {
                 query: "198.51.100.20".into()
             }
+        );
+    }
+
+    #[test]
+    fn guard_planner_action_with_history_blocks_unsupported_get_state_and_duplicates() {
+        use crate::domain::planner_action::IntentSpec;
+
+        let routing_via_get_state = PlannerAction::DispatchIntents {
+            intents: vec![IntentSpec {
+                lane: IntentLaneSpec::SessionIo,
+                tool_kind: "get_state".into(),
+                device_id: Some("R1".into()),
+                params_json: r#"{"device":"R1","resource":"routing"}"#.into(),
+            }],
+        };
+        let err = guard_planner_action_with_history(
+            &routing_via_get_state,
+            &[],
+            &[],
+            &[],
+            false,
+            "R1 の経路を確認",
+        )
+        .unwrap_err();
+        assert!(err.message.contains("fetch_routing"));
+
+        let history = vec![
+            IntentExecutionSummary {
+                intent_id: "int-1".into(),
+                tool_kind: "get_state".into(),
+                device_id: Some("R1".into()),
+                params_summary: Some("resource=interfaces".into()),
+                status: "succeeded".into(),
+                error_summary: None,
+            },
+            IntentExecutionSummary {
+                intent_id: "int-2".into(),
+                tool_kind: "self_network_ping".into(),
+                device_id: Some("R1".into()),
+                params_summary: Some("host=192.0.2.1".into()),
+                status: "failed".into(),
+                error_summary: Some("timeout".into()),
+            },
+        ];
+
+        let dup_succeeded = PlannerAction::DispatchIntents {
+            intents: vec![IntentSpec {
+                lane: IntentLaneSpec::SessionIo,
+                tool_kind: "get_state".into(),
+                device_id: Some("R1".into()),
+                params_json: r#"{"device":"R1","resource":"interfaces"}"#.into(),
+            }],
+        };
+        assert!(
+            guard_planner_action_with_history(&dup_succeeded, &[], &[], &history, false, "check")
+                .is_err()
+        );
+
+        let dup_failed = PlannerAction::DispatchIntents {
+            intents: vec![IntentSpec {
+                lane: IntentLaneSpec::StatelessIo,
+                tool_kind: "self_network_ping".into(),
+                device_id: Some("R1".into()),
+                params_json: r#"{"host":"192.0.2.1"}"#.into(),
+            }],
+        };
+        assert!(
+            guard_planner_action_with_history(&dup_failed, &[], &[], &history, false, "check")
+                .is_err()
+        );
+
+        let fresh_config = PlannerAction::DispatchIntents {
+            intents: vec![IntentSpec {
+                lane: IntentLaneSpec::SessionIo,
+                tool_kind: "fetch_config".into(),
+                device_id: Some("R1".into()),
+                params_json: r#"{"device":"R1"}"#.into(),
+            }],
+        };
+        assert!(
+            guard_planner_action_with_history(&fresh_config, &[], &[], &history, false, "check")
+                .is_ok()
         );
     }
 }

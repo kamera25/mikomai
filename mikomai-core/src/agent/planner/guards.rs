@@ -1387,6 +1387,19 @@ pub fn guard_planner_action(
     require_evidence: bool,
     goal: &str,
 ) -> crate::error::CoreResult<()> {
+    guard_planner_action_with_history(action, available_cards, coverage, &[], require_evidence, goal)
+}
+
+/// Validates a `PlannerAction` against live index cards, observation coverage,
+/// and the current run's executed/failed intent history to prevent duplicate loops.
+pub fn guard_planner_action_with_history(
+    action: &crate::domain::planner_action::PlannerAction,
+    available_cards: &[crate::domain::index_card::IndexCard],
+    coverage: &[(String, String, crate::domain::fact_intent::ObservationState)],
+    intent_summaries: &[super::prompt::IntentExecutionSummary],
+    require_evidence: bool,
+    goal: &str,
+) -> crate::error::CoreResult<()> {
     use crate::domain::fact_intent::ObservationState;
     use crate::domain::planner_action::{validate_supporting_facts, PlannerAction};
     use crate::error::CoreError;
@@ -1436,11 +1449,84 @@ pub fn guard_planner_action(
             Ok(())
         }
         PlannerAction::DispatchIntents { intents } => {
-            // Duplicate read-only guard: block re-dispatching a source already observed
-            // unless params_json explicitly asks for refresh=true.
             for intent in intents {
                 let asks_refresh = intent.params_json.contains("\"refresh\":true")
                     || intent.params_json.contains("\"refresh\": true");
+
+                // Validate supported `get_state` resources upfront so the planner
+                // immediately switches to the right dedicated tool.
+                if intent.tool_kind == "get_state" {
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&intent.params_json) {
+                        if let Some(res) = val.get("resource").and_then(serde_json::Value::as_str) {
+                            let res_lower = res.trim().to_ascii_lowercase();
+                            match res_lower.as_str() {
+                                "interfaces" | "mac_entry" | "arp" | "ndp" | "system" | "tunnel" => {}
+                                "routing" | "route" | "routes" => {
+                                    return Err(CoreError::validation(
+                                        "unsupported get_state resource 'routing': use tool_kind=\"fetch_routing\" with params_json={\"device\":\"...\",\"family\":\"both\"} instead",
+                                    ));
+                                }
+                                "config" | "configuration" | "running_config" => {
+                                    return Err(CoreError::validation(
+                                        "unsupported get_state resource 'config': use tool_kind=\"fetch_config\" with params_json={\"device\":\"...\"} instead",
+                                    ));
+                                }
+                                other => {
+                                    return Err(CoreError::validation(format!(
+                                        "unsupported get_state resource '{other}': supported resources are interfaces, mac_entry, arp, ndp, system, tunnel"
+                                    )));
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Prevent repeating an identical intent that already succeeded or failed
+                // in the current run.
+                let candidate_params = super::prompt::summarize_intent_params(&intent.params_json);
+                let candidate_dev = intent
+                    .device_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                if !asks_refresh {
+                    if let Some(prev) = intent_summaries.iter().find(|s| {
+                        s.tool_kind.eq_ignore_ascii_case(&intent.tool_kind)
+                            && s.device_id
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|d| !d.is_empty())
+                                .map(str::to_ascii_lowercase)
+                                == candidate_dev.map(str::to_ascii_lowercase)
+                            && s.params_summary == candidate_params
+                    }) {
+                        let label = match &candidate_params {
+                            Some(p) => format!(
+                                "{}({}, {})",
+                                intent.tool_kind,
+                                candidate_dev.unwrap_or("local"),
+                                p
+                            ),
+                            None => format!(
+                                "{}({})",
+                                intent.tool_kind,
+                                candidate_dev.unwrap_or("local")
+                            ),
+                        };
+                        if prev.status == "succeeded" {
+                            return Err(CoreError::validation(format!(
+                                "duplicate intent rejected: {label} already succeeded in this run. Use a different tool (e.g. fetch_config, self_network_ping, fetch_routing) or return final_answer."
+                            )));
+                        }
+                        if prev.status == "failed" {
+                            let reason = prev.error_summary.as_deref().unwrap_or("previous failure");
+                            return Err(CoreError::validation(format!(
+                                "repeated failed intent rejected: {label} already failed ({reason}). Choose a different tool or strategy."
+                            )));
+                        }
+                    }
+                }
+
                 if asks_refresh {
                     continue;
                 }

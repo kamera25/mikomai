@@ -647,6 +647,11 @@ fn run_agent_chat_inner(
                                     .clone()
                                     .unwrap_or_else(|| "fast_router".into()),
                                 device_id: ev.source.target.clone(),
+                                params_summary: ev
+                                    .source
+                                    .request
+                                    .as_deref()
+                                    .and_then(mikomai_core::agent::planner::summarize_intent_params),
                                 status: "failed".into(),
                                 error_summary: Some(ev.content.clone()),
                             },
@@ -669,6 +674,7 @@ fn run_agent_chat_inner(
                         &planner,
                         &goal,
                         initial_intent_summaries,
+                        Some(run_id.clone()),
                     )? {
                         return Ok(answer);
                     }
@@ -899,16 +905,16 @@ impl crate::intent_dispatcher::IntentRunner for ExecutorIntentRunner {
         Box::pin(async move {
             let args: serde_json::Value =
                 serde_json::from_str(&intent.params_json).unwrap_or_else(|_| serde_json::json!({}));
-            let task_id = uuid::Uuid::new_v4();
-            let result = mikomai_core::port::ToolExecutorPort::execute(
-                self.executor.as_ref(),
-                task_id,
-                &intent.tool_kind,
-                intent.device_id.as_deref(),
-                &args,
-            )
-            .await
-            .map_err(|e| AppError::internal(e.message))?;
+            let result = self
+                .executor
+                .execute_with_intent_recording(
+                    &intent.tool_kind,
+                    intent.device_id.as_deref(),
+                    &args,
+                    false,
+                )
+                .await
+                .map_err(|e| AppError::internal(e.message))?;
             debug_trace::emit(
                 "agent_event",
                 serde_json::json!({
@@ -990,12 +996,36 @@ impl mikomai_core::port::InferencePort for ServiceInferenceAdapter {
     }
 }
 
+fn emit_agent_progress_json(
+    listener: &Arc<dyn ChatListener>,
+    progress: crate::event_payload::AgentProgress,
+) {
+    let typed = crate::event_payload::TaskEventPayload::Progress {
+        progress: progress.clone(),
+    };
+    if listener.emit_typed(crate::event_kind::TaskEventKind::Stream, typed) {
+        return;
+    }
+    listener.stream(
+        &format!(
+            "__MIKOMAI_AGENT_PROGRESS__{}",
+            serde_json::json!({
+                "phase": progress.phase,
+                "nextAction": progress.next_action,
+                "detail": progress.detail,
+            })
+        ),
+        false,
+    );
+}
+
 fn try_run_with_card_planner(
     store: Arc<dyn mikomai_core::domain::fact_intent::FactIntentPort>,
     executor: Arc<AgentExecutor>,
     planner: &FfiAgentPlanner,
     goal: &str,
     initial_intent_summaries: Vec<mikomai_core::agent::planner::IntentExecutionSummary>,
+    existing_run_id: Option<String>,
 ) -> AppResult<Option<String>> {
     let service = &planner.service;
     let inventory = &planner.inventory;
@@ -1009,12 +1039,29 @@ fn try_run_with_card_planner(
         .ok()
         .and_then(|p| p.parent().map(|dir| dir.join("locks")))
         .unwrap_or_else(|| std::env::temp_dir().join("mikomai-locks"));
-    let dispatcher = crate::intent_dispatcher::IntentDispatcher::new(
+    let mut dispatcher = crate::intent_dispatcher::IntentDispatcher::new(
         store.clone(),
         Arc::new(ExecutorIntentRunner { executor }),
         service.device_locks.get_or_init(Default::default).clone(),
         lock_root,
     );
+    if let Some(l) = listener.clone() {
+        dispatcher = dispatcher.with_progress_sink(Arc::new(move |msg: &str| {
+            let phase = if msg.starts_with("承認待ち:") {
+                "承認待ち"
+            } else {
+                "実行"
+            };
+            emit_agent_progress_json(
+                &l,
+                crate::event_payload::AgentProgress {
+                    phase: phase.into(),
+                    next_action: "ツール実行の完了を待機".into(),
+                    detail: msg.to_owned(),
+                },
+            );
+        }));
+    }
     let inference = ServiceInferenceAdapter {
         service: service.clone(),
     };
@@ -1022,6 +1069,11 @@ fn try_run_with_card_planner(
         Arc::new(move |chunk: &str| {
             l.stream(chunk, false);
         }) as crate::run_coordinator::StreamSink
+    });
+    let progress_sink = listener.clone().map(|l| {
+        Arc::new(move |progress: crate::event_payload::AgentProgress| {
+            emit_agent_progress_json(&l, progress);
+        }) as crate::run_coordinator::AgentProgressSink
     });
     let coordinator = crate::run_coordinator::RunCoordinator {
         store,
@@ -1034,7 +1086,9 @@ fn try_run_with_card_planner(
         reference_material,
         initial_intent_summaries,
         max_steps: crate::run_coordinator::DEFAULT_MAX_STEPS,
+        existing_run_id,
         stream_sink,
+        progress_sink,
     };
     let outcome = service
         .run(debug_trace::with_listener_async(

@@ -30,8 +30,20 @@ impl ToolExecutorPort for AgentExecutor {
         target: Option<&'a str>,
         args: &'a serde_json::Value,
     ) -> PortFuture<'a, ToolResult> {
+        self.execute_with_intent_recording(tool, target, args, true)
+    }
+}
+
+impl AgentExecutor {
+    pub(super) fn execute_with_intent_recording<'a>(
+        &'a self,
+        tool: &'a str,
+        target: Option<&'a str>,
+        args: &'a serde_json::Value,
+        record_intent: bool,
+    ) -> PortFuture<'a, ToolResult> {
         Box::pin(async move {
-            let run_id_for_intent = crate::api::current_task_id();
+            let run_id_for_intent = record_intent.then(crate::api::current_task_id).flatten();
             let intent_id = run_id_for_intent.as_ref().map(|run_id| {
                 let id = format!("int-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
                 let lane = crate::intent_dispatcher::classify_tool_lane(tool);
@@ -76,8 +88,10 @@ impl ToolExecutorPort for AgentExecutor {
             {
                 return Err(AppError::internal("生成を停止しました。"));
             }
-            if let Some(run_id) = crate::api::current_task_id() {
-                self.service.record_run_step(&run_id);
+            if record_intent {
+                if let Some(run_id) = crate::api::current_task_id() {
+                    self.service.record_run_step(&run_id);
+                }
             }
             if matches!(tool, "query_state" | "diff_state") {
                 let mut args = args.clone();
