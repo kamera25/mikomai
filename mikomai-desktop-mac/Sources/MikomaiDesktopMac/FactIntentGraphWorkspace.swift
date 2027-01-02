@@ -276,7 +276,7 @@ struct FactIntentGraphWorkspace: View {
                 .foregroundStyle(.secondary.opacity(0.6))
             Text(store.isLoading ? "Factグラフを読み込み中…" : "表示できるノードがありません")
                 .font(.system(size: 15, weight: .semibold))
-            Text("SQLite DB に保存された Run・実行Intent・L0 Snapshot・L1/L2 Fact・L3 Episodic Card と参照線（fact_refs / run_id / result_fact_ids）をノード形式で可視化します。")
+            Text("データベース に保存された Fact がここに表示されます。")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
